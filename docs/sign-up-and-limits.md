@@ -45,10 +45,16 @@ Editor. Emails are always **lower case**.
   per minute and per day. Open Food Facts calls share one per-minute limit
   (every account's calls leave from the same address), and barcode answers are
   cached for a day (a "not found" for an hour).
-- **Sign in with Apple.** The app hands the server Apple's refresh token after
-  sign-in (`apple_sign_in_tokens`, service-only). Delete account revokes it with
-  Apple after deleting the account. That needs the Apple secrets below; without
-  them the revoke is skipped and logged, and the deletion still succeeds.
+- **Sign in with Apple.** iOS uses native Sign in with Apple
+  (`expo-apple-authentication` + `signInWithIdToken`), so Supabase only needs
+  Apple enabled with `app.hyper.mobile,app.hyper.native` in Client IDs (no
+  6-month expiring web OAuth secret). Right after sign-in, the app sends
+  Apple's short-lived authorization code to `apple-auth-token`, which exchanges
+  it for an Apple refresh token and stores it in `apple_sign_in_tokens`
+  (service-only). Delete account revokes it with Apple after deleting the
+  account. Both functions need the Apple secrets below; without them the
+  exchange/revoke is skipped and logged, and sign-in and deletion still
+  succeed.
 - **Sizes.** Notes, names and other free text have length limits, and the
   larger JSON columns have byte limits. They apply to new and changed rows only.
 
@@ -158,13 +164,14 @@ from public.ai_spend_claims where cost_micros is null group by feature;
 
 ## Sign in with Apple secrets
 
-Edge Functions → Secrets, used by `delete-account`:
+Edge Functions → Secrets, used by `apple-auth-token` and `delete-account`:
 
-- `APPLE_TEAM_ID`: the Apple developer Team ID.
+- `APPLE_TEAM_ID`: the Apple developer Team ID (`R5L37449L3`).
 - `APPLE_KEY_ID`: the ID of a Sign in with Apple key.
 - `APPLE_PRIVATE_KEY`: that key's `.p8` contents (newlines may be written as `\n`).
-- `APPLE_CLIENT_ID`: the first client ID in Supabase → Authentication →
-  Providers → Apple. Apple's token belongs to that ID, so the revoke must use it.
+- `APPLE_CLIENT_ID`: `app.hyper.mobile` (the released iOS app's bundle ID;
+  native Sign in with Apple tokens belong to that ID, so both the code
+  exchange and the revoke must use it).
 
 ## Checks on the hosted database, right after the migrations
 

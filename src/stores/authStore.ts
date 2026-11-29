@@ -300,7 +300,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signInWithApple: async () => {
-    return signInWithOAuthProvider('apple');
+    const result = await signInWithOAuthProvider('apple');
+    if (!result.error && get().user && !get().profile?.display_name) {
+      void get().fetchProfile();
+    }
+    return result;
   },
 
   updateDisplayName: async (displayName: string) => {

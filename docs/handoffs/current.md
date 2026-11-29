@@ -209,12 +209,11 @@ sample data. None has been seen on a phone.
 
 - Minor: merging 3+ activities in one step, the Target sets field in History,
   RPE below 6, Train's week strip, Progress's training-time detail.
-- Before the App Store submission, for the owner and Alex: every build still
-  declares background location and audio, which only runs use, and runs show
-  only to early-access accounts. Either Alex's real run goes to review with
-  them, or App Store builds drop the two modes (RunRecorder must then leave
-  background updates off, or iOS stops the app). The rollout polish dropped
-  them from every release build, TestFlight included; that was taken out.
+- Resolved for initial App Store submission (2026-11-28): `HYPER_APP=release`
+  now strips `location` and `audio` from `UIBackgroundModes` while runs remain
+  behind `early_access`, and `RunRecorder` checks `UIBackgroundModes` before
+  enabling background location updates. The separate `hyPer Native` test build
+  keeps both modes for lock-screen run testing.
 - Left as is on purpose (interaction audit, 2026-10-28): logged sets in a live
   workout are corrected, not deleted (History deletes them); the Appearance
   row's whole-row menu (needs a SwiftUI row); a long press on Fuel's meal

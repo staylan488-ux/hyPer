@@ -1,7 +1,15 @@
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
-import { APPLE_REVOKE_URL, appleClientSecret, appleConfigFrom, revokeAppleRefreshToken } from '../supabase/functions/_shared/apple';
+import {
+  APPLE_REVOKE_URL,
+  APPLE_TOKEN_URL,
+  appleClientSecret,
+  appleConfigFrom,
+  exchangeAppleAuthorizationCode,
+  revokeAppleRefreshToken,
+} from '../supabase/functions/_shared/apple';
+import { createAppleAuthTokenHandler, type AppleAuthTokenServices } from '../supabase/functions/apple-auth-token/handler';
 import { createDeleteAccountHandler, type DeleteAccountServices } from '../supabase/functions/delete-account/handler';
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -100,5 +108,80 @@ describe('account deletion and Apple', () => {
     const { s } = services({ appleRefreshToken: vi.fn(async () => null) });
     expect((await createDeleteAccountHandler(s)(post())).status).toBe(200);
     expect(s.revokeApple).not.toHaveBeenCalled();
+  });
+});
+
+describe('exchanging a native Apple authorization code', () => {
+  it('posts the authorization_code form to Apple and returns refresh_token', async () => {
+    const send = vi.fn(async () => new Response(JSON.stringify({ refresh_token: 'rt-123' }), { status: 200 }));
+    const refresh = await exchangeAppleAuthorizationCode('auth-code-1', config, send as unknown as typeof fetch);
+    expect(refresh).toBe('rt-123');
+    const [url, init] = send.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(APPLE_TOKEN_URL);
+    expect(init.method).toBe('POST');
+    const form = init.body as URLSearchParams;
+    expect(form.get('client_id')).toBe('app.hyper.signin');
+    expect(form.get('code')).toBe('auth-code-1');
+    expect(form.get('grant_type')).toBe('authorization_code');
+    expect(form.get('redirect_uri')).toBeNull();
+    expect(form.get('client_secret')?.split('.')).toHaveLength(3);
+  });
+
+  it('throws on non-200 or missing refresh_token', async () => {
+    const badStatus = vi.fn(async () => new Response('{"error":"invalid_grant"}', { status: 400 }));
+    await expect(exchangeAppleAuthorizationCode('code', config, badStatus as unknown as typeof fetch)).rejects.toThrow('400');
+    const empty = vi.fn(async () => new Response(JSON.stringify({ access_token: 'only-access' }), { status: 200 }));
+    await expect(exchangeAppleAuthorizationCode('code', config, empty as unknown as typeof fetch)).rejects.toThrow('no refresh token');
+  });
+});
+
+describe('apple-auth-token edge handler', () => {
+  function tokenServices(overrides: Partial<AppleAuthTokenServices> = {}): AppleAuthTokenServices {
+    return {
+      authenticate: vi.fn(async () => ({ userId: USER, hasAppleIdentity: true })),
+      configuredClientId: 'app.hyper.mobile',
+      exchangeCode: vi.fn(async () => 'apple-refresh-token'),
+      saveRefreshToken: vi.fn(async () => {}),
+      log: vi.fn(),
+      ...overrides,
+    };
+  }
+  const postBody = (body: unknown, auth = 'Bearer good') =>
+    new Request('https://example.invalid', {
+      method: 'POST',
+      headers: { ...(auth ? { Authorization: auth } : {}), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('exchanges the code and stores the refresh token for an Apple user', async () => {
+    const s = tokenServices();
+    const res = await createAppleAuthTokenHandler(s)(postBody({ authorizationCode: 'code-1', clientId: 'app.hyper.mobile' }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(s.exchangeCode).toHaveBeenCalledWith('code-1');
+    expect(s.saveRefreshToken).toHaveBeenCalledWith(USER, 'apple-refresh-token');
+  });
+
+  it('rejects unauthenticated callers and non-Apple accounts', async () => {
+    const unauth = tokenServices({ authenticate: vi.fn(async () => null) });
+    expect((await createAppleAuthTokenHandler(unauth)(postBody({ authorizationCode: 'code-1' }))).status).toBe(401);
+
+    const nonApple = tokenServices({ authenticate: vi.fn(async () => ({ userId: USER, hasAppleIdentity: false })) });
+    expect((await createAppleAuthTokenHandler(nonApple)(postBody({ authorizationCode: 'code-1' }))).status).toBe(403);
+    expect(nonApple.exchangeCode).not.toHaveBeenCalled();
+  });
+
+  it('skips cleanly without erroring when secrets are absent or clientId is the test app', async () => {
+    const noConfig = tokenServices({ configuredClientId: null });
+    const res1 = await createAppleAuthTokenHandler(noConfig)(postBody({ authorizationCode: 'code-1', clientId: 'app.hyper.mobile' }));
+    expect(res1.status).toBe(200);
+    expect(await res1.json()).toEqual({ ok: false, skipped: true });
+    expect(noConfig.exchangeCode).not.toHaveBeenCalled();
+
+    const testApp = tokenServices();
+    const res2 = await createAppleAuthTokenHandler(testApp)(postBody({ authorizationCode: 'code-1', clientId: 'app.hyper.native' }));
+    expect(res2.status).toBe(200);
+    expect(await res2.json()).toEqual({ ok: false, skipped: true });
+    expect(testApp.exchangeCode).not.toHaveBeenCalled();
   });
 });

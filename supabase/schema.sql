@@ -1252,7 +1252,7 @@ CREATE TABLE IF NOT EXISTS public.apple_sign_in_tokens (
 
 ALTER TABLE public.apple_sign_in_tokens ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.apple_sign_in_tokens FROM PUBLIC, anon, authenticated;
-GRANT SELECT, DELETE ON public.apple_sign_in_tokens TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.apple_sign_in_tokens TO service_role;
 
 -- The app hands over Apple's refresh token right after a Sign in with Apple
 -- (Supabase passes it back once, as provider_refresh_token). Only an account

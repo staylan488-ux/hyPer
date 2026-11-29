@@ -11,7 +11,7 @@ const script = fileURLToPath(new URL('../native/scripts/release-version.mjs', im
 const appJson = JSON.parse(fs.readFileSync(new URL('../native/app.json', import.meta.url), 'utf8'));
 const appConfig = require('../native/app.config.js') as (input: { config: Record<string, unknown> }) => {
   version: string;
-  ios: { buildNumber?: string; bundleIdentifier: string };
+  ios: { buildNumber?: string; bundleIdentifier: string; infoPlist?: { UIBackgroundModes?: string[] } };
 };
 
 describe('next release version', () => {
@@ -110,6 +110,18 @@ describe('native app config version', () => {
       if (saved === undefined) delete process.env.SENTRY_AUTH_TOKEN;
       else process.env.SENTRY_AUTH_TOKEN = saved;
     }
+  });
+
+  it('drops run-only background modes on release builds while keeping them on the test build', () => {
+    const test = resolve({ HYPER_APP: undefined });
+    expect(test.ios.infoPlist?.UIBackgroundModes).toEqual(['location', 'audio']);
+
+    const release = resolve({ HYPER_APP: 'release' });
+    expect(release.ios.infoPlist?.UIBackgroundModes).toBeUndefined();
+
+    const recorder = fs.readFileSync(new URL('../native/modules/hyper-run/ios/RunRecorder.swift', import.meta.url), 'utf8');
+    expect(recorder).toContain('Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes")');
+    expect(recorder).toMatch(/if supportsBackgroundLocation \{[\s\S]*?manager\.allowsBackgroundLocationUpdates = true/);
   });
 
   it.each(['2.0', '2.0.1-beta', 'latest', '02.0.1'])('refuses HYPER_APP_VERSION=%j', (version) => {

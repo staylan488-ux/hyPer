@@ -20,6 +20,12 @@ verify_jwt = false
 [functions.delete-account]
 verify_jwt = false
 
+# Exchanges a native iOS Sign in with Apple authorization code for a refresh
+# token so delete-account can revoke it later (Guideline 5.1.1(v)). The JWT is
+# checked in-code with getUser, as in delete-account.
+[functions.apple-auth-token]
+verify_jwt = false
+
 # Remote MCP server over Streamable HTTP. Must serve public RFC 9728 OAuth
 # protected-resource metadata and 401 WWW-Authenticate challenges; Bearer
 # tokens are validated in-code via getUser and RLS runs under the caller's JWT.

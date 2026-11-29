@@ -35,13 +35,20 @@ module.exports = ({ config }) => {
     plugins: [...(config.plugins ?? []), sentryPlugin()],
   };
   if (process.env.HYPER_APP !== 'release') return base;
+  // GPS runs stay behind early_access for the initial App Store release, so
+  // release builds omit the run-only background modes (Apple Guideline 2.5.4).
+  // The separate hyPer Native test build keeps them for lock-screen run tests.
+  const releaseInfoPlist = { ...base.ios.infoPlist, CFBundleDisplayName: 'hyPer' };
+  const backgroundModes = (releaseInfoPlist.UIBackgroundModes ?? []).filter((mode) => mode !== 'location' && mode !== 'audio');
+  if (backgroundModes.length > 0) releaseInfoPlist.UIBackgroundModes = backgroundModes;
+  else delete releaseInfoPlist.UIBackgroundModes;
   return {
     ...base,
     scheme: 'app.hyper.mobile',
     ios: {
       ...base.ios,
       bundleIdentifier: 'app.hyper.mobile',
-      infoPlist: { ...base.ios.infoPlist, CFBundleDisplayName: 'hyPer' },
+      infoPlist: releaseInfoPlist,
     },
     extra: { ...base.extra, widgetBundleIdentifier: 'app.hyper.mobile.HyperWidgets' },
   };
