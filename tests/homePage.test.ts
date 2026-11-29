@@ -206,8 +206,10 @@ describe('the hero’s iPhone', () => {
 
   it('stands beside one title of three phrases, with the facts after it', () => {
     const title = hero.match(/<h1 class="hero__title" id="hero-title">([\s\S]*?)<\/h1>/)?.[1] ?? '';
-    expect(title.replace(/<[^>]+>/g, '')).toBe('Your training and food, in one log.');
-    expect([...title.matchAll(/<span class="hero__phrase">([^<]+)<\/span>/g)].map((match) => match[1])).toEqual(['Your training', 'and food,', 'in one log.']);
+    const phrases = [...title.matchAll(/<span class="hero__phrase">([^<]+)<\/span>/g)].map((match) => match[1]);
+    expect(phrases).toEqual(['Your training', 'and food,', 'in one log.']);
+    expect(phrases.join(' ')).toBe('Your training and food, in one log.');
+    expect(title).toBe(phrases.map((phrase) => `<span class="hero__phrase">${phrase}</span>`).join(' '));
     // A line ends between two phrases, never inside one, and the title is sized by its own column.
     expect(styles).toMatch(/\.hero__phrase \{\s*display: inline-block;\s*\}/);
     expect(styles).toMatch(/\.hero__body \{\s*container-type: inline-size;/);
