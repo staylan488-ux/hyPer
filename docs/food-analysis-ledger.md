@@ -50,14 +50,16 @@ The new deletion function defaults to unavailable until explicitly enabled.
    not proof that an already-dispatched remote upload cannot still commit. If this
    cannot be established, keep deletion disabled and resolve the drain with the
    backend operator; do not certify cleanup complete on a guessed grace period.
-5. Deploy `delete-account`. It requires the existing `SUPABASE_URL`,
-   `SUPABASE_SERVICE_ROLE_KEY`, the original `FOOD_ANALYSIS_BUCKET`, and
-   `FOOD_ANALYSIS_DATABASE_LEDGER_READY=true`. Set the last flag **only after** the
-   migration, new writer and old-write drain are verified. Missing bucket/flag fails
-   closed; there is no "skip legacy cleanup" mode.
-   For Sign in with Apple revocation, also the four `APPLE_*` secrets in
-   [sign-up and limits](sign-up-and-limits.md); without them the revoke is skipped
-   and logged, and deletion still succeeds.
+5. Deploy `delete-account` and `apple-auth-token`. `delete-account` requires
+   the existing `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, the original
+   `FOOD_ANALYSIS_BUCKET`, and `FOOD_ANALYSIS_DATABASE_LEDGER_READY=true`. Set
+   the last flag **only after** the migration, new writer and old-write drain
+   are verified. Missing bucket/flag fails closed; there is no "skip legacy
+   cleanup" mode. For native Sign in with Apple token exchange
+   (`apple-auth-token`) and revocation (`delete-account`), also set the four
+   `APPLE_*` secrets in [sign-up and limits](sign-up-and-limits.md); without
+   them the exchange/revoke is skipped and logged, and sign-in and deletion
+   still succeed.
 6. On a non-production target, verify replay/quota across the old/new ledger, delay
    an analysis across deletion, and force/retry a cleanup failure. Then re-enable
    access. Even a target without old analyses needs the configured empty private

@@ -345,6 +345,10 @@ final class RunRecorder: NSObject {
 
   // MARK: - Recording
 
+  private var supportsBackgroundLocation: Bool {
+    (Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])?.contains("location") == true
+  }
+
   private func beginPlatformRecording() {
     guard !recording else { return }
     // Running shakes the phone hard enough to trigger iOS's Shake to Undo,
@@ -352,10 +356,12 @@ final class RunRecorder: NSObject {
     UIApplication.shared.applicationSupportsShakeToEdit = false
     // A run screen glanced at should not dim and lock mid-interval.
     UIApplication.shared.isIdleTimerDisabled = true
-    manager.allowsBackgroundLocationUpdates = true
-    manager.showsBackgroundLocationIndicator = true
-    if #available(iOS 17.0, *) {
-      backgroundActivitySession = CLBackgroundActivitySession()
+    if supportsBackgroundLocation {
+      manager.allowsBackgroundLocationUpdates = true
+      manager.showsBackgroundLocationIndicator = true
+      if #available(iOS 17.0, *) {
+        backgroundActivitySession = CLBackgroundActivitySession()
+      }
     }
     startMotionUpdates()
     recording = true
@@ -368,7 +374,9 @@ final class RunRecorder: NSObject {
     UIApplication.shared.applicationSupportsShakeToEdit = true
     UIApplication.shared.isIdleTimerDisabled = false
     manager.stopUpdatingLocation()
-    manager.allowsBackgroundLocationUpdates = false
+    if supportsBackgroundLocation {
+      manager.allowsBackgroundLocationUpdates = false
+    }
     motionManager.stopActivityUpdates()
     motion = "unknown"
     if #available(iOS 17.0, *) {
