@@ -3,76 +3,724 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>hyPer</title>
-  <meta name="description" content="hyPer is an iPhone app for your training and food, in one log.">
+  <title>hyPer · Your training and food, in one log</title>
+  <meta name="description" content="hyPer is an iPhone app for strength training and nutrition in one log, built so your AI agent can keep it with you.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#F2F1ED" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="format-detection" content="telephone=no">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="hyPer">
+  <meta property="og:title" content="hyPer">
+  <meta property="og:description" content="Your training and food, in one log. An iPhone app built so your AI agent can keep it with you.">
+  <meta property="og:url" content="https://thehyper.app/">
+  <link rel="canonical" href="https://thehyper.app/">
   <link rel="icon" href="/assets/images/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/blanc.css">
-  <!-- A placeholder until the full site: the mark, the name, one line. -->
-  <style>
-    .name {
-      margin-top: 18px;
-    }
-
-    .line {
-      margin-top: 10px;
-    }
-
-    .soon {
-      display: grid;
-      gap: 6px;
-      margin-top: var(--group);
-      padding-top: 14px;
-      border-top: var(--hairline-width) solid var(--hairline);
-    }
-
-    .address {
-      color: var(--ink);
-      user-select: all;
-      -webkit-user-select: all;
-    }
-
-    .links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      margin-top: 24px;
-    }
-
-    .links a {
-      color: var(--graphite);
-      text-decoration: none;
-    }
-
-    .links a:hover {
-      color: var(--ink);
-    }
-  </style>
+  <link rel="stylesheet" href="/assets/home.css">
+  <!-- Before the first paint: the chosen appearance, and whether the intro plays. -->
+  <script src="/assets/home-boot.js"></script>
+  <link rel="modulepreload" href="/assets/glass.js">
+  <script type="module" src="/assets/home.js"></script>
 </head>
 <body>
-  <main class="page">
-    <div class="column">
-      <!-- hyPer's mark: the P of Fraunces Mark Medium Italic, as an outline. -->
-      <svg class="mark" viewBox="0 0 1325 1400" aria-hidden="true" focusable="false">
-        <path d="M1320 438Q1307 544 1257.5 629.5Q1208 715 1127.5 776Q1047 837 941.5 869.5Q836 902 710 902Q627 902 574.5 887.5Q522 873 469 844L475 832Q535 862 582 872Q629 882 682 882Q790 882 875 833.5Q960 785 1018 684.5Q1076 584 1102 427Q1126 279 1099 188.5Q1072 98 1008 56.5Q944 15 855 15Q804 15 773 33Q742 51 730 88Q724 105 704 177.5Q684 250 654.5 359Q625 468 590.5 594Q556 720 522.5 845.5Q489 971 460.5 1077Q432 1183 414.5 1251Q397 1319 394 1330Q390 1347 396 1358.5Q402 1370 420 1372L551 1384Q558 1385 561.5 1386.5Q565 1388 565 1392Q565 1396 561.5 1398Q558 1400 551 1400H11Q6 1400 3 1398.5Q0 1397 0 1393Q0 1390 2.5 1387.5Q5 1385 11 1384L104 1373Q127 1371 137.5 1359.5Q148 1348 156 1326Q159 1317 178 1248Q197 1179 226.5 1072Q256 965 291.5 838Q327 711 362 583Q397 455 426.5 345.5Q456 236 475.5 164Q495 92 498 77Q503 55 496 43Q489 31 467 28L374 16Q364 14 361.5 12Q359 10 359 7Q359 2 363 1Q367 0 374 0H895Q1000 0 1084 30.5Q1168 61 1225 118Q1282 175 1307.5 256Q1333 337 1320 438Z"/>
-      </svg>
-      <h1 class="t-title name">hyPer</h1>
-      <p class="t-secondary quiet line">Your training and food, in one log.</p>
+  <a class="skip" href="#main">Skip to content</a>
 
-      <div class="soon">
-        <p class="t-footnote quiet">The full site is on its way.</p>
-        <p class="t-meta quiet">Connect an AI agent at <span class="address">https://mcp.thehyper.app</span></p>
+  <!-- The molten glass behind the app's four tabs, behind this page too. Decorative. -->
+  <canvas class="glass" id="glass" aria-hidden="true"></canvas>
+
+  <header class="top" id="top">
+    <a class="brand" href="/" aria-label="hyPer">
+      <!-- hyPer's mark: the P of Fraunces Mark Medium Italic, as an outline. -->
+      <svg class="mark" id="mark" viewBox="0 0 1325 1400" aria-hidden="true" focusable="false">
+        <path id="mark-p" d="M1320 438Q1307 544 1257.5 629.5Q1208 715 1127.5 776Q1047 837 941.5 869.5Q836 902 710 902Q627 902 574.5 887.5Q522 873 469 844L475 832Q535 862 582 872Q629 882 682 882Q790 882 875 833.5Q960 785 1018 684.5Q1076 584 1102 427Q1126 279 1099 188.5Q1072 98 1008 56.5Q944 15 855 15Q804 15 773 33Q742 51 730 88Q724 105 704 177.5Q684 250 654.5 359Q625 468 590.5 594Q556 720 522.5 845.5Q489 971 460.5 1077Q432 1183 414.5 1251Q397 1319 394 1330Q390 1347 396 1358.5Q402 1370 420 1372L551 1384Q558 1385 561.5 1386.5Q565 1388 565 1392Q565 1396 561.5 1398Q558 1400 551 1400H11Q6 1400 3 1398.5Q0 1397 0 1393Q0 1390 2.5 1387.5Q5 1385 11 1384L104 1373Q127 1371 137.5 1359.5Q148 1348 156 1326Q159 1317 178 1248Q197 1179 226.5 1072Q256 965 291.5 838Q327 711 362 583Q397 455 426.5 345.5Q456 236 475.5 164Q495 92 498 77Q503 55 496 43Q489 31 467 28L374 16Q364 14 361.5 12Q359 10 359 7Q359 2 363 1Q367 0 374 0H895Q1000 0 1084 30.5Q1168 61 1225 118Q1282 175 1307.5 256Q1333 337 1320 438Z"/>
+      </svg>
+    </a>
+    <p class="top__date" id="today-date" hidden></p>
+  </header>
+
+  <!-- The page's tab bar: glass, floating, and smaller while the page scrolls, as the app's. -->
+  <nav class="dock" id="dock" aria-label="Sections">
+    <div class="dock__bar" id="dock-bar">
+      <span class="dock__pick" id="dock-pick" aria-hidden="true"></span>
+      <a class="dock__item dock__item--home" href="#top" data-spy="top" aria-label="Top of the page">
+        <svg class="dock__mark" viewBox="0 0 1325 1400" aria-hidden="true" focusable="false"><use href="#mark-p"/></svg>
+      </a>
+      <a class="dock__item" href="#train" data-spy="train"><span>Train</span></a>
+      <a class="dock__item" href="#fuel" data-spy="fuel"><span>Fuel</span></a>
+      <a class="dock__item" href="#agents" data-spy="agents"><span>Agents</span></a>
+    </div>
+    <a class="dock__rest" id="dock-rest" href="#train" hidden><span id="dock-rest-text">Rest</span></a>
+    <button type="button" class="dock__look" id="look" aria-label="Appearance: system" hidden>
+      <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <circle class="look__ring" cx="10" cy="10" r="6.75"/>
+        <path class="look__half" d="M10 3.25a6.75 6.75 0 0 0 0 13.5z"/>
+        <circle class="look__full" cx="10" cy="10" r="6.75"/>
+      </svg>
+    </button>
+  </nav>
+
+  <main id="main">
+    <!-- ── hyPer in one line, and the app itself ─────────────────────────── -->
+    <section class="hero" id="hero" aria-labelledby="hero-title">
+      <div class="hero__body">
+        <h1 class="hero__title" id="hero-title"><span class="hero__phrase">Your training</span> <span class="hero__phrase">and food,</span> <span class="hero__phrase">in one log.</span></h1>
+        <p class="hero__lead">hyPer is an iPhone app for strength training and nutrition, built so your AI agent can keep the log with you.</p>
       </div>
 
-      <nav class="links t-footnote" aria-label="Legal and support">
-        <a href="/privacy/">Privacy Policy</a>
-        <a href="/terms/">Terms of Use</a>
-        <a href="/support/">Support</a>
-      </nav>
-    </div>
+      <!-- The app on an iPhone: an interactive preview of Today, Train, Fuel and You, sharing
+           the page's sample day. Without the script, Today stands whole and still. -->
+      <div class="hero__stage" id="hero-stage">
+        <div class="phone" id="phone" role="region" aria-label="Interactive hyPer preview on an iPhone">
+          <div class="phone__rise">
+            <div class="phone__tilt" id="phone-tilt">
+              <i class="phone__key phone__key--action"></i>
+              <i class="phone__key phone__key--up"></i>
+              <i class="phone__key phone__key--down"></i>
+              <i class="phone__key phone__key--side"></i>
+              <div class="phone__body">
+                <div class="phone__glass">
+                  <div class="phone__screen">
+                    <!-- iOS's status bar, and the workout's Live Activity in the Dynamic Island. -->
+                    <div class="statusbar" aria-hidden="true">
+                      <span class="statusbar__time" id="phone-time">9:41</span>
+                      <span class="statusbar__signs">
+                        <svg class="statusbar__cell" viewBox="0 0 18 12" focusable="false"><rect x="0" y="8" width="3" height="4" rx="0.9"/><rect x="5" y="5.5" width="3" height="6.5" rx="0.9"/><rect x="10" y="3" width="3" height="9" rx="0.9"/><rect x="15" y="0" width="3" height="12" rx="0.9"/></svg>
+                        <svg class="statusbar__battery" viewBox="0 0 27.5 13" focusable="false"><rect class="statusbar__case" x="0.5" y="0.5" width="24" height="12" rx="3.9"/><rect x="2" y="2" width="21" height="9" rx="2.6"/><rect class="statusbar__cap" x="25.7" y="4.4" width="1.6" height="4.2" rx="0.8"/></svg>
+                      </span>
+                    </div>
+                    <button type="button" class="island" id="island" aria-label="Open live workout">
+                      <svg class="island__mark" viewBox="0 0 1325 1400" aria-hidden="true" focusable="false"><use href="#mark-p"/></svg>
+                      <i class="island__lens" aria-hidden="true"></i>
+                      <span class="island__clock" id="island-clock">38:12</span>
+                    </button>
+
+                    <div class="phone__views">
+                      <!-- 1. Today: the mark, the large title and the date, then the day's groups straight on the ground. -->
+                      <div class="phone__view today" id="phone-view-today" role="tabpanel" aria-labelledby="pbar-tab-today">
+                        <div class="today__bar"><svg class="today__mark" viewBox="0 0 1325 1400" aria-hidden="true" focusable="false"><use href="#mark-p"/></svg></div>
+                        <div class="today__title">Today</div>
+                        <div class="today__date" id="phone-date"></div>
+
+                        <div class="today__groups">
+                          <!-- Training: the live session, as Today's card holds it. -->
+                          <div class="today__session">
+                            <div class="today__head">
+                              <span class="today__day">Upper A</span>
+                              <span class="today__live" id="phone-live"><i class="today__dot" aria-hidden="true"></i><span id="phone-clock">38:12</span></span>
+                              <span class="today__length" id="phone-length" hidden></span>
+                            </div>
+                            <div class="tally" id="phone-tally" role="img" aria-label="9 of 12 sets done">
+                              <span class="tally__group is-closed"><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="strike"></i></span>
+                              <span class="tally__group"><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-next"></i><i class="strike"></i></span>
+                              <span class="tally__group"><i class="stroke"></i><i class="stroke"></i><i class="strike"></i></span>
+                            </div>
+                            <div class="today__now" id="phone-now">
+                              <button type="button" class="today__tap today__text" id="phone-open-train" aria-label="Open Upper A workout">
+                                <span class="today__name" id="phone-name">Incline Dumbbell Press</span>
+                                <span class="today__line" id="phone-line">Set 2 of 4 · target 60 lb × 10</span>
+                              </button>
+                              <button type="button" class="today__capsule" id="phone-action" data-tone="effort"><span class="capsule__label" id="phone-action-label">Resume</span></button>
+                              <button type="button" class="today__tap today__openbtn" id="phone-open" aria-label="View finished workout" hidden><svg class="today__chevron" viewBox="0 0 7 12" aria-hidden="true" focusable="false"><polyline points="1,1 6,6 1,11"/></svg></button>
+                            </div>
+                          </div>
+
+                          <!-- Fuel: the day's food against its target. -->
+                          <div class="today__group">
+                            <div class="today__sechead">
+                              <span class="today__section">Fuel</span>
+                              <button type="button" class="today__capsule today__capsule--small" id="phone-add-food"><svg class="today__plus" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><line x1="6" y1="1" x2="6" y2="11"/><line x1="1" y1="6" x2="11" y2="6"/></svg><span class="capsule__label">Log food</span></button>
+                            </div>
+                            <button type="button" class="today__tap today__fuel" id="phone-open-fuel" aria-label="Open Fuel">
+                              <span class="today__kcal">
+                                <span class="today__figure" id="phone-kcal">540</span>
+                                <span class="today__of">of <span id="phone-kcal-target">2,650</span> kcal</span>
+                                <svg class="today__chevron" viewBox="0 0 7 12" aria-hidden="true" focusable="false"><polyline points="1,1 6,6 1,11"/></svg>
+                              </span>
+                              <span class="track track--kcal" aria-hidden="true"><i id="phone-kcal-track"></i></span>
+                              <span class="today__meter">
+                                <span class="today__quiet">Protein</span>
+                                <span class="today__value"><span id="phone-protein">51</span><span class="today__quiet"> of 180 g</span></span>
+                              </span>
+                              <span class="track track--protein" aria-hidden="true"><i id="phone-protein-track"></i></span>
+                            </button>
+                          </div>
+
+                          <!-- Progress: the week so far. -->
+                          <div class="today__group">
+                            <div class="today__sechead">
+                              <span class="today__section">Progress</span>
+                            </div>
+                            <button type="button" class="today__tap today__row" id="phone-open-you" aria-label="Open You and weekly progress">
+                              <span class="today__rowtitle">This week</span>
+                              <span class="today__rowvalue"><span id="phone-week">1</span> of 4 sessions</span>
+                              <svg class="today__chevron" viewBox="0 0 7 12" aria-hidden="true" focusable="false"><polyline points="1,1 6,6 1,11"/></svg>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- 2. Train: live workout logger, tally, steppers, rest bar and session summary. -->
+                      <div class="phone__view pview ptrain" id="phone-view-train" role="tabpanel" aria-labelledby="pbar-tab-train" hidden>
+                        <div class="pview__head" id="pt-head">
+                          <span class="pview__title">Upper A</span>
+                          <span class="today__live" id="pt-live"><i class="today__dot" aria-hidden="true"></i><span id="pt-clock">38:12</span></span>
+                        </div>
+                        <div class="tally ptrain__tally" id="pt-tally" role="img" aria-label="9 of 12 sets done">
+                          <span class="tally__group is-closed"><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="strike"></i></span>
+                          <span class="tally__group"><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-next"></i><i class="strike"></i></span>
+                          <span class="tally__group"><i class="stroke"></i><i class="stroke"></i><i class="strike"></i></span>
+                        </div>
+
+                        <div class="ptrain__status" id="pt-status">
+                          <div class="ptrain__meta" id="pt-meta">
+                            <span id="pt-meta-sets">9 of 12 sets</span>
+                            <span id="pt-meta-vol">11,760 lb</span>
+                          </div>
+                          <div class="ptrain__rest" id="pt-rest" hidden>
+                            <div class="ptrain__restrow">
+                              <span class="ptrain__restlabel"><i class="today__dot" aria-hidden="true"></i><span id="pt-rest-word">Rest</span> <strong id="pt-rest-time">2:30</strong></span>
+                              <div class="ptrain__restbtns" id="pt-rest-btns">
+                                <button type="button" class="pchip pchip--mini" id="pt-rest-more" aria-label="Add 30 seconds">+30 s</button>
+                                <button type="button" class="pchip pchip--mini" id="pt-rest-end">End</button>
+                              </div>
+                            </div>
+                            <div class="ptrain__restbar" aria-hidden="true"><i id="pt-rest-fill"></i></div>
+                          </div>
+                        </div>
+
+                        <div class="ptrain__card">
+                          <div class="ptrain__live" id="pt-live-body">
+                            <div class="ptrain__name" id="pt-name">Incline Dumbbell Press</div>
+                            <div class="ptrain__sub"><span id="pt-count">Set 2 of 4</span> · <span class="ptrain__range" id="pt-range">8–12 reps</span></div>
+                            <div class="ptrain__slot">
+                              <div class="ptrain__target" id="pt-target"><strong id="pt-target-word">Target</strong><span id="pt-target-why"> · one more rep than last time</span></div>
+                              <div class="ptrain__beat" id="pt-beat" hidden>
+                                <svg class="ptrain__beatmark" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path id="pt-beat-mark" d="M1.6 6.4l3 3 5.8-6.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                <span id="pt-beat-text"></span>
+                              </div>
+                            </div>
+
+                            <div class="ptrain__figures">
+                              <div class="ptrain__fig">
+                                <div class="ptrain__figrow">
+                                  <span class="ptrain__num" id="pt-weight">60</span>
+                                  <span class="ptrain__unit">lb</span>
+                                </div>
+                                <div class="ptrain__step">
+                                  <button type="button" class="pstep" id="pt-weight-minus" aria-label="Decrease weight by 5 pounds">−</button>
+                                  <button type="button" class="pstep" id="pt-weight-plus" aria-label="Increase weight by 5 pounds">+</button>
+                                </div>
+                                <span class="ptrain__cap" id="pt-cap-weight" aria-hidden="true"></span>
+                              </div>
+                              <span class="ptrain__by" aria-hidden="true">×</span>
+                              <div class="ptrain__fig">
+                                <div class="ptrain__figrow">
+                                  <span class="ptrain__num" id="pt-reps">10</span>
+                                  <span class="ptrain__unit">reps</span>
+                                </div>
+                                <div class="ptrain__step">
+                                  <button type="button" class="pstep" id="pt-reps-minus" aria-label="Decrease reps by 1">−</button>
+                                  <button type="button" class="pstep" id="pt-reps-plus" aria-label="Increase reps by 1">+</button>
+                                </div>
+                                <span class="ptrain__cap" id="pt-cap-reps" aria-hidden="true"></span>
+                              </div>
+                            </div>
+
+                            <div class="ptrain__tools">
+                              <button type="button" class="pchip" id="pt-effort" aria-label="Add reps in reserve">Add RIR</button>
+                              <span class="ptrain__hint">±5 lb · ±1 rep</span>
+                            </div>
+
+                            <button type="button" class="pbtn pbtn--large" id="pt-log" data-tone="effort">
+                              <span class="capsule__label">Log set</span>
+                            </button>
+                          </div>
+
+                          <div class="ptrain__end" id="pt-end" hidden>
+                            <div class="ptrain__endtitle">All sets logged</div>
+                            <div class="ptrain__endline">12 of 12 sets · finish to save the session</div>
+                            <button type="button" class="pbtn pbtn--large" id="pt-finish" data-tone="effort">
+                              <span class="capsule__label">Finish workout</span>
+                            </button>
+                          </div>
+
+                          <div class="ptrain__done" id="pt-done" hidden>
+                            <div class="ptrain__donetitle">Upper A</div>
+                            <div class="ptrain__doneline" id="pt-done-line">Session complete</div>
+                            <div class="tally tally--tall ptrain__donetally" id="pt-done-tally" role="img" aria-label="12 of 12 sets logged"></div>
+                            <div class="ptrain__reward" id="pt-done-reward"></div>
+                            <dl class="ptrain__facts">
+                              <div><dt>Volume</dt><dd id="pt-done-volume"></dd></div>
+                              <div><dt>Time</dt><dd id="pt-done-time"></dd></div>
+                            </dl>
+                            <button type="button" class="pbtn pbtn--large" id="pt-done-btn">
+                              <span class="capsule__label">Done</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- 3. Fuel: live day totals, quick-log foods, Monday's update and diary rows. -->
+                      <div class="phone__view pview pfuel" id="phone-view-fuel" role="tabpanel" aria-labelledby="pbar-tab-fuel" hidden>
+                        <div class="pview__head">
+                          <span class="pview__title">Fuel</span>
+                          <span class="pview__note">Today</span>
+                        </div>
+
+                        <div class="pfuel__summary">
+                          <div class="pfuel__kcal">
+                            <span class="pfuel__figure" id="pf-kcal">540</span>
+                            <span class="today__of">of <span id="pf-kcal-target">2,650</span> kcal</span>
+                          </div>
+                          <div class="track track--kcal" aria-hidden="true"><i id="pf-kcal-track"></i></div>
+                          <div class="pfuel__meter">
+                            <span class="today__quiet">Protein</span>
+                            <span class="today__value"><span id="pf-protein">51</span><span class="today__quiet"> of 180 g</span></span>
+                          </div>
+                          <div class="track track--protein" aria-hidden="true"><i id="pf-protein-track"></i></div>
+                          <div class="pfuel__macros" id="pf-macros">Carbs 59 g · Fat 12 g</div>
+                        </div>
+
+                        <div class="pfuel__quick">
+                          <div class="pfuel__subhead">
+                            <span>Quick log</span>
+                            <span class="pfuel__subnote">Tap to add or remove</span>
+                          </div>
+                          <div class="pfuel__chips" id="pf-methods" role="group" aria-label="Quick log a sample food">
+                            <button type="button" class="pchip" data-method="barcode" aria-pressed="false">Greek yogurt</button>
+                            <button type="button" class="pchip" data-method="photo" aria-pressed="false">Salmon &amp; rice</button>
+                            <button type="button" class="pchip" data-method="describe" aria-pressed="false">Eggs on toast</button>
+                            <button type="button" class="pchip" data-method="search" aria-pressed="false">Banana</button>
+                            <button type="button" class="pchip" data-method="manual" aria-pressed="false">Protein bar</button>
+                          </div>
+                        </div>
+
+                        <div class="pfuel__change" id="pf-change">
+                          <div class="pfuel__changetext">
+                            <div class="pfuel__changetitle" id="pf-change-title">Target up 100 kcal</div>
+                            <div class="pfuel__changeline" id="pf-change-line">Monday’s update · +0.2 lb/wk</div>
+                          </div>
+                          <button type="button" class="pbtn pbtn--small" id="pf-change-undo" aria-label="Undo target change"><span class="capsule__label">Undo</span></button>
+                        </div>
+
+                        <div class="pfuel__log">
+                          <div class="pfuel__subhead">
+                            <span>Logged today</span>
+                            <span class="pfuel__subnote" id="pf-count">2 items</span>
+                          </div>
+                          <ul class="prows" id="pf-rows" role="list"></ul>
+                          <div class="pfuel__more" id="pf-more" hidden></div>
+                        </div>
+                      </div>
+
+                      <!-- 4. You: weekly sessions, body-weight trend, Claude MCP actions and 1-tap Undo. -->
+                      <div class="phone__view pview pyou" id="phone-view-you" role="tabpanel" aria-labelledby="pbar-tab-you" hidden>
+                        <div class="pview__head">
+                          <span class="pview__title">You</span>
+                          <span class="pyou__badge"><i class="pyou__bdot" aria-hidden="true"></i>Claude connected</span>
+                        </div>
+
+                        <div class="pyou__week">
+                          <div class="pyou__rowhead">
+                            <span class="pyou__label">This week</span>
+                            <span class="pyou__val"><span id="py-week">1</span> of 4 sessions</span>
+                          </div>
+                          <div class="pyou__bars" id="py-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                        </div>
+
+                        <div class="pyou__section">
+                          <div class="pyou__rowhead">
+                            <span class="pyou__label">Body weight</span>
+                            <span class="pyou__val"><strong id="py-weight">181.0 lb</strong> · +0.2/wk</span>
+                          </div>
+                          <svg class="pyou__trend" id="py-trend" viewBox="0 0 377 76" role="img" aria-label="Sample body-weight trend over the last three weeks"></svg>
+                        </div>
+
+                        <div class="pyou__section">
+                          <div class="pyou__rowhead">
+                            <span class="pyou__label">Ask Claude</span>
+                            <span class="pyou__mono" id="py-status">mcp.thehyper.app</span>
+                          </div>
+                          <div class="pyou__asks" id="py-asks" role="group" aria-label="Ask the sample Claude agent">
+                            <button type="button" class="pchip" data-ask="lunch">Log lunch · 560 kcal</button>
+                            <button type="button" class="pchip" data-ask="weigh">Weigh 181.4 lb</button>
+                          </div>
+                        </div>
+
+                        <div class="pyou__section pyou__activity">
+                          <div class="pyou__rowhead">
+                            <span class="pyou__label">Recent activity</span>
+                            <span class="pyou__sub">1-tap Undo</span>
+                          </div>
+                          <ul class="prows" id="py-rows" role="list"></ul>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Floating Blanc tab bar, as the iPhone app holds it above the home indicator. -->
+                    <nav class="pbar" id="pbar" data-tab="today" role="tablist" aria-label="hyPer tabs" hidden>
+                      <span class="pbar__pick" aria-hidden="true"></span>
+                      <button type="button" class="pbar__tab" id="pbar-tab-today" role="tab" aria-selected="true" aria-controls="phone-view-today" data-ptab="today">
+                        <svg class="pbar__icon" viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+                          <path d="M3.5 10.2L11 3.8l7.5 6.4"/>
+                          <path d="M5.8 8.8v8.4a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1V8.8"/>
+                        </svg>
+                        <span class="pbar__label">Today</span>
+                      </button>
+                      <button type="button" class="pbar__tab" id="pbar-tab-train" role="tab" aria-selected="false" aria-controls="phone-view-train" data-ptab="train">
+                        <span class="pbar__iconwrap">
+                          <svg class="pbar__icon" viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+                            <line x1="6.8" y1="11" x2="15.2" y2="11"/>
+                            <rect x="4.3" y="6.8" width="2.5" height="8.4" rx="1"/>
+                            <rect x="2" y="8.4" width="2.3" height="5.2" rx="0.9"/>
+                            <rect x="15.2" y="6.8" width="2.5" height="8.4" rx="1"/>
+                            <rect x="17.7" y="8.4" width="2.3" height="5.2" rx="0.9"/>
+                          </svg>
+                          <i class="pbar__live" id="pbar-live" aria-hidden="true"></i>
+                        </span>
+                        <span class="pbar__label">Train</span>
+                      </button>
+                      <button type="button" class="pbar__tab" id="pbar-tab-fuel" role="tab" aria-selected="false" aria-controls="phone-view-fuel" data-ptab="fuel">
+                        <svg class="pbar__icon" viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+                          <path d="M6.2 4v4.5a2.3 2.3 0 0 0 4.6 0V4"/>
+                          <line x1="8.5" y1="4" x2="8.5" y2="18"/>
+                          <path d="M15.8 4v14"/>
+                          <path d="M15.8 4c-1.7 0.7-2.4 2.5-2.4 5.2v2.4h2.4"/>
+                        </svg>
+                        <span class="pbar__label">Fuel</span>
+                      </button>
+                      <button type="button" class="pbar__tab" id="pbar-tab-you" role="tab" aria-selected="false" aria-controls="phone-view-you" data-ptab="you">
+                        <svg class="pbar__icon" viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+                          <circle cx="11" cy="11" r="8"/>
+                          <circle cx="11" cy="8.7" r="2.5"/>
+                          <path d="M6.2 16.9a5.6 5.6 0 0 1 9.6 0"/>
+                        </svg>
+                        <span class="pbar__label">You</span>
+                      </button>
+                    </nav>
+
+                    <i class="homebar" aria-hidden="true"></i>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <ul class="hero__facts" role="list">
+        <li>For iPhone</li>
+        <li class="hero__next"><a href="#train"><svg viewBox="0 0 10 12" aria-hidden="true" focusable="false"><polyline points="1.2,6.6 5,10.4 8.8,6.6"/><line x1="5" y1="1.2" x2="5" y2="10.2"/></svg>Train</a></li>
+        <li>Coming to the App Store</li>
+      </ul>
+    </section>
+
+    <!-- ── Train ─────────────────────────────────────────────────────────── -->
+    <section class="pillar pillar--train" id="train" aria-labelledby="train-title">
+      <div class="pillar__text">
+        <h2 class="pillar__title" id="train-title" data-reveal>Train</h2>
+        <p class="pillar__lead" data-reveal data-i="1">Every set opens on a target worked out from your own last session: one more rep, or the next weight once you’ve earned it.</p>
+        <p class="pillar__quiet" data-reveal data-i="2">Hit it and the log says so. Miss it and the log says nothing. It never counts a missed day.</p>
+      </div>
+
+      <div class="pillar__stage" data-reveal data-i="1">
+        <!-- A live set, as Train shows it. Sample data; every control works. -->
+        <div class="artifact session" id="session" role="group" aria-label="Sample workout">
+          <div class="session__head">
+            <span class="session__day" id="session-day">Upper A</span>
+            <span class="session__clock" id="session-clock" hidden></span>
+          </div>
+
+          <!-- The set tally, counted as a paper training log counts: strokes in fives. -->
+          <div class="tally" id="tally" role="img" aria-label="9 of 12 sets done">
+            <span class="tally__group is-closed"><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="strike"></i></span>
+            <span class="tally__group"><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-logged"></i><i class="stroke is-next"></i><i class="strike"></i></span>
+            <span class="tally__group"><i class="stroke"></i><i class="stroke"></i><i class="strike"></i></span>
+          </div>
+
+          <div class="setcard" id="setcard">
+            <div class="setcard__live" id="set-live">
+              <h3 class="setcard__name" id="set-name">Incline Dumbbell Press</h3>
+              <p class="setcard__line"><span id="set-count">Set 2 of 4</span> · <span class="setcard__range" id="set-range">8–12 reps</span></p>
+              <div class="setcard__slot">
+                <p class="setcard__target" id="set-target"><strong id="set-target-word">Target</strong><span id="set-target-why"> · one more rep than last time</span></p>
+                <p class="setcard__beat" id="set-beat" hidden><svg class="setcard__beatmark" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path id="set-beat-mark" d="M1.6 6.4l3 3 5.8-6.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="set-beat-text"></span></p>
+              </div>
+
+              <div class="figures">
+                <div class="figure" data-field="weight">
+                  <div class="figure__row">
+                    <span class="figure__value" id="fig-weight" role="spinbutton" tabindex="0" aria-label="Weight in pounds" aria-valuemin="0" aria-valuemax="995" aria-valuenow="60">60</span>
+                    <span class="figure__unit" aria-hidden="true">lb</span>
+                  </div>
+                  <span class="figure__caption" id="cap-weight" aria-hidden="true"></span>
+                </div>
+                <span class="figures__by" aria-hidden="true">×</span>
+                <div class="figure" data-field="reps">
+                  <div class="figure__row">
+                    <span class="figure__value" id="fig-reps" role="spinbutton" tabindex="0" aria-label="Reps" aria-valuemin="0" aria-valuemax="99" aria-valuenow="10">10</span>
+                    <span class="figure__unit" aria-hidden="true">reps</span>
+                  </div>
+                  <span class="figure__caption" id="cap-reps" aria-hidden="true"></span>
+                </div>
+              </div>
+
+              <div class="setcard__tools">
+                <button type="button" class="chip" id="effort" aria-label="Add reps in reserve">Add RIR</button>
+                <div class="keys" id="keys" hidden>
+                  <button type="button" class="keys__key" id="key-minus" aria-label="Less">−</button>
+                  <span class="keys__step" id="key-step" aria-hidden="true">1</span>
+                  <button type="button" class="keys__key" id="key-plus" aria-label="More">+</button>
+                </div>
+              </div>
+
+              <button type="button" class="capsule capsule--large capsule--fill" id="log-set" data-tone="effort">
+                <span class="capsule__label">Log set</span>
+              </button>
+            </div>
+
+            <!-- Every set logged: what is left is to finish. -->
+            <div class="setcard__end" id="set-end" hidden>
+              <h3 class="setcard__endtitle">All sets logged</h3>
+              <button type="button" class="capsule capsule--large capsule--fill" id="finish" data-tone="effort">
+                <span class="capsule__label">Finish workout</span>
+              </button>
+            </div>
+
+            <!-- The finished session, as Session complete draws it. -->
+            <div class="setcard__done" id="set-done" hidden>
+              <h3 class="setcard__name">Upper A</h3>
+              <p class="setcard__line" id="done-line">Session complete</p>
+              <div class="tally tally--tall" id="done-tally" role="img" aria-label="12 of 12 sets logged"></div>
+              <p class="setcard__reward" id="done-reward"></p>
+              <dl class="facts">
+                <div><dt>Volume</dt><dd id="done-volume"></dd></div>
+                <div><dt>Time</dt><dd id="done-time"></dd></div>
+              </dl>
+              <button type="button" class="capsule capsule--large capsule--fill" id="done">
+                <span class="capsule__label">Done</span>
+              </button>
+            </div>
+          </div>
+          <p class="artifact__foot">Sample data</p>
+        </div>
+      </div>
+
+      <div class="pillar__aside" data-reveal data-i="2">
+        <!-- The workout's Live Activity, as the Lock Screen holds it. -->
+        <div class="artifact lock" id="lock" role="group" aria-label="Sample Lock Screen Live Activity">
+          <div class="lock__card">
+            <div class="lock__row">
+              <svg class="lock__mark" viewBox="0 0 1325 1400" aria-hidden="true" focusable="false"><use href="#mark-p"/></svg>
+              <div class="lock__text">
+                <p class="lock__name" id="lock-name">Incline Dumbbell Press</p>
+                <p class="lock__detail" id="lock-detail">Set 2 · 9 of 12 sets · 11,760 lb</p>
+              </div>
+              <div class="lock__figure">
+                <span class="lock__time" id="lock-time" hidden></span>
+                <span class="lock__caption" id="lock-caption">in session</span>
+              </div>
+            </div>
+            <div class="lock__bar" id="lock-bar" hidden><i id="lock-bar-fill"></i></div>
+            <div class="lock__controls" id="lock-controls" hidden>
+              <button type="button" class="lock__button" id="rest-more" aria-label="Add 30 seconds">+30 s</button>
+              <button type="button" class="lock__button" id="rest-end">End rest</button>
+            </div>
+          </div>
+          <p class="lock__note">Rest starts when a set saves, and follows you to the Lock Screen and the Dynamic Island.</p>
+        </div>
+      </div>
+
+      <p class="pillar__note" data-reveal data-i="3">Double progression, after Plotkin et al. 2022 and Schoenfeld et al. 2021.</p>
+    </section>
+
+    <!-- ── Fuel ──────────────────────────────────────────────────────────── -->
+    <section class="pillar pillar--fuel" id="fuel" aria-labelledby="fuel-title">
+      <div class="pillar__text">
+        <h2 class="pillar__title" id="fuel-title" data-reveal>Fuel</h2>
+        <p class="pillar__lead" data-reveal data-i="1">Scan it, photograph it, describe it, search for it or type it in. Every entry keeps its time.</p>
+        <p class="pillar__quiet" data-reveal data-i="2">After three weeks of your food and weigh-ins, the calorie target starts to follow them. Each Monday it says what moved and why, and one tap puts it back.</p>
+      </div>
+
+      <div class="pillar__stage" data-reveal data-i="1">
+        <!-- The day's food, as Today and Fuel show it. -->
+        <div class="artifact fuelday" id="fuelday" role="group" aria-label="Sample day of food">
+          <div class="sechead">
+            <h3 class="sechead__title">Fuel</h3>
+            <span class="sechead__note">Today</span>
+          </div>
+          <p class="kcal">
+            <span class="kcal__figure" id="kcal-eaten">540</span>
+            <span class="kcal__of">of <span id="kcal-target">2,650</span> kcal</span>
+          </p>
+          <div class="track track--kcal" aria-hidden="true"><i id="kcal-track"></i></div>
+          <div class="meter">
+            <span class="meter__label">Protein</span>
+            <span class="meter__value"><span id="protein-eaten">51</span><span class="meter__of"> of 180 g</span></span>
+          </div>
+          <div class="track track--protein" aria-hidden="true"><i id="protein-track"></i></div>
+
+          <div class="chips chips--track" id="methods" role="group" aria-label="Log a sample food by">
+            <button type="button" class="chip" data-method="barcode" aria-pressed="false">Barcode</button>
+            <button type="button" class="chip" data-method="photo" aria-pressed="false">Photo</button>
+            <button type="button" class="chip" data-method="describe" aria-pressed="false">Describe</button>
+            <button type="button" class="chip" data-method="search" aria-pressed="false">Search</button>
+            <button type="button" class="chip" data-method="manual" aria-pressed="false">Manual</button>
+          </div>
+
+          <ul class="rows" id="food-rows" role="list">
+            <li class="row" data-entry="whey">
+              <div class="row__text">
+                <p class="row__title">Whey Protein</p>
+                <p class="row__detail">1 scoop · 24 g protein · 10:30 AM</p>
+              </div>
+              <span class="row__value">120</span>
+            </li>
+            <li class="row" data-entry="oats">
+              <div class="row__text">
+                <p class="row__title">Overnight oats with berries</p>
+                <p class="row__detail">1 serving · 27 g protein · 8:12 AM</p>
+              </div>
+              <span class="row__value">420</span>
+            </li>
+          </ul>
+          <p class="artifact__foot">Sample data</p>
+        </div>
+      </div>
+
+      <div class="pillar__aside" data-reveal data-i="2">
+        <!-- Monday's update: what moved, why, and Undo. -->
+        <div class="artifact monday" id="monday" role="group" aria-label="Sample weekly target update">
+          <div class="sechead">
+            <h3 class="sechead__title">Targets</h3>
+            <span class="sechead__note">Monday’s update</span>
+          </div>
+          <div class="change" id="change">
+            <div class="change__text">
+              <p class="change__title" id="change-title">Target up 100 kcal</p>
+              <p class="change__line" id="change-line">Over the last few weeks your weight is up 0.2 lb a week and the goal is 0.5.</p>
+            </div>
+            <button type="button" class="capsule capsule--quiet capsule--small" id="change-undo" aria-label="Undo target change">
+              <span class="capsule__label">Undo</span>
+            </button>
+          </div>
+          <figure class="trend" id="trend" hidden>
+            <figcaption class="trend__read" id="trend-read">Body weight · last 3 weeks</figcaption>
+            <svg class="trend__plot" id="trend-plot" role="img" aria-label="Sample body-weight trend over the last three weeks: the weigh-ins scatter around a line that rises about 0.2 pounds a week." tabindex="0" focusable="true"></svg>
+          </figure>
+        </div>
+      </div>
+
+      <p class="pillar__note" data-reveal data-i="3">Protein and pace, after Morton et al. 2018 and Iraki et al. 2019.</p>
+    </section>
+
+    <!-- ── Agents ────────────────────────────────────────────────────────── -->
+    <section class="pillar pillar--agents" id="agents" aria-labelledby="agents-title">
+      <div class="pillar__text">
+        <h2 class="pillar__title" id="agents-title" data-reveal>Agents</h2>
+        <p class="pillar__lead" data-reveal data-i="1">hyPer is a remote MCP server as well as an app. Add one address to Claude, ChatGPT or any OAuth 2.1 MCP client, sign in, and your agent can read your day and keep the log with you.</p>
+        <p class="pillar__quiet" data-reveal data-i="2">Whatever it writes shows in hyPer under its name, with Undo beside it.</p>
+
+        <div class="address" data-reveal data-i="3">
+          <div class="address__text">
+            <p class="address__label">Server address</p>
+            <code class="address__url" id="mcp-url">https://mcp.thehyper.app</code>
+          </div>
+          <button type="button" class="capsule capsule--quiet capsule--small" data-copy aria-label="Copy the server address">
+            <span class="capsule__label">Copy</span>
+          </button>
+        </div>
+
+        <dl class="scope" data-reveal data-i="4">
+          <div><dt>Reads</dt><dd>Your food diary, daily targets and recent weigh-ins.</dd></div>
+          <div><dt>Writes</dt><dd>Food and weigh-ins. It can edit or delete food entries.</dd></div>
+          <div><dt>Control</dt><dd>You approve each agent by signing in, and can disconnect it anytime from hyPer.</dd></div>
+        </dl>
+      </div>
+
+      <div class="pillar__stage" data-reveal data-i="1">
+        <!-- An agent at work, and what hyPer keeps of it. -->
+        <div class="artifact agentlog" id="agentlog" role="group" aria-label="Sample agent activity">
+          <div class="chips" id="asks" role="group" aria-label="Ask the sample agent">
+            <button type="button" class="chip" data-ask="lunch">Log my lunch</button>
+            <button type="button" class="chip" data-ask="weigh">Log a weigh-in</button>
+            <button type="button" class="chip" data-ask="left">What’s left today?</button>
+          </div>
+
+          <dl class="exchange" id="exchange" hidden>
+            <div class="exchange__line" id="ex-line-you"><dt>You</dt><dd id="ex-you"></dd></div>
+            <div class="exchange__line" id="ex-line-tool"><dt>Claude</dt><dd class="exchange__tool" id="ex-tool"></dd></div>
+            <div class="exchange__line" id="ex-line-reply"><dt>hyPer</dt><dd id="ex-reply"></dd></div>
+          </dl>
+
+          <div class="sechead sechead--rows">
+            <h3 class="sechead__title">Recent activity</h3>
+          </div>
+          <ul class="rows" id="agent-rows" role="list">
+            <li class="row row--action" data-action="whey">
+              <div class="row__text">
+                <p class="row__title">Logged Whey Protein</p>
+                <p class="row__detail">Claude · 120 kcal · Snack · Today, 10:30 AM</p>
+              </div>
+              <button type="button" class="capsule capsule--quiet capsule--small" data-undo aria-label="Undo Logged Whey Protein">
+                <span class="capsule__label">Undo</span>
+              </button>
+            </li>
+          </ul>
+
+          <ul class="tools" id="tools" role="list" aria-label="The server’s tools">
+            <li data-tool="get_day_summary">get_day_summary</li>
+            <li data-tool="search_foods">search_foods</li>
+            <li data-tool="log_food">log_food</li>
+            <li data-tool="update_food_log">update_food_log</li>
+            <li data-tool="delete_food_log">delete_food_log</li>
+            <li data-tool="log_body_weight">log_body_weight</li>
+          </ul>
+          <p class="artifact__foot">Sample data</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Where it stands ───────────────────────────────────────────────── -->
+    <section class="closing" id="soon" aria-labelledby="soon-title">
+      <svg class="closing__mark" viewBox="0 0 1325 1400" role="img" aria-label="hyPer" focusable="false" data-reveal><use href="#mark-p"/></svg>
+      <h2 class="closing__title" id="soon-title" data-reveal data-i="1">Coming to the App Store.</h2>
+      <p class="closing__line" data-reveal data-i="2">For iPhone. If you already have an account, your agent’s address is live today.</p>
+      <div class="address" data-reveal data-i="3">
+        <div class="address__text">
+          <p class="address__label">Server address</p>
+          <code class="address__url">https://mcp.thehyper.app</code>
+        </div>
+        <button type="button" class="capsule capsule--quiet capsule--small" data-copy aria-label="Copy the server address">
+          <span class="capsule__label">Copy</span>
+        </button>
+      </div>
+    </section>
   </main>
+
+  <footer class="foot">
+    <nav class="foot__links" aria-label="Legal and support">
+      <a href="/privacy/">Privacy Policy</a>
+      <a href="/terms/">Terms of Use</a>
+      <a href="/support/">Support</a>
+    </nav>
+    <p class="foot__fine">© 2026 Sinan Taylan</p>
+  </footer>
+
+  <!-- The app's cold-launch intro: the P blooms, spells hyPer, folds the word back in and flies to the corner's mark. -->
+  <div class="intro" id="intro" aria-hidden="true">
+    <div class="intro__veil" id="intro-veil"></div>
+    <div class="intro__flight" id="intro-flight">
+      <svg class="intro__glyph" data-letter="h" viewBox="0 0 921 1459" focusable="false"><path d="M224 9L224 1413Q224 1423 229.5 1429.5Q235 1436 248 1438L319 1448Q328 1448 328 1454Q328 1459 321 1459L6 1459Q4 1459 2 1457.5Q0 1456 0 1454Q0 1452 3.5 1449.5Q7 1447 14 1446L84 1438Q96 1436 102 1429.5Q108 1423 108 1414L108 79Q108 75 106 72Q104 69 98 69L7 69Q5 69 3.5 67.5Q2 66 2 64Q2 61 3.5 59.5Q5 58 8 57L203 3Q209 1 211.5 0.5Q214 0 216 0Q220 0 222 3Q224 6 224 9ZM214 765L208 759L240 729Q333 644 395 612Q457 580 519 580Q613 580 665 644Q717 708 736 839L818 1401Q820 1417 828.5 1428Q837 1439 855 1441L914 1449Q917 1449 919 1450.5Q921 1452 921 1454Q921 1456 919 1457.5Q917 1459 914 1459L593 1459Q585 1459 585 1454Q585 1450 595 1448L670 1438Q689 1436 696 1425Q703 1414 701 1401L622 849Q605 736 565.5 684Q526 632 451 632Q402 632 353 657Q304 682 246 736Z"/></svg>
+      <svg class="intro__glyph" data-letter="y" viewBox="0 0 897 1349" focusable="false"><path d="M509 741L449 890L135 110Q114 59 82.5 37.5Q51 16 9 11Q3 9 1.5 7.5Q0 6 0 5Q0 2 2 1Q4 0 7 0L360 0Q364 0 366 1.5Q368 3 368 6Q368 9 365.5 10.5Q363 12 360 13L269 23Q247 25 241.5 40Q236 55 245 77ZM328 1178L465 834L474 809L744 126Q765 75 754.5 51.5Q744 28 708 23L645 14Q640 12 637.5 11Q635 10 635 7Q635 4 637 2Q639 0 643 0L887 0Q892 0 894.5 2Q897 4 897 6Q897 9 894.5 10.5Q892 12 887 13Q842 19 810.5 44.5Q779 70 758 125L338 1183Q315 1240 294 1277Q273 1314 246.5 1331.5Q220 1349 181 1349Q126 1349 93 1318Q60 1287 60 1240Q60 1212 75 1195Q90 1178 115 1178Q136 1178 149 1194Q162 1210 166 1235L170 1263Q173 1288 184.5 1305Q196 1322 216 1322Q235 1322 253 1307Q271 1292 289.5 1260Q308 1228 328 1178Z"/></svg>
+      <svg class="intro__glyph" data-letter="e" viewBox="0 0 703 901" focusable="false"><path d="M703 343Q703 350 698.5 354Q694 358 686 358L73 358L73 347L570 347Q585 347 585 331Q585 176 526.5 93.5Q468 11 372 11Q287 11 228 59.5Q169 108 138 196.5Q107 285 107 405Q107 610 197 721.5Q287 833 428 833Q524 833 596.5 773.5Q669 714 687 612Q688 608 689 606.5Q690 605 691 605Q693 605 695 607Q697 609 696 614Q685 697 639.5 761.5Q594 826 523.5 863.5Q453 901 368 901Q256 901 173.5 849.5Q91 798 45.5 701.5Q0 605 0 474Q0 340 48 233Q96 126 183 63Q270 0 386 0Q482 0 553 44.5Q624 89 663.5 166Q703 243 703 343Z"/></svg>
+      <svg class="intro__glyph" data-letter="r" viewBox="0 0 605 879" focusable="false"><path d="M215 421Q215 281 251.5 187.5Q288 94 345.5 47Q403 0 464 0Q531 0 568 38.5Q605 77 605 139Q605 180 586.5 201Q568 222 540 222Q514 222 498.5 206Q483 190 482 157L482 131Q482 92 466 74Q450 56 412 56Q367 56 324 97.5Q281 139 252 221Q223 303 223 423ZM223 19L223 375L223 831Q223 840 229 847Q235 854 247 856L347 868Q352 869 353.5 870Q355 871 355 874Q355 876 353.5 877.5Q352 879 348 879L8 879Q5 879 2.5 877Q0 875 0 873Q0 871 2.5 869.5Q5 868 11 867L83 858Q96 856 101.5 849.5Q107 843 107 835L107 84Q107 80 105.5 77Q104 74 98 74L6 74Q4 74 2.5 72Q1 70 1 69Q1 66 2.5 64.5Q4 63 8 62L202 11Q208 9 210.5 9Q213 9 215 9Q219 9 221 12Q223 15 223 19Z"/></svg>
+      <svg class="intro__glyph intro__p" id="intro-p" viewBox="0 0 1325 1400" focusable="false"><use href="#mark-p"/></svg>
+    </div>
+  </div>
+
+  <!-- What a sighted person sees change, a screen reader hears. -->
+  <p class="visually-hidden" id="announcer" role="status" aria-live="polite"></p>
 </body>
 </html>

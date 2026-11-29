@@ -677,7 +677,7 @@ describe('Blanc on the web', () => {
 
   /** `--ground: #F2F1ED;` pairs of the `:root` block under an at-rule (or the first, bare one). */
   function sitePalette(media: string | null): Record<string, string> {
-    const escaped = media?.replace(/[()]/g, '\\$&');
+    const escaped = media?.replace(/[\\()]/g, '\\$&');
     const block = blancCss.match(media ? new RegExp(`@media ${escaped} \\{\\s*:root \\{([^}]*)\\}`) : /^:root \{([^}]*)\}/m);
     expect(block, media ?? ':root').not.toBeNull();
     return Object.fromEntries([...(block?.[1] ?? '').matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
