@@ -150,13 +150,13 @@ DECLARE
   t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'activity_segments', 'activity_sessions', 'body_weight_measurements',
-    'exercise_rest_preferences', 'exercises', 'flex_day_templates', 'foods',
-    'macro_targets', 'nutrition_groups', 'nutrition_import_batches',
-    'nutrition_logs', 'nutrition_profiles', 'plan_schedules', 'profiles',
-    'program_preferences', 'sets', 'split_days', 'split_exercises', 'splits',
-    'volume_landmarks', 'whoop_connections', 'whoop_tokens',
-    'workout_day_plans', 'workouts'
+    'activity_segments', 'activity_sessions', 'agent_actions',
+    'body_weight_measurements', 'exercise_rest_preferences', 'exercises',
+    'flex_day_templates', 'foods', 'macro_target_changes', 'macro_targets',
+    'nutrition_groups', 'nutrition_import_batches', 'nutrition_logs',
+    'nutrition_profiles', 'plan_schedules', 'profiles', 'program_preferences',
+    'sets', 'split_days', 'split_exercises', 'splits', 'volume_landmarks',
+    'whoop_connections', 'whoop_tokens', 'workout_day_plans', 'workouts'
   ]
   LOOP
     IF to_regclass(format('public.%I', t)) IS NULL THEN

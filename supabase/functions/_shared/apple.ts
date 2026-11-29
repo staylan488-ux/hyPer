@@ -1,6 +1,10 @@
-// Sign in with Apple token revocation, for account deletion (Apple's account
-// deletion guidance asks apps with Sign in with Apple to revoke the user's
-// tokens). Checked against Apple's documentation on 2026-11-11:
+// Sign in with Apple token exchange and revocation, for native iOS sign-in and
+// account deletion (Apple Guideline 5.1.1(v) requires revoking Apple tokens
+// when an account is deleted). Checked against Apple's documentation:
+//   Exchange auth code: POST https://appleid.apple.com/auth/token, form-encoded
+//   client_id, client_secret, code, grant_type=authorization_code. 200 JSON
+//   holding refresh_token (plus access_token and id_token). Native iOS omits
+//   redirect_uri.
 //   Revoke tokens: POST https://appleid.apple.com/auth/revoke, form-encoded
 //   client_id, client_secret, token, token_type_hint (refresh_token or
 //   access_token). 200 with no body when revoked or already invalid.
@@ -8,11 +12,12 @@
 //   10-character id), claims iss (Team ID), iat, exp (at most 15,777,000
 //   seconds, six months, ahead), aud https://appleid.apple.com, sub (the same
 //   App ID or Services ID used as client_id).
-// client_id must be the identifier the token was issued to. Supabase's web
-// sign-in sheet uses the first client ID in its Apple provider settings (the
-// Services ID), so APPLE_CLIENT_ID must name that one.
+// client_id must be the identifier the token was issued to. Native iOS Sign in
+// with Apple uses the app's bundle ID (app.hyper.mobile), so APPLE_CLIENT_ID
+// must name app.hyper.mobile.
 // Kept free of Deno imports so tests can run it.
 
+export const APPLE_TOKEN_URL = 'https://appleid.apple.com/auth/token';
 export const APPLE_REVOKE_URL = 'https://appleid.apple.com/auth/revoke';
 
 export interface AppleSigningConfig {
@@ -58,6 +63,30 @@ export async function appleClientSecret(config: AppleSigningConfig, nowSeconds =
   // WebCrypto's ECDSA signature is already the raw r||s form a JWT uses.
   const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, encoder.encode(`${header}.${claims}`)));
   return `${header}.${claims}.${base64Url(signature)}`;
+}
+
+/** Exchanges a native Apple authorization code for a refresh token. */
+export async function exchangeAppleAuthorizationCode(
+  authorizationCode: string,
+  config: AppleSigningConfig,
+  send: typeof fetch = fetch,
+): Promise<string> {
+  const response = await send(APPLE_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: config.clientId,
+      client_secret: await appleClientSecret(config),
+      code: authorizationCode,
+      grant_type: 'authorization_code',
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (response.status !== 200) throw new Error(`Apple token exchange failed (${response.status})`);
+  const body = (await response.json().catch(() => null)) as { refresh_token?: unknown } | null;
+  const refreshToken = typeof body?.refresh_token === 'string' ? body.refresh_token.trim() : '';
+  if (!refreshToken) throw new Error('Apple token exchange returned no refresh token');
+  return refreshToken;
 }
 
 /** Tells Apple to revoke a user's refresh token. Throws unless Apple answers 200. */

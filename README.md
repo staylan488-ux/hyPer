@@ -60,6 +60,8 @@ Notes in `docs/`:
   the builder sizes them and the research each choice rests on.
 - [evidence-pipeline.md](docs/evidence-pipeline.md): the research notes
   snapshot and how to refresh it.
+- [app-store-listing.md](docs/app-store-listing.md): the App Store listing
+  text, reviewer notes, privacy and age-rating answers, and the public pages.
 - [fatsecret-premier-free-application.md](docs/fatsecret-premier-free-application.md):
   the FatSecret Premier Free application and its go/no-go checks.
 - [agent-workflows.md](docs/agent-workflows.md): how the agent instructions
