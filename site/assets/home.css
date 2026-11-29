@@ -1,0 +1,4110 @@
+/*
+ * hyPer's landing page. Colours, type roles and the gutter come from
+ * /assets/blanc.css; this file lays the page out and draws the app's own
+ * pieces (Today on an iPhone, a live set and its tally, the day's food,
+ * Monday's target update, an agent's activity) as the iPhone app draws them,
+ * at the app's sizes.
+ *
+ * Blanc's rules hold: content sits on the ground, ordered by type, space and
+ * hairlines; the system font; one red, for the P and what is live. The two
+ * approved exceptions are here too, as in the app: the molten glass behind
+ * the page (assets/glass.js) and the light a press leaves in a glass button.
+ */
+
+/* ── Appearance ───────────────────────────────────────────────────────── */
+
+/* A chosen appearance (the switch in the tab bar) names the app's palette
+   itself, since blanc.css only follows the system. Every colour is one of
+   native/src/theme/blanc.ts's; tests/homePage.test.ts holds them to it. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ground: #F2F1ED;
+  --label: #FFFFFF;
+  --label-edge: rgba(0, 0, 0, 0.06);
+  --ink: #0B0B0B;
+  --graphite: #66665F;
+  --upcoming: #707069;
+  --hairline: rgba(0, 0, 0, 0.09);
+  --track: #DCDBD6;
+  --mark: #878680;
+  --fill: #ECEBE6;
+  --chosen: #FFFFFF;
+  --pressed: #E7E6E1;
+  --capsule: #0B0B0B;
+  --on-capsule: #FFFFFF;
+  --switch-on: #0B0B0B;
+  --switch-thumb-on: #FFFFFF;
+  --live: #A8352A;
+  --brand: #A8352A;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #000000;
+  --label: #1C1C1B;
+  --label-edge: rgba(255, 255, 255, 0.07);
+  --ink: #F4F4F2;
+  --graphite: #A3A39C;
+  --upcoming: #8C8C86;
+  --hairline: rgba(255, 255, 255, 0.11);
+  --track: #363634;
+  --mark: #7A7A73;
+  --fill: #2C2C2A;
+  --chosen: #4A4A47;
+  --pressed: #30302E;
+  --capsule: #E6E6E2;
+  --on-capsule: #0B0B0B;
+  --switch-on: #E6E6E2;
+  --switch-thumb-on: #0B0B0B;
+  --live: #E0604F;
+  --brand: #E0604F;
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme="light"] {
+    --ground: #F2F1ED;
+    --label: #FFFFFF;
+    --label-edge: rgba(0, 0, 0, 0.2);
+    --ink: #000000;
+    --graphite: #4A4A44;
+    --upcoming: #57574F;
+    --hairline: rgba(0, 0, 0, 0.22);
+    --track: #BDBCB6;
+    --mark: #7A7973;
+    --fill: #E3E2DC;
+    --chosen: #FFFFFF;
+    --pressed: #D8D7D1;
+    --capsule: #000000;
+    --on-capsule: #FFFFFF;
+    --switch-on: #000000;
+    --switch-thumb-on: #FFFFFF;
+    --live: #A8352A;
+    --brand: #A8352A;
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #000000;
+    --label: #222221;
+    --label-edge: rgba(255, 255, 255, 0.24);
+    --ink: #FFFFFF;
+    --graphite: #C9C9C3;
+    --upcoming: #B2B2AC;
+    --hairline: rgba(255, 255, 255, 0.28);
+    --track: #4D4D4A;
+    --mark: #85857D;
+    --fill: #38383A;
+    --chosen: #5A5A57;
+    --pressed: #424240;
+    --capsule: #FFFFFF;
+    --on-capsule: #000000;
+    --switch-on: #FFFFFF;
+    --switch-thumb-on: #000000;
+    --live: #FF6F61;
+    --brand: #E0604F;
+  }
+}
+
+/* What the page adds to the palette: glass for what is pressed, and the light
+   a press leaves in it. The app's buttons are Apple's Liquid Glass; here it
+   is the page seen through frost. The light's colours are the app's own
+   (TapBloom): neutral for most buttons, warm for the workout's. */
+:root {
+  --glass: rgba(255, 255, 255, 0.66);
+  --glass-edge: rgba(0, 0, 0, 0.08);
+  --glass-quiet: rgba(255, 255, 255, 0.24);
+  --glass-quiet-edge: rgba(0, 0, 0, 0.16);
+  --glass-bar: rgba(244, 243, 240, 0.82);
+  --glass-lift: 0 10px 30px rgba(0, 0, 0, 0.08);
+  --pick: rgba(0, 0, 0, 0.07);
+  --bloom: radial-gradient(circle closest-side, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.08) 45%, rgba(0, 0, 0, 0) 100%);
+  --bloom-effort: radial-gradient(circle closest-side, rgba(228, 138, 95, 0.72) 0%, rgba(228, 140, 95, 0.5) 45%, rgba(228, 140, 95, 0) 100%);
+  --chip-lift: 0 1px 3px rgba(0, 0, 0, 0.08);
+
+  /* The hero's iPhone: the titanium of its band (natural on chalk, black on
+     black), the line along the band's edge, the black of its front glass,
+     and the shadow it casts on the chalk in three depths (none on black,
+     where there is nothing to fall on). The Dynamic Island's keyline shows
+     only against a dark screen, as iOS draws it. */
+  --ti: rgb(186, 181, 173);
+  --ti-edge: rgba(255, 255, 255, 0.55);
+  --ti-seam: rgba(46, 40, 32, 0.5);
+  --phone-glass: rgb(9, 9, 10);
+  --phone-cast-near: rgba(44, 36, 26, 0.16);
+  --phone-cast-mid: rgba(44, 36, 26, 0.1);
+  --phone-cast-far: rgba(44, 36, 26, 0.085);
+  --island-key: rgba(224, 96, 79, 0);
+
+  /* The app's curves. The springs are stand-ins until the script writes the
+     real ones (assets/home.js works them out from the app's own numbers). */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-rise: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --ease-track: cubic-bezier(0.33, 1, 0.68, 1);
+  --spring-press: cubic-bezier(0.3, 1.5, 0.5, 1);
+  --spring-press-ms: 320ms;
+  --spring-tally: cubic-bezier(0.3, 1.6, 0.5, 1);
+  --spring-tally-ms: 460ms;
+  --spring-draw: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-draw-ms: 380ms;
+  --spring-roll: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-roll-ms: 420ms;
+  --spring-bar: cubic-bezier(0.3, 1.2, 0.4, 1);
+  --spring-bar-ms: 520ms;
+
+  /* The page's own edge and width. */
+  --page-x: max(var(--gutter), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --wide: 1200px;
+
+  /* One app point. The app's pieces are drawn in these, a little larger on a desk. */
+  --k: 1;
+  --u: calc(1rem * var(--k) / 17);
+
+  /* The window's height with a phone's bars showing, where the browser knows it. */
+  --window-h: 100vh;
+}
+
+@supports (height: 100svh) {
+  :root {
+    --window-h: 100svh;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --glass: rgba(255, 255, 255, 0.1);
+    --glass-edge: rgba(255, 255, 255, 0.13);
+    --glass-quiet: rgba(255, 255, 255, 0.065);
+    --glass-quiet-edge: rgba(255, 255, 255, 0.12);
+    --glass-bar: rgba(22, 22, 21, 0.8);
+    --glass-lift: 0 0 0 rgba(0, 0, 0, 0);
+    --pick: rgba(255, 255, 255, 0.11);
+    --bloom: radial-gradient(circle closest-side, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0) 100%);
+    --bloom-effort: radial-gradient(circle closest-side, rgba(255, 158, 108, 0.85) 0%, rgba(255, 143, 106, 0.35) 50%, rgba(255, 143, 106, 0) 100%);
+    --chip-lift: 0 0 0 rgba(0, 0, 0, 0);
+    --ti: rgb(58, 57, 55);
+    --ti-edge: rgba(255, 255, 255, 0.2);
+    --ti-seam: rgba(0, 0, 0, 0.7);
+    --phone-glass: rgb(7, 7, 8);
+    --phone-cast-near: rgba(0, 0, 0, 0);
+    --phone-cast-mid: rgba(0, 0, 0, 0);
+    --phone-cast-far: rgba(0, 0, 0, 0);
+    --island-key: rgba(224, 96, 79, 0.34);
+  }
+}
+
+:root[data-theme="dark"] {
+  --glass: rgba(255, 255, 255, 0.1);
+  --glass-edge: rgba(255, 255, 255, 0.13);
+  --glass-quiet: rgba(255, 255, 255, 0.065);
+  --glass-quiet-edge: rgba(255, 255, 255, 0.12);
+  --glass-bar: rgba(22, 22, 21, 0.8);
+  --glass-lift: 0 0 0 rgba(0, 0, 0, 0);
+  --pick: rgba(255, 255, 255, 0.11);
+  --bloom: radial-gradient(circle closest-side, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0) 100%);
+  --bloom-effort: radial-gradient(circle closest-side, rgba(255, 158, 108, 0.85) 0%, rgba(255, 143, 106, 0.35) 50%, rgba(255, 143, 106, 0) 100%);
+  --chip-lift: 0 0 0 rgba(0, 0, 0, 0);
+  --ti: rgb(58, 57, 55);
+  --ti-edge: rgba(255, 255, 255, 0.2);
+  --ti-seam: rgba(0, 0, 0, 0.7);
+  --phone-glass: rgb(7, 7, 8);
+  --phone-cast-near: rgba(0, 0, 0, 0);
+  --phone-cast-mid: rgba(0, 0, 0, 0);
+  --phone-cast-far: rgba(0, 0, 0, 0);
+  --island-key: rgba(224, 96, 79, 0.34);
+}
+
+@media (min-width: 720px) {
+  :root {
+    --page-x: clamp(28px, 5vw, 72px);
+  }
+}
+
+@media (min-width: 1100px) {
+  :root {
+    --k: 1.1;
+  }
+}
+
+@media (min-width: 1600px) {
+  :root {
+    --wide: 1360px;
+    --k: 1.2;
+  }
+}
+
+/* ── Page ─────────────────────────────────────────────────────────────── */
+
+html {
+  background: var(--ground);
+  overflow-x: clip;
+  scroll-padding-top: 24px;
+}
+
+body {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Changing appearance: the ground, the ink and the glass turn over together. */
+.look-turning,
+.look-turning * {
+  transition: background-color 420ms var(--ease-in-out), color 420ms var(--ease-in-out), fill 420ms var(--ease-in-out),
+    border-color 420ms var(--ease-in-out), box-shadow 420ms var(--ease-in-out) !important;
+}
+
+.top,
+main,
+.foot {
+  position: relative;
+  z-index: 1;
+}
+
+/* The glass fills the window behind the page, as it fills the screen behind
+   the app's tabs. It holds the tallest window, so a phone's bars coming and
+   going never resize it. Until its first frame it is not there at all. */
+.glass {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.glass.is-live {
+  visibility: visible;
+}
+
+.skip {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 80;
+  padding: 10px 16px;
+  border-radius: 22px;
+  background: var(--capsule);
+  color: var(--on-capsule);
+  font-size: calc(15rem / 17);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip:focus-visible {
+  transform: none;
+}
+
+/* ── Top: the mark ────────────────────────────────────────────────────── */
+
+.top {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: calc(var(--wide) + 2 * var(--page-x));
+  min-height: 44px;
+  margin: 0 auto;
+  padding: calc(18px + env(safe-area-inset-top, 0px)) var(--page-x) 0;
+}
+
+/* The P's foot sits on the gutter, inside a 44 px target. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+}
+
+.top__date {
+  margin: 0;
+  color: var(--graphite);
+  font-size: calc(15rem / 17);
+  line-height: calc(20 / 15);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── hyPer in one line, and the app itself ────────────────────────────── */
+
+/* The first screen: one line that says what hyPer is, and the app on an
+   iPhone. On a phone the words come first and the iPhone rises whole under
+   them, with the facts closing the part; on a desk they stand side by side. */
+.hero {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: calc(var(--wide) + 2 * var(--page-x));
+  margin: 0 auto;
+  padding: 6px var(--page-x) 0;
+}
+
+/* The title is sized by this column, so its longest phrase always fits it. */
+.hero__body {
+  container-type: inline-size;
+  display: grid;
+  gap: 14px;
+}
+
+.hero__title {
+  /* Never wide enough for two phrases on a line: it always stands three lines. */
+  max-width: 8em;
+  margin: 0;
+  font-size: clamp(2.5rem, 0.9rem + 8.3vw, 5rem);
+  font-size: min(clamp(2.5rem, 0.9rem + 8.3vw, 5rem), 16.5cqw);
+  line-height: 1.01;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+/* Three phrases, each kept whole: a line ends between them, never inside one. */
+.hero__phrase {
+  display: inline-block;
+}
+
+.hero__lead {
+  max-width: 27em;
+  margin: 0;
+  font-size: clamp(1.0625rem, 0.95rem + 0.5vw, 1.3125rem);
+  line-height: 1.32;
+  letter-spacing: -0.006em;
+  text-wrap: pretty;
+}
+
+.hero__stage {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.hero__facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin: 46px 0 0;
+  padding: 14px 0 0;
+  border-top: var(--hairline-width) solid var(--hairline);
+  list-style: none;
+  color: var(--graphite);
+  font-family: var(--mono);
+  font-size: calc(12rem / 17);
+  line-height: calc(16 / 12);
+}
+
+/* The way on: to Train, the first part of the app. 16 px drawn, 44 to touch. */
+.hero__next a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: inherit;
+  text-decoration: none;
+  transition: color 160ms ease;
+}
+
+.hero__next a::after {
+  content: "";
+  position: absolute;
+  inset: -14px -12px;
+}
+
+.hero__next svg {
+  flex: none;
+  width: 10px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (hover: hover) {
+  .hero__next a:hover {
+    color: var(--ink);
+  }
+}
+
+@media (min-width: 900px) {
+  /* On a desk: the words on the left, held to the middle of the iPhone that
+     stands on the right, and the facts on a rule level with its foot. The
+     whole fills the window under the tab bar. */
+  .hero {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: auto 3rem;
+    grid-template-areas: "body stage" "facts stage";
+    align-content: center;
+    column-gap: clamp(28px, 4.5vw, 72px);
+    min-height: calc(100vh - 62px);
+    min-height: calc(100svh - 62px);
+    padding-top: 20px;
+    padding-bottom: 40px;
+  }
+
+  .hero__body {
+    grid-area: body;
+    align-self: center;
+    gap: 22px;
+  }
+
+  .hero__title {
+    font-size: clamp(3.75rem, 6.6vw, 6.25rem);
+    font-size: min(clamp(3.75rem, 6.6vw, 6.25rem), 16.5cqw);
+  }
+
+  .hero__stage {
+    grid-area: stage;
+    align-self: center;
+    margin-top: 0;
+  }
+
+  .hero__facts {
+    grid-area: facts;
+    align-self: end;
+    margin-top: 0;
+  }
+}
+
+/* ── The iPhone ───────────────────────────────────────────────────────── */
+
+/* hyPer on an iPhone, drawn in the page: a titanium band, the black of the
+   front glass, and on the screen Today as the app draws it. Everything is
+   measured in the phone's own points (--pt), 430 of them across the band, so
+   the app's sizes hold whatever size the phone is shown at. It is a picture:
+   nothing in it is pressed, and nothing moves it as the page scrolls. */
+.phone {
+  /* On a phone: most of the window's width, and never taller than the window
+     shows above the tab bar, so the whole of it can be seen at once. */
+  --pw: max(260px, min(83vw, calc((var(--window-h) - 84px) * 0.4767), 357px));
+  --pt: calc(var(--pw) / 430);
+  position: relative;
+  flex: none;
+  width: var(--pw);
+  height: calc(var(--pw) * 902 / 430);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (min-width: 900px) {
+  /* As tall as the window allows under the tab bar, and no wider than its column. */
+  .phone {
+    --pw: clamp(250px, min(30vw, calc((var(--window-h) - 172px) * 0.4767)), 372px);
+  }
+}
+
+@media (min-width: 1600px) {
+  /* A large desk: the phone and the title grow with the page's wider measure. */
+  .phone {
+    --pw: clamp(250px, min(30vw, calc((var(--window-h) - 172px) * 0.4767)), 460px);
+  }
+
+  .hero__title {
+    font-size: clamp(3.75rem, 6.6vw, 7.25rem);
+    font-size: min(clamp(3.75rem, 6.6vw, 7.25rem), 16.5cqw);
+  }
+}
+
+.phone__rise,
+.phone__tilt {
+  position: absolute;
+  inset: 0;
+}
+
+/* The band: titanium under one studio light from the upper left, which the
+   top and the left catch and the far side falls away from. Its two glints sit
+   where that light meets the corners. Under it, on chalk, the shadow of a
+   phone held a little off the page. */
+.phone__body {
+  position: absolute;
+  inset: 0;
+  border-radius: calc(77 * var(--pt));
+  background-color: var(--ti);
+  background-image:
+    linear-gradient(65deg, rgba(255, 255, 255, 0) 47.6%, rgba(255, 255, 255, 0.46) 50%, rgba(255, 255, 255, 0) 52.4%),
+    conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0.3) 0deg,
+      rgba(255, 255, 255, 0.14) 25deg,
+      rgba(255, 255, 255, 0) 55deg,
+      rgba(0, 0, 0, 0.2) 95deg,
+      rgba(0, 0, 0, 0.3) 140deg,
+      rgba(0, 0, 0, 0.16) 156deg,
+      rgba(0, 0, 0, 0.34) 182deg,
+      rgba(0, 0, 0, 0.22) 206deg,
+      rgba(0, 0, 0, 0.04) 245deg,
+      rgba(255, 255, 255, 0.2) 295deg,
+      rgba(255, 255, 255, 0.46) 334deg,
+      rgba(255, 255, 255, 0.3) 360deg
+    );
+  background-repeat: no-repeat;
+  background-size: 300% 300%, 100% 100%;
+  background-position: calc(50% - var(--light-x, 0) * 8%) calc(50% - var(--light-y, 0) * 8%), 0 0;
+  box-shadow:
+    inset 0 0 0 var(--hairline-width) var(--ti-edge),
+    0 calc(1.2 * var(--pt)) calc(2 * var(--pt)) var(--phone-cast-near),
+    0 calc(10 * var(--pt)) calc(18 * var(--pt)) var(--phone-cast-mid),
+    0 calc(34 * var(--pt)) calc(56 * var(--pt)) var(--phone-cast-mid),
+    0 calc(84 * var(--pt)) calc(120 * var(--pt)) var(--phone-cast-far),
+    0 calc(150 * var(--pt)) calc(190 * var(--pt)) var(--phone-cast-far);
+}
+
+/* The front glass: black to its edge, as every iPhone's is, with the seam
+   where it meets the band. */
+.phone__glass {
+  position: absolute;
+  inset: calc(3.5 * var(--pt));
+  border-radius: calc(73.5 * var(--pt));
+  background: var(--phone-glass);
+  box-shadow: 0 0 0 var(--hairline-width) var(--ti-seam), inset 0 0 0 var(--hairline-width) rgba(255, 255, 255, 0.07);
+}
+
+/* The screen: the page's own ground and ink, so it follows the appearance.
+   The app's pieces inside are drawn in the phone's points. Nothing on it
+   reaches its corners, so it is rounded but never clipped: what moves on it
+   (a stroke breathing, a digit rolling) stays an ordinary part of the page. */
+.phone__screen {
+  --u: var(--pt);
+  position: absolute;
+  inset: calc(10.5 * var(--pt));
+  contain: layout style;
+  border-radius: calc(63 * var(--pt));
+  background: var(--ground);
+  color: var(--ink);
+  font-size: calc(17 * var(--pt));
+  line-height: calc(22 / 17);
+}
+
+/* The keys: the action button and the volume on the left, the side button on the right. */
+.phone__key {
+  position: absolute;
+  width: calc(5 * var(--pt));
+  border-radius: calc(1.7 * var(--pt));
+  background-color: var(--ti);
+  background-image: linear-gradient(to right, rgba(255, 255, 255, 0.32), rgba(0, 0, 0, 0.1) 60%);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--ti-seam);
+}
+
+.phone__key--action,
+.phone__key--up,
+.phone__key--down {
+  left: calc(-1.9 * var(--pt));
+}
+
+.phone__key--action {
+  top: calc(170 * var(--pt));
+  height: calc(34 * var(--pt));
+}
+
+.phone__key--up {
+  top: calc(236 * var(--pt));
+  height: calc(60 * var(--pt));
+}
+
+.phone__key--down {
+  top: calc(310 * var(--pt));
+  height: calc(60 * var(--pt));
+}
+
+.phone__key--side {
+  top: calc(268 * var(--pt));
+  right: calc(-1.9 * var(--pt));
+  height: calc(98 * var(--pt));
+  background-image: linear-gradient(to right, rgba(0, 0, 0, 0.12) 40%, rgba(0, 0, 0, 0.34));
+}
+
+/* iOS's status bar: the time, the signal and the battery, either side of the island. */
+.statusbar__time {
+  position: absolute;
+  top: calc(18.5 * var(--pt));
+  left: calc(30 * var(--pt));
+  z-index: 2;
+  width: calc(64 * var(--pt));
+  font-size: calc(17 * var(--pt));
+  line-height: calc(22 / 17);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+
+.statusbar__signs {
+  position: absolute;
+  top: calc(23 * var(--pt));
+  right: calc(30 * var(--pt));
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--pt));
+}
+
+.statusbar__signs svg {
+  display: block;
+  fill: currentColor;
+}
+
+.statusbar__cell {
+  width: calc(18 * var(--pt));
+  height: calc(12 * var(--pt));
+}
+
+.statusbar__battery {
+  width: calc(27.5 * var(--pt));
+  height: calc(13 * var(--pt));
+}
+
+.statusbar__signs .statusbar__case {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.4;
+}
+
+.statusbar__cap {
+  opacity: 0.45;
+}
+
+/* The Dynamic Island, holding the workout's Live Activity: the P, and the
+   session's clock (the rest's countdown, while one runs). Always black, as
+   the island is, with the lens of the camera just showing. Tapping it jumps
+   straight into the live workout. */
+.island {
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  top: calc(11 * var(--pt));
+  right: calc(92 * var(--pt));
+  left: calc(113 * var(--pt));
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(37 * var(--pt));
+  margin: 0;
+  padding: 0 calc(11 * var(--pt));
+  border: 0;
+  border-radius: calc(18.5 * var(--pt));
+  background: rgb(0, 0, 0);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--island-key);
+  color: rgb(255, 255, 255);
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: right var(--spring-bar-ms) var(--spring-bar), left var(--spring-bar-ms) var(--spring-bar), transform var(--spring-press-ms) var(--spring-press);
+}
+
+.island:active {
+  transform: scale(0.96);
+}
+
+.island.is-idle {
+  cursor: default;
+}
+
+.island.is-idle:active {
+  transform: none;
+}
+
+/* A 17 pt P, by its ink, in the red the island's black takes. */
+.island__mark {
+  flex: none;
+  width: calc(11.3 * var(--pt));
+  height: calc(11.9 * var(--pt));
+  fill: #E0604F;
+  transition: opacity 180ms ease;
+}
+
+.island__lens {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(11 * var(--pt));
+  height: calc(11 * var(--pt));
+  margin: calc(-5.5 * var(--pt)) 0 0 calc(22 * var(--pt));
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, rgba(74, 84, 122, 0.5) 0%, rgba(22, 25, 38, 0.6) 38%, rgba(4, 4, 6, 0.9) 72%);
+  box-shadow: 0 0 0 var(--hairline-width) rgba(255, 255, 255, 0.05);
+}
+
+.island__clock {
+  min-width: calc(36 * var(--pt));
+  color: rgba(255, 255, 255, 0.75);
+  font-size: calc(12.9 * var(--pt));
+  line-height: calc(16 / 12.9);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  transition: opacity 180ms ease;
+}
+
+/* A rest: the countdown, in full white. */
+.island.is-resting .island__clock {
+  color: rgb(255, 255, 255);
+  font-size: calc(14 * var(--pt));
+}
+
+/* The workout saved: the Live Activity ends, and the island is the island. */
+.island.is-idle {
+  right: calc(138 * var(--pt));
+  left: calc(138 * var(--pt));
+}
+
+.island.is-idle .island__mark,
+.island.is-idle .island__clock {
+  opacity: 0;
+}
+
+/* The home indicator. */
+.homebar {
+  position: absolute;
+  bottom: calc(8 * var(--pt));
+  left: 50%;
+  z-index: 4;
+  width: calc(139 * var(--pt));
+  height: calc(5 * var(--pt));
+  margin-left: calc(-69.5 * var(--pt));
+  border-radius: calc(2.5 * var(--pt));
+  background: var(--ink);
+  pointer-events: none;
+}
+
+/* The four interactive app screens share the phone's ground; only the active
+   tab is shown, while Today stands whole without JavaScript. */
+.phone__views {
+  position: absolute;
+  inset: 0;
+}
+
+.phone__view {
+  position: absolute;
+  inset: 0;
+  padding-top: calc(62 * var(--pt));
+}
+
+.phone__view[hidden] {
+  display: none;
+}
+
+/* Today, as the app's first tab draws it: the mark in the corner, the large
+   title, the date, then the day's groups straight on the ground, 40 pt apart
+   (the app's `space.group`), each on the 16 pt gutter. */
+.today {
+  position: absolute;
+  inset: 0;
+  padding-top: calc(62 * var(--pt));
+}
+
+.today__bar {
+  display: flex;
+  align-items: center;
+  height: calc(44 * var(--pt));
+  padding: 0 calc(16 * var(--pt));
+}
+
+/* A 30 pt P, by its ink: its foot on the title's edge. */
+.today__mark {
+  width: calc(19.9 * var(--pt));
+  height: calc(21 * var(--pt));
+  fill: var(--brand);
+}
+
+.today__title {
+  box-sizing: border-box;
+  height: calc(52 * var(--pt));
+  padding: calc(3 * var(--pt)) calc(16 * var(--pt)) 0;
+  font-size: calc(34 * var(--pt));
+  line-height: calc(41 / 34);
+  font-weight: 700;
+}
+
+.today__date {
+  min-height: calc(20 * var(--pt));
+  margin: calc(12 * var(--pt)) calc(16 * var(--pt)) 0;
+  color: var(--graphite);
+  font-size: calc(15 * var(--pt));
+  line-height: calc(20 / 15);
+}
+
+.today__groups {
+  display: grid;
+  row-gap: calc(40 * var(--pt));
+  margin-top: calc(18 * var(--pt));
+}
+
+/* The live session (SessionCard): the day and its clock, the tally, then the
+   movement up now over its set and target, and the one button. */
+.today__session {
+  padding: calc(16 * var(--pt)) calc(16 * var(--pt)) calc(18 * var(--pt));
+}
+
+.today__head {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--pt));
+}
+
+.today__day {
+  flex: 1;
+  min-width: 0;
+  color: var(--graphite);
+  font-size: calc(15 * var(--pt));
+  line-height: calc(20 / 15);
+  font-weight: 500;
+}
+
+.today__live,
+.today__length {
+  color: var(--graphite);
+  font-size: calc(13 * var(--pt));
+  line-height: calc(18 / 13);
+  font-variant-numeric: tabular-nums;
+}
+
+.today__live {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--pt));
+}
+
+.today__dot {
+  width: calc(6 * var(--pt));
+  height: calc(6 * var(--pt));
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.today__now {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--pt));
+  min-height: calc(44 * var(--pt));
+  margin-top: calc(16 * var(--pt));
+}
+
+/* Interactive full-bleed rows inside Today. */
+.today__tap {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(14 * var(--pt));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 140ms ease;
+}
+
+.today__tap:active {
+  background: var(--pressed);
+}
+
+@media (hover: hover) {
+  .today__tap:hover {
+    background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  }
+}
+
+.today__text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: calc(4 * var(--pt)) calc(6 * var(--pt));
+  margin: calc(-4 * var(--pt)) calc(-6 * var(--pt));
+}
+
+.today__openbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(10 * var(--pt));
+  margin: calc(-10 * var(--pt)) calc(-6 * var(--pt)) calc(-10 * var(--pt)) 0;
+}
+
+.today__openbtn[hidden] {
+  display: none;
+}
+
+.today__name,
+.today__line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.today__name {
+  font-size: calc(17 * var(--pt));
+  line-height: calc(22 / 17);
+  font-weight: 600;
+}
+
+.today__line {
+  margin-top: calc(1 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(15 * var(--pt));
+  line-height: calc(20 / 15);
+}
+
+/* The app's buttons, as glass at rest: plain frost with an ink title. */
+.today__capsule {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(44 * var(--pt));
+  margin: 0;
+  padding: 0 calc(20 * var(--pt));
+  border: 0;
+  border-radius: calc(22 * var(--pt));
+  background: var(--glass);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--glass-edge);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(16 * var(--pt));
+  line-height: calc(20 / 16);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--spring-press-ms) var(--spring-press), background-color 140ms ease;
+}
+
+.today__capsule[hidden] {
+  display: none;
+}
+
+.today__capsule.is-down {
+  transform: scale(0.95);
+}
+
+.today__capsule[data-tone="effort"] .capsule__bloom {
+  background-image: var(--bloom-effort);
+}
+
+/* Beside a heading: 36 pt, quiet, a plus before its title. */
+.today__capsule--small {
+  gap: calc(7 * var(--pt));
+  height: calc(36 * var(--pt));
+  padding: 0 calc(14 * var(--pt));
+  border-radius: calc(18 * var(--pt));
+  background: var(--glass-quiet);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--glass-quiet-edge);
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .today__capsule:hover {
+    background: color-mix(in srgb, var(--glass) 82%, var(--ink) 5%);
+  }
+
+  .today__capsule--small:hover {
+    background: color-mix(in srgb, var(--glass-quiet) 72%, var(--ink) 6%);
+  }
+}
+
+.today__plus {
+  position: relative;
+  width: calc(11 * var(--pt));
+  height: calc(11 * var(--pt));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+/* What opens a screen ends in a chevron. */
+.today__chevron {
+  flex: none;
+  width: calc(7 * var(--pt));
+  height: calc(12 * var(--pt));
+  fill: none;
+  stroke: var(--upcoming);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A group's heading (Section): a button's height, with or without one. */
+.today__sechead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--pt));
+  min-height: calc(44 * var(--pt));
+  padding: 0 calc(16 * var(--pt));
+}
+
+.today__section {
+  font-size: calc(20 * var(--pt));
+  line-height: calc(25 / 20);
+  font-weight: 600;
+}
+
+/* Fuel: the figure eaten in SF's thin weight, of the target, and the line
+   filling toward it; protein under it the same way. */
+.today__fuel {
+  display: block;
+  width: 100%;
+  padding: calc(2 * var(--pt)) calc(16 * var(--pt)) calc(16 * var(--pt));
+}
+
+.today__fuel .track {
+  display: block;
+}
+
+.today__kcal {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--pt));
+}
+
+.today__kcal .today__chevron {
+  align-self: center;
+  margin-left: auto;
+}
+
+.today__figure {
+  margin-left: calc(-2 * var(--pt));
+  font-size: calc(56 * var(--pt));
+  line-height: calc(60 / 56);
+  font-weight: 200;
+  letter-spacing: -0.022em;
+}
+
+.today__of,
+.today__quiet {
+  color: var(--graphite);
+}
+
+.today__of {
+  font-size: calc(15 * var(--pt));
+  line-height: calc(20 / 15);
+}
+
+.today__meter {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(12 * var(--pt));
+  margin-top: calc(16 * var(--pt));
+  font-size: calc(15 * var(--pt));
+  line-height: calc(20 / 15);
+}
+
+.today__value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The lines wait empty until the phone has come up, then fill to the day's figures. */
+.phone .track i {
+  transform: scaleX(calc(var(--p, 0) * var(--phone-fill, 1)));
+}
+
+.js .phone:not(.is-drawn) {
+  --phone-fill: 0;
+}
+
+/* Progress: one row, built as You's are. */
+.today__row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--pt));
+  width: 100%;
+  min-height: calc(52 * var(--pt));
+  padding: calc(10 * var(--pt)) calc(16 * var(--pt));
+}
+
+.today__rowtitle {
+  flex: 1;
+  min-width: 0;
+}
+
+.today__rowvalue {
+  color: var(--graphite);
+  font-size: calc(15 * var(--pt));
+  line-height: calc(20 / 15);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── In-phone interactive tabs & screens ──────────────────────────────── */
+
+.pbar {
+  position: absolute;
+  right: calc(16 * var(--pt));
+  bottom: calc(26 * var(--pt));
+  left: calc(16 * var(--pt));
+  z-index: 4;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  height: calc(54 * var(--pt));
+  padding: calc(4 * var(--pt));
+  border-radius: calc(27 * var(--pt));
+  background: var(--glass-bar);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--glass-edge), var(--glass-lift);
+}
+
+.pbar[hidden] {
+  display: none;
+}
+
+.pbar__pick {
+  position: absolute;
+  top: calc(4 * var(--pt));
+  bottom: calc(4 * var(--pt));
+  left: calc(4 * var(--pt));
+  width: calc((100% - 8 * var(--pt)) / 4);
+  border-radius: calc(23 * var(--pt));
+  background: var(--pick);
+  transition: transform var(--spring-bar-ms) var(--spring-bar);
+  pointer-events: none;
+}
+
+.pbar[data-tab="today"] .pbar__pick {
+  transform: translateX(0%);
+}
+
+.pbar[data-tab="train"] .pbar__pick {
+  transform: translateX(100%);
+}
+
+.pbar[data-tab="fuel"] .pbar__pick {
+  transform: translateX(200%);
+}
+
+.pbar[data-tab="you"] .pbar__pick {
+  transform: translateX(300%);
+}
+
+.pbar__tab {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(2.5 * var(--pt));
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(23 * var(--pt));
+  background: transparent;
+  color: var(--graphite);
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 180ms ease, transform var(--spring-press-ms) var(--spring-press);
+}
+
+.pbar__tab:active {
+  transform: scale(0.94);
+}
+
+.pbar__tab[aria-selected="true"] {
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .pbar__tab:not([aria-selected="true"]):hover {
+    color: var(--ink);
+  }
+}
+
+.pbar__iconwrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pbar__icon {
+  display: block;
+  width: calc(19 * var(--pt));
+  height: calc(19 * var(--pt));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pbar__tab[aria-selected="true"] .pbar__icon {
+  stroke-width: 2.05;
+}
+
+.pbar__live {
+  position: absolute;
+  top: calc(-1.5 * var(--pt));
+  right: calc(-3.5 * var(--pt));
+  width: calc(5.5 * var(--pt));
+  height: calc(5.5 * var(--pt));
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.pbar__live[hidden] {
+  display: none;
+}
+
+.pbar__label {
+  font-size: calc(10.5 * var(--pt));
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Shared primitives for Train, Fuel and You inside the iPhone. */
+.pview {
+  box-sizing: border-box;
+  padding: calc(64 * var(--pt)) calc(16 * var(--pt)) calc(92 * var(--pt));
+}
+
+.pview__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(10 * var(--pt));
+  min-height: calc(36 * var(--pt));
+  padding-top: calc(6 * var(--pt));
+}
+
+.pview__head[hidden] {
+  display: none;
+}
+
+.pview__title {
+  font-size: calc(28 * var(--pt));
+  line-height: calc(34 / 28);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.pview__note {
+  color: var(--graphite);
+  font-size: calc(14 * var(--pt));
+  line-height: calc(19 / 14);
+}
+
+/* In-phone buttons & chips: Blanc glass without backdrop-filter so iOS Safari stays layer-free. */
+.pbtn {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(44 * var(--pt));
+  margin: 0;
+  padding: 0 calc(20 * var(--pt));
+  border: 0;
+  border-radius: calc(22 * var(--pt));
+  background: var(--glass);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--glass-edge);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(16 * var(--pt));
+  line-height: calc(20 / 16);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--spring-press-ms) var(--spring-press), background-color 140ms ease;
+}
+
+.pbtn--large {
+  display: flex;
+  width: 100%;
+  height: calc(50 * var(--pt));
+  border-radius: calc(25 * var(--pt));
+  font-size: calc(16.5 * var(--pt));
+}
+
+.pbtn--small {
+  height: calc(30 * var(--pt));
+  padding: 0 calc(12 * var(--pt));
+  border-radius: calc(15 * var(--pt));
+  background: var(--glass-quiet);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--glass-quiet-edge);
+  font-size: calc(13 * var(--pt));
+  font-weight: 500;
+}
+
+.pbtn.is-down {
+  transform: scale(0.96);
+}
+
+.pbtn--large.is-down {
+  transform: scale(0.98);
+}
+
+.pbtn[data-tone="effort"] .capsule__bloom {
+  background-image: var(--bloom-effort);
+}
+
+.pbtn[hidden] {
+  display: none;
+}
+
+@media (hover: hover) {
+  .pbtn:hover {
+    background: color-mix(in srgb, var(--glass) 82%, var(--ink) 5%);
+  }
+
+  .pbtn--small:hover {
+    background: color-mix(in srgb, var(--glass-quiet) 72%, var(--ink) 6%);
+  }
+}
+
+.pchip {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(32 * var(--pt));
+  margin: 0;
+  padding: 0 calc(12 * var(--pt));
+  border: 0;
+  border-radius: calc(16 * var(--pt));
+  background: var(--fill);
+  box-shadow: inset 0 0 0 var(--hairline-width) transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(12.5 * var(--pt));
+  line-height: 1.2;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, transform var(--spring-press-ms) var(--spring-press);
+}
+
+.pchip:active {
+  background: var(--pressed);
+  transform: scale(0.95);
+}
+
+.pchip[aria-pressed="true"] {
+  background: var(--chosen);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--label-edge), var(--chip-lift);
+  font-weight: 700;
+}
+
+.pchip[disabled] {
+  color: var(--upcoming);
+  cursor: default;
+}
+
+.pchip[disabled]:active {
+  transform: none;
+}
+
+.pchip--mini {
+  height: calc(26 * var(--pt));
+  padding: 0 calc(10 * var(--pt));
+  border-radius: calc(13 * var(--pt));
+  font-size: calc(12 * var(--pt));
+}
+
+@media (hover: hover) {
+  .pchip:not([aria-pressed="true"]):not([disabled]):hover {
+    background: var(--pressed);
+  }
+}
+
+/* Compact list rows inside Fuel and You. */
+.prows {
+  margin: calc(6 * var(--pt)) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prow {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--pt));
+  min-height: calc(48 * var(--pt));
+  padding: calc(7 * var(--pt)) 0;
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.prow__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.prow__title {
+  overflow: hidden;
+  font-size: calc(14.5 * var(--pt));
+  line-height: calc(19 / 14.5);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.prow__detail {
+  overflow: hidden;
+  margin-top: calc(1 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(12 * var(--pt));
+  line-height: calc(16 / 12);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.prow.is-undone .prow__title {
+  color: var(--graphite);
+  font-weight: 400;
+}
+
+.prow__val {
+  flex: none;
+  color: var(--graphite);
+  font-size: calc(13.5 * var(--pt));
+  font-variant-numeric: tabular-nums;
+}
+
+.prow__del {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(26 * var(--pt));
+  height: calc(26 * var(--pt));
+  margin: 0 calc(-4 * var(--pt)) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--upcoming);
+  font-family: inherit;
+  font-size: calc(16 * var(--pt));
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.prow__del:active {
+  background: var(--pressed);
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .prow__del:hover {
+    background: var(--fill);
+    color: var(--ink);
+  }
+}
+
+/* ── In-phone Train ───────────────────────────────────────────────────── */
+
+.ptrain__tally {
+  margin-top: calc(10 * var(--pt));
+}
+
+.ptrain__tally[hidden] {
+  display: none;
+}
+
+.ptrain__status {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(44 * var(--pt));
+  margin-top: calc(14 * var(--pt));
+  padding: calc(8 * var(--pt)) calc(12 * var(--pt));
+  border-radius: calc(14 * var(--pt));
+  background: var(--fill);
+}
+
+.ptrain__status[hidden] {
+  display: none;
+}
+
+.ptrain__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--graphite);
+  font-size: calc(13 * var(--pt));
+  line-height: calc(18 / 13);
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrain__meta[hidden],
+.ptrain__rest[hidden],
+.ptrain__restbtns[hidden] {
+  display: none;
+}
+
+.ptrain__restrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--pt));
+}
+
+.ptrain__restlabel {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--pt));
+  font-size: calc(13.5 * var(--pt));
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrain__restlabel strong {
+  font-weight: 600;
+}
+
+.ptrain__restbtns {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--pt));
+}
+
+.ptrain__restbar {
+  overflow: hidden;
+  height: calc(2.5 * var(--pt));
+  margin-top: calc(7 * var(--pt));
+  border-radius: calc(2 * var(--pt));
+  background: var(--track);
+}
+
+.ptrain__restbar i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+  transform: scaleX(var(--p, 1));
+  transform-origin: 0 50%;
+  transition: transform 240ms linear;
+}
+
+.ptrain__card {
+  margin-top: calc(16 * var(--pt));
+  padding-top: calc(16 * var(--pt));
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.pview__head[hidden] ~ .ptrain__card {
+  margin-top: 0;
+  padding-top: calc(10 * var(--pt));
+  border-top: 0;
+}
+
+.ptrain__live[hidden],
+.ptrain__end[hidden],
+.ptrain__done[hidden] {
+  display: none;
+}
+
+.ptrain__name {
+  overflow: hidden;
+  font-size: calc(22 * var(--pt));
+  line-height: calc(27 / 22);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ptrain__sub {
+  margin-top: calc(2 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(14.5 * var(--pt));
+  line-height: calc(19 / 14.5);
+}
+
+.ptrain__range {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.ptrain__slot {
+  position: relative;
+  min-height: calc(20 * var(--pt));
+  margin-top: calc(8 * var(--pt));
+  font-size: calc(14 * var(--pt));
+  line-height: calc(19 / 14);
+}
+
+.ptrain__target {
+  color: var(--graphite);
+}
+
+.ptrain__target strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ptrain__beat {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  align-items: center;
+  gap: calc(5 * var(--pt));
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrain__beat[hidden] {
+  display: none;
+}
+
+.ptrain__beatmark {
+  flex: none;
+  width: calc(12 * var(--pt));
+  height: calc(12 * var(--pt));
+}
+
+.ptrain__figures {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(10 * var(--pt));
+  margin-top: calc(26 * var(--pt));
+}
+
+.ptrain__fig {
+  flex: 1;
+  min-width: 0;
+}
+
+.ptrain__figrow {
+  display: flex;
+  align-items: baseline;
+  gap: calc(5 * var(--pt));
+  padding-bottom: calc(4 * var(--pt));
+  border-bottom: 1px solid var(--mark);
+}
+
+.ptrain__num {
+  font-size: calc(58 * var(--pt));
+  line-height: calc(62 / 58);
+  font-weight: 200;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrain__unit {
+  color: var(--graphite);
+  font-size: calc(15 * var(--pt));
+  line-height: calc(20 / 15);
+}
+
+.ptrain__by {
+  align-self: flex-start;
+  margin-top: calc(22 * var(--pt));
+  color: var(--mark);
+  font-size: calc(22 * var(--pt));
+  line-height: 1;
+  font-weight: 300;
+}
+
+.ptrain__step {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(6 * var(--pt));
+  margin-top: calc(10 * var(--pt));
+}
+
+.pstep {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(36 * var(--pt));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(12 * var(--pt));
+  background: var(--fill);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(19 * var(--pt));
+  line-height: 1;
+  font-weight: 400;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, transform var(--spring-press-ms) var(--spring-press);
+}
+
+.pstep:active {
+  background: var(--pressed);
+  transform: scale(0.94);
+}
+
+@media (hover: hover) {
+  .pstep:hover {
+    background: var(--pressed);
+  }
+}
+
+.ptrain__cap {
+  display: block;
+  min-height: calc(16 * var(--pt));
+  margin-top: calc(6 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(12 * var(--pt));
+  line-height: calc(16 / 12);
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrain__tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(10 * var(--pt));
+  margin-top: calc(14 * var(--pt));
+}
+
+.ptrain__hint {
+  color: var(--upcoming);
+  font-family: var(--mono);
+  font-size: calc(11.5 * var(--pt));
+}
+
+.ptrain__live .pbtn--large {
+  margin-top: calc(24 * var(--pt));
+}
+
+.ptrain__end {
+  padding-top: calc(28 * var(--pt));
+}
+
+.ptrain__endtitle {
+  font-size: calc(26 * var(--pt));
+  line-height: calc(32 / 26);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.ptrain__endline {
+  margin-top: calc(6 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(15 * var(--pt));
+}
+
+.ptrain__end .pbtn--large {
+  margin-top: calc(28 * var(--pt));
+}
+
+.ptrain__done {
+  padding-top: calc(8 * var(--pt));
+}
+
+.ptrain__donetitle {
+  font-size: calc(28 * var(--pt));
+  line-height: calc(34 / 28);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.ptrain__doneline {
+  margin-top: calc(4 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(14 * var(--pt));
+}
+
+.ptrain__donetally {
+  margin-top: calc(24 * var(--pt));
+}
+
+.ptrain__reward {
+  margin-top: calc(22 * var(--pt));
+  font-size: calc(17 * var(--pt));
+  font-weight: 600;
+}
+
+.ptrain__facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(16 * var(--pt));
+  margin: calc(20 * var(--pt)) 0 0;
+  padding: calc(16 * var(--pt)) 0 0;
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.ptrain__facts dt {
+  color: var(--graphite);
+  font-size: calc(13 * var(--pt));
+}
+
+.ptrain__facts dd {
+  margin: calc(3 * var(--pt)) 0 0;
+  font-size: calc(20 * var(--pt));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrain__done .pbtn--large {
+  margin-top: calc(32 * var(--pt));
+}
+
+/* ── In-phone Fuel ────────────────────────────────────────────────────── */
+
+.pfuel__summary {
+  margin-top: calc(10 * var(--pt));
+}
+
+.pfuel__kcal {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--pt));
+}
+
+.pfuel__figure {
+  margin-left: calc(-2 * var(--pt));
+  font-size: calc(46 * var(--pt));
+  line-height: calc(50 / 46);
+  font-weight: 200;
+  letter-spacing: -0.022em;
+}
+
+.pfuel__meter {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: calc(12 * var(--pt));
+  font-size: calc(14.5 * var(--pt));
+}
+
+.pfuel__macros {
+  margin-top: calc(8 * var(--pt));
+  color: var(--upcoming);
+  font-size: calc(12.5 * var(--pt));
+  font-variant-numeric: tabular-nums;
+}
+
+.pfuel__quick {
+  margin-top: calc(16 * var(--pt));
+  padding-top: calc(12 * var(--pt));
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.pfuel__subhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(8 * var(--pt));
+  font-size: calc(13 * var(--pt));
+  font-weight: 600;
+}
+
+.pfuel__subnote {
+  color: var(--graphite);
+  font-size: calc(12 * var(--pt));
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.pfuel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--pt));
+  margin-top: calc(8 * var(--pt));
+}
+
+.pfuel__change {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--pt));
+  margin-top: calc(14 * var(--pt));
+  padding: calc(10 * var(--pt)) 0;
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.pfuel__changetext {
+  flex: 1;
+  min-width: 0;
+}
+
+.pfuel__changetitle {
+  font-size: calc(14 * var(--pt));
+  line-height: calc(18 / 14);
+  font-weight: 600;
+}
+
+.pfuel__changeline {
+  margin-top: calc(1 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(12 * var(--pt));
+  line-height: calc(16 / 12);
+}
+
+.pfuel__log {
+  margin-top: calc(4 * var(--pt));
+  padding-top: calc(10 * var(--pt));
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.pfuel__more {
+  margin-top: calc(4 * var(--pt));
+  color: var(--upcoming);
+  font-size: calc(12 * var(--pt));
+  text-align: center;
+}
+
+.pfuel__more[hidden] {
+  display: none;
+}
+
+/* ── In-phone You ─────────────────────────────────────────────────────── */
+
+.pyou__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--pt));
+  color: var(--graphite);
+  font-size: calc(12.5 * var(--pt));
+  font-weight: 500;
+}
+
+.pyou__bdot {
+  width: calc(6 * var(--pt));
+  height: calc(6 * var(--pt));
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.pyou__week {
+  margin-top: calc(14 * var(--pt));
+}
+
+.pyou__rowhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(8 * var(--pt));
+}
+
+.pyou__label {
+  font-size: calc(14.5 * var(--pt));
+  font-weight: 600;
+}
+
+.pyou__val {
+  color: var(--graphite);
+  font-size: calc(13.5 * var(--pt));
+  font-variant-numeric: tabular-nums;
+}
+
+.pyou__val strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.pyou__sub {
+  color: var(--upcoming);
+  font-size: calc(12 * var(--pt));
+}
+
+.pyou__mono {
+  overflow: hidden;
+  color: var(--graphite);
+  font-family: var(--mono);
+  font-size: calc(11.5 * var(--pt));
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pyou__bars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: calc(6 * var(--pt));
+  margin-top: calc(8 * var(--pt));
+}
+
+.pyou__bars i {
+  display: block;
+  height: calc(4 * var(--pt));
+  border-radius: calc(2 * var(--pt));
+  background: var(--track);
+  transition: background-color 240ms ease;
+}
+
+.pyou__bars i.is-done {
+  background: var(--ink);
+}
+
+.pyou__section {
+  margin-top: calc(16 * var(--pt));
+  padding-top: calc(14 * var(--pt));
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.pyou__trend {
+  display: block;
+  width: 100%;
+  height: calc(76 * var(--pt));
+  margin-top: calc(8 * var(--pt));
+  overflow: visible;
+}
+
+.pyou__asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(8 * var(--pt));
+  margin-top: calc(10 * var(--pt));
+}
+
+.pyou__activity .prows {
+  margin-top: calc(8 * var(--pt));
+}
+
+/* The phone comes up as the page does: once, from a little below, and then
+   it is part of the page and scrolls with it. Without the script it is
+   simply there. */
+.js .phone__rise {
+  opacity: 0;
+  transform: translate3d(0, calc(36 * var(--pt)), 0) scale(0.976);
+  transform-origin: 50% 62%;
+}
+
+.js .phone.is-up .phone__rise {
+  opacity: 1;
+  transform: none;
+  transition: opacity 640ms var(--ease-out), transform 1180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Under a pointer the phone leans a few degrees toward it and the light on
+   its band moves with it; assets/home.js only names where the pointer is,
+   and the lean itself is the browser's. A finger never leans it. */
+@media (hover: hover) and (pointer: fine) {
+  .phone__tilt {
+    transform: perspective(1500px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+    transition: transform 1000ms var(--ease-out);
+    will-change: transform;
+  }
+
+  .phone__body {
+    transition: background-position 1000ms var(--ease-out);
+  }
+}
+
+/* ── A part of the app ────────────────────────────────────────────────── */
+
+.pillar {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "text" "stage" "aside" "note";
+  row-gap: 36px;
+  max-width: calc(var(--wide) + 2 * var(--page-x));
+  margin: 0 auto;
+  padding: clamp(96px, 17vh, 176px) var(--page-x) 0;
+  /* A link to a part lands with its title a little under the top, the part before out of sight. */
+  scroll-margin-top: calc(40px - clamp(96px, 17vh, 176px));
+}
+
+.pillar__text {
+  grid-area: text;
+}
+
+.pillar__stage {
+  grid-area: stage;
+}
+
+.pillar__aside {
+  grid-area: aside;
+}
+
+.pillar__note {
+  grid-area: note;
+  margin: 0;
+  color: var(--upcoming);
+  font-family: var(--mono);
+  font-size: calc(12rem / 17);
+  line-height: calc(16 / 12);
+  text-wrap: pretty;
+}
+
+/* Named as the app's tabs are, in the app's large title. */
+.pillar__title {
+  margin: 0;
+  font-size: clamp(2.125rem, 1.45rem + 3vw, 4rem);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.pillar__lead {
+  max-width: 23em;
+  margin: 18px 0 0;
+  font-size: clamp(1.25rem, 1.08rem + 0.75vw, 1.75rem);
+  line-height: 1.26;
+  letter-spacing: -0.014em;
+  text-wrap: pretty;
+}
+
+.pillar__quiet {
+  max-width: 30em;
+  margin: 14px 0 0;
+  color: var(--graphite);
+  font-size: 1rem;
+  line-height: calc(22 / 17);
+  text-wrap: pretty;
+}
+
+@media (min-width: 900px) {
+  .pillar {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 1fr) minmax(0, 5fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "text . stage" "aside . stage" "note . stage";
+    column-gap: 24px;
+    row-gap: 44px;
+    align-items: start;
+    scroll-margin-top: calc(112px - clamp(96px, 17vh, 176px));
+  }
+
+  .pillar__stage {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  /* Fuel turns over: the day on the left, the words and Monday on the right. */
+  .pillar--fuel {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 1fr) minmax(0, 6fr);
+    grid-template-areas: "stage . text" "stage . aside" "stage . note";
+  }
+
+  .pillar--fuel .pillar__stage {
+    justify-content: flex-start;
+  }
+
+  .pillar--agents {
+    grid-template-rows: auto;
+    grid-template-areas: "text . stage";
+  }
+}
+
+/* ── The app's pieces, at the app's sizes ─────────────────────────────── */
+
+.artifact {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(390 * var(--u));
+  font-size: calc(17 * var(--u));
+  line-height: calc(22 / 17);
+}
+
+/* A rule opens each piece. It is drawn in from the text edge as the piece comes into view. */
+.artifact::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--hairline-width);
+  background: var(--hairline);
+  transform-origin: 0 50%;
+}
+
+.lock::before {
+  content: none;
+}
+
+.artifact p,
+.artifact h3 {
+  margin: 0;
+}
+
+.artifact__foot {
+  margin-top: calc(18 * var(--u)) !important;
+  padding-top: calc(12 * var(--u));
+  border-top: var(--hairline-width) solid var(--hairline);
+  color: var(--upcoming);
+  font-family: var(--mono);
+  font-size: calc(12 * var(--u));
+  line-height: calc(16 / 12);
+}
+
+/* A group's heading, as Section draws one. */
+.sechead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--u));
+  min-height: calc(44 * var(--u));
+  padding-top: calc(8 * var(--u));
+}
+
+.sechead__title {
+  font-size: calc(20 * var(--u));
+  line-height: calc(25 / 20);
+  font-weight: 600;
+}
+
+.sechead__note {
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+}
+
+.sechead--rows {
+  margin-top: calc(26 * var(--u));
+  padding-top: 0;
+}
+
+/* List rows: a medium title over one quiet line, rules between them. */
+.rows {
+  margin: calc(14 * var(--u)) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sechead--rows + .rows {
+  margin-top: 0;
+}
+
+.row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  min-height: calc(60 * var(--u));
+  padding: calc(10 * var(--u)) 0;
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.row__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.row__title {
+  overflow: hidden;
+  font-size: calc(17 * var(--u));
+  line-height: calc(22 / 17);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.row__detail {
+  overflow: hidden;
+  margin-top: calc(1 * var(--u)) !important;
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.row__value {
+  align-self: flex-start;
+  margin-top: calc(2 * var(--u));
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+  font-variant-numeric: tabular-nums;
+}
+
+/* An agent's entry reads whole, on a second line when it must, as in the app. */
+.row--action .row__title,
+.row--action .row__detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  text-wrap: pretty;
+}
+
+/* An agent's entry once undone: it recedes through its words. */
+.row.is-undone .row__title {
+  color: var(--graphite);
+  font-weight: 400;
+}
+
+/* A row arriving or leaving: it opens its own room, fades in, and leaves to
+   the left as a swiped row does. */
+.row.is-entering,
+.row.is-leaving {
+  overflow: hidden;
+}
+
+/* Capsule: what is pressed. Glass with an ink title; under the finger it
+   gives a little and lights from the fingertip. */
+.capsule {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(44 * var(--u));
+  margin: 0;
+  padding: 0 calc(20 * var(--u));
+  border: 0;
+  border-radius: calc(22 * var(--u));
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--glass-edge);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(16 * var(--u));
+  line-height: calc(20 / 16);
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  backdrop-filter: blur(18px) saturate(1.7);
+  transition: transform var(--spring-press-ms) var(--spring-press);
+}
+
+.capsule__label {
+  position: relative;
+  transition: opacity 140ms ease;
+}
+
+.capsule--quiet {
+  background: var(--glass-quiet);
+  box-shadow: inset 0 0 0 1px var(--glass-quiet-edge);
+  font-weight: 500;
+}
+
+.capsule--large {
+  height: calc(54 * var(--u));
+  padding: 0 calc(26 * var(--u));
+  border-radius: calc(27 * var(--u));
+  font-size: calc(17 * var(--u));
+  line-height: calc(22 / 17);
+}
+
+.capsule--fill {
+  display: flex;
+  width: 100%;
+}
+
+/* Beside a line of text: 36 pt drawn, with a 44 pt target. */
+.capsule--small {
+  min-width: calc(72 * var(--u));
+  height: calc(36 * var(--u));
+  padding: 0 calc(14 * var(--u));
+  border-radius: calc(18 * var(--u));
+  overflow: visible;
+}
+
+.capsule--small::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.capsule.is-down {
+  transform: scale(0.96);
+}
+
+.capsule--fill.is-down {
+  transform: scale(0.985);
+}
+
+.capsule[disabled] {
+  background: var(--track);
+  box-shadow: none;
+  color: var(--upcoming);
+  cursor: default;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The light from the fingertip, clipped to the capsule's shape. */
+.capsule__clip {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.capsule__bloom {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(834 * var(--u));
+  height: calc(834 * var(--u));
+  background-image: var(--bloom);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.capsule[data-tone="effort"] .capsule__bloom {
+  background-image: var(--bloom-effort);
+}
+
+@media (hover: hover) {
+  .capsule:not([disabled]):hover {
+    background: color-mix(in srgb, var(--glass) 82%, var(--ink) 4%);
+  }
+
+  .capsule--quiet:not([disabled]):hover {
+    background: color-mix(in srgb, var(--glass-quiet) 70%, var(--ink) 5%);
+  }
+}
+
+/* Chip: a quiet action pill, lifted on the fill once chosen. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(8 * var(--u));
+}
+
+.chip {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(34 * var(--u));
+  margin: 0;
+  padding: 0 calc(14 * var(--u));
+  border: 0;
+  border-radius: calc(17 * var(--u));
+  background: var(--fill);
+  box-shadow: inset 0 0 0 var(--hairline-width) transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(13 * var(--u));
+  line-height: calc(18 / 13);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: background-color 160ms ease, transform var(--spring-press-ms) var(--spring-press);
+}
+
+/* 34 pt drawn, 44 to touch. */
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+
+.chip:active {
+  background: var(--pressed);
+  transform: scale(0.96);
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--chosen);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--label-edge), var(--chip-lift);
+  font-weight: 700;
+}
+
+.chip[disabled] {
+  color: var(--upcoming);
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .chip:not([aria-pressed="true"]):not([disabled]):hover {
+    background: var(--pressed);
+  }
+}
+
+/* Choices on one shared track, as a segmented control: clear at rest, lifted when chosen. */
+.chips--track {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: calc(2 * var(--u));
+  padding: calc(2 * var(--u));
+  border-radius: calc(19 * var(--u));
+  background: var(--fill);
+}
+
+.chips--track .chip {
+  min-width: 0;
+  padding: 0 calc(2 * var(--u));
+  background: transparent;
+}
+
+.chips--track .chip:active {
+  background: var(--pressed);
+}
+
+.chips--track .chip[aria-pressed="true"] {
+  background: var(--chosen);
+}
+
+@media (hover: hover) {
+  .chips--track .chip:not([aria-pressed="true"]):not([disabled]):hover {
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+}
+
+/* A thin progress line: ink, filling toward the target. */
+.track {
+  overflow: hidden;
+  height: calc(3 * var(--u));
+  margin-top: calc(8 * var(--u));
+  border-radius: calc(2 * var(--u));
+  background: var(--track);
+}
+
+.track i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+  transform: scaleX(var(--p, 0));
+  transform-origin: 0 50%;
+  transition: transform 650ms var(--ease-track);
+}
+
+[dir="rtl"] .track i {
+  transform-origin: 100% 50%;
+}
+
+.track--kcal i {
+  --p: 0.2038;
+}
+
+.track--protein i {
+  --p: 0.2833;
+}
+
+/* A figure whose digits roll when it changes, as iOS's own do. */
+.roll {
+  display: inline-flex;
+  white-space: pre;
+}
+
+.roll__cell {
+  position: relative;
+  display: inline-block;
+}
+
+.roll__ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* ── Train: a live set ────────────────────────────────────────────────── */
+
+.session__head {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  padding-top: calc(16 * var(--u));
+}
+
+.session__day {
+  flex: 1;
+  min-width: 0;
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+  font-weight: 500;
+}
+
+.session__clock {
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The set tally: one stroke a set, in fives. Logged strokes are ink, the next
+   set's stands taller in the live red, sets still to do are in `mark`, and a
+   finished five is closed with a diagonal. */
+.tally {
+  --h: 16;
+  --rise: 8;
+  --strike-len: 43.58;
+  --strike-turn: -25.2deg;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: calc(14 * var(--u));
+  row-gap: calc(10 * var(--u));
+  min-height: calc((var(--h) + var(--rise)) * var(--u));
+  margin-top: calc(14 * var(--u));
+}
+
+.tally--tall {
+  --h: 22;
+  --rise: 0;
+  --strike-len: 46.5;
+  --strike-turn: -32.9deg;
+  margin-top: calc(20 * var(--u));
+}
+
+.tally__group {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: calc(6 * var(--u));
+  min-height: calc((var(--h) + var(--rise)) * var(--u));
+}
+
+.stroke {
+  display: block;
+  width: calc(2 * var(--u));
+  height: calc(var(--h) * var(--u));
+  border-radius: calc(1.25 * var(--u));
+  background: var(--mark);
+  transform-origin: 50% 100%;
+  transition: height var(--spring-tally-ms) var(--spring-tally), background-color 140ms ease;
+}
+
+.stroke.is-logged {
+  background: var(--ink);
+}
+
+.stroke.is-next {
+  width: calc(2.5 * var(--u));
+  height: calc((var(--h) + var(--rise)) * var(--u));
+  background: var(--live);
+}
+
+.strike {
+  position: absolute;
+  bottom: calc((var(--h) / 2 - 1) * var(--u));
+  left: calc((17 - var(--strike-len) / 2) * var(--u));
+  width: calc(var(--strike-len) * var(--u));
+  height: calc(2 * var(--u));
+  border-radius: calc(1 * var(--u));
+  background: var(--ink);
+  opacity: 0;
+  transform: rotate(var(--strike-turn)) scaleX(0);
+  transform-origin: 50% 50%;
+  transition: transform var(--spring-tally-ms) var(--spring-tally), opacity 160ms ease;
+  pointer-events: none;
+}
+
+.tally__group.is-closed .strike {
+  opacity: 1;
+  transform: rotate(var(--strike-turn)) scaleX(1);
+}
+
+.setcard {
+  position: relative;
+  margin-top: calc(20 * var(--u));
+}
+
+/* The finished session opens the piece itself, where the header line was. */
+.session__head[hidden] + .tally[hidden] + .setcard {
+  margin-top: 0;
+  padding-top: calc(16 * var(--u));
+}
+
+.setcard__name {
+  font-size: calc(24 * var(--u));
+  line-height: calc(30 / 24);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.setcard__line {
+  margin-top: calc(2 * var(--u)) !important;
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+}
+
+.setcard__range {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* One quiet line: why the figures hold what they do, or for a moment after a
+   log, that the target was hit. */
+.setcard__slot {
+  position: relative;
+  min-height: calc(20 * var(--u));
+  margin-top: calc(6 * var(--u));
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+}
+
+.setcard__target strong {
+  font-weight: 600;
+}
+
+.setcard__beat {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  font-variant-numeric: tabular-nums;
+}
+
+.setcard__beatmark {
+  flex: none;
+  width: calc(12 * var(--u));
+  height: calc(12 * var(--u));
+}
+
+.figures {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(14 * var(--u));
+  min-height: calc(97 * var(--u));
+  margin-top: calc(14 * var(--u));
+}
+
+.figure__row {
+  display: flex;
+  align-items: baseline;
+  gap: calc(6 * var(--u));
+}
+
+/* A ruled line under the figure, as in a paper log: it can be written in. */
+.figure__value {
+  display: block;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--mark);
+  border-radius: 0;
+  font-size: calc(88 * var(--u));
+  line-height: calc(95 / 88);
+  font-weight: 200;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: border-color 140ms ease;
+}
+
+.figure__value.is-editing {
+  border-bottom-color: var(--ink);
+  box-shadow: 0 1px 0 0 var(--ink);
+}
+
+.figure__value:focus-visible {
+  outline-offset: 6px;
+}
+
+.figure__unit {
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+}
+
+/* Under a figure edited away from it, the target, as a paper log keeps the
+   last session in the margin. */
+.figure__caption {
+  display: block;
+  min-height: calc(16 * var(--u));
+  margin-top: calc(5 * var(--u));
+  color: var(--graphite);
+  font-family: var(--mono);
+  font-size: calc(12 * var(--u));
+  line-height: calc(16 / 12);
+}
+
+.figures__by {
+  margin-bottom: calc(47 * var(--u));
+  color: var(--graphite);
+  font-size: calc(35 * var(--u));
+  line-height: 1;
+  font-weight: 200;
+}
+
+.setcard__tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--u));
+  min-height: calc(44 * var(--u));
+  margin-top: calc(8 * var(--u));
+}
+
+/* − and +, as the app's key bar offers them while a figure is being typed. */
+.keys {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+}
+
+.keys__key {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  width: calc(52 * var(--u));
+  height: calc(34 * var(--u));
+  margin: 0;
+  padding: 0 0 calc(2 * var(--u));
+  border: 0;
+  border-radius: calc(17 * var(--u));
+  background: var(--fill);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(20 * var(--u));
+  line-height: 1;
+  font-weight: 400;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, transform var(--spring-press-ms) var(--spring-press);
+}
+
+.keys__key::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+
+.keys__key:active {
+  background: var(--pressed);
+  transform: scale(0.95);
+}
+
+.keys__step {
+  min-width: 4ch;
+  color: var(--graphite);
+  font-family: var(--mono);
+  font-size: calc(12 * var(--u));
+  line-height: calc(16 / 12);
+  text-align: center;
+}
+
+.setcard .capsule--fill {
+  margin-top: calc(12 * var(--u));
+}
+
+.setcard__endtitle {
+  font-size: calc(17 * var(--u));
+  line-height: calc(22 / 17);
+  font-weight: 600;
+}
+
+.setcard__end .capsule--fill {
+  margin-top: calc(14 * var(--u));
+}
+
+.setcard__reward {
+  margin-top: calc(20 * var(--u)) !important;
+}
+
+.facts {
+  margin: calc(20 * var(--u)) 0 0;
+  padding: calc(10 * var(--u)) 0;
+  border-top: var(--hairline-width) solid var(--hairline);
+  border-bottom: var(--hairline-width) solid var(--hairline);
+}
+
+.facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(12 * var(--u));
+  padding: calc(6 * var(--u)) 0;
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+}
+
+.facts dt {
+  color: var(--graphite);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.setcard__done .capsule--fill {
+  margin-top: calc(18 * var(--u));
+}
+
+/* The workout's Live Activity, on the surface the Lock Screen gives it. */
+.lock__card {
+  display: grid;
+  gap: calc(12 * var(--u));
+  padding: calc(16 * var(--u)) calc(18 * var(--u));
+  border-radius: calc(24 * var(--u));
+  background: var(--label);
+  box-shadow: inset 0 0 0 1px var(--label-edge);
+}
+
+.lock__row {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+}
+
+/* A 30 pt P, by its ink. */
+.lock__mark {
+  flex: none;
+  width: calc(19.9 * var(--u));
+  height: calc(21 * var(--u));
+  fill: var(--brand);
+}
+
+.lock__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.lock__name,
+.lock__detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lock__name {
+  font-size: calc(17 * var(--u));
+  line-height: calc(22 / 17);
+  font-weight: 600;
+}
+
+.lock__detail {
+  margin-top: calc(2 * var(--u)) !important;
+  color: var(--graphite);
+  font-size: calc(13 * var(--u));
+  line-height: calc(18 / 13);
+  font-variant-numeric: tabular-nums;
+}
+
+.lock__figure {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.lock__time {
+  font-size: calc(22 * var(--u));
+  line-height: calc(26 / 22);
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+}
+
+.lock.is-resting .lock__time {
+  font-size: calc(40 * var(--u));
+  line-height: calc(44 / 40);
+  font-weight: 200;
+  letter-spacing: -0.02em;
+}
+
+.lock__caption {
+  color: var(--graphite);
+  font-size: calc(13 * var(--u));
+  line-height: calc(18 / 13);
+}
+
+.lock__bar {
+  overflow: hidden;
+  height: calc(4 * var(--u));
+  border-radius: calc(2 * var(--u));
+  background: var(--track);
+}
+
+.lock__bar i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+  transform: scaleX(var(--p, 1));
+  transform-origin: 0 50%;
+}
+
+.lock__controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(8 * var(--u));
+}
+
+.lock__button {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  min-height: calc(36 * var(--u));
+  margin: 0;
+  padding: 0 calc(12 * var(--u));
+  border: 0;
+  border-radius: calc(10 * var(--u));
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(13 * var(--u));
+  line-height: calc(18 / 13);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: background-color 140ms ease;
+}
+
+.lock__button::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.lock__button:active {
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.lock__note {
+  max-width: 24em;
+  margin-top: calc(14 * var(--u)) !important;
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+  text-wrap: pretty;
+}
+
+/* ── Fuel: the day, and Monday ────────────────────────────────────────── */
+
+.kcal {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--u));
+  margin-top: calc(2 * var(--u)) !important;
+}
+
+/* The day's calories in SF's thin weight, its first digit's ink on the text edge. */
+.kcal__figure {
+  margin-left: calc(-2 * var(--u));
+  font-size: calc(56 * var(--u));
+  line-height: calc(60 / 56);
+  font-weight: 200;
+  letter-spacing: -0.022em;
+}
+
+.kcal__of {
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+}
+
+.meter {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(12 * var(--u));
+  margin-top: calc(16 * var(--u));
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+}
+
+.meter__label,
+.meter__of {
+  color: var(--graphite);
+}
+
+.meter__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.fuelday .chips {
+  margin-top: calc(24 * var(--u));
+}
+
+.change {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  min-height: calc(60 * var(--u));
+  padding: calc(6 * var(--u)) 0 calc(12 * var(--u));
+}
+
+.change__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.change__title {
+  font-size: calc(17 * var(--u));
+  line-height: calc(22 / 17);
+  font-weight: 500;
+}
+
+.change__line {
+  margin-top: calc(1 * var(--u)) !important;
+  color: var(--graphite);
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+  text-wrap: pretty;
+}
+
+/* Body weight: the smoothed line in ink, each weigh-in a dot in `mark`. */
+.trend {
+  margin: calc(10 * var(--u)) 0 0;
+  padding-top: calc(14 * var(--u));
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.trend__read {
+  min-height: calc(16 * var(--u));
+  color: var(--graphite);
+  font-family: var(--mono);
+  font-size: calc(12 * var(--u));
+  line-height: calc(16 / 12);
+  font-variant-numeric: tabular-nums;
+}
+
+.trend__plot {
+  display: block;
+  width: 100%;
+  height: calc(132 * var(--u));
+  margin-top: calc(8 * var(--u));
+  overflow: visible;
+  border-radius: 6px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.trend__dot {
+  fill: var(--mark);
+}
+
+.trend__line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.trend__end {
+  fill: var(--ink);
+  stroke: var(--ground);
+  stroke-width: 2;
+}
+
+.trend__cross {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+
+.trend__ring {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.trend__label {
+  fill: var(--graphite);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Agents ───────────────────────────────────────────────────────────── */
+
+/* The address an agent is given, and one tap to copy it: the app's own row. */
+.address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 30rem;
+  min-height: 64px;
+  margin-top: 34px;
+  border-top: var(--hairline-width) solid var(--hairline);
+  border-bottom: var(--hairline-width) solid var(--hairline);
+}
+
+.address__text {
+  min-width: 0;
+  padding: 10px 0;
+}
+
+.address__label {
+  margin: 0;
+  font-size: 1rem;
+  line-height: calc(22 / 17);
+  font-weight: 500;
+}
+
+.address__url {
+  display: block;
+  margin-top: 1px;
+  color: var(--graphite);
+  font-family: var(--mono);
+  font-size: calc(14rem / 17);
+  line-height: calc(20 / 14);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.scope {
+  max-width: 30rem;
+  margin: 28px 0 0;
+}
+
+.scope div {
+  display: grid;
+  grid-template-columns: 5.25rem minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 13px 0;
+  border-bottom: var(--hairline-width) solid var(--hairline);
+}
+
+.scope dt {
+  color: var(--graphite);
+  font-size: calc(15rem / 17);
+  line-height: calc(22 / 15);
+}
+
+.scope dd {
+  margin: 0;
+  font-size: 1rem;
+  line-height: calc(22 / 17);
+  text-wrap: pretty;
+}
+
+.agentlog .chips {
+  padding-top: calc(16 * var(--u));
+}
+
+/* What was asked, what the agent called, what hyPer answered. */
+.exchange {
+  display: grid;
+  gap: calc(8 * var(--u));
+  min-height: calc(112 * var(--u));
+  margin: calc(20 * var(--u)) 0 0;
+  align-content: start;
+}
+
+.exchange__line {
+  display: grid;
+  grid-template-columns: calc(52 * var(--u)) minmax(0, 1fr);
+  column-gap: calc(12 * var(--u));
+  align-items: baseline;
+}
+
+.exchange dt {
+  color: var(--graphite);
+  font-family: var(--mono);
+  font-size: calc(12 * var(--u));
+  line-height: calc(20 / 12);
+}
+
+.exchange dd {
+  margin: 0;
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 / 15);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.exchange .exchange__tool {
+  font-family: var(--mono);
+  font-size: calc(13 * var(--u));
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(4 * var(--u)) calc(14 * var(--u));
+  margin: calc(20 * var(--u)) 0 0;
+  padding: calc(14 * var(--u)) 0 0;
+  border-top: var(--hairline-width) solid var(--hairline);
+  list-style: none;
+  color: var(--upcoming);
+  font-family: var(--mono);
+  font-size: calc(12 * var(--u));
+  line-height: calc(16 / 12);
+}
+
+.tools li {
+  transition: color 240ms ease;
+}
+
+.tools li.is-called {
+  color: var(--ink);
+}
+
+.agentlog .artifact__foot {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: calc(12 * var(--u)) !important;
+}
+
+/* ── Where it stands ──────────────────────────────────────────────────── */
+
+.closing {
+  box-sizing: border-box;
+  max-width: calc(var(--wide) + 2 * var(--page-x));
+  margin: 0 auto;
+  padding: clamp(120px, 22vh, 240px) var(--page-x) clamp(88px, 14vh, 150px);
+}
+
+/* The emblem: a 48 pt P, as on the app's sign-in. */
+.closing__mark {
+  display: block;
+  width: 31.8px;
+  height: 33.6px;
+  fill: var(--brand);
+}
+
+.closing__title {
+  max-width: 12em;
+  margin: 22px 0 0;
+  font-size: clamp(2.125rem, 1.45rem + 3vw, 4rem);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.closing .address {
+  margin-top: 36px;
+}
+
+.closing__line {
+  max-width: 28em;
+  margin: 14px 0 0;
+  color: var(--graphite);
+  font-size: clamp(1.0625rem, 1rem + 0.3vw, 1.25rem);
+  line-height: 1.32;
+  text-wrap: pretty;
+}
+
+.foot {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 24px;
+  max-width: calc(var(--wide) + 2 * var(--page-x));
+  margin: 0 auto;
+  padding: 18px var(--page-x) calc(104px + env(safe-area-inset-bottom, 0px));
+  color: var(--graphite);
+  font-size: calc(13rem / 17);
+  line-height: calc(18 / 13);
+}
+
+.foot::before {
+  content: "";
+  flex: 0 0 100%;
+  height: var(--hairline-width);
+  margin-bottom: 8px;
+  background: var(--hairline);
+}
+
+.foot__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+
+/* A quiet link with a 44 px target. */
+.foot__links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--graphite);
+  text-decoration: none;
+  transition: color 160ms ease;
+}
+
+.foot__links a:hover {
+  color: var(--ink);
+}
+
+.foot__fine {
+  margin: 0;
+}
+
+@media (min-width: 900px) {
+  .foot {
+    padding-bottom: 40px;
+  }
+}
+
+/* ── The page's tab bar ───────────────────────────────────────────────── */
+
+/* Glass, floating over the page: at the foot on a phone, as the app's, and at
+   the head on a desk, where a pointer finds it. It keeps to the current part
+   while the page scrolls down and opens again on the way up. */
+.dock {
+  position: fixed;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  transform: translateX(-50%);
+}
+
+.dock__bar,
+.dock__look,
+.dock__rest {
+  background: var(--glass-bar);
+  box-shadow: inset 0 0 0 1px var(--glass-edge), var(--glass-lift);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: blur(24px) saturate(1.8);
+}
+
+.dock__bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 4px;
+  border-radius: 26px;
+}
+
+.dock__item {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  max-width: 120px;
+  height: 44px;
+  padding: 0 15px;
+  border-radius: 22px;
+  color: var(--graphite);
+  font-size: calc(15rem / 17);
+  line-height: 1;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 200ms ease, max-width 260ms var(--ease-out), padding 260ms var(--ease-out), opacity 90ms ease;
+}
+
+.dock__item[aria-current="true"] {
+  color: var(--ink);
+}
+
+.dock__item--home {
+  flex: none;
+  width: 44px;
+  padding: 0;
+}
+
+/* A 22 pt P, by its ink. */
+.dock__mark {
+  width: 14.6px;
+  height: 15.4px;
+  fill: var(--brand);
+}
+
+/* The current part's lozenge, sliding from one to the next. */
+.dock__pick {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: var(--pick-w, 44px);
+  height: 44px;
+  border-radius: 22px;
+  background: var(--pick);
+  opacity: var(--pick-o, 0);
+  transform: translateX(var(--pick-x, 4px));
+  transition: transform var(--spring-bar-ms) var(--spring-bar), width var(--spring-bar-ms) var(--spring-bar), opacity 200ms ease;
+}
+
+.dock.is-small .dock__item:not([aria-current="true"]):not(.dock__item--home) {
+  max-width: 0;
+  padding: 0;
+  opacity: 0;
+}
+
+.dock.is-small .dock__pick {
+  opacity: 0;
+}
+
+/* The appearance switch: its own round of glass beside the bar. */
+.dock__look {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 26px;
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--spring-press-ms) var(--spring-press);
+}
+
+.dock__look:active {
+  transform: scale(0.94);
+}
+
+.dock__look svg {
+  width: 20px;
+  height: 20px;
+}
+
+.look__ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.look__half,
+.look__full {
+  fill: currentColor;
+  transition: opacity 200ms ease;
+}
+
+.look__full {
+  opacity: 0;
+}
+
+.dock__look[data-look="light"] .look__half {
+  opacity: 0;
+}
+
+.dock__look[data-look="dark"] .look__full {
+  opacity: 1;
+}
+
+/* A rest in progress, kept in sight wherever the page is: the app's workout
+   bar. The red dot is the app's mark for what is live. */
+.dock__rest {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 18px 0 16px;
+  border-radius: 26px;
+  color: var(--ink);
+  font-size: calc(15rem / 17);
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.dock__rest::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+@media (min-width: 900px) {
+  .dock {
+    top: 18px;
+    bottom: auto;
+  }
+}
+
+/* A narrow phone: the same bar, a little closer. */
+@media (max-width: 360px) {
+  .dock {
+    gap: 6px;
+  }
+
+  .dock__item {
+    padding: 0 10px;
+  }
+
+  .dock__look {
+    width: 46px;
+  }
+}
+
+/* ── The intro ────────────────────────────────────────────────────────── */
+
+/* The app's cold launch, here: under a veil of the ground the red P blooms,
+   spells hyPer, folds the word back into itself and flies to its corner as
+   the page comes up. assets/home.js plays it; this only sets the stage. */
+.intro {
+  display: none;
+}
+
+.intro-on .intro {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: block;
+  pointer-events: none;
+}
+
+.intro__veil {
+  position: absolute;
+  inset: 0;
+  background: var(--ground);
+}
+
+.intro__flight {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+.intro__glyph {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  fill: var(--ink);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.intro__p {
+  fill: var(--brand);
+}
+
+/* The corner's mark waits unseen for the flying P to land on it. */
+.intro-on .brand .mark {
+  opacity: 0;
+}
+
+/* ── Coming into view ─────────────────────────────────────────────────── */
+
+/* A part of the page rises a little as it comes into view, as a screen's
+   content does in the app. Without the script it is simply there. */
+.js [data-reveal] {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 620ms var(--ease-out), transform 760ms var(--ease-rise);
+}
+
+.js [data-reveal].is-in {
+  opacity: 1;
+  transform: none;
+}
+
+.js [data-reveal][data-i="1"] {
+  transition-delay: 70ms;
+}
+
+.js [data-reveal][data-i="2"] {
+  transition-delay: 140ms;
+}
+
+.js [data-reveal][data-i="3"] {
+  transition-delay: 210ms;
+}
+
+.js [data-reveal][data-i="4"] {
+  transition-delay: 280ms;
+}
+
+.js [data-reveal] .artifact::before {
+  transform: scaleX(0);
+  transition: transform 1100ms var(--ease-out) 160ms;
+}
+
+.js [data-reveal].is-in .artifact::before {
+  transform: none;
+}
+
+/* ── Reduce Motion, Increase Contrast, less transparency, forced colours ── */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .js [data-reveal] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .js [data-reveal] .artifact::before {
+    transform: none;
+    transition: none;
+  }
+
+  /* The iPhone is simply there: it does not come up, lean or breathe, and its lines stand filled. */
+  .js .phone__rise {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .js .phone:not(.is-drawn) {
+    --phone-fill: 1;
+  }
+
+  .phone__tilt {
+    transform: none;
+    transition: none;
+  }
+
+  .phone__body,
+  .island,
+  .island__mark,
+  .island__clock,
+  .pbar__pick,
+  .pbar__tab,
+  .pbtn,
+  .pchip,
+  .pstep,
+  .today__capsule,
+  .today__tap,
+  .ptrain__restbar i {
+    transition: none;
+  }
+
+  .capsule,
+  .chip,
+  .keys__key,
+  .dock__look,
+  .dock__item,
+  .dock__pick,
+  .stroke,
+  .strike,
+  .track i,
+  .look-turning,
+  .look-turning * {
+    transition: none !important;
+  }
+
+  .capsule.is-down,
+  .capsule--fill.is-down,
+  .chip:active,
+  .keys__key:active,
+  .dock__look:active,
+  .island:active,
+  .pbar__tab:active,
+  .pbtn.is-down,
+  .pbtn--large.is-down,
+  .pchip:active,
+  .pstep:active,
+  .today__capsule.is-down {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  /* The way on nods a few times as the page opens, then rests with the rest of it. */
+  .hero__next svg {
+    animation: hero-next 2.6s var(--ease-in-out) 1.6s 5;
+  }
+
+  /* The next set's stroke breathes: with the phone's clocks, the one sign that
+     the session is live. Fourteen breaths, three quarters of a minute, from
+     the phone coming up or a set being logged; then it rests, as the glass
+     behind the page does. */
+  .phone.is-awake .stroke.is-next {
+    animation: phone-breath 3.2s var(--ease-in-out) 14;
+  }
+}
+
+@keyframes hero-next {
+  0%,
+  100% {
+    transform: none;
+  }
+
+  50% {
+    transform: translateY(2.5px);
+  }
+}
+
+@keyframes phone-breath {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.38;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .capsule,
+  .capsule--quiet {
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .chip {
+    box-shadow: inset 0 0 0 1px var(--graphite);
+  }
+
+  .chip[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .dock__bar,
+  .dock__look,
+  .dock__rest {
+    background: var(--ground);
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .lock__card {
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .dock__item {
+    color: var(--ink);
+  }
+
+  .dock__pick {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  /* The iPhone in outline: one firm edge in ink, no studio light or shadow. */
+  .phone__body {
+    background-image: none;
+    box-shadow: 0 0 0 1.5px var(--ink);
+  }
+
+  .phone__key {
+    background-image: none;
+    box-shadow: 0 0 0 1px var(--ink);
+  }
+
+  .island {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+  }
+
+  .island__clock {
+    color: rgb(255, 255, 255);
+  }
+
+  .today__capsule,
+  .today__capsule--small {
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .pbar,
+  .pbtn,
+  .pbtn--small {
+    background: var(--ground);
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .pbar__pick {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .pchip,
+  .pstep {
+    box-shadow: inset 0 0 0 1px var(--graphite);
+  }
+
+  .pchip[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .today__chevron {
+    stroke: var(--graphite);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .capsule,
+  .capsule--quiet {
+    background: var(--fill);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .pbar {
+    background: var(--label);
+  }
+
+  .pbtn,
+  .pbtn--small,
+  .today__capsule,
+  .today__capsule--small {
+    background: var(--fill);
+  }
+
+  .dock__bar,
+  .dock__look,
+  .dock__rest {
+    background: var(--label);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .capsule,
+  .chip,
+  .keys__key,
+  .lock__button,
+  .dock__bar,
+  .dock__look,
+  .dock__rest,
+  .lock__card,
+  .pbar,
+  .pbtn,
+  .pchip,
+  .pstep {
+    border: 1px solid ButtonText;
+  }
+
+  .pbar__pick {
+    border: 1.5px solid Highlight;
+    background: transparent;
+  }
+
+  .mark,
+  .closing__mark,
+  .lock__mark,
+  .dock__mark,
+  .today__mark,
+  .island__mark {
+    fill: CanvasText;
+  }
+
+  /* The iPhone in the reader's own colours: an outline, its screen, the island and the buttons each with an edge. */
+  .phone__body {
+    box-sizing: border-box;
+    border: 2px solid CanvasText;
+    background-image: none;
+    box-shadow: none;
+  }
+
+  .phone__glass {
+    box-shadow: none;
+  }
+
+  .phone__key,
+  .island__lens {
+    display: none;
+  }
+
+  .island,
+  .today__capsule {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .island,
+  .island__clock,
+  .island.is-resting .island__clock {
+    color: CanvasText;
+  }
+
+  .today__chevron {
+    stroke: CanvasText;
+  }
+
+  .stroke,
+  .strike,
+  .track i,
+  .lock__bar i,
+  .ptrain__restbar i,
+  .pyou__bars i.is-done,
+  .homebar {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .today__dot,
+  .pbar__live {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .stroke:not(.is-logged):not(.is-next) {
+    background: GrayText;
+  }
+
+  .stroke.is-next {
+    background: Highlight;
+  }
+
+  .glass {
+    display: none;
+  }
+}
+
+@media print {
+  .glass,
+  .dock,
+  .intro,
+  .skip {
+    display: none !important;
+  }
+
+  .js [data-reveal],
+  .js .phone__rise {
+    opacity: 1;
+    transform: none;
+  }
+
+  .js .phone:not(.is-drawn) {
+    --phone-fill: 1;
+  }
+
+  .intro-on .brand .mark {
+    opacity: 1;
+  }
+}
