@@ -15,8 +15,12 @@ export {
   DEFAULT_MACRO_TARGETS,
   DEVICE_ONLY_FOOD_NAME,
   KG_PER_LB,
+  MEAL_COMPOSITION_PREFIX,
   TOOL_DEFINITIONS,
+  dateInTimezone,
+  decodeMealCompositionForMcp,
   isDeviceOnlyFoodStub,
+  isValidIanaTimezone,
   kgToLb,
   lbToKg,
   todayUtcDate,
@@ -24,7 +28,7 @@ export {
 
 export const MCP_SERVER_INFO = {
   name: 'hyPer',
-  version: '1.0.0',
+  version: '1.1.0',
 } as const;
 
 export const SUPPORTED_PROTOCOL_VERSIONS = [
@@ -43,7 +47,7 @@ export const MCP_CORS_HEADERS = {
 } as const;
 
 const SERVER_INSTRUCTIONS =
-  'hyPer nutrition and body-weight tracker. Use get_day_summary to view daily macro targets, totals, meal groups, food logs, and recent weigh-ins. Use search_foods to find existing foods before calling log_food. Use update_food_log, delete_food_log, and log_body_weight to modify entries or record weigh-ins.';
+  'hyPer nutrition and body-weight tracker. Use get_day_summary to view daily macro targets, totals, meal groups, food logs, and recent weigh-ins (dates default to the user\'s saved timezone, or pass an IANA timezone like "America/Los_Angeles"). Use search_foods to find existing foods and composed meals before calling log_food. Use create_food to save reusable foods or ingredient-based composed meals without logging them, and update_food to edit a saved food\'s macros or ingredients. log_food, update_food_log, and delete_food_log all return updated day_totals and day_remaining. Use log_body_weight to record weigh-ins.';
 
 const MAX_BODY_BYTES = 1_048_576;
 const MAX_BATCH_SIZE = 20;

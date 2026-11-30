@@ -594,7 +594,7 @@ describe('the consent page', () => {
   it('says what hyPer’s server lets an agent do', () => {
     for (const line of [
       'Read your food diary, daily targets and recent weigh-ins',
-      'Search your saved foods and meals',
+      'Search, save and edit your foods and meals',
       'Log food and weigh-ins, and edit or delete food entries',
       'You can disconnect anytime from hyPer.',
       'Continue with Google',
@@ -613,7 +613,7 @@ describe('the consent page', () => {
     const tools = readFileSync(toolsFile, 'utf8');
     const names = [...tools.matchAll(/^\s{4}name: '([a-z_]+)',$/gm)].map((match) => match[1]).sort();
     // A new tool means the list of what an agent can do needs another look.
-    expect(names).toEqual(['delete_food_log', 'get_day_summary', 'log_body_weight', 'log_food', 'search_foods', 'update_food_log']);
+    expect(names).toEqual(['create_food', 'delete_food_log', 'get_day_summary', 'log_body_weight', 'log_food', 'search_foods', 'update_food', 'update_food_log']);
   });
 });
 

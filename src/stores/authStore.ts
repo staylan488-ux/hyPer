@@ -72,7 +72,7 @@ function isUnverifiedEmailUser(user: User) {
 interface AuthState {
   user: User | null;
   session: Session | null;
-  profile: { id: string; display_name: string | null } | null;
+  profile: { id: string; display_name: string | null; timezone?: string | null } | null;
   loading: boolean;
   initialized: boolean;
   /** Offline cold start with a stored session whose access token expired:
@@ -223,6 +223,32 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // a slow response for a previous account must not land after a switch
       if (!error && data && get().user?.id === data.id) {
         set({ profile: data });
+        // Keep the user's IANA timezone fresh for server-side defaults (e.g. MCP).
+        // Guarded by `'timezone' in data` so pre-migration backends stay quiet.
+        if (Object.prototype.hasOwnProperty.call(data, 'timezone')) {
+          try {
+            const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone?.trim();
+            if (localTz && localTz.length <= 80 && data.timezone !== localTz) {
+              void supabase
+                .from('profiles')
+                .update({ timezone: localTz })
+                .eq('id', userId)
+                .then(({ error: tzError }) => {
+                  if (!tzError && get().user?.id === userId) {
+                    set((state) => (
+                      state.profile && state.profile.id === userId
+                        ? { profile: { ...state.profile, timezone: localTz } }
+                        : state
+                    ));
+                  }
+                }, () => {
+                  // Best-effort timezone sync; ignore transient offline failures.
+                });
+            }
+          } catch {
+            // Intl timezone unavailable; leave stored timezone untouched.
+          }
+        }
       }
     } finally {
       if (profileRequestFor === userId) profileRequestFor = null;

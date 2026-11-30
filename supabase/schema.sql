@@ -25,6 +25,7 @@ GRANT SELECT, INSERT ON public.food_analysis_ledger TO service_role;
 CREATE TABLE IF NOT EXISTS profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   display_name TEXT,
+  timezone TEXT CONSTRAINT profiles_timezone_check CHECK (timezone IS NULL OR char_length(btrim(timezone)) BETWEEN 1 AND 80),
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -668,7 +669,7 @@ CREATE TABLE IF NOT EXISTS public.agent_actions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   client_id TEXT CHECK (client_id IS NULL OR char_length(client_id) <= 200),
   agent_name TEXT CHECK (agent_name IS NULL OR char_length(agent_name) <= 120),
-  tool_name TEXT NOT NULL CHECK (tool_name IN ('log_food', 'update_food_log', 'delete_food_log', 'log_body_weight')),
+  tool_name TEXT NOT NULL CHECK (tool_name IN ('log_food', 'update_food_log', 'delete_food_log', 'log_body_weight', 'create_food', 'update_food')),
   summary TEXT NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 300),
   undo_payload JSONB NOT NULL CHECK (octet_length(undo_payload::TEXT) <= 65536),
   undone_at TIMESTAMPTZ
