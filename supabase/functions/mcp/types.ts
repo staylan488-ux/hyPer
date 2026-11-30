@@ -86,8 +86,22 @@ export interface NewFoodInsert {
   fat: number;
   serving_size: number;
   serving_unit: string;
-  source: 'manual_entry';
+  source: 'manual_entry' | 'saved_meal';
   description?: string | null;
+}
+
+export interface FoodPatch {
+  name?: string;
+  calories?: number;
+  protein?: number;
+  carbs?: number;
+  fat?: number;
+  serving_size?: number;
+  serving_unit?: string;
+  source?: string;
+  description?: string | null;
+  external_source?: string | null;
+  external_id?: string | null;
 }
 
 export interface NewNutritionGroupInsert {
@@ -134,7 +148,9 @@ export type AgentActionToolName =
   | 'log_food'
   | 'update_food_log'
   | 'delete_food_log'
-  | 'log_body_weight';
+  | 'log_body_weight'
+  | 'create_food'
+  | 'update_food';
 
 export type AgentUndoPayload =
   | {
@@ -186,6 +202,40 @@ export type AgentUndoPayload =
       weight_id: string;
       kilograms: number;
       measured_at: string;
+    }
+  | {
+      kind: 'create_food';
+      food_id: string;
+      food_name: string;
+      calories: number;
+    }
+  | {
+      kind: 'update_food';
+      mode: 'snapshot';
+      food_name: string;
+      new_food_id: string;
+      old_food_id: string;
+      old_source: string;
+      old_calories: number;
+      new_calories: number;
+    }
+  | {
+      kind: 'update_food';
+      mode: 'in_place';
+      food_name: string;
+      food_id: string;
+      old_calories: number;
+      new_calories: number;
+      before: {
+        name: string;
+        calories: number;
+        protein: number;
+        carbs: number;
+        fat: number;
+        serving_size: number;
+        serving_unit: string;
+        description: string | null;
+      };
     };
 
 export interface NewAgentActionInsert {
@@ -214,6 +264,7 @@ export interface McpRepository {
   getFoodById(foodId: string): Promise<FoodRow | null>;
   searchUserFoods(userId: string, query: string | null, limit: number): Promise<FoodRow[]>;
   insertFood(food: NewFoodInsert): Promise<FoodRow>;
+  updateFood(userId: string, foodId: string, patch: FoodPatch): Promise<FoodRow | null>;
   insertNutritionGroup(group: NewNutritionGroupInsert): Promise<NutritionGroupRow>;
   updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number): Promise<void>;
   insertNutritionLogs(logs: NewNutritionLogInsert[]): Promise<NutritionLogRow[]>;
@@ -223,6 +274,10 @@ export interface McpRepository {
   insertBodyWeight(row: NewBodyWeightInsert): Promise<BodyWeightRow>;
   /** Records an undoable audit entry in public.agent_actions. Optional for partial test fakes. */
   insertAgentAction?(action: NewAgentActionInsert): Promise<AgentActionRow | null>;
+  /** Reads the user's saved IANA timezone from public.profiles. Optional for partial test fakes. */
+  getUserTimezone?(userId: string): Promise<string | null>;
+  /** Saves the user's IANA timezone to public.profiles. Optional for partial test fakes. */
+  updateUserTimezone?(userId: string, timezone: string): Promise<void>;
 }
 
 export interface ApprovalRefusal {

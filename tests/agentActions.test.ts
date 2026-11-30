@@ -337,4 +337,107 @@ describe('listAgentActions and undoAgentAction', () => {
     });
     expect(fromMock).not.toHaveBeenCalled();
   });
+
+  it('normalizes, formats, and undoes create_food and update_food (both snapshot and in_place modes)', async () => {
+    const created = normalizeAgentAction({
+      id: 'a-cf',
+      user_id: USER_ID,
+      created_at: new Date(2026, 10, 23, 15, 12).toISOString(),
+      client_id: 'c1',
+      agent_name: null,
+      tool_name: 'create_food',
+      summary: 'Saved Egg Panini',
+      undo_payload: { kind: 'create_food', food_id: 'f-1', food_name: 'Egg Panini', calories: 490 },
+      undone_at: null,
+    });
+    expect(created).not.toBeNull();
+    expect(formatAgentActionDetail(created!, { todayKey: '2026-11-23', agentNamesByClientId: new Map([['c1', 'Claude']]) })).toBe(
+      'Claude · 490 kcal · Saved food · Today, 3:12 PM',
+    );
+
+    const retireFood = chain({ data: null, error: null });
+    const markOk = chain({ data: null, error: null });
+    fromMock.mockImplementation((table: string) => (table === 'foods' ? retireFood : markOk));
+    const undoCreated = await undoAgentAction(USER_ID, created!, new Date('2026-11-23T16:00:00Z'));
+    expect(undoCreated).toEqual({ undoneAt: '2026-11-23T16:00:00.000Z', affected: 'meals' });
+    expect(retireFood.update).toHaveBeenCalledWith({ source: 'manual_entry', external_source: null, external_id: null });
+
+    const snapUpdate = normalizeAgentAction({
+      id: 'a-uf1',
+      user_id: USER_ID,
+      created_at: new Date(2026, 10, 23, 15, 12).toISOString(),
+      client_id: 'c1',
+      agent_name: null,
+      tool_name: 'update_food',
+      summary: 'Updated Egg Panini',
+      undo_payload: {
+        kind: 'update_food',
+        mode: 'snapshot',
+        food_name: 'Egg Panini',
+        new_food_id: 'f-2',
+        old_food_id: 'f-1',
+        old_source: 'saved_meal',
+        old_calories: 450,
+        new_calories: 520,
+      },
+      undone_at: null,
+    });
+    expect(formatAgentActionDetail(snapUpdate!, { todayKey: '2026-11-23', agentNamesByClientId: new Map([['c1', 'Claude']]) })).toBe(
+      'Claude · 450 → 520 kcal · Today, 3:12 PM',
+    );
+
+    const retireNew = chain({ data: null, error: null });
+    const restoreOld = chain({ data: null, error: null });
+    const markSnap = chain({ data: null, error: null });
+    fromMock
+      .mockReturnValueOnce(retireNew)
+      .mockReturnValueOnce(restoreOld)
+      .mockReturnValueOnce(markSnap);
+    await expect(undoAgentAction(USER_ID, snapUpdate!, new Date('2026-11-23T16:00:00Z'))).resolves.toEqual({
+      undoneAt: '2026-11-23T16:00:00.000Z',
+      affected: 'meals',
+    });
+    expect(retireNew.eq).toHaveBeenCalledWith('id', 'f-2');
+    expect(restoreOld.update).toHaveBeenCalledWith({ source: 'saved_meal' });
+    expect(restoreOld.eq).toHaveBeenCalledWith('id', 'f-1');
+
+    const inPlaceUpdate = normalizeAgentAction({
+      id: 'a-uf2',
+      user_id: USER_ID,
+      created_at: new Date(2026, 10, 23, 15, 12).toISOString(),
+      client_id: 'c1',
+      agent_name: null,
+      tool_name: 'update_food',
+      summary: 'Updated Egg Panini',
+      undo_payload: {
+        kind: 'update_food',
+        mode: 'in_place',
+        food_name: 'Egg Panini',
+        food_id: 'f-2',
+        old_calories: 520,
+        new_calories: 560,
+        before: {
+          name: 'Egg Panini',
+          calories: 520,
+          protein: 32,
+          carbs: 40,
+          fat: 20,
+          serving_size: 1,
+          serving_unit: 'meal',
+          description: null,
+        },
+      },
+      undone_at: null,
+    });
+    const restoreInPlace = chain({ data: { id: 'f-2' }, error: null });
+    const markInPlace = chain({ data: null, error: null });
+    fromMock
+      .mockReturnValueOnce(restoreInPlace)
+      .mockReturnValueOnce(markInPlace);
+    await expect(undoAgentAction(USER_ID, inPlaceUpdate!, new Date('2026-11-23T16:00:00Z'))).resolves.toEqual({
+      undoneAt: '2026-11-23T16:00:00.000Z',
+      affected: 'meals',
+    });
+    expect(restoreInPlace.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Egg Panini', calories: 520 }));
+  });
 });

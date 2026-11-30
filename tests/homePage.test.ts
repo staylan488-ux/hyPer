@@ -96,8 +96,9 @@ describe('the landing page', () => {
     const consent = read('oauth/consent/index.html');
     expect(consent).toContain('Read your food diary, daily targets and recent weigh-ins');
     expect(page).toContain('Your food diary, daily targets and recent weigh-ins.');
+    expect(consent).toContain('Search, save and edit your foods and meals');
     expect(consent).toContain('Log food and weigh-ins, and edit or delete food entries');
-    expect(page).toContain('Food and weigh-ins. It can edit or delete food entries.');
+    expect(page).toContain('Food and weigh-ins. It can save or edit meals, and edit or delete food entries.');
     expect(consent).toContain('You can disconnect anytime from hyPer.');
     expect(page).toContain('disconnect it anytime from hyPer.');
   });

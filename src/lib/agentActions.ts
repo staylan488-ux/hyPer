@@ -12,7 +12,9 @@ export type AgentActionToolName =
   | 'log_food'
   | 'update_food_log'
   | 'delete_food_log'
-  | 'log_body_weight';
+  | 'log_body_weight'
+  | 'create_food'
+  | 'update_food';
 
 export type AgentMealName = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
@@ -66,6 +68,40 @@ export type AgentUndoPayload =
       weight_id: string;
       kilograms: number;
       measured_at: string;
+    }
+  | {
+      kind: 'create_food';
+      food_id: string;
+      food_name: string;
+      calories: number;
+    }
+  | {
+      kind: 'update_food';
+      mode: 'snapshot';
+      food_name: string;
+      new_food_id: string;
+      old_food_id: string;
+      old_source: string;
+      old_calories: number;
+      new_calories: number;
+    }
+  | {
+      kind: 'update_food';
+      mode: 'in_place';
+      food_name: string;
+      food_id: string;
+      old_calories: number;
+      new_calories: number;
+      before: {
+        name: string;
+        calories: number;
+        protein: number;
+        carbs: number;
+        fat: number;
+        serving_size: number;
+        serving_unit: string;
+        description: string | null;
+      };
     };
 
 export interface AgentAction {
@@ -88,6 +124,8 @@ const VALID_TOOLS = new Set<AgentActionToolName>([
   'update_food_log',
   'delete_food_log',
   'log_body_weight',
+  'create_food',
+  'update_food',
 ]);
 const VALID_MEALS = new Set<AgentMealName>(['breakfast', 'lunch', 'dinner', 'snack']);
 
@@ -195,6 +233,71 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
     };
   }
 
+  if (raw.kind === 'create_food') {
+    const foodId = typeof raw.food_id === 'string' ? raw.food_id.trim() : '';
+    if (!foodId) return null;
+    return {
+      kind: 'create_food',
+      food_id: foodId,
+      food_name: typeof raw.food_name === 'string' && raw.food_name.trim() ? raw.food_name.trim() : 'Saved food',
+      calories: asFiniteNumber(raw.calories) ?? 0,
+    };
+  }
+
+  if (raw.kind === 'update_food') {
+    const foodName = typeof raw.food_name === 'string' && raw.food_name.trim() ? raw.food_name.trim() : 'Saved food';
+    const oldCalories = asFiniteNumber(raw.old_calories) ?? 0;
+    const newCalories = asFiniteNumber(raw.new_calories) ?? 0;
+    if (raw.mode === 'snapshot') {
+      const newFoodId = typeof raw.new_food_id === 'string' ? raw.new_food_id.trim() : '';
+      const oldFoodId = typeof raw.old_food_id === 'string' ? raw.old_food_id.trim() : '';
+      const oldSource = typeof raw.old_source === 'string' && raw.old_source.trim() ? raw.old_source.trim() : 'saved_meal';
+      if (!newFoodId || !oldFoodId) return null;
+      return {
+        kind: 'update_food',
+        mode: 'snapshot',
+        food_name: foodName,
+        new_food_id: newFoodId,
+        old_food_id: oldFoodId,
+        old_source: oldSource,
+        old_calories: oldCalories,
+        new_calories: newCalories,
+      };
+    }
+    if (raw.mode === 'in_place' && isRecord(raw.before)) {
+      const foodId = typeof raw.food_id === 'string' ? raw.food_id.trim() : '';
+      const name = typeof raw.before.name === 'string' ? raw.before.name.trim() : '';
+      const calories = asFiniteNumber(raw.before.calories);
+      const protein = asFiniteNumber(raw.before.protein);
+      const carbs = asFiniteNumber(raw.before.carbs);
+      const fat = asFiniteNumber(raw.before.fat);
+      const servingSize = asFiniteNumber(raw.before.serving_size);
+      const servingUnit = typeof raw.before.serving_unit === 'string' && raw.before.serving_unit.trim() ? raw.before.serving_unit.trim() : 'serving';
+      if (!foodId || !name || calories === null || protein === null || carbs === null || fat === null || servingSize === null) {
+        return null;
+      }
+      return {
+        kind: 'update_food',
+        mode: 'in_place',
+        food_name: foodName,
+        food_id: foodId,
+        old_calories: oldCalories,
+        new_calories: newCalories,
+        before: {
+          name,
+          calories,
+          protein,
+          carbs,
+          fat,
+          serving_size: servingSize,
+          serving_unit: servingUnit,
+          description: typeof raw.before.description === 'string' ? raw.before.description : null,
+        },
+      };
+    }
+    return null;
+  }
+
   return null;
 }
 
@@ -278,9 +381,13 @@ export async function undoAgentAction(
   userId: string,
   action: AgentAction,
   now: Date = new Date(),
-): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' }> {
+): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'meals' }> {
   const payload = action.undo_payload;
-  const affected: 'nutrition' | 'weight' = payload.kind === 'log_body_weight' ? 'weight' : 'nutrition';
+  const affected: 'nutrition' | 'weight' | 'meals' = payload.kind === 'log_body_weight'
+    ? 'weight'
+    : payload.kind === 'create_food' || payload.kind === 'update_food'
+      ? 'meals'
+      : 'nutrition';
 
   if (action.undone_at) {
     return { undoneAt: action.undone_at, affected };
@@ -352,6 +459,41 @@ export async function undoAgentAction(
       .eq('user_id', userId)
       .eq('source', 'manual');
     if (error) throw error;
+  } else if (payload.kind === 'create_food') {
+    // Retire to manual_entry rather than hard-deleting so any later log keeps its food row.
+    const { error } = await supabase
+      .from('foods')
+      .update({ source: 'manual_entry', external_source: null, external_id: null })
+      .eq('id', payload.food_id)
+      .eq('user_id', userId);
+    if (error) throw error;
+  } else if (payload.kind === 'update_food') {
+    if (payload.mode === 'snapshot') {
+      const { error: retireError } = await supabase
+        .from('foods')
+        .update({ source: 'manual_entry', external_source: null, external_id: null })
+        .eq('id', payload.new_food_id)
+        .eq('user_id', userId);
+      if (retireError) throw retireError;
+      const { error: restoreError } = await supabase
+        .from('foods')
+        .update({ source: payload.old_source })
+        .eq('id', payload.old_food_id)
+        .eq('user_id', userId);
+      if (restoreError) throw restoreError;
+    } else {
+      const { data, error } = await supabase
+        .from('foods')
+        .update(payload.before)
+        .eq('id', payload.food_id)
+        .eq('user_id', userId)
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        throw new Error('This saved food was already deleted.');
+      }
+    }
   }
 
   const undoneAt = now.toISOString();
@@ -432,6 +574,15 @@ export function formatAgentActionDetail(
     }
   } else if (payload.kind === 'delete_food_log') {
     if (payload.calories > 0) parts.push(formatWholeCalories(payload.calories));
+  } else if (payload.kind === 'create_food') {
+    if (payload.calories > 0) parts.push(formatWholeCalories(payload.calories));
+    parts.push('Saved food');
+  } else if (payload.kind === 'update_food') {
+    if (Math.round(payload.old_calories) !== Math.round(payload.new_calories)) {
+      parts.push(`${Math.round(payload.old_calories)} → ${formatWholeCalories(payload.new_calories)}`);
+    } else if (payload.new_calories > 0) {
+      parts.push(formatWholeCalories(payload.new_calories));
+    }
   }
 
   const when = agentActionTimeLabel(action.created_at, options.todayKey);

@@ -638,6 +638,9 @@ export async function undoRecentAgentAction(action: AgentAction): Promise<{ ok: 
     }));
     if (affected === 'weight') {
       void loadWeights({ all: useWeightStore.getState().all !== null });
+    } else if (affected === 'meals') {
+      void loadYouMeals();
+      void useFuelStore.getState().refreshAfterWrite();
     } else {
       void useFuelStore.getState().refreshAfterWrite();
     }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
+import { decodeMealComposition } from '@/lib/mealComposition';
 import { NOT_APPROVED, approvalRefusal } from '../supabase/functions/_shared/approval';
 import {
   DEFAULT_MACRO_TARGETS,
@@ -8,11 +9,16 @@ import {
   LATEST_PROTOCOL_VERSION,
   MCP_CORS_HEADERS,
   MCP_SERVER_INFO,
+  MEAL_COMPOSITION_PREFIX,
   createMcpHandler,
+  dateInTimezone,
+  decodeMealCompositionForMcp,
+  isValidIanaTimezone,
   kgToLb,
   lbToKg,
   type AgentActionRow,
   type BodyWeightRow,
+  type FoodPatch,
   type FoodRow,
   type MacroTargetRow,
   type McpRepository,
@@ -43,6 +49,7 @@ interface MemoryDb {
   logs: NutritionLogRow[];
   macroTargets: Map<string, MacroTargetRow>;
   profiles: Map<string, NutritionProfileRow>;
+  timezones: Map<string, string>;
   weights: BodyWeightRow[];
   agentActions: AgentActionRow[];
 }
@@ -62,6 +69,7 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
     logs: [...(seed.logs ?? [])],
     macroTargets: new Map(seed.macroTargets ?? []),
     profiles: new Map(seed.profiles ?? []),
+    timezones: new Map(seed.timezones ?? []),
     weights: [...(seed.weights ?? [])],
     agentActions: [...(seed.agentActions ?? [])],
   };
@@ -113,6 +121,12 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         };
         db.foods.push(row);
         return row;
+      },
+      async updateFood(userId: string, foodId: string, patch: FoodPatch) {
+        const found = db.foods.find((f) => f.id === foodId && f.user_id === callerUserId && f.user_id === userId);
+        if (!found) return null;
+        Object.assign(found, patch);
+        return { ...found };
       },
       async insertNutritionGroup(group: NewNutritionGroupInsert) {
         if (
@@ -178,6 +192,13 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         };
         db.agentActions.push(inserted);
         return inserted;
+      },
+      async getUserTimezone(userId: string) {
+        if (userId !== callerUserId) return null;
+        return db.timezones.get(userId) ?? null;
+      },
+      async updateUserTimezone(userId: string, timezone: string) {
+        if (userId === callerUserId) db.timezones.set(userId, timezone);
       },
     };
   }
@@ -424,7 +445,7 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
     expect(await response.json()).toEqual({ jsonrpc: '2.0', id: 'p-1', result: {} });
   });
 
-  it('lists all 6 v1 tools with expected MCP annotations', async () => {
+  it('lists all 8 MCP tools with expected MCP annotations', async () => {
     const { handler } = makeHarness();
     const response = await handler(mcpPost({ jsonrpc: '2.0', id: 3, method: 'tools/list' }));
     expect(response.status).toBe(200);
@@ -433,6 +454,8 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
     expect(tools.map((t) => t.name)).toEqual([
       'get_day_summary',
       'search_foods',
+      'create_food',
+      'update_food',
       'log_food',
       'update_food_log',
       'delete_food_log',
@@ -442,6 +465,8 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
     const byName = new Map(tools.map((t) => [t.name, t]));
     expect(byName.get('get_day_summary')?.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     expect(byName.get('search_foods')?.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+    expect(byName.get('create_food')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+    expect(byName.get('update_food')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
     expect(byName.get('log_food')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
     expect(byName.get('update_food_log')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(byName.get('delete_food_log')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
@@ -1287,6 +1312,375 @@ describe('Agent action audit log (before/after undo snapshots)', () => {
     expect(db.weights).toHaveLength(1);
     expect(res.rpc.result?.structuredContent?.action_id).toBeUndefined();
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('agent_actions'), expect.anything());
+  });
+});
+
+describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone defaults & day_totals', () => {
+  it('create_food saves a flat food without logging it and records an undoable agent_action', async () => {
+    const { db, handler } = makeHarness();
+    const res = await callTool(handler, 'create_food', {
+      name: 'Two-Egg Panini',
+      calories: 480,
+      protein: 28,
+      carbs: 44,
+      fat: 20,
+      serving_size: 1,
+      serving_unit: 'panini',
+      description: 'Pressed on sourdough',
+    });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    expect(db.logs).toHaveLength(0);
+    expect(db.foods).toHaveLength(1);
+    expect(db.foods[0]).toMatchObject({
+      user_id: USER_ID,
+      name: 'Two-Egg Panini',
+      source: 'saved_meal',
+      calories: 480,
+      protein: 28,
+      carbs: 44,
+      fat: 20,
+      serving_size: 1,
+      serving_unit: 'panini',
+      description: 'Pressed on sourdough',
+    });
+    expect(res.rpc.result?.structuredContent).toMatchObject({
+      created: true,
+      food: {
+        id: db.foods[0].id,
+        name: 'Two-Egg Panini',
+        source: 'saved_meal',
+        calories: 480,
+        description: 'Pressed on sourdough',
+      },
+    });
+    expect(db.agentActions).toHaveLength(1);
+    expect(db.agentActions[0]).toMatchObject({
+      tool_name: 'create_food',
+      summary: 'Saved Two-Egg Panini',
+      undo_payload: { kind: 'create_food', food_id: db.foods[0].id, food_name: 'Two-Egg Panini', calories: 480 },
+    });
+  });
+
+  it('create_food builds composed meals compatible with decodeMealComposition and search_foods returns clean ingredients instead of JSON in description', async () => {
+    const breadId = 'f3000000-0000-4000-8000-000000000001';
+    const { db, handler } = makeHarness({
+      foods: [{
+        id: breadId,
+        user_id: USER_ID,
+        name: 'Sourdough Slice',
+        calories: 120,
+        protein: 4,
+        carbs: 24,
+        fat: 1,
+        serving_size: 1,
+        serving_unit: 'slice',
+        source: 'saved_meal',
+        fdc_id: null,
+        description: null,
+        created_at: '2026-11-20T08:00:00Z',
+      }],
+    });
+
+    const created = await callTool(handler, 'create_food', {
+      name: 'Egg Paninis',
+      ingredients: [
+        { food_id: breadId, servings: 2 },
+        { name: 'Large Egg', calories: 70, protein: 6, carbs: 0.4, fat: 5, servings: 2, serving_size: 1, serving_unit: 'egg' },
+        { name: 'Cheddar Slice', calories: 110, protein: 7, carbs: 1, fat: 9, servings: 1, serving_size: 1, serving_unit: 'slice' },
+      ],
+    });
+    expect(created.rpc.result?.isError).toBeUndefined();
+    expect(db.logs).toHaveLength(0);
+
+    const savedRow = db.foods.find((f) => f.name === 'Egg Paninis')!;
+    expect(savedRow.source).toBe('saved_meal');
+    expect(savedRow.serving_unit).toBe('meal');
+    expect(savedRow.calories).toBe(490);
+    expect(savedRow.protein).toBe(27);
+    expect(savedRow.carbs).toBe(49.8);
+    expect(savedRow.fat).toBe(21);
+    expect(savedRow.description?.startsWith(MEAL_COMPOSITION_PREFIX)).toBe(true);
+
+    // Round-trip through the real iPhone app's decodeMealComposition parser.
+    const appDecoded = decodeMealComposition(savedRow.description);
+    expect(appDecoded).not.toBeNull();
+    expect(appDecoded?.ingredients).toHaveLength(3);
+    expect(appDecoded?.ingredients[0]).toMatchObject({ servings: 2, food: { id: breadId, name: 'Sourdough Slice', fdc_id: null } });
+    expect(appDecoded?.ingredients[1]).toMatchObject({ servings: 2, food: { name: 'Large Egg', calories: 70, fdc_id: null } });
+
+    // Structured MCP response & search_foods return clean ingredients and description: null (never a JSON blob).
+    const mcpDecoded = decodeMealCompositionForMcp(savedRow.description);
+    expect(mcpDecoded).toHaveLength(3);
+    expect(created.rpc.result?.structuredContent?.food).toMatchObject({
+      name: 'Egg Paninis',
+      calories: 490,
+      description: null,
+      is_composed_meal: true,
+      ingredients: [
+        { food_id: breadId, name: 'Sourdough Slice', servings: 2, calories: 240 },
+        { name: 'Large Egg', servings: 2, calories: 140, protein: 12 },
+        { name: 'Cheddar Slice', servings: 1, calories: 110 },
+      ],
+    });
+
+    const searched = await callTool(handler, 'search_foods', { query: 'panini' });
+    expect(searched.rpc.result?.isError).toBeUndefined();
+    const foods = searched.rpc.result?.structuredContent?.foods as Array<Record<string, unknown>>;
+    expect(foods).toHaveLength(1);
+    expect(foods[0]).toMatchObject({
+      name: 'Egg Paninis',
+      description: null,
+      is_composed_meal: true,
+    });
+    expect(foods[0].ingredients).toHaveLength(3);
+
+    // Mixing ingredients and flat macros is rejected cleanly.
+    const bad = await callTool(handler, 'create_food', {
+      name: 'Bad Mix',
+      calories: 300,
+      ingredients: [{ food_id: breadId }],
+    });
+    expect(bad.rpc.result?.isError).toBe(true);
+  });
+
+  it('update_food defaults to snapshot mode (preserving past logs) and supports update_past_logs: true in-place edits', async () => {
+    const paniniId = 'f4000000-0000-4000-8000-000000000001';
+    const usdaId = 'f4000000-0000-4000-8000-000000000002';
+    const { db, handler } = makeHarness({
+      foods: [
+        {
+          id: paniniId,
+          user_id: USER_ID,
+          name: 'Egg Panini',
+          calories: 450,
+          protein: 24,
+          carbs: 40,
+          fat: 20,
+          serving_size: 1,
+          serving_unit: 'meal',
+          source: 'saved_meal',
+          fdc_id: null,
+          description: null,
+          created_at: '2026-11-20T08:00:00Z',
+        },
+        {
+          id: usdaId,
+          user_id: null,
+          name: 'Banana, raw',
+          calories: 105,
+          protein: 1.3,
+          carbs: 27,
+          fat: 0.4,
+          serving_size: 1,
+          serving_unit: 'medium',
+          source: 'usda',
+          fdc_id: '173944',
+          description: null,
+          created_at: '2026-11-20T08:00:00Z',
+        },
+      ],
+      logs: [{
+        id: 'c4000000-0000-4000-8000-000000000001',
+        user_id: USER_ID,
+        date: '2026-11-21',
+        logged_at: '2026-11-21T16:00:00Z',
+        food_id: paniniId,
+        servings: 1,
+        meal_type: 'breakfast',
+        group_id: null,
+        sort_order: 0,
+        source: 'manual',
+      }],
+    });
+
+    // Rejects shared / USDA foods.
+    const usdaErr = await callTool(handler, 'update_food', { food_id: usdaId, calories: 99 });
+    expect(usdaErr.rpc.result?.isError).toBe(true);
+
+    // Default snapshot mode: creates new saved_meal row, retires old row, leaves Nov 21 log untouched.
+    const snap = await callTool(handler, 'update_food', {
+      food_id: paniniId,
+      calories: 520,
+      protein: 32,
+    });
+    expect(snap.rpc.result?.isError).toBeUndefined();
+    const newFood = snap.rpc.result?.structuredContent?.food as { id: string; calories: number; protein: number };
+    expect(newFood.id).not.toBe(paniniId);
+    expect(newFood.calories).toBe(520);
+    expect(newFood.protein).toBe(32);
+    expect(snap.rpc.result?.structuredContent).toMatchObject({
+      updated: true,
+      update_past_logs: false,
+      replaced_food_id: paniniId,
+    });
+    expect(db.foods.find((f) => f.id === paniniId)?.source).toBe('manual_entry');
+    expect(db.foods.find((f) => f.id === paniniId)?.calories).toBe(450);
+
+    const pastDay = await callTool(handler, 'get_day_summary', { date: '2026-11-21' });
+    expect((pastDay.rpc.result?.structuredContent?.totals as { calories: number }).calories).toBe(450);
+
+    // In-place mode: updates the food row directly.
+    const inPlace = await callTool(handler, 'update_food', {
+      food_id: newFood.id,
+      name: 'Double-Egg Panini',
+      calories: 560,
+      update_past_logs: true,
+    });
+    expect(inPlace.rpc.result?.isError).toBeUndefined();
+    expect(inPlace.rpc.result?.structuredContent).toMatchObject({
+      updated: true,
+      update_past_logs: true,
+      food: { id: newFood.id, name: 'Double-Egg Panini', calories: 560 },
+    });
+    expect(db.foods.find((f) => f.id === newFood.id)).toMatchObject({ name: 'Double-Egg Panini', calories: 560 });
+    expect(db.agentActions.map((a) => a.tool_name)).toEqual(['update_food', 'update_food']);
+    expect(db.agentActions[0].undo_payload).toMatchObject({ kind: 'update_food', mode: 'snapshot', old_food_id: paniniId, new_food_id: newFood.id });
+    expect(db.agentActions[1].undo_payload).toMatchObject({ kind: 'update_food', mode: 'in_place', food_id: newFood.id, before: { name: 'Egg Panini', calories: 520 } });
+  });
+
+  it('uses user timezone for default dates after 4pm Pacific and derives date from logged_at offset', async () => {
+    // 2026-11-30T02:30:00Z is 2026-11-29 6:30 PM Pacific (PST, UTC-8).
+    const eveningPacificNow = new Date('2026-11-30T02:30:00.000Z');
+    expect(isValidIanaTimezone('America/Los_Angeles')).toBe(true);
+    expect(isValidIanaTimezone('Not/A_Zone')).toBe(false);
+    expect(dateInTimezone(eveningPacificNow, 'America/Los_Angeles')).toBe('2026-11-29');
+
+    const { db, handler } = makeHarness(
+      { timezones: new Map([[USER_ID, 'America/Los_Angeles']]) },
+      { now: () => eveningPacificNow },
+    );
+
+    const summary = await callTool(handler, 'get_day_summary', {});
+    expect(summary.rpc.result?.structuredContent).toMatchObject({
+      date: '2026-11-29',
+      timezone: 'America/Los_Angeles',
+    });
+
+    const logged = await callTool(handler, 'log_food', {
+      meal: 'dinner',
+      name: 'Steak & Potatoes',
+      calories: 700,
+      protein: 55,
+      carbs: 60,
+      fat: 25,
+    });
+    expect(logged.rpc.result?.isError).toBeUndefined();
+    expect(logged.rpc.result?.structuredContent).toMatchObject({
+      date: '2026-11-29',
+      timezone: 'America/Los_Angeles',
+    });
+    expect(db.logs[0].date).toBe('2026-11-29');
+    expect(db.logs[0].logged_at).toBe('2026-11-30T02:30:00.000Z');
+
+    // Even with no saved timezone, an explicit offset on logged_at derives its local calendar date,
+    // and passing timezone persists it to the profile for future calls.
+    const fresh = makeHarness({}, { now: () => eveningPacificNow });
+    const byOffset = await callTool(fresh.handler, 'log_food', {
+      logged_at: '2026-11-29T18:15:00-08:00',
+      name: 'Orange Juice',
+      calories: 110,
+      protein: 2,
+      carbs: 26,
+      fat: 0,
+    });
+    expect(byOffset.rpc.result?.structuredContent?.date).toBe('2026-11-29');
+
+    const withTz = await callTool(fresh.handler, 'get_day_summary', { timezone: 'America/Los_Angeles' });
+    expect(withTz.rpc.result?.structuredContent).toMatchObject({
+      date: '2026-11-29',
+      timezone: 'America/Los_Angeles',
+    });
+    expect(fresh.db.timezones.get(USER_ID)).toBe('America/Los_Angeles');
+
+    const badTz = await callTool(fresh.handler, 'get_day_summary', { timezone: 'Mars/Olympus' });
+    expect(badTz.rpc.result?.isError).toBe(true);
+  });
+
+  it('returns updated day_totals and day_remaining on log_food, update_food_log, and delete_food_log including prior user-logged foods', async () => {
+    const juiceId = 'f5000000-0000-4000-8000-000000000001';
+    const { handler } = makeHarness({
+      macroTargets: new Map([[USER_ID, { user_id: USER_ID, calories: 2500, protein: 180, carbs: 260, fat: 80, source: 'adaptive' }]]),
+      foods: [{
+        id: juiceId,
+        user_id: USER_ID,
+        name: 'Orange Juice',
+        calories: 200,
+        protein: 3,
+        carbs: 46,
+        fat: 0,
+        serving_size: 1,
+        serving_unit: 'glass',
+        source: 'manual_entry',
+        fdc_id: null,
+        description: null,
+        created_at: '2026-11-22T09:00:00Z',
+      }],
+      logs: [{
+        id: 'c5000000-0000-4000-8000-000000000001',
+        user_id: USER_ID,
+        date: '2026-11-22',
+        logged_at: '2026-11-22T09:00:00Z',
+        food_id: juiceId,
+        servings: 1,
+        meal_type: 'breakfast',
+        group_id: null,
+        sort_order: 0,
+        source: 'manual',
+      }],
+    });
+
+    // Agent logs lunch (600 kcal) — response includes the 200 kcal juice the user logged themselves (total 800 kcal).
+    const logged = await callTool(handler, 'log_food', {
+      date: '2026-11-22',
+      meal: 'lunch',
+      name: 'Chicken Bowl',
+      calories: 600,
+      protein: 50,
+      carbs: 65,
+      fat: 15,
+    });
+    expect(logged.rpc.result?.structuredContent).toMatchObject({
+      logged_totals: { calories: 600, protein: 50, carbs: 65, fat: 15 },
+      day_totals: { calories: 800, protein: 53, carbs: 111, fat: 15 },
+      day_remaining: { calories: 1700, protein: 127, carbs: 149, fat: 65 },
+      macro_targets: { calories: 2500, protein: 180 },
+    });
+    expect(logged.rpc.result?.content[0].text).toContain('Day total: 800/2500 kcal');
+
+    const logId = (logged.rpc.result?.structuredContent?.entries as Array<{ id: string }>)[0].id;
+    const updated = await callTool(handler, 'update_food_log', { log_id: logId, servings: 1.5 });
+    expect(updated.rpc.result?.structuredContent).toMatchObject({
+      day_totals: { calories: 1100, protein: 78, carbs: 143.5, fat: 22.5 },
+      day_remaining: { calories: 1400, protein: 102, carbs: 116.5, fat: 57.5 },
+    });
+
+    const deleted = await callTool(handler, 'delete_food_log', { log_id: logId });
+    expect(deleted.rpc.result?.structuredContent).toMatchObject({
+      day_totals: { calories: 200, protein: 3, carbs: 46, fat: 0 },
+      day_remaining: { calories: 2300, protein: 177, carbs: 214, fat: 80 },
+    });
+  });
+
+  it('log_food supports inline composed meals with ingredients and optional save_as_meal', async () => {
+    const { db, handler } = makeHarness();
+    const res = await callTool(handler, 'log_food', {
+      date: '2026-11-22',
+      meal: 'breakfast',
+      name: 'Yogurt Bowl',
+      save_as_meal: true,
+      ingredients: [
+        { name: 'Greek Yogurt', calories: 150, protein: 17, carbs: 9, fat: 4, servings: 1, serving_size: 170, serving_unit: 'g' },
+        { name: 'Granola', calories: 200, protein: 5, carbs: 30, fat: 7, servings: 0.5, serving_size: 50, serving_unit: 'g' },
+      ],
+    });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    expect(res.rpc.result?.structuredContent).toMatchObject({
+      logged_totals: { calories: 250, protein: 19.5, carbs: 24, fat: 7.5 },
+      day_totals: { calories: 250, protein: 19.5, carbs: 24, fat: 7.5 },
+    });
+    expect(db.foods[0].source).toBe('saved_meal');
+    expect(decodeMealComposition(db.foods[0].description)?.ingredients).toHaveLength(2);
+    expect(db.logs[0].source).toBe('meal_builder');
   });
 });
 

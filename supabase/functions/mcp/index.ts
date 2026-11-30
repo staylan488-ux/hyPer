@@ -17,6 +17,7 @@ import {
   createMcpHandler,
   type AgentActionRow,
   type BodyWeightRow,
+  type FoodPatch,
   type FoodRow,
   type MacroTargetRow,
   type McpRepository,
@@ -161,6 +162,18 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data as FoodRow;
     },
 
+    async updateFood(userId: string, foodId: string, patch: FoodPatch): Promise<FoodRow | null> {
+      const { data, error } = await client
+        .from('foods')
+        .update(patch)
+        .eq('id', foodId)
+        .eq('user_id', userId)
+        .select('id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, source, fdc_id, external_source, external_id, description, created_at')
+        .maybeSingle();
+      if (error) throw error;
+      return (data as FoodRow | null) ?? null;
+    },
+
     async insertNutritionGroup(group: NewNutritionGroupInsert): Promise<NutritionGroupRow> {
       const { data, error } = await client
         .from('nutrition_groups')
@@ -243,6 +256,33 @@ function createUserRepository(client: SupabaseClient): McpRepository {
         .single();
       if (error) throw error;
       return (data as AgentActionRow | null) ?? null;
+    },
+
+    async getUserTimezone(userId: string): Promise<string | null> {
+      const { data, error } = await client
+        .from('profiles')
+        .select('timezone')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) {
+        const code = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
+        if (code === '42703' || code === 'PGRST204') return null;
+        throw error;
+      }
+      const tz = (data as { timezone?: unknown } | null)?.timezone;
+      return typeof tz === 'string' && tz.trim() ? tz.trim() : null;
+    },
+
+    async updateUserTimezone(userId: string, timezone: string): Promise<void> {
+      const { error } = await client
+        .from('profiles')
+        .update({ timezone })
+        .eq('id', userId);
+      if (error) {
+        const code = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
+        if (code === '42703' || code === 'PGRST204') return;
+        throw error;
+      }
     },
   };
 }

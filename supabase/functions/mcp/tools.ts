@@ -1,13 +1,15 @@
-// hyPer MCP v1 tools: nutrition summary, food search, food logging/editing/deleting,
-// and body-weight logging. Pure TypeScript with strict input validation and zero
-// Deno or network globals.
+// hyPer MCP tools: nutrition summary, food search, saved-food/composed-meal
+// creation and editing, food logging/editing/deleting, and body-weight logging.
+// Pure TypeScript with strict input validation and zero Deno or network globals.
 
 import type {
   AgentActionRow,
   AgentActionToolName,
   AgentUndoPayload,
   BodyWeightRow,
+  FoodPatch,
   FoodRow,
+  MacroTargetRow,
   McpRepository,
   McpToolCallResult,
   McpToolDefinition,
@@ -22,6 +24,7 @@ import type {
 
 export const KG_PER_LB = 0.45359237;
 export const DEVICE_ONLY_FOOD_NAME = 'Brand food';
+export const MEAL_COMPOSITION_PREFIX = 'hyper:meal-composition:v1:';
 export const DEFAULT_MACRO_TARGETS = {
   calories: 2000,
   protein: 150,
@@ -35,10 +38,25 @@ const NAMED_MEAL_ORDER: Record<NamedMealLabel, number> = {
   lunch: 1,
   dinner: 2,
 };
+const VALID_FOOD_SOURCES = [
+  'custom',
+  'usda',
+  'fatsecret',
+  'open_food_facts',
+  'saved_meal',
+  'manual_entry',
+  'cronometer',
+  'photo',
+] as const;
+const NON_EDITABLE_FOOD_SOURCES = new Set(['usda', 'fatsecret', 'open_food_facts']);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/i;
 const MAX_LOG_ITEMS = 25;
+const MAX_INGREDIENTS = 50;
+const MAX_DECODE_INGREDIENTS = 200;
+const MAX_COMPOSITION_LENGTH = 1_000_000;
+const MAX_TIMEZONE_LEN = 80;
 const MAX_SERVINGS = 1000;
 const MAX_CALORIES = 50_000;
 const MAX_MACRO_GRAMS = 5_000;
@@ -137,6 +155,70 @@ export function todayUtcDate(now: Date): string {
   return now.toISOString().slice(0, 10);
 }
 
+export function isValidIanaTimezone(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_TIMEZONE_LEN) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function dateInTimezone(now: Date, timeZone: string): string {
+  if (!isValidIanaTimezone(timeZone)) return todayUtcDate(now);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timeZone.trim(),
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  const day = parts.find((part) => part.type === 'day')?.value;
+  if (!year || !month || !day) return todayUtcDate(now);
+  return `${year}-${month}-${day}`;
+}
+
+function parseTimezoneArg(value: unknown, field = 'timezone'): string {
+  if (typeof value !== 'string') {
+    throw new ToolValidationError(`${field} must be an IANA timezone string (e.g. "America/Los_Angeles").`);
+  }
+  const trimmed = value.trim();
+  if (!isValidIanaTimezone(trimmed)) {
+    throw new ToolValidationError(`${field} must be a valid IANA timezone (e.g. "America/Los_Angeles", "America/New_York", "UTC").`);
+  }
+  return trimmed;
+}
+
+async function resolveUserTimezone(ctx: ToolContext, explicitTz?: string): Promise<string> {
+  let storedTz: string | null = null;
+  if (typeof ctx.repo.getUserTimezone === 'function') {
+    try {
+      const found = await ctx.repo.getUserTimezone(ctx.userId);
+      if (typeof found === 'string' && isValidIanaTimezone(found)) {
+        storedTz = found.trim();
+      }
+    } catch (error) {
+      ctx.log?.('mcp: failed to read profile timezone', error);
+    }
+  }
+
+  if (explicitTz) {
+    if (explicitTz !== storedTz && typeof ctx.repo.updateUserTimezone === 'function') {
+      try {
+        await ctx.repo.updateUserTimezone(ctx.userId, explicitTz);
+      } catch (error) {
+        ctx.log?.('mcp: failed to persist profile timezone', error);
+      }
+    }
+    return explicitTz;
+  }
+
+  return storedTz ?? 'UTC';
+}
+
 function parseDateArg(value: unknown, field: string, defaultDate: string): string {
   if (value === undefined) return defaultDate;
   if (typeof value !== 'string') {
@@ -156,7 +238,10 @@ function parseDateArg(value: unknown, field: string, defaultDate: string): strin
   return trimmed;
 }
 
-function parseIsoTimestampArg(value: unknown, field: string): string {
+function parseIsoTimestampArgDetailed(
+  value: unknown,
+  field: string,
+): { iso: string; offsetDate: string | null } {
   if (typeof value !== 'string') {
     throw new ToolValidationError(`${field} must be an ISO 8601 timestamp string (e.g. 2026-11-22T12:30:00Z).`);
   }
@@ -171,6 +256,7 @@ function parseIsoTimestampArg(value: unknown, field: string): string {
   const hour = Number(match[4]);
   const minute = Number(match[5]);
   const second = match[6] === undefined ? 0 : Number(match[6]);
+  const tzPart = match[8];
   if (!isValidCalendarDate(year, month, day) || hour > 23 || minute > 59 || second > 59) {
     throw new ToolValidationError(`${field} is not a valid ISO 8601 timestamp.`);
   }
@@ -178,7 +264,12 @@ function parseIsoTimestampArg(value: unknown, field: string): string {
   if (!Number.isFinite(parsed)) {
     throw new ToolValidationError(`${field} is not a valid ISO 8601 timestamp.`);
   }
-  return new Date(parsed).toISOString();
+  const offsetDate = tzPart.toUpperCase() === 'Z' ? null : `${match[1]}-${match[2]}-${match[3]}`;
+  return { iso: new Date(parsed).toISOString(), offsetDate };
+}
+
+function parseIsoTimestampArg(value: unknown, field: string): string {
+  return parseIsoTimestampArgDetailed(value, field).iso;
 }
 
 function parseUuidArg(value: unknown, field: string): string {
@@ -249,6 +340,360 @@ export function isDeviceOnlyFoodStub(
 ): boolean {
   const provider = food.external_source ?? food.source;
   return provider === 'fatsecret' && food.name === DEVICE_ONLY_FOOD_NAME;
+}
+
+/* ── Composed meal encoding & decoding (matches src/lib/mealComposition.ts) ── */
+
+interface EncodedMealFood {
+  id: string;
+  user_id: string | null;
+  name: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  serving_size: number;
+  serving_unit: string;
+  source: (typeof VALID_FOOD_SOURCES)[number];
+  fdc_id: string | null;
+  description?: string;
+  external_source?: string;
+  external_id?: string;
+}
+
+interface EncodedMealIngredient {
+  id: string;
+  food: EncodedMealFood;
+  servings: number;
+}
+
+export interface McpMealIngredientOutput {
+  food_id: string;
+  name: string;
+  servings: number;
+  serving_size: number;
+  serving_unit: string;
+  calories_per_serving: number;
+  protein_per_serving: number;
+  carbs_per_serving: number;
+  fat_per_serving: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  device_only_stub?: true;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeFoodSource(source: string | null | undefined): (typeof VALID_FOOD_SOURCES)[number] {
+  if (source && (VALID_FOOD_SOURCES as readonly string[]).includes(source)) {
+    return source as (typeof VALID_FOOD_SOURCES)[number];
+  }
+  return 'manual_entry';
+}
+
+function parseRawMealComposition(description: string | null | undefined): EncodedMealIngredient[] | null {
+  if (!description || !description.startsWith(MEAL_COMPOSITION_PREFIX) || description.length > MAX_COMPOSITION_LENGTH) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(description.slice(MEAL_COMPOSITION_PREFIX.length));
+    if (!isPlainRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.ingredients)) return null;
+    if (parsed.ingredients.length === 0 || parsed.ingredients.length > MAX_DECODE_INGREDIENTS) return null;
+
+    const result: EncodedMealIngredient[] = [];
+    const seenIds = new Set<string>();
+    for (const rawItem of parsed.ingredients) {
+      if (!isPlainRecord(rawItem)) return null;
+      if (typeof rawItem.id !== 'string' || !rawItem.id || rawItem.id.length > 500 || seenIds.has(rawItem.id)) return null;
+      if (typeof rawItem.servings !== 'number' || !Number.isFinite(rawItem.servings) || rawItem.servings <= 0) return null;
+      if (!isPlainRecord(rawItem.food)) return null;
+      const f = rawItem.food;
+      if (
+        typeof f.id !== 'string' || f.id.length > 500
+        || typeof f.name !== 'string' || !f.name.trim() || f.name.length > 500
+        || !(f.user_id === null || (typeof f.user_id === 'string' && f.user_id.length <= 500))
+        || typeof f.calories !== 'number' || !Number.isFinite(f.calories) || f.calories < 0
+        || typeof f.protein !== 'number' || !Number.isFinite(f.protein) || f.protein < 0
+        || typeof f.carbs !== 'number' || !Number.isFinite(f.carbs) || f.carbs < 0
+        || typeof f.fat !== 'number' || !Number.isFinite(f.fat) || f.fat < 0
+        || typeof f.serving_size !== 'number' || !Number.isFinite(f.serving_size) || f.serving_size <= 0
+        || typeof f.serving_unit !== 'string' || !f.serving_unit.trim() || f.serving_unit.length > 500
+        || typeof f.source !== 'string' || !(VALID_FOOD_SOURCES as readonly string[]).includes(f.source)
+        || !(f.fdc_id === null || (typeof f.fdc_id === 'string' && f.fdc_id.length <= 500))
+      ) {
+        return null;
+      }
+      seenIds.add(rawItem.id);
+      result.push({
+        id: rawItem.id,
+        servings: rawItem.servings,
+        food: {
+          id: f.id,
+          user_id: f.user_id,
+          name: f.name,
+          calories: f.calories,
+          protein: f.protein,
+          carbs: f.carbs,
+          fat: f.fat,
+          serving_size: f.serving_size,
+          serving_unit: f.serving_unit,
+          source: f.source as (typeof VALID_FOOD_SOURCES)[number],
+          fdc_id: f.fdc_id,
+          ...(typeof f.description === 'string' ? { description: f.description } : {}),
+          ...(typeof f.external_source === 'string' ? { external_source: f.external_source } : {}),
+          ...(typeof f.external_id === 'string' ? { external_id: f.external_id } : {}),
+        },
+      });
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export function decodeMealCompositionForMcp(description: string | null | undefined): McpMealIngredientOutput[] | null {
+  const parsed = parseRawMealComposition(description);
+  if (!parsed) return null;
+  return parsed.map(({ food, servings }) => {
+    const stub = isDeviceOnlyFoodStub(food);
+    const roundedServings = roundTo(servings, 3);
+    const calPer = stub ? 0 : roundTo(food.calories, 1);
+    const proPer = stub ? 0 : roundTo(food.protein, 1);
+    const carbPer = stub ? 0 : roundTo(food.carbs, 1);
+    const fatPer = stub ? 0 : roundTo(food.fat, 1);
+    return {
+      food_id: food.id,
+      name: food.name,
+      servings: roundedServings,
+      serving_size: roundTo(food.serving_size, 2),
+      serving_unit: food.serving_unit.trim() || 'serving',
+      calories_per_serving: calPer,
+      protein_per_serving: proPer,
+      carbs_per_serving: carbPer,
+      fat_per_serving: fatPer,
+      calories: stub ? 0 : roundTo(food.calories * servings, 1),
+      protein: stub ? 0 : roundTo(food.protein * servings, 1),
+      carbs: stub ? 0 : roundTo(food.carbs * servings, 1),
+      fat: stub ? 0 : roundTo(food.fat * servings, 1),
+      ...(stub ? { device_only_stub: true as const } : {}),
+    };
+  });
+}
+
+function encodeMealCompositionForMcp(ingredients: EncodedMealIngredient[]): string {
+  const payload = MEAL_COMPOSITION_PREFIX + JSON.stringify({ version: 1, ingredients });
+  if (payload.length > MAX_COMPOSITION_LENGTH) {
+    throw new ToolValidationError('Meal contains too many ingredient details to save.');
+  }
+  return payload;
+}
+
+function formatFoodOutput(row: FoodRow) {
+  const ingredients = decodeMealCompositionForMcp(row.description);
+  return {
+    id: row.id,
+    name: row.name,
+    calories: roundTo(num(row.calories), 1),
+    protein: roundTo(num(row.protein), 1),
+    carbs: roundTo(num(row.carbs), 1),
+    fat: roundTo(num(row.fat), 1),
+    serving_size: roundTo(num(row.serving_size, 1), 2),
+    serving_unit: row.serving_unit?.trim() || 'serving',
+    source: row.source || 'custom',
+    description: ingredients ? null : (row.description ?? null),
+    ...(ingredients ? { is_composed_meal: true, ingredients } : {}),
+  };
+}
+
+type ParsedIngredientInput =
+  | { kind: 'existing'; foodId: string; servings: number }
+  | {
+      kind: 'inline';
+      name: string;
+      calories: number;
+      protein: number;
+      carbs: number;
+      fat: number;
+      servings: number;
+      servingSize: number;
+      servingUnit: string;
+    };
+
+const INGREDIENT_INLINE_FIELDS = [
+  'name',
+  'calories',
+  'protein',
+  'carbs',
+  'fat',
+  'serving_size',
+  'serving_unit',
+] as const;
+
+function parseIngredientInputs(raw: unknown, prefix: string): ParsedIngredientInput[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new ToolValidationError(`${prefix} must be a non-empty array of ingredients.`);
+  }
+  if (raw.length > MAX_INGREDIENTS) {
+    throw new ToolValidationError(`${prefix} can contain at most ${MAX_INGREDIENTS} ingredients.`);
+  }
+  return raw.map((entry, index) => {
+    const label = `${prefix}[${index}]`;
+    const item = asRecord(entry, label);
+    const hasFoodId = item.food_id !== undefined;
+    const hasInline = INGREDIENT_INLINE_FIELDS.some((key) => item[key] !== undefined);
+    if (hasFoodId && hasInline) {
+      throw new ToolValidationError(`${label} cannot specify both food_id and inline ingredient fields.`);
+    }
+    const servings = item.servings === undefined
+      ? 1
+      : roundTo(parsePositiveNumber(item.servings, `${label}.servings`, MAX_SERVINGS), 3);
+    if (servings <= 0) {
+      throw new ToolValidationError(`${label}.servings must be greater than 0.`);
+    }
+    if (hasFoodId) {
+      return { kind: 'existing', foodId: parseUuidArg(item.food_id, `${label}.food_id`), servings };
+    }
+    if (!hasInline) {
+      throw new ToolValidationError(
+        `${label} must provide either food_id or inline ingredient details (name, calories, protein, carbs, fat).`,
+      );
+    }
+    const name = parseNonEmptyString(item.name, `${label}.name`, MAX_FOOD_NAME_LEN);
+    const calories = roundTo(parseNonNegativeNumber(item.calories, `${label}.calories`, MAX_CALORIES), 1);
+    const protein = roundTo(parseNonNegativeNumber(item.protein, `${label}.protein`, MAX_MACRO_GRAMS), 1);
+    const carbs = roundTo(parseNonNegativeNumber(item.carbs, `${label}.carbs`, MAX_MACRO_GRAMS), 1);
+    const fat = roundTo(parseNonNegativeNumber(item.fat, `${label}.fat`, MAX_MACRO_GRAMS), 1);
+    const servingSize = item.serving_size === undefined
+      ? 1
+      : roundTo(parsePositiveNumber(item.serving_size, `${label}.serving_size`, MAX_SERVING_SIZE), 2);
+    if (servingSize <= 0) {
+      throw new ToolValidationError(`${label}.serving_size must be greater than 0.`);
+    }
+    const servingUnit = item.serving_unit === undefined
+      ? 'serving'
+      : parseNonEmptyString(item.serving_unit, `${label}.serving_unit`, MAX_SERVING_UNIT_LEN);
+    return {
+      kind: 'inline',
+      name,
+      calories,
+      protein,
+      carbs,
+      fat,
+      servings,
+      servingSize,
+      servingUnit,
+    };
+  });
+}
+
+async function resolveComposedMeal(
+  parsedInputs: ParsedIngredientInput[],
+  ctx: ToolContext,
+): Promise<{
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  description: string;
+}> {
+  const referencedFoods = new Map<string, FoodRow>();
+  for (const item of parsedInputs) {
+    if (item.kind !== 'existing' || referencedFoods.has(item.foodId)) continue;
+    const found = await ctx.repo.getFoodById(item.foodId);
+    if (!found) {
+      throw new ToolValidationError(`Ingredient food not found or not accessible: ${item.foodId}`);
+    }
+    if (isDeviceOnlyFoodStub(found)) {
+      throw new ToolValidationError(
+        `Ingredient food ${item.foodId} is a device-only brand food whose details live only on the user's phone; pass inline macros instead.`,
+      );
+    }
+    referencedFoods.set(item.foodId, found);
+  }
+
+  const encodedIngredients: EncodedMealIngredient[] = [];
+  for (const item of parsedInputs) {
+    if (item.kind === 'existing') {
+      const food = referencedFoods.get(item.foodId) as FoodRow;
+      const nested = parseRawMealComposition(food.description);
+      if (nested) {
+        // Mirror expandMealIngredients: flatten nested composed meals into scaled leaf ingredients.
+        for (const part of nested) {
+          encodedIngredients.push({
+            id: ctx.generateId(),
+            food: part.food,
+            servings: Number((part.servings * item.servings).toFixed(6)),
+          });
+        }
+      } else {
+        encodedIngredients.push({
+          id: ctx.generateId(),
+          servings: item.servings,
+          food: {
+            id: food.id,
+            user_id: food.user_id,
+            name: food.name.trim(),
+            calories: roundTo(num(food.calories), 1),
+            protein: roundTo(num(food.protein), 1),
+            carbs: roundTo(num(food.carbs), 1),
+            fat: roundTo(num(food.fat), 1),
+            serving_size: Math.max(0.01, roundTo(num(food.serving_size, 1), 2)),
+            serving_unit: food.serving_unit?.trim() || 'serving',
+            source: normalizeFoodSource(food.source),
+            fdc_id: food.fdc_id ?? null,
+            ...(food.external_source ? { external_source: food.external_source } : {}),
+            ...(food.external_id ? { external_id: food.external_id } : {}),
+          },
+        });
+      }
+    } else {
+      encodedIngredients.push({
+        id: ctx.generateId(),
+        servings: item.servings,
+        food: {
+          id: ctx.generateId(),
+          user_id: ctx.userId,
+          name: item.name,
+          calories: item.calories,
+          protein: item.protein,
+          carbs: item.carbs,
+          fat: item.fat,
+          serving_size: item.servingSize,
+          serving_unit: item.servingUnit,
+          source: 'manual_entry',
+          fdc_id: null,
+        },
+      });
+    }
+  }
+
+  if (encodedIngredients.length > MAX_DECODE_INGREDIENTS) {
+    throw new ToolValidationError(`Expanded meal cannot exceed ${MAX_DECODE_INGREDIENTS} ingredients.`);
+  }
+
+  let calories = 0;
+  let protein = 0;
+  let carbs = 0;
+  let fat = 0;
+  for (const { food, servings } of encodedIngredients) {
+    if (isDeviceOnlyFoodStub(food)) continue;
+    calories += food.calories * servings;
+    protein += food.protein * servings;
+    carbs += food.carbs * servings;
+    fat += food.fat * servings;
+  }
+
+  return {
+    calories: roundTo(calories, 1),
+    protein: roundTo(protein, 1),
+    carbs: roundTo(carbs, 1),
+    fat: roundTo(fat, 1),
+    description: encodeMealCompositionForMcp(encodedIngredients),
+  };
 }
 
 function sortGroups(groups: readonly NutritionGroupRow[]): NutritionGroupRow[] {
@@ -372,6 +817,7 @@ function logTimestampMs(log: Pick<NutritionLogRow, 'logged_at' | 'created_at' | 
 function formatEntryOutput(log: NutritionLogRow, food: FoodRow | null) {
   const servings = roundTo(num(log.servings, 0), 2);
   const stub = food ? isDeviceOnlyFoodStub(food) : false;
+  const composed = food ? Boolean(parseRawMealComposition(food.description)) : false;
   const calories = food && !stub ? roundTo(num(food.calories) * servings, 1) : 0;
   const protein = food && !stub ? roundTo(num(food.protein) * servings, 1) : 0;
   const carbs = food && !stub ? roundTo(num(food.carbs) * servings, 1) : 0;
@@ -392,8 +838,81 @@ function formatEntryOutput(log: NutritionLogRow, food: FoodRow | null) {
     meal_type: log.meal_type ?? null,
     group_id: log.group_id ?? null,
     logged_at: log.logged_at ?? null,
+    ...(composed ? { is_composed_meal: true } : {}),
     ...(stub ? { device_only_stub: true } : {}),
   };
+}
+
+function formatMacroTargets(targetRow: MacroTargetRow | null) {
+  return targetRow
+    ? {
+        calories: num(targetRow.calories, DEFAULT_MACRO_TARGETS.calories),
+        protein: num(targetRow.protein, DEFAULT_MACRO_TARGETS.protein),
+        carbs: num(targetRow.carbs, DEFAULT_MACRO_TARGETS.carbs),
+        fat: num(targetRow.fat, DEFAULT_MACRO_TARGETS.fat),
+        source: targetRow.source || 'manual',
+        is_default: false,
+      }
+    : {
+        ...DEFAULT_MACRO_TARGETS,
+        source: 'default',
+        is_default: true,
+      };
+}
+
+async function computeDayTotals(ctx: ToolContext, date: string) {
+  const [logs, targetRow] = await Promise.all([
+    ctx.repo.getNutritionLogsForDate(ctx.userId, date),
+    ctx.repo.getMacroTargets(ctx.userId),
+  ]);
+  const foodIds = [...new Set(logs.map((log) => log.food_id).filter(Boolean))];
+  const foods = foodIds.length > 0 ? await ctx.repo.getFoodsByIds(foodIds) : [];
+  const foodById = new Map(foods.map((food) => [food.id, food]));
+
+  let rawCalories = 0;
+  let rawProtein = 0;
+  let rawCarbs = 0;
+  let rawFat = 0;
+  let incomplete = false;
+
+  for (const log of logs) {
+    const food = foodById.get(log.food_id) ?? null;
+    const servings = num(log.servings, 0);
+    if (food && isDeviceOnlyFoodStub(food)) {
+      incomplete = true;
+    } else if (food) {
+      rawCalories += num(food.calories) * servings;
+      rawProtein += num(food.protein) * servings;
+      rawCarbs += num(food.carbs) * servings;
+      rawFat += num(food.fat) * servings;
+    }
+  }
+
+  const macroTargets = formatMacroTargets(targetRow);
+  const totals = {
+    calories: roundTo(rawCalories, 1),
+    protein: roundTo(rawProtein, 1),
+    carbs: roundTo(rawCarbs, 1),
+    fat: roundTo(rawFat, 1),
+  };
+  const remaining = {
+    calories: roundTo(macroTargets.calories - totals.calories, 1),
+    protein: roundTo(macroTargets.protein - totals.protein, 1),
+    carbs: roundTo(macroTargets.carbs - totals.carbs, 1),
+    fat: roundTo(macroTargets.fat - totals.fat, 1),
+  };
+
+  return {
+    day_totals: totals,
+    macro_targets: macroTargets,
+    day_remaining: remaining,
+    ...(incomplete ? { day_incomplete: true as const } : {}),
+  };
+}
+
+function dayTotalSummarySentence(dayState: Awaited<ReturnType<typeof computeDayTotals>>): string {
+  const { day_totals: t, macro_targets: target, day_remaining: rem } = dayState;
+  return `Day total: ${t.calories}/${target.calories} kcal (${t.protein}/${target.protein}g P, ${rem.calories} kcal remaining).`;
 }
 
 function formatWeighInOutput(row: BodyWeightRow) {
@@ -424,11 +943,72 @@ function errorResult(message: string): McpToolCallResult {
 
 /* ── Tool definitions (MCP tools/list) ─────────────────────────────────── */
 
+const INGREDIENT_ITEM_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  description: 'One ingredient in a composed meal: either reference an existing food via food_id (+ optional servings), or provide inline ingredient details (name, calories, protein, carbs, fat, optional servings/serving_size/serving_unit).',
+  properties: {
+    food_id: {
+      type: 'string',
+      format: 'uuid',
+      description: 'UUID of an existing food returned by search_foods. Omit inline fields when using food_id.',
+    },
+    servings: {
+      type: 'number',
+      exclusiveMinimum: 0,
+      maximum: MAX_SERVINGS,
+      description: 'Quantity in servings of this ingredient used in the whole meal (default 1).',
+    },
+    name: {
+      type: 'string',
+      minLength: 1,
+      maxLength: MAX_FOOD_NAME_LEN,
+      description: 'Ingredient name for an inline ingredient.',
+    },
+    calories: {
+      type: 'number',
+      minimum: 0,
+      maximum: MAX_CALORIES,
+      description: 'Calories (kcal) per single serving of the inline ingredient.',
+    },
+    protein: {
+      type: 'number',
+      minimum: 0,
+      maximum: MAX_MACRO_GRAMS,
+      description: 'Protein (g) per single serving of the inline ingredient.',
+    },
+    carbs: {
+      type: 'number',
+      minimum: 0,
+      maximum: MAX_MACRO_GRAMS,
+      description: 'Carbs (g) per single serving of the inline ingredient.',
+    },
+    fat: {
+      type: 'number',
+      minimum: 0,
+      maximum: MAX_MACRO_GRAMS,
+      description: 'Fat (g) per single serving of the inline ingredient.',
+    },
+    serving_size: {
+      type: 'number',
+      exclusiveMinimum: 0,
+      maximum: MAX_SERVING_SIZE,
+      description: 'Serving size amount for the inline ingredient (default 1).',
+    },
+    serving_unit: {
+      type: 'string',
+      minLength: 1,
+      maxLength: MAX_SERVING_UNIT_LEN,
+      description: 'Serving unit for the inline ingredient, e.g. "large", "slice", "g" (default "serving").',
+    },
+  },
+  additionalProperties: false,
+};
+
 const LOG_ITEM_PROPERTIES: Record<string, unknown> = {
   food_id: {
     type: 'string',
     format: 'uuid',
-    description: 'UUID of an existing food returned by search_foods or get_day_summary. Omit inline macro fields when using food_id.',
+    description: 'UUID of an existing food returned by search_foods, create_food, or get_day_summary. Omit inline fields when using food_id.',
   },
   servings: {
     type: 'number',
@@ -440,31 +1020,31 @@ const LOG_ITEM_PROPERTIES: Record<string, unknown> = {
     type: 'string',
     minLength: 1,
     maxLength: MAX_FOOD_NAME_LEN,
-    description: 'Food name for an inline custom/estimated food (required when food_id is omitted).',
+    description: 'Food name for an inline custom/estimated food or composed meal (required when food_id is omitted).',
   },
   calories: {
     type: 'number',
     minimum: 0,
     maximum: MAX_CALORIES,
-    description: 'Calories (kcal) per single serving for an inline food.',
+    description: 'Calories (kcal) per single serving for a flat inline food (omit when passing ingredients).',
   },
   protein: {
     type: 'number',
     minimum: 0,
     maximum: MAX_MACRO_GRAMS,
-    description: 'Protein in grams per single serving for an inline food.',
+    description: 'Protein in grams per single serving for a flat inline food (omit when passing ingredients).',
   },
   carbs: {
     type: 'number',
     minimum: 0,
     maximum: MAX_MACRO_GRAMS,
-    description: 'Carbohydrates in grams per single serving for an inline food.',
+    description: 'Carbohydrates in grams per single serving for a flat inline food (omit when passing ingredients).',
   },
   fat: {
     type: 'number',
     minimum: 0,
     maximum: MAX_MACRO_GRAMS,
-    description: 'Fat in grams per single serving for an inline food.',
+    description: 'Fat in grams per single serving for a flat inline food (omit when passing ingredients).',
   },
   serving_size: {
     type: 'number',
@@ -476,18 +1056,29 @@ const LOG_ITEM_PROPERTIES: Record<string, unknown> = {
     type: 'string',
     minLength: 1,
     maxLength: MAX_SERVING_UNIT_LEN,
-    description: 'Serving unit for an inline food, e.g. "serving", "g", "oz", "cup" (default "serving").',
+    description: 'Serving unit for an inline food, e.g. "serving", "meal", "g", "oz" (default "meal" when ingredients are provided, else "serving").',
   },
   description: {
     type: 'string',
     maxLength: MAX_DESCRIPTION_LEN,
-    description: 'Optional notes or plate description for an inline food.',
+    description: 'Optional plain-text notes for a flat inline food (omit when passing ingredients).',
+  },
+  ingredients: {
+    type: 'array',
+    minItems: 1,
+    maxItems: MAX_INGREDIENTS,
+    items: INGREDIENT_ITEM_SCHEMA,
+    description: 'Optional ingredient list to log as a composed meal with editable ingredients in hyPer. Macros are summed automatically; omit flat calories/protein/carbs/fat and description.',
+  },
+  save_as_meal: {
+    type: 'boolean',
+    description: 'When true on an inline food or composed meal, saves it to the user\'s Saved meals list as well as logging it (default false).',
   },
 };
 
 const LOG_ITEM_SCHEMA: Record<string, unknown> = {
   type: 'object',
-  description: 'Either reference an existing food via food_id, or provide inline food details (name, calories, protein, carbs, fat).',
+  description: 'Either reference an existing food via food_id, provide flat inline details (name, calories, protein, carbs, fat), or provide a composed meal (name + ingredients).',
   properties: LOG_ITEM_PROPERTIES,
   additionalProperties: false,
 };
@@ -497,14 +1088,19 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     name: 'get_day_summary',
     title: 'Get Day Nutrition & Weight Summary',
     description:
-      'Returns the user\'s nutrition summary for a given date (defaults to today UTC): daily macro targets, logged totals, remaining macros, nutrition profile preferences, meal groups, logged food entries with calculated macros, and the 7 most recent body-weight weigh-ins in both kg and lb.',
+      'Returns the user\'s nutrition summary for a given date (defaults to today in the user\'s saved timezone, falling back to UTC): resolved timezone, daily macro targets, logged totals, remaining macros, nutrition profile preferences, meal groups, logged food entries with calculated macros, and the 7 most recent body-weight weigh-ins in both kg and lb.',
     inputSchema: {
       type: 'object',
       properties: {
         date: {
           type: 'string',
           pattern: '^\\d{4}-\\d{2}-\\d{2}$',
-          description: 'Calendar date in YYYY-MM-DD format. Defaults to today (UTC).',
+          description: 'Calendar date in YYYY-MM-DD format. Defaults to today in the user\'s timezone.',
+        },
+        timezone: {
+          type: 'string',
+          maxLength: MAX_TIMEZONE_LEN,
+          description: 'Optional IANA timezone (e.g. "America/Los_Angeles"). Used to compute today\'s date when date is omitted, and remembered on the user\'s profile for future calls.',
         },
       },
       additionalProperties: false,
@@ -520,7 +1116,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     name: 'search_foods',
     title: 'Search User Foods',
     description:
-      'Searches the user\'s own saved meals, custom foods, and previously logged foods by name, or returns the most recently used foods when query is omitted. Use this before log_food to reuse existing food_id values when available.',
+      'Searches the user\'s own saved meals, custom foods, and previously logged foods by name, or returns the most recently used foods when query is omitted. Composed meals return a clean structured `ingredients` array instead of raw JSON in `description`. Use this before log_food or update_food.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -547,17 +1143,178 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     },
   },
   {
+    name: 'create_food',
+    title: 'Create Saved Food or Composed Meal',
+    description:
+      'Saves a reusable food or ingredient-based composed meal to the user\'s Saved meals list without logging it to any day. Pass either flat macros (calories, protein, carbs, fat) or an `ingredients` array (macros are summed automatically and the meal opens with an editable ingredient list in hyPer).',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: MAX_FOOD_NAME_LEN,
+          description: 'Display name of the saved food or meal.',
+        },
+        calories: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_CALORIES,
+          description: 'Calories (kcal) per single serving for a flat food. Omit when passing ingredients.',
+        },
+        protein: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_MACRO_GRAMS,
+          description: 'Protein (g) per single serving for a flat food. Omit when passing ingredients.',
+        },
+        carbs: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_MACRO_GRAMS,
+          description: 'Carbohydrates (g) per single serving for a flat food. Omit when passing ingredients.',
+        },
+        fat: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_MACRO_GRAMS,
+          description: 'Fat (g) per single serving for a flat food. Omit when passing ingredients.',
+        },
+        serving_size: {
+          type: 'number',
+          exclusiveMinimum: 0,
+          maximum: MAX_SERVING_SIZE,
+          description: 'Serving size amount (default 1).',
+        },
+        serving_unit: {
+          type: 'string',
+          minLength: 1,
+          maxLength: MAX_SERVING_UNIT_LEN,
+          description: 'Serving unit, e.g. "serving", "meal", "g", "oz" (default "meal" when ingredients are provided, else "serving").',
+        },
+        description: {
+          type: 'string',
+          maxLength: MAX_DESCRIPTION_LEN,
+          description: 'Optional plain-text notes for a flat food. Omit when passing ingredients.',
+        },
+        ingredients: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_INGREDIENTS,
+          items: INGREDIENT_ITEM_SCHEMA,
+          description: 'Ingredient list for a composed meal. Macros are calculated automatically from the ingredients.',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'update_food',
+    title: 'Update Saved Food or Composed Meal',
+    description:
+      'Edits a user-owned saved/custom food\'s name, macros, serving size/unit, notes, or composed-meal `ingredients`. By default (`update_past_logs: false`), creates a new saved-meal snapshot and retires the previous row so historical food logs keep their original macros. Pass `update_past_logs: true` to edit the food row in-place retroactively.',
+    inputSchema: {
+      type: 'object',
+      required: ['food_id'],
+      properties: {
+        food_id: {
+          type: 'string',
+          format: 'uuid',
+          description: 'UUID of the user-owned food returned by search_foods or create_food.',
+        },
+        name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: MAX_FOOD_NAME_LEN,
+          description: 'Updated food or meal name.',
+        },
+        calories: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_CALORIES,
+          description: 'Updated calories (kcal) per serving. Omit when passing ingredients; overriding macros on a composed meal without passing ingredients converts it to a flat food.',
+        },
+        protein: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_MACRO_GRAMS,
+          description: 'Updated protein (g) per serving. Omit when passing ingredients.',
+        },
+        carbs: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_MACRO_GRAMS,
+          description: 'Updated carbs (g) per serving. Omit when passing ingredients.',
+        },
+        fat: {
+          type: 'number',
+          minimum: 0,
+          maximum: MAX_MACRO_GRAMS,
+          description: 'Updated fat (g) per serving. Omit when passing ingredients.',
+        },
+        serving_size: {
+          type: 'number',
+          exclusiveMinimum: 0,
+          maximum: MAX_SERVING_SIZE,
+          description: 'Updated serving size amount.',
+        },
+        serving_unit: {
+          type: 'string',
+          minLength: 1,
+          maxLength: MAX_SERVING_UNIT_LEN,
+          description: 'Updated serving unit.',
+        },
+        description: {
+          type: ['string', 'null'],
+          maxLength: MAX_DESCRIPTION_LEN,
+          description: 'Updated plain-text notes (or null to clear). Omit when passing ingredients.',
+        },
+        ingredients: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_INGREDIENTS,
+          items: INGREDIENT_ITEM_SCHEMA,
+          description: 'Updated full ingredient list for a composed meal. Macros are recalculated automatically.',
+        },
+        update_past_logs: {
+          type: 'boolean',
+          default: false,
+          description: 'If false (default), saves a fresh snapshot so past logs keep their original macros. If true, updates the food row in-place so existing logs reflect the change.',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
     name: 'log_food',
     title: 'Log Food Entry',
     description:
-      'Logs one or more food items to a meal on the specified date (defaults to today UTC and meal "snack"). Pass either an `items` array for multi-item logging, or top-level single-item fields. Each item can reference an existing `food_id` or create an inline custom/estimated food with name and per-serving macros.',
+      'Logs one or more food items to a meal on the specified date (defaults to today in the user\'s saved timezone, or the date of `logged_at` when an offset timestamp is given, and meal "snack"). Pass either an `items` array or top-level single-item fields. Each item can reference an existing `food_id`, provide flat inline macros, or build a composed meal with `ingredients`. Returns the logged entries plus updated `day_totals`, `macro_targets`, and `day_remaining` for that date.',
     inputSchema: {
       type: 'object',
       properties: {
         date: {
           type: 'string',
           pattern: '^\\d{4}-\\d{2}-\\d{2}$',
-          description: 'Date to log the food under (YYYY-MM-DD). Defaults to today (UTC).',
+          description: 'Date to log the food under (YYYY-MM-DD). Defaults to today in the user\'s timezone (or the local date of logged_at if an offset timestamp is passed).',
+        },
+        timezone: {
+          type: 'string',
+          maxLength: MAX_TIMEZONE_LEN,
+          description: 'Optional IANA timezone (e.g. "America/Los_Angeles"). Used for default date resolution and saved on the user\'s profile.',
         },
         meal: {
           type: 'string',
@@ -592,7 +1349,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     name: 'update_food_log',
     title: 'Update Food Log Entry',
     description:
-      'Updates an existing food log entry owned by the user (servings, date, logged_at, and/or meal). Automatically moves the entry to the matching meal group when meal or date changes.',
+      'Updates an existing food log entry owned by the user (servings, date, logged_at, and/or meal). Automatically moves the entry to the matching meal group when meal or date changes, and returns updated `day_totals`, `macro_targets`, and `day_remaining` for the entry\'s date.',
     inputSchema: {
       type: 'object',
       required: ['log_id'],
@@ -637,7 +1394,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     name: 'delete_food_log',
     title: 'Delete Food Log Entry',
     description:
-      'Permanently deletes an existing food log entry by log_id and returns a summary of the removed entry so the deletion can be confirmed.',
+      'Permanently deletes an existing food log entry by log_id and returns the removed entry along with updated `day_totals`, `macro_targets`, and `day_remaining` for that date.',
     inputSchema: {
       type: 'object',
       required: ['log_id'],
@@ -697,7 +1454,9 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
 
 async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
-  const date = parseDateArg(args.date, 'date', todayUtcDate(ctx.now()));
+  const explicitTz = args.timezone === undefined ? undefined : parseTimezoneArg(args.timezone, 'timezone');
+  const timezone = await resolveUserTimezone(ctx, explicitTz);
+  const date = parseDateArg(args.date, 'date', dateInTimezone(ctx.now(), timezone));
 
   const [logs, rawGroups, targetRow, profileRow, recentWeights] = await Promise.all([
     ctx.repo.getNutritionLogsForDate(ctx.userId, date),
@@ -740,20 +1499,7 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     return formatEntryOutput(log, food);
   });
 
-  const macroTargets = targetRow
-    ? {
-        calories: num(targetRow.calories, DEFAULT_MACRO_TARGETS.calories),
-        protein: num(targetRow.protein, DEFAULT_MACRO_TARGETS.protein),
-        carbs: num(targetRow.carbs, DEFAULT_MACRO_TARGETS.carbs),
-        fat: num(targetRow.fat, DEFAULT_MACRO_TARGETS.fat),
-        source: targetRow.source || 'manual',
-        is_default: false,
-      }
-    : {
-        ...DEFAULT_MACRO_TARGETS,
-        source: 'default',
-        is_default: true,
-      };
+  const macroTargets = formatMacroTargets(targetRow);
 
   const totals = {
     calories: roundTo(rawCalories, 1),
@@ -789,6 +1535,7 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
 
   const payload: Record<string, unknown> = {
     date,
+    timezone,
     macro_targets: macroTargets,
     totals,
     remaining,
@@ -855,15 +1602,22 @@ async function runSearchFoods(rawArgs: unknown, ctx: ToolContext): Promise<McpTo
 
   const visible = rawRows.filter((row) => !isDeviceOnlyFoodStub(row) && row.name.trim().length > 0);
 
-  // Deduplicate identical name + macros + serving basis, preferring saved_meal/custom rows.
+  // Deduplicate identical name + macros + serving basis, preferring saved_meal/custom rows
+  // and composed meals over flat duplicates.
   const bySignature = new Map<string, FoodRow>();
   for (const row of visible) {
     const key = foodSignature(row);
     const existing = bySignature.get(key);
     if (!existing) {
       bySignature.set(key, row);
-    } else if (foodSourcePriority(row.source) < foodSourcePriority(existing.source)) {
-      bySignature.set(key, row);
+    } else {
+      const rowPrio = foodSourcePriority(row.source);
+      const existingPrio = foodSourcePriority(existing.source);
+      const rowComposed = Boolean(parseRawMealComposition(row.description));
+      const existingComposed = Boolean(parseRawMealComposition(existing.description));
+      if (rowPrio < existingPrio || (rowPrio === existingPrio && rowComposed && !existingComposed)) {
+        bySignature.set(key, row);
+      }
     }
   }
 
@@ -881,18 +1635,7 @@ async function runSearchFoods(rawArgs: unknown, ctx: ToolContext): Promise<McpTo
     });
   }
 
-  const foods = deduped.slice(0, limit).map((row) => ({
-    id: row.id,
-    name: row.name,
-    calories: roundTo(num(row.calories), 1),
-    protein: roundTo(num(row.protein), 1),
-    carbs: roundTo(num(row.carbs), 1),
-    fat: roundTo(num(row.fat), 1),
-    serving_size: roundTo(num(row.serving_size, 1), 2),
-    serving_unit: row.serving_unit?.trim() || 'serving',
-    source: row.source || 'custom',
-    description: row.description ?? null,
-  }));
+  const foods = deduped.slice(0, limit).map(formatFoodOutput);
 
   const payload: Record<string, unknown> = {
     query,
@@ -903,6 +1646,298 @@ async function runSearchFoods(rawArgs: unknown, ctx: ToolContext): Promise<McpTo
   const summary = query
     ? `Found ${foods.length} food${foods.length === 1 ? '' : 's'} matching "${query}".`
     : `Returned ${foods.length} recent food${foods.length === 1 ? '' : 's'}.`;
+
+  return okResult(summary, payload);
+}
+
+function parseOptionalDescription(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') {
+    throw new ToolValidationError(`${field} must be a string.`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_DESCRIPTION_LEN) {
+    throw new ToolValidationError(`${field} must be at most ${MAX_DESCRIPTION_LEN} characters.`);
+  }
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+const MACRO_FIELDS = ['calories', 'protein', 'carbs', 'fat'] as const;
+
+async function runCreateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
+  const args = asRecord(rawArgs);
+  const name = parseNonEmptyString(args.name, 'name', MAX_FOOD_NAME_LEN);
+  const hasIngredients = args.ingredients !== undefined;
+  const hasMacroField = MACRO_FIELDS.some((key) => args[key] !== undefined);
+
+  if (hasIngredients && hasMacroField) {
+    throw new ToolValidationError('Provide either ingredients or flat macro fields (calories, protein, carbs, fat), not both.');
+  }
+  if (hasIngredients && args.description !== undefined && args.description !== null) {
+    throw new ToolValidationError('Omit description when passing ingredients (composition is stored automatically).');
+  }
+  if (!hasIngredients && !hasMacroField) {
+    throw new ToolValidationError('Provide either flat macros (calories, protein, carbs, fat) or an ingredients array.');
+  }
+
+  const servingSize = args.serving_size === undefined
+    ? 1
+    : roundTo(parsePositiveNumber(args.serving_size, 'serving_size', MAX_SERVING_SIZE), 2);
+  if (servingSize <= 0) {
+    throw new ToolValidationError('serving_size must be greater than 0.');
+  }
+  const servingUnit = args.serving_unit === undefined
+    ? (hasIngredients ? 'meal' : 'serving')
+    : parseNonEmptyString(args.serving_unit, 'serving_unit', MAX_SERVING_UNIT_LEN);
+
+  let calories: number;
+  let protein: number;
+  let carbs: number;
+  let fat: number;
+  let description: string | null;
+
+  if (hasIngredients) {
+    const parsedIngredients = parseIngredientInputs(args.ingredients, 'ingredients');
+    const composed = await resolveComposedMeal(parsedIngredients, ctx);
+    calories = composed.calories;
+    protein = composed.protein;
+    carbs = composed.carbs;
+    fat = composed.fat;
+    description = composed.description;
+  } else {
+    calories = roundTo(parseNonNegativeNumber(args.calories, 'calories', MAX_CALORIES), 1);
+    protein = roundTo(parseNonNegativeNumber(args.protein, 'protein', MAX_MACRO_GRAMS), 1);
+    carbs = roundTo(parseNonNegativeNumber(args.carbs, 'carbs', MAX_MACRO_GRAMS), 1);
+    fat = roundTo(parseNonNegativeNumber(args.fat, 'fat', MAX_MACRO_GRAMS), 1);
+    description = parseOptionalDescription(args.description, 'description');
+  }
+
+  const inserted = await ctx.repo.insertFood({
+    user_id: ctx.userId,
+    name,
+    calories,
+    protein,
+    carbs,
+    fat,
+    serving_size: servingSize,
+    serving_unit: servingUnit,
+    source: 'saved_meal',
+    ...(description !== null ? { description } : {}),
+  });
+
+  const formatted = formatFoodOutput(inserted);
+  const action = await recordAgentAction(ctx, 'create_food', `Saved ${formatted.name}`, {
+    kind: 'create_food',
+    food_id: inserted.id,
+    food_name: formatted.name,
+    calories: formatted.calories,
+  });
+
+  const payload: Record<string, unknown> = {
+    created: true,
+    food: formatted,
+    ...(action ? { action_id: action.id } : {}),
+  };
+
+  const ingredientNote = formatted.is_composed_meal && formatted.ingredients
+    ? ` with ${formatted.ingredients.length} ingredient${formatted.ingredients.length === 1 ? '' : 's'}`
+    : '';
+  const summary =
+    `Saved "${formatted.name}"${ingredientNote} `
+    + `(${formatted.calories} kcal, ${formatted.protein}g P, ${formatted.carbs}g C, ${formatted.fat}g F per ${formatted.serving_size} ${formatted.serving_unit}).`;
+
+  return okResult(summary, payload);
+}
+
+const UPDATE_FOOD_FIELDS = [
+  'name',
+  'calories',
+  'protein',
+  'carbs',
+  'fat',
+  'serving_size',
+  'serving_unit',
+  'description',
+  'ingredients',
+] as const;
+
+async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
+  const args = asRecord(rawArgs);
+  const foodId = parseUuidArg(args.food_id, 'food_id');
+
+  const hasUpdate = UPDATE_FOOD_FIELDS.some((key) => args[key] !== undefined);
+  if (!hasUpdate) {
+    throw new ToolValidationError(
+      'Provide at least one field to update: name, calories, protein, carbs, fat, serving_size, serving_unit, description, or ingredients.',
+    );
+  }
+
+  const hasIngredients = args.ingredients !== undefined;
+  const hasMacroField = MACRO_FIELDS.some((key) => args[key] !== undefined);
+  if (hasIngredients && hasMacroField) {
+    throw new ToolValidationError('Provide either ingredients or flat macro fields (calories, protein, carbs, fat), not both.');
+  }
+  if (hasIngredients && args.description !== undefined && args.description !== null) {
+    throw new ToolValidationError('Omit description when passing ingredients (composition is stored automatically).');
+  }
+
+  let updatePastLogs = false;
+  if (args.update_past_logs !== undefined) {
+    if (typeof args.update_past_logs !== 'boolean') {
+      throw new ToolValidationError('update_past_logs must be a boolean.');
+    }
+    updatePastLogs = args.update_past_logs;
+  }
+
+  const existing = await ctx.repo.getFoodById(foodId);
+  if (!existing || existing.user_id !== ctx.userId) {
+    throw new ToolValidationError('Food not found or not owned by user.');
+  }
+  if (isDeviceOnlyFoodStub(existing) || (existing.source && NON_EDITABLE_FOOD_SOURCES.has(existing.source))) {
+    throw new ToolValidationError('Only user-created or saved foods can be edited.');
+  }
+
+  const nextName = args.name === undefined
+    ? existing.name.trim()
+    : parseNonEmptyString(args.name, 'name', MAX_FOOD_NAME_LEN);
+  const nextServingSize = args.serving_size === undefined
+    ? Math.max(0.01, roundTo(num(existing.serving_size, 1), 2))
+    : roundTo(parsePositiveNumber(args.serving_size, 'serving_size', MAX_SERVING_SIZE), 2);
+  if (nextServingSize <= 0) {
+    throw new ToolValidationError('serving_size must be greater than 0.');
+  }
+  const nextServingUnit = args.serving_unit === undefined
+    ? (existing.serving_unit?.trim() || 'serving')
+    : parseNonEmptyString(args.serving_unit, 'serving_unit', MAX_SERVING_UNIT_LEN);
+
+  let nextCalories = roundTo(num(existing.calories), 1);
+  let nextProtein = roundTo(num(existing.protein), 1);
+  let nextCarbs = roundTo(num(existing.carbs), 1);
+  let nextFat = roundTo(num(existing.fat), 1);
+  let nextDescription: string | null = existing.description ?? null;
+
+  if (hasIngredients) {
+    const parsedIngredients = parseIngredientInputs(args.ingredients, 'ingredients');
+    const composed = await resolveComposedMeal(parsedIngredients, ctx);
+    nextCalories = composed.calories;
+    nextProtein = composed.protein;
+    nextCarbs = composed.carbs;
+    nextFat = composed.fat;
+    nextDescription = composed.description;
+  } else {
+    if (args.calories !== undefined) nextCalories = roundTo(parseNonNegativeNumber(args.calories, 'calories', MAX_CALORIES), 1);
+    if (args.protein !== undefined) nextProtein = roundTo(parseNonNegativeNumber(args.protein, 'protein', MAX_MACRO_GRAMS), 1);
+    if (args.carbs !== undefined) nextCarbs = roundTo(parseNonNegativeNumber(args.carbs, 'carbs', MAX_MACRO_GRAMS), 1);
+    if (args.fat !== undefined) nextFat = roundTo(parseNonNegativeNumber(args.fat, 'fat', MAX_MACRO_GRAMS), 1);
+
+    const existingWasComposed = Boolean(parseRawMealComposition(existing.description));
+    if (args.description !== undefined) {
+      nextDescription = parseOptionalDescription(args.description, 'description');
+    } else if (hasMacroField && existingWasComposed) {
+      // Clear stale meal-composition JSON when flat macros are manually overridden.
+      nextDescription = null;
+    }
+  }
+
+  const oldCalories = roundTo(num(existing.calories), 1);
+
+  if (!updatePastLogs) {
+    // Match hyPer's saved-meal snapshot model: insert fresh saved_meal row and retire old row
+    // so historical nutrition_logs preserve their original macros.
+    const inserted = await ctx.repo.insertFood({
+      user_id: ctx.userId,
+      name: nextName,
+      calories: nextCalories,
+      protein: nextProtein,
+      carbs: nextCarbs,
+      fat: nextFat,
+      serving_size: nextServingSize,
+      serving_unit: nextServingUnit,
+      source: 'saved_meal',
+      description: nextDescription,
+    });
+    const oldSource = existing.source || 'saved_meal';
+    await ctx.repo.updateFood(ctx.userId, existing.id, {
+      source: 'manual_entry',
+      external_source: null,
+      external_id: null,
+    });
+
+    const formatted = formatFoodOutput(inserted);
+    const action = await recordAgentAction(ctx, 'update_food', `Updated ${formatted.name}`, {
+      kind: 'update_food',
+      mode: 'snapshot',
+      food_name: formatted.name,
+      new_food_id: inserted.id,
+      old_food_id: existing.id,
+      old_source: oldSource,
+      old_calories: oldCalories,
+      new_calories: formatted.calories,
+    });
+
+    const payload: Record<string, unknown> = {
+      updated: true,
+      update_past_logs: false,
+      replaced_food_id: existing.id,
+      food: formatted,
+      ...(action ? { action_id: action.id } : {}),
+    };
+
+    const summary =
+      `Updated "${formatted.name}" (${formatted.calories} kcal, ${formatted.protein}g P, ${formatted.carbs}g C, ${formatted.fat}g F; `
+      + 'past logs kept their original values).';
+
+    return okResult(summary, payload);
+  }
+
+  const patch: FoodPatch = {
+    name: nextName,
+    calories: nextCalories,
+    protein: nextProtein,
+    carbs: nextCarbs,
+    fat: nextFat,
+    serving_size: nextServingSize,
+    serving_unit: nextServingUnit,
+    description: nextDescription,
+  };
+
+  const beforeSnapshot = {
+    name: existing.name,
+    calories: oldCalories,
+    protein: roundTo(num(existing.protein), 1),
+    carbs: roundTo(num(existing.carbs), 1),
+    fat: roundTo(num(existing.fat), 1),
+    serving_size: Math.max(0.01, roundTo(num(existing.serving_size, 1), 2)),
+    serving_unit: existing.serving_unit?.trim() || 'serving',
+    description: existing.description ?? null,
+  };
+
+  const updated = await ctx.repo.updateFood(ctx.userId, existing.id, patch);
+  if (!updated) {
+    throw new ToolValidationError('Food not found or not owned by user.');
+  }
+
+  const formatted = formatFoodOutput(updated);
+  const action = await recordAgentAction(ctx, 'update_food', `Updated ${formatted.name}`, {
+    kind: 'update_food',
+    mode: 'in_place',
+    food_name: formatted.name,
+    food_id: updated.id,
+    old_calories: oldCalories,
+    new_calories: formatted.calories,
+    before: beforeSnapshot,
+  });
+
+  const payload: Record<string, unknown> = {
+    updated: true,
+    update_past_logs: true,
+    food: formatted,
+    ...(action ? { action_id: action.id } : {}),
+  };
+
+  const summary =
+    `Updated "${formatted.name}" in-place (${formatted.calories} kcal, ${formatted.protein}g P, ${formatted.carbs}g C, ${formatted.fat}g F; `
+    + 'existing logs updated too).';
 
   return okResult(summary, payload);
 }
@@ -920,6 +1955,16 @@ type ParsedLogItem =
       servingSize: number;
       servingUnit: string;
       description: string | null;
+      saveAsMeal: boolean;
+    }
+  | {
+      kind: 'composed';
+      name: string;
+      ingredients: ParsedIngredientInput[];
+      servings: number;
+      servingSize: number;
+      servingUnit: string;
+      saveAsMeal: boolean;
     };
 
 const SINGLE_ITEM_FIELDS = [
@@ -933,6 +1978,8 @@ const SINGLE_ITEM_FIELDS = [
   'serving_size',
   'serving_unit',
   'description',
+  'ingredients',
+  'save_as_meal',
 ] as const;
 
 const INLINE_ONLY_FIELDS = [
@@ -944,6 +1991,8 @@ const INLINE_ONLY_FIELDS = [
   'serving_size',
   'serving_unit',
   'description',
+  'ingredients',
+  'save_as_meal',
 ] as const;
 
 function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
@@ -968,15 +2017,11 @@ function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
 
   if (!hasInlineField) {
     throw new ToolValidationError(
-      `${prefix} must provide either food_id or inline food details (name, calories, protein, carbs, fat).`,
+      `${prefix} must provide either food_id, inline food details (name, calories, protein, carbs, fat), or a composed meal (name + ingredients).`,
     );
   }
 
   const name = parseNonEmptyString(item.name, `${prefix}.name`, MAX_FOOD_NAME_LEN);
-  const calories = roundTo(parseNonNegativeNumber(item.calories, `${prefix}.calories`, MAX_CALORIES), 1);
-  const protein = roundTo(parseNonNegativeNumber(item.protein, `${prefix}.protein`, MAX_MACRO_GRAMS), 1);
-  const carbs = roundTo(parseNonNegativeNumber(item.carbs, `${prefix}.carbs`, MAX_MACRO_GRAMS), 1);
-  const fat = roundTo(parseNonNegativeNumber(item.fat, `${prefix}.fat`, MAX_MACRO_GRAMS), 1);
   const servings = item.servings === undefined
     ? 1
     : roundTo(parsePositiveNumber(item.servings, `${prefix}.servings`, MAX_SERVINGS), 2);
@@ -989,21 +2034,46 @@ function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
   if (servingSize <= 0) {
     throw new ToolValidationError(`${prefix}.serving_size must be greater than 0.`);
   }
+  let saveAsMeal = false;
+  if (item.save_as_meal !== undefined) {
+    if (typeof item.save_as_meal !== 'boolean') {
+      throw new ToolValidationError(`${prefix}.save_as_meal must be a boolean.`);
+    }
+    saveAsMeal = item.save_as_meal;
+  }
+
+  const hasIngredients = item.ingredients !== undefined;
+  const hasMacroField = MACRO_FIELDS.some((key) => item[key] !== undefined);
+
+  if (hasIngredients) {
+    if (hasMacroField) {
+      throw new ToolValidationError(`${prefix} cannot specify both ingredients and flat macro fields.`);
+    }
+    if (item.description !== undefined && item.description !== null) {
+      throw new ToolValidationError(`${prefix} cannot specify description when passing ingredients.`);
+    }
+    const servingUnit = item.serving_unit === undefined
+      ? 'meal'
+      : parseNonEmptyString(item.serving_unit, `${prefix}.serving_unit`, MAX_SERVING_UNIT_LEN);
+    return {
+      kind: 'composed',
+      name,
+      ingredients: parseIngredientInputs(item.ingredients, `${prefix}.ingredients`),
+      servings,
+      servingSize,
+      servingUnit,
+      saveAsMeal,
+    };
+  }
+
+  const calories = roundTo(parseNonNegativeNumber(item.calories, `${prefix}.calories`, MAX_CALORIES), 1);
+  const protein = roundTo(parseNonNegativeNumber(item.protein, `${prefix}.protein`, MAX_MACRO_GRAMS), 1);
+  const carbs = roundTo(parseNonNegativeNumber(item.carbs, `${prefix}.carbs`, MAX_MACRO_GRAMS), 1);
+  const fat = roundTo(parseNonNegativeNumber(item.fat, `${prefix}.fat`, MAX_MACRO_GRAMS), 1);
   const servingUnit = item.serving_unit === undefined
     ? 'serving'
     : parseNonEmptyString(item.serving_unit, `${prefix}.serving_unit`, MAX_SERVING_UNIT_LEN);
-
-  let description: string | null = null;
-  if (item.description !== undefined && item.description !== null) {
-    if (typeof item.description !== 'string') {
-      throw new ToolValidationError(`${prefix}.description must be a string.`);
-    }
-    const trimmed = item.description.trim();
-    if (trimmed.length > MAX_DESCRIPTION_LEN) {
-      throw new ToolValidationError(`${prefix}.description must be at most ${MAX_DESCRIPTION_LEN} characters.`);
-    }
-    description = trimmed.length > 0 ? trimmed : null;
-  }
+  const description = parseOptionalDescription(item.description, `${prefix}.description`);
 
   return {
     kind: 'inline',
@@ -1016,18 +2086,30 @@ function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
     servingSize,
     servingUnit,
     description,
+    saveAsMeal,
   };
 }
 
 async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
   const now = ctx.now();
-  const todayUtc = todayUtcDate(now);
-  const date = parseDateArg(args.date, 'date', todayUtc);
+  const explicitTz = args.timezone === undefined ? undefined : parseTimezoneArg(args.timezone, 'timezone');
+  const timezone = await resolveUserTimezone(ctx, explicitTz);
+  const todayLocal = dateInTimezone(now, timezone);
+
+  const parsedLoggedAt = args.logged_at === undefined
+    ? null
+    : parseIsoTimestampArgDetailed(args.logged_at, 'logged_at');
+
+  const defaultDate = parsedLoggedAt
+    ? (parsedLoggedAt.offsetDate ?? dateInTimezone(new Date(parsedLoggedAt.iso), timezone))
+    : todayLocal;
+
+  const date = parseDateArg(args.date, 'date', defaultDate);
   const meal: MealName = args.meal === undefined ? 'snack' : parseMealArg(args.meal, 'meal');
-  const loggedAt = args.logged_at === undefined
-    ? (date === todayUtc ? now.toISOString() : `${date}T12:00:00.000Z`)
-    : parseIsoTimestampArg(args.logged_at, 'logged_at');
+  const loggedAt = parsedLoggedAt
+    ? parsedLoggedAt.iso
+    : (date === todayLocal ? now.toISOString() : `${date}T12:00:00.000Z`);
 
   const hasItemsArray = args.items !== undefined;
   const hasSingleFields = SINGLE_ITEM_FIELDS.some((key) => args[key] !== undefined);
@@ -1052,23 +2134,29 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
     }
     parsedItems = [parseLogItem(single, 'item')];
   } else {
-    throw new ToolValidationError('Provide items or single-item fields (food_id or name/calories/protein/carbs/fat).');
+    throw new ToolValidationError('Provide items or single-item fields (food_id, inline macros, or name + ingredients).');
   }
 
-  // Verify every referenced food_id exists and is accessible BEFORE inserting anything.
+  // Verify every referenced food_id exists and resolve any composed meals BEFORE inserting anything.
   const existingFoodMap = new Map<string, FoodRow>();
-  for (const item of parsedItems) {
-    if (item.kind !== 'existing' || existingFoodMap.has(item.foodId)) continue;
-    const food = await ctx.repo.getFoodById(item.foodId);
-    if (!food) {
-      throw new ToolValidationError(`Food not found or not accessible: ${item.foodId}`);
+  const resolvedComposedByIndex = new Map<number, Awaited<ReturnType<typeof resolveComposedMeal>>>();
+  for (let index = 0; index < parsedItems.length; index++) {
+    const item = parsedItems[index];
+    if (item.kind === 'existing') {
+      if (existingFoodMap.has(item.foodId)) continue;
+      const food = await ctx.repo.getFoodById(item.foodId);
+      if (!food) {
+        throw new ToolValidationError(`Food not found or not accessible: ${item.foodId}`);
+      }
+      if (isDeviceOnlyFoodStub(food)) {
+        throw new ToolValidationError(
+          `Food ${item.foodId} is a device-only brand food whose details are stored only on the user's phone; provide inline macros instead.`,
+        );
+      }
+      existingFoodMap.set(item.foodId, food);
+    } else if (item.kind === 'composed') {
+      resolvedComposedByIndex.set(index, await resolveComposedMeal(item.ingredients, ctx));
     }
-    if (isDeviceOnlyFoodStub(food)) {
-      throw new ToolValidationError(
-        `Food ${item.foodId} is a device-only brand food whose details are stored only on the user's phone; provide inline macros instead.`,
-      );
-    }
-    existingFoodMap.set(item.foodId, food);
   }
 
   // Resolve or create the matching nutrition_groups row and compute next sort_order.
@@ -1079,15 +2167,33 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
   const baseSortOrder = existingLogs.filter((log) => log.group_id === group.id).length;
   const mealType = legacyMealTypeForGroup(group);
 
-  // Create inline foods rows where needed, then insert all nutrition_logs rows.
-  const resolvedFoods: Array<{ food: FoodRow; servings: number; createdFood: boolean }> = [];
-  for (const item of parsedItems) {
+  // Create inline/composed foods rows where needed, then insert all nutrition_logs rows.
+  const resolvedFoods: Array<{ food: FoodRow; servings: number; createdFood: boolean; logSource: string }> = [];
+  for (let index = 0; index < parsedItems.length; index++) {
+    const item = parsedItems[index];
     if (item.kind === 'existing') {
+      const food = existingFoodMap.get(item.foodId) as FoodRow;
       resolvedFoods.push({
-        food: existingFoodMap.get(item.foodId) as FoodRow,
+        food,
         servings: item.servings,
         createdFood: false,
+        logSource: food.source === 'usda' ? 'usda' : 'manual',
       });
+    } else if (item.kind === 'composed') {
+      const composed = resolvedComposedByIndex.get(index)!;
+      const inserted = await ctx.repo.insertFood({
+        user_id: ctx.userId,
+        name: item.name,
+        calories: composed.calories,
+        protein: composed.protein,
+        carbs: composed.carbs,
+        fat: composed.fat,
+        serving_size: item.servingSize,
+        serving_unit: item.servingUnit,
+        source: item.saveAsMeal ? 'saved_meal' : 'manual_entry',
+        description: composed.description,
+      });
+      resolvedFoods.push({ food: inserted, servings: item.servings, createdFood: true, logSource: 'meal_builder' });
     } else {
       const inserted = await ctx.repo.insertFood({
         user_id: ctx.userId,
@@ -1098,14 +2204,14 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
         fat: item.fat,
         serving_size: item.servingSize,
         serving_unit: item.servingUnit,
-        source: 'manual_entry',
+        source: item.saveAsMeal ? 'saved_meal' : 'manual_entry',
         ...(item.description ? { description: item.description } : {}),
       });
-      resolvedFoods.push({ food: inserted, servings: item.servings, createdFood: true });
+      resolvedFoods.push({ food: inserted, servings: item.servings, createdFood: true, logSource: 'manual' });
     }
   }
 
-  const logInserts: NewNutritionLogInsert[] = resolvedFoods.map(({ food, servings }, index) => ({
+  const logInserts: NewNutritionLogInsert[] = resolvedFoods.map(({ food, servings, logSource }, index) => ({
     user_id: ctx.userId,
     date,
     logged_at: loggedAt,
@@ -1114,8 +2220,7 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
     meal_type: mealType,
     group_id: group.id,
     sort_order: baseSortOrder + index,
-    // Matches saveNutritionEntry.ts (`chosenFoodLogSource`): USDA foods keep 'usda', others use 'manual'.
-    source: food.source === 'usda' ? 'usda' : 'manual',
+    source: logSource,
   }));
 
   const insertedLogs = await ctx.repo.insertNutritionLogs(logInserts);
@@ -1155,18 +2260,22 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
       ? `Logged ${entries[0].food_name} and ${entries[1].food_name}`
       : `Logged ${entries.length} items`;
 
-  const action = await recordAgentAction(ctx, 'log_food', actionSummary, {
-    kind: 'log_food',
-    date,
-    meal,
-    log_ids: insertedLogs.map((log) => log.id),
-    total_calories: loggedTotals.calories,
-    item_count: entries.length,
-    first_food_name: firstFoodName,
-  });
+  const [action, dayState] = await Promise.all([
+    recordAgentAction(ctx, 'log_food', actionSummary, {
+      kind: 'log_food',
+      date,
+      meal,
+      log_ids: insertedLogs.map((log) => log.id),
+      total_calories: loggedTotals.calories,
+      item_count: entries.length,
+      first_food_name: firstFoodName,
+    }),
+    computeDayTotals(ctx, date),
+  ]);
 
   const payload: Record<string, unknown> = {
     date,
+    timezone,
     meal,
     group: {
       id: group.id,
@@ -1175,13 +2284,15 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
       title: groupTitle(group, allGroups),
     },
     logged_totals: loggedTotals,
+    ...dayState,
     entries,
     ...(action ? { action_id: action.id } : {}),
   };
 
   const summary =
     `Logged ${entries.length} item${entries.length === 1 ? '' : 's'} to ${groupTitle(group, allGroups)} on ${date} `
-    + `(${loggedTotals.calories} kcal, ${loggedTotals.protein}g P, ${loggedTotals.carbs}g C, ${loggedTotals.fat}g F).`;
+    + `(${loggedTotals.calories} kcal, ${loggedTotals.protein}g P, ${loggedTotals.carbs}g C, ${loggedTotals.fat}g F). `
+    + dayTotalSummarySentence(dayState);
 
   return okResult(summary, payload);
 }
@@ -1258,27 +2369,32 @@ async function runUpdateFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
   const food = await ctx.repo.getFoodById(updated.food_id);
   const entry = formatEntryOutput(updated, food);
 
-  const action = await recordAgentAction(ctx, 'update_food_log', `Updated ${entry.food_name}`, {
-    kind: 'update_food_log',
-    food_name: entry.food_name,
-    before: beforeSnapshot,
-    after: {
-      date: updated.date,
-      logged_at: updated.logged_at ?? null,
-      servings: roundTo(num(updated.servings, 0), 2),
-      meal_type: updated.meal_type ?? null,
-    },
-  });
+  const [action, dayState] = await Promise.all([
+    recordAgentAction(ctx, 'update_food_log', `Updated ${entry.food_name}`, {
+      kind: 'update_food_log',
+      food_name: entry.food_name,
+      before: beforeSnapshot,
+      after: {
+        date: updated.date,
+        logged_at: updated.logged_at ?? null,
+        servings: roundTo(num(updated.servings, 0), 2),
+        meal_type: updated.meal_type ?? null,
+      },
+    }),
+    computeDayTotals(ctx, entry.date),
+  ]);
 
   const payload: Record<string, unknown> = {
     updated: true,
     entry,
+    ...dayState,
     ...(action ? { action_id: action.id } : {}),
   };
 
   const summary =
     `Updated "${entry.food_name}" (${entry.servings} serving${entry.servings === 1 ? '' : 's'}, `
-    + `${entry.calories} kcal) on ${entry.date}.`;
+    + `${entry.calories} kcal) on ${entry.date}. `
+    + dayTotalSummarySentence(dayState);
 
   return okResult(summary, payload);
 }
@@ -1300,30 +2416,34 @@ async function runDeleteFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     throw new ToolValidationError('Food log entry not found.');
   }
 
-  const action = await recordAgentAction(ctx, 'delete_food_log', `Removed ${entry.food_name}`, {
-    kind: 'delete_food_log',
-    food_name: entry.food_name,
-    calories: entry.calories,
-    deleted_row: {
-      id: existing.id,
-      date: existing.date,
-      logged_at: existing.logged_at ?? null,
-      food_id: existing.food_id,
-      servings: roundTo(num(existing.servings, 0), 2),
-      meal_type: existing.meal_type ?? null,
-      group_id: existing.group_id ?? null,
-      sort_order: existing.sort_order ?? 0,
-      source: existing.source || 'manual',
-    },
-  });
+  const [action, dayState] = await Promise.all([
+    recordAgentAction(ctx, 'delete_food_log', `Removed ${entry.food_name}`, {
+      kind: 'delete_food_log',
+      food_name: entry.food_name,
+      calories: entry.calories,
+      deleted_row: {
+        id: existing.id,
+        date: existing.date,
+        logged_at: existing.logged_at ?? null,
+        food_id: existing.food_id,
+        servings: roundTo(num(existing.servings, 0), 2),
+        meal_type: existing.meal_type ?? null,
+        group_id: existing.group_id ?? null,
+        sort_order: existing.sort_order ?? 0,
+        source: existing.source || 'manual',
+      },
+    }),
+    computeDayTotals(ctx, entry.date),
+  ]);
 
   const payload: Record<string, unknown> = {
     deleted: true,
     entry,
+    ...dayState,
     ...(action ? { action_id: action.id } : {}),
   };
 
-  const summary = `Deleted "${entry.food_name}" (${entry.calories} kcal) from ${entry.date}.`;
+  const summary = `Deleted "${entry.food_name}" (${entry.calories} kcal) from ${entry.date}. ${dayTotalSummarySentence(dayState)}`;
   return okResult(summary, payload);
 }
 
@@ -1389,6 +2509,8 @@ async function runLogBodyWeight(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
 const TOOL_HANDLERS: Record<string, (rawArgs: unknown, ctx: ToolContext) => Promise<McpToolCallResult>> = {
   get_day_summary: runGetDaySummary,
   search_foods: runSearchFoods,
+  create_food: runCreateFood,
+  update_food: runUpdateFood,
   log_food: runLogFood,
   update_food_log: runUpdateFoodLog,
   delete_food_log: runDeleteFoodLog,
