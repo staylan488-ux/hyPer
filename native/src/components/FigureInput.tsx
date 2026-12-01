@@ -29,7 +29,7 @@ export function FigureInput({ ref, value, fontSize, placeholder = '–', keyboar
   ];
 
   return (
-    // Pulled left by the first digit's side bearing, so the ink (not the box) starts where the ruled line does.
+    // Pulled left by the first digit's side bearing, so the ink (not the box) starts on the gutter.
     <View style={{ paddingHorizontal: slop, marginLeft: -slop + figureLead(value || placeholder, fontSize), marginRight: -slop }}>
       <Text
         maxFontSizeMultiplier={FIGURE_MAX_SCALE}

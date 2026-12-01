@@ -1091,7 +1091,7 @@ function BigValue({
   value: string;
   unit: string;
   size: number;
-  /** Written small under the ruled line: last time's value ("last 8"), only while the field holds another. Without it the line stays, empty. */
+  /** Written small under the figure: last time's value ("last 8"), only while the field holds another. Its line is kept when empty. */
   caption?: string;
   /** The caption in words; given and left out with it. */
   spokenCaption?: string;
@@ -1107,10 +1107,26 @@ function BigValue({
   useImperativeHandle(ref, () => field.current as TextField);
   return (
     <View>
-    {/* The unit beside the number is part of the field: a tap there types too. */}
-    <Pressable accessible={false} onPress={() => field.current?.focus()} style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-      {/* A ruled line under the figure, as in a paper log: it can be written in. Ink while typing. */}
-      <View style={{ borderBottomWidth: focused ? 1.5 : 1, borderBottomColor: focused ? c.ink : c.mark, marginBottom: focused ? -0.5 : 0 }}>
+    {/* The unit beside the number is part of the field: a tap there types too.
+        The figure sits bare on the page (the owner, 2026-11-30: a ruled line
+        under it read as a web form). Only while it is typed in does a soft
+        fill come in behind it, as behind a chosen segment; the fill reaches
+        into the gutter so the figure never moves. */}
+    <Pressable
+      accessible={false}
+      onPress={() => field.current?.focus()}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        gap: 6,
+        // Hugs the figure and its unit: a longer caption below must not widen the fill.
+        alignSelf: 'flex-start',
+        marginHorizontal: -FIGURE_FILL_REACH,
+        paddingHorizontal: FIGURE_FILL_REACH,
+        borderRadius: 16,
+        borderCurve: 'continuous',
+        backgroundColor: focused ? c.fill : 'transparent',
+      }}>
       <FigureInput
         ref={field}
         // The key bar below brings − / +, Next and Done; no system bar.
@@ -1131,7 +1147,6 @@ function BigValue({
         maxLength={6}
         accessibilityLabel={accessibilityLabel}
       />
-      </View>
       {/* The field's label names the unit. React Native can't line a text
           field's baseline up with text beside it, so the unit is lifted onto
           the figure's baseline by the measured difference. */}
@@ -1158,6 +1173,9 @@ function BigValue({
     </View>
   );
 }
+
+/** How far the typing fill reaches past the figure and its unit on each side. */
+const FIGURE_FILL_REACH = 10;
 
 /** The last-time caption's line under each figure (Menlo 12 on a 16 pt line), kept even when empty so the card doesn't move. */
 const CAPTION_HEIGHT = 16;
