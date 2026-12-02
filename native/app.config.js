@@ -6,7 +6,7 @@
 //   widget extension's app.hyper.mobile.HyperWidgets), so the 2.0 update
 //   replaced that app on TestFlight and on the phone and kept its sign-in,
 //   Health permission and the WHOOP and sign-in return addresses.
-// Both builds take app.json's version (2.0.0). A ship sets the next ones
+// Both builds take app.json's version (2.1.0). A ship sets the next ones
 // (native/fastlane): HYPER_APP_VERSION the version people see, raised on every
 // upload (2.0.1, 2.0.2...), and HYPER_BUILD_NUMBER the build number (TestFlight
 // needs a new one each upload).

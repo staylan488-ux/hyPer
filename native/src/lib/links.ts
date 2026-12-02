@@ -11,11 +11,10 @@ export const TERMS_URL = `${SITE}/terms/`;
 export const SUPPORT_URL = `${SITE}/support/`;
 
 /**
- * The App Store's number for hyPer, known once the listing exists in App
- * Store Connect (App Information, Apple ID). Until then the update screen
- * opens the App Store's search for hyPer.
+ * The App Store's Apple ID for hyPer (App Store Connect › App Information).
+ * Used by the Update hyPer screen to open the App Store listing directly.
  */
-export const APP_STORE_ID: string | null = null;
+export const APP_STORE_ID: string | null = '6792985997';
 
 export function appStoreUrl(): string {
   return APP_STORE_ID
