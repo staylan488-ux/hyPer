@@ -47,16 +47,17 @@ describe('next release version', () => {
     expect(() => nextReleaseVersion(floor, '2.0.0')).toThrow('Not a version');
   });
 
-  it('takes app.json, which starts the app at 2.0.0, as the floor', () => {
-    expect(appVersion()).toBe('2.0.0');
-    expect(appJson.expo.version).toBe('2.0.0');
+  it('takes app.json, which starts the public launch line at 2.1.0, as the floor', () => {
+    expect(appVersion()).toBe('2.1.0');
+    expect(appJson.expo.version).toBe('2.1.0');
   });
 
   it('prints only the next version from the command line, and fails on a bad upload version', () => {
     const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 10_000 });
-    expect(run('2.0.0')).toMatchObject({ status: 0, stdout: '2.0.1\n', stderr: '' });
-    expect(run('')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
-    expect(run()).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+    expect(run('2.1.0')).toMatchObject({ status: 0, stdout: '2.1.1\n', stderr: '' });
+    expect(run('2.0.19')).toMatchObject({ status: 0, stdout: '2.1.0\n', stderr: '' });
+    expect(run('')).toMatchObject({ status: 0, stdout: '2.1.0\n' });
+    expect(run()).toMatchObject({ status: 0, stdout: '2.1.0\n' });
     const failed = run('junk');
     expect(failed.status).toBe(1);
     expect(failed.stdout).toBe('');
@@ -83,10 +84,10 @@ describe('native app config version', () => {
 
   it('keeps app.json’s version and build number when a ship sets none', () => {
     const test = resolve({ HYPER_APP: undefined, HYPER_APP_VERSION: undefined, HYPER_BUILD_NUMBER: undefined });
-    expect(test.version).toBe('2.0.0');
+    expect(test.version).toBe('2.1.0');
     expect(test.ios.buildNumber).toBeUndefined();
     const release = resolve({ HYPER_APP: 'release' });
-    expect(release.version).toBe('2.0.0');
+    expect(release.version).toBe('2.1.0');
     expect(release.ios.bundleIdentifier).toBe('app.hyper.mobile');
   });
 
@@ -122,6 +123,21 @@ describe('native app config version', () => {
     const recorder = fs.readFileSync(new URL('../native/modules/hyper-run/ios/RunRecorder.swift', import.meta.url), 'utf8');
     expect(recorder).toContain('Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes")');
     expect(recorder).toMatch(/if supportsBackgroundLocation \{[\s\S]*?manager\.allowsBackgroundLocationUpdates = true/);
+  });
+
+  it('declares Privacy Manifest UserDefaults reasons and sets APP_STORE_ID', () => {
+    expect(appJson.expo.ios.privacyManifests).toEqual({
+      NSPrivacyTracking: false,
+      NSPrivacyTrackingDomains: [],
+      NSPrivacyAccessedAPITypes: [
+        {
+          NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults',
+          NSPrivacyAccessedAPITypeReasons: ['CA92.1', 'C56D.1'],
+        },
+      ],
+    });
+    const links = fs.readFileSync(new URL('../native/src/lib/links.ts', import.meta.url), 'utf8');
+    expect(links).toContain("export const APP_STORE_ID: string | null = '6792985997';");
   });
 
   it.each(['2.0', '2.0.1-beta', 'latest', '02.0.1'])('refuses HYPER_APP_VERSION=%j', (version) => {

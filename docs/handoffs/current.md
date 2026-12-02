@@ -89,11 +89,11 @@ are removed as they merge; each PR's description and Git history keep them.
   Production lacks the ledger migration, and its migration history has
   drifted from the repo, so the cutover applies the migrations by hand in the
   order in [the ledger notes](../food-analysis-ledger.md).
-- The app side of the public release (#226) is merged. Still empty:
-  `APP_STORE_ID` in `native/src/lib/links.ts`, until the listing exists (the
-  Update hyPer button opens an App Store search until then). Crash reporting
-  is off without `SENTRY_DSN` in `.env`; without `SENTRY_AUTH_TOKEN` (and
-  `SENTRY_ORG`, `SENTRY_PROJECT`) the build uploads no source maps.
+- The app side of the public release (#226, #260) is merged: `APP_STORE_ID` is
+  set to `6792985997` in `native/src/lib/links.ts`, `app.json` is bumped to
+  `2.1.0` with an explicit Privacy Manifest (`CA92.1` + `C56D.1`), and Sentry
+  (`SENTRY_DSN`, `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN`) is
+  configured in `~/.hyper-ship/.env`.
 
 ## Today's groups (#220) and the molten glass (#210): what is left
 

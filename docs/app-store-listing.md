@@ -32,22 +32,23 @@ upload it. The text is repeated here for reading.
 
 | Field | Limit | Value |
 |---|---|---|
-| Name | 30 | hyPer: Workout & Food Tracker (29) |
+| Name | 30 | hyPer: Lifting & Nutrition (26) |
 | Subtitle | 30 | Lift, log meals, build muscle (29) |
-| Keywords | 100 bytes | gym,calorie,counter,macro,protein,nutrition,bulk,hypertrophy,program,volume,weight,barcode,diet (95) |
+| Keywords | 100 bytes | gym,workout,food,calorie,counter,macro,protein,bulk,hypertrophy,program,volume,weight,barcode,diet (98) |
 | Promotional text | 170 | Every set and every meal in one app. Weekly volume for each muscle, calorie and protein targets that follow your weight, and AI meal estimates you check before saving. (167) |
 | Description | 4,000 | [description.txt](../native/fastlane/metadata/en-US/description.txt) (about 2,000) |
 | Primary category | | Health & Fitness |
 | Secondary category | | None |
+| Apple ID | | 6792985997 (`APP_STORE_ID` in `native/src/lib/links.ts`) |
 | Copyright | | 2026 Sinan Taylan |
 | Support URL | | https://thehyper.app/support/ |
 | Marketing URL | | https://thehyper.app/ |
 | Privacy policy URL | | https://thehyper.app/privacy/ |
 
-Keywords skip words already in the name and subtitle, which Apple indexes on
-their own. Whether "hyPer: Workout & Food Tracker" is free as a store name is
-only known when it is saved in App Store Connect; "hyPer: Lift & Fuel" is the
-fallback.
+Keywords skip words already in the name and subtitle (`hyPer`, `lifting`,
+`nutrition`, `lift`, `log`, `meals`, `build`, `muscle`), which Apple indexes on
+their own. "hyPer: Lifting & Nutrition" is already reserved on App Store
+Connect (Apple ID `6792985997`).
 
 ## Review information
 
@@ -165,20 +166,20 @@ Brands in Search:
 
 Each statement in the public pages and listing must be true before submission:
 
-| Statement | Made true by |
+| Statement | Status |
 |---|---|
-| The app asks permission before the first AI request | Merged (PR #226) |
-| Deleting an account cuts the Sign in with Apple link | Merged (PR #225) + backend cutover & `APPLE_*` secrets |
-| Crash reports carry no name, email, account ID or logged data | Merged (PR #226) + Sentry keys in ship `.env` |
-| Google's paid Gemini service is used | Confirm on Google Cloud / AI Studio billing |
-| Backups expire within 7 days | Confirm Supabase Pro plan (or adjust privacy policy wording) |
-| Account emails come from a real email sender | Confirm Supabase Auth SMTP setup |
-| WHOOP, Mac worker and GPS runs are hidden from new accounts; no run background modes | Merged (PR #226) + release `app.config.js` change |
-| Minimum age is 18 | Merged (PR #226) |
-| Custom exercises & USDA foods are private; AI has daily budget & per-user limits | Merged (PR #225) + backend cutover |
-| FatSecret brand food details stay on-device (stubs on server) | Merged (PR #243) + FatSecret activation steps in `docs/fatsecret.md` |
-| Live `thehyper.app` privacy, terms & support pages match v1 (no runs/location section; includes MCP/Cloudflare & updated FatSecret wording) | Update `site/` in PR #256 and redeploy Cloudflare Worker |
-| `APP_STORE_ID` is filled in `native/src/lib/links.ts` | Set once the App Store Connect app record ID is confirmed |
+| The app asks permission before the first AI request | Done (PR #226) |
+| Deleting an account cuts the Sign in with Apple link | Done (PR #260, `APPLE_*` secrets set, `apple-auth-token` & `delete-account` deployed) |
+| Crash reports carry no name, email, account ID or logged data | Done (PR #226 + Sentry `hyper` DSN & upload token saved in `~/.hyper-ship/.env`) |
+| Google's paid Gemini service is used | Confirmed (paid Gemini billing tier) |
+| Backups expire within 7 days | Confirmed (Supabase Pro plan) |
+| Account emails come from a real email sender | Configured (Resend SMTP on `mail.thehyper.app`) |
+| WHOOP, Mac worker and GPS runs are hidden from new accounts; no run background modes | Done (PR #226 + PR #260) |
+| Minimum age is 18 | Done (PR #226) |
+| Custom exercises & USDA foods are private; AI has daily budget & per-user limits | Done (production cutover completed 2026-11-29) |
+| FatSecret brand food details stay on-device (stubs on server) | Code merged (PR #243) + `food-lookup` deployed; clear 47 legacy pre-rule rows before launch |
+| Live `thehyper.app` privacy, terms & support pages match v1 | Done (deployed live on Cloudflare, PR #256 merged) |
+| `APP_STORE_ID` is filled in `native/src/lib/links.ts` | Done (`6792985997`) |
 
 These pages are plain-language documents written from what the code does.
 They have not been reviewed by a lawyer.
