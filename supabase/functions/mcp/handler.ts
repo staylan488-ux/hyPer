@@ -254,6 +254,7 @@ export function createMcpHandler(services: McpServices) {
         userId,
         clientId,
         repo,
+        resolveFatSecretFoods: services.resolveFatSecretFoods,
         now,
         generateId,
         log,
