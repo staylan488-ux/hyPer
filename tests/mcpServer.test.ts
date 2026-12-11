@@ -4,6 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { decodeMealComposition } from '@/lib/mealComposition';
 import { NOT_APPROVED, approvalRefusal } from '../supabase/functions/_shared/approval';
 import {
+  FATSECRET_ATTRIBUTION,
+  createFatSecretFoodResolver,
+  fatSecretConfigFrom,
+  mapFatSecretFoodServing,
+  parseFatSecretExternalId,
+  type FatSecretFoodPayload,
+} from '../supabase/functions/_shared/fatsecret';
+import {
   DEFAULT_MACRO_TARGETS,
   DEVICE_ONLY_FOOD_NAME,
   LATEST_PROTOCOL_VERSION,
@@ -1682,12 +1690,456 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
     expect(decodeMealComposition(db.foods[0].description)?.ingredients).toHaveLength(2);
     expect(db.logs[0].source).toBe('meal_builder');
   });
+
+  it('hydrates FatSecret device-only stubs live in get_day_summary without persisting FatSecret data', async () => {
+    const stubFoodId = 'f8888888-8888-4888-8888-888888888881';
+    const regularFoodId = 'f8888888-8888-4888-8888-888888888882';
+    const resolver = vi.fn(async (foodIds: readonly string[]): Promise<Record<string, FatSecretFoodPayload>> => {
+      expect(foodIds).toEqual(['4411']);
+      return {
+        '4411': {
+          food_id: '4411',
+          food_name: 'Greek Yogurt',
+          brand_name: 'Chobani',
+          food_type: 'Brand',
+          servings: {
+            serving: [
+              {
+                serving_id: '991',
+                serving_description: '1 container',
+                metric_serving_amount: '150',
+                metric_serving_unit: 'g',
+                is_default: '1',
+                calories: '180',
+                protein: '15',
+                carbohydrate: '14',
+                fat: '7',
+              },
+            ],
+          },
+        },
+      };
+    });
+
+    const { db, handler } = makeHarness({
+      macroTargets: new Map([[USER_ID, { user_id: USER_ID, calories: 2800, protein: 190, carbs: 300, fat: 80, source: 'adaptive' }]]),
+      foods: [
+        {
+          id: regularFoodId,
+          user_id: USER_ID,
+          name: 'Chicken Breast',
+          calories: 500,
+          protein: 90,
+          carbs: 0,
+          fat: 12,
+          serving_size: 300,
+          serving_unit: 'g',
+          source: 'manual_entry',
+          fdc_id: null,
+          description: null,
+          created_at: '2026-11-22T12:00:00Z',
+        },
+        {
+          id: stubFoodId,
+          user_id: USER_ID,
+          name: DEVICE_ONLY_FOOD_NAME,
+          calories: 0,
+          protein: 0,
+          carbs: 0,
+          fat: 0,
+          serving_size: 1,
+          serving_unit: 'serving',
+          source: 'fatsecret',
+          external_source: 'fatsecret',
+          external_id: '4411:991',
+          fdc_id: null,
+          description: null,
+          created_at: '2026-11-22T15:29:00Z',
+        },
+      ],
+      logs: [
+        {
+          id: 'c8888888-8888-4888-8888-888888888881',
+          user_id: USER_ID,
+          date: '2026-11-22',
+          logged_at: '2026-11-22T12:00:00Z',
+          food_id: regularFoodId,
+          servings: 1,
+          meal_type: 'lunch',
+          group_id: null,
+          sort_order: 0,
+          source: 'manual',
+        },
+        {
+          id: 'c8888888-8888-4888-8888-888888888882',
+          user_id: USER_ID,
+          date: '2026-11-22',
+          logged_at: '2026-11-22T15:29:00Z',
+          food_id: stubFoodId,
+          servings: 2.55,
+          meal_type: 'lunch',
+          group_id: null,
+          sort_order: 1,
+          source: 'barcode_fatsecret',
+        },
+      ],
+    }, { resolveFatSecretFoods: resolver });
+
+    const res = await callTool(handler, 'get_day_summary', { date: '2026-11-22' });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    expect(resolver).toHaveBeenCalledTimes(1);
+
+    const sc = res.rpc.result?.structuredContent as Record<string, unknown>;
+    expect(sc.incomplete).toBeUndefined();
+    expect(sc.food_data_attribution).toBe(FATSECRET_ATTRIBUTION);
+    expect(sc.totals).toEqual({
+      calories: 959, // 500 + 2.55 * 180 = 959
+      protein: 128.3, // 90 + 2.55 * 15 = 128.25 -> 128.3
+      carbs: 35.7, // 2.55 * 14 = 35.7
+      fat: 29.9, // 12 + 2.55 * 7 = 29.85 -> 29.9
+    });
+    expect(sc.remaining).toEqual({
+      calories: 1841,
+      protein: 61.7,
+      carbs: 264.3,
+      fat: 50.1,
+    });
+    const entries = sc.entries as Array<Record<string, unknown>>;
+    expect(entries[1]).toMatchObject({
+      food_id: stubFoodId,
+      food_name: 'Greek Yogurt · Chobani',
+      servings: 2.55,
+      serving_size: 150,
+      serving_unit: 'g',
+      calories: 459,
+      protein: 38.3,
+      carbs: 35.7,
+      fat: 17.8,
+    });
+    expect(entries[1].device_only_stub).toBeUndefined();
+    // Underlying Postgres stub row stays untouched (zero FatSecret server persistence).
+    expect(db.foods.find((f) => f.id === stubFoodId)?.name).toBe(DEVICE_ONLY_FOOD_NAME);
+    expect(db.foods.find((f) => f.id === stubFoodId)?.calories).toBe(0);
+  });
+
+  it('hydrates FatSecret stubs in day_totals and entry responses on log/update/delete while keeping agent_actions free of FatSecret data', async () => {
+    const stubFoodId = 'f8888888-8888-4888-8888-888888888883';
+    const resolver = vi.fn(async (): Promise<Record<string, FatSecretFoodPayload>> => ({
+      '7711': {
+        food_id: '7711',
+        food_name: 'Protein Bar',
+        brand_name: 'Quest',
+        food_type: 'Brand',
+        servings: {
+          serving: [{
+            serving_id: '551',
+            serving_description: '1 bar',
+            metric_serving_amount: '60',
+            metric_serving_unit: 'g',
+            calories: '200',
+            protein: '21',
+            carbohydrate: '22',
+            fat: '8',
+          }],
+        },
+      },
+    }));
+
+    const { db, handler } = makeHarness({
+      macroTargets: new Map([[USER_ID, { user_id: USER_ID, calories: 2500, protein: 180, carbs: 260, fat: 80, source: 'adaptive' }]]),
+      foods: [{
+        id: stubFoodId,
+        user_id: USER_ID,
+        name: DEVICE_ONLY_FOOD_NAME,
+        calories: 0,
+        protein: 0,
+        carbs: 0,
+        fat: 0,
+        serving_size: 1,
+        serving_unit: 'serving',
+        source: 'fatsecret',
+        external_source: 'fatsecret',
+        external_id: '7711:551',
+        fdc_id: null,
+        description: null,
+        created_at: '2026-11-22T12:00:00Z',
+      }],
+    }, { resolveFatSecretFoods: resolver });
+
+    // 1. Logging an existing hydrated FatSecret stub succeeds, returns hydrated macros,
+    //    and writes only "Brand food" / 0 kcal to public.agent_actions.
+    const logged = await callTool(handler, 'log_food', {
+      date: '2026-11-22',
+      meal: 'snack',
+      food_id: stubFoodId,
+      servings: 1,
+    });
+    expect(logged.rpc.result?.isError).toBeUndefined();
+    expect(logged.rpc.result?.structuredContent).toMatchObject({
+      logged_totals: { calories: 200, protein: 21, carbs: 22, fat: 8 },
+      day_totals: { calories: 200, protein: 21, carbs: 22, fat: 8 },
+      day_remaining: { calories: 2300, protein: 159, carbs: 238, fat: 72 },
+      food_data_attribution: FATSECRET_ATTRIBUTION,
+    });
+    expect(logged.rpc.result?.structuredContent?.day_incomplete).toBeUndefined();
+    expect(db.agentActions[0].summary).toBe('Logged Brand food');
+    expect(db.agentActions[0].undo_payload).toMatchObject({
+      kind: 'log_food',
+      first_food_name: DEVICE_ONLY_FOOD_NAME,
+      total_calories: 0,
+    });
+
+    const logId = (logged.rpc.result?.structuredContent?.entries as Array<{ id: string }>)[0].id;
+
+    // 2. Updating servings returns hydrated entry & day_totals, keeps agent_actions free of brand name.
+    const updated = await callTool(handler, 'update_food_log', { log_id: logId, servings: 2 });
+    expect(updated.rpc.result?.structuredContent).toMatchObject({
+      entry: { food_name: 'Protein Bar · Quest', calories: 400, servings: 2 },
+      day_totals: { calories: 400, protein: 42, carbs: 44, fat: 16 },
+    });
+    expect(db.agentActions[1].summary).toBe('Updated Brand food');
+    expect(db.agentActions[1].undo_payload).toMatchObject({
+      kind: 'update_food_log',
+      food_name: DEVICE_ONLY_FOOD_NAME,
+    });
+
+    // 3. Deleting returns hydrated entry & 0 remaining day_totals, keeps agent_actions free of FatSecret data.
+    const deleted = await callTool(handler, 'delete_food_log', { log_id: logId });
+    expect(deleted.rpc.result?.structuredContent).toMatchObject({
+      entry: { food_name: 'Protein Bar · Quest', calories: 400 },
+      day_totals: { calories: 0, protein: 0, carbs: 0, fat: 0 },
+    });
+    expect(db.agentActions[2].summary).toBe('Removed Brand food');
+    expect(db.agentActions[2].undo_payload).toMatchObject({
+      kind: 'delete_food_log',
+      food_name: DEVICE_ONLY_FOOD_NAME,
+      calories: 0,
+    });
+  });
+
+  it('degrades gracefully to incomplete/device_only_stub when FatSecret lookup throws or misses a serving', async () => {
+    const stubFoodId = 'f8888888-8888-4888-8888-888888888884';
+    const throwingResolver = vi.fn(async () => {
+      throw new Error('FatSecret timeout');
+    });
+
+    const { handler, services } = makeHarness({
+      foods: [{
+        id: stubFoodId,
+        user_id: USER_ID,
+        name: DEVICE_ONLY_FOOD_NAME,
+        calories: 0,
+        protein: 0,
+        carbs: 0,
+        fat: 0,
+        serving_size: 1,
+        serving_unit: 'serving',
+        source: 'fatsecret',
+        external_source: 'fatsecret',
+        external_id: '9999:111',
+        fdc_id: null,
+        description: null,
+        created_at: '2026-11-22T12:00:00Z',
+      }],
+      logs: [{
+        id: 'c8888888-8888-4888-8888-888888888884',
+        user_id: USER_ID,
+        date: '2026-11-22',
+        logged_at: '2026-11-22T12:00:00Z',
+        food_id: stubFoodId,
+        servings: 1,
+        meal_type: 'lunch',
+        group_id: null,
+        sort_order: 0,
+        source: 'barcode_fatsecret',
+      }],
+    }, { resolveFatSecretFoods: throwingResolver });
+
+    const res = await callTool(handler, 'get_day_summary', { date: '2026-11-22' });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    expect(res.rpc.result?.structuredContent?.incomplete).toBe(true);
+    expect((res.rpc.result?.structuredContent?.entries as Array<{ device_only_stub?: boolean }>)[0]?.device_only_stub).toBe(true);
+    expect(services.log).toHaveBeenCalled();
+  });
+
+  it('hydrates embedded FatSecret stub ingredients inside composed meals returned by search_foods', async () => {
+    const composedId = 'f8888888-8888-4888-8888-888888888885';
+    const encoded = `${MEAL_COMPOSITION_PREFIX}${JSON.stringify({
+      version: 1,
+      ingredients: [
+        {
+          id: 'ing-1',
+          servings: 1,
+          food: {
+            id: 'fs-stub-1',
+            user_id: USER_ID,
+            name: DEVICE_ONLY_FOOD_NAME,
+            calories: 0,
+            protein: 0,
+            carbs: 0,
+            fat: 0,
+            serving_size: 1,
+            serving_unit: 'serving',
+            source: 'fatsecret',
+            fdc_id: null,
+            external_source: 'fatsecret',
+            external_id: '4411:991',
+          },
+        },
+      ],
+    })}`;
+
+    const resolver = vi.fn(async (): Promise<Record<string, FatSecretFoodPayload>> => ({
+      '4411': {
+        food_id: '4411',
+        food_name: 'Greek Yogurt',
+        brand_name: 'Chobani',
+        food_type: 'Brand',
+        servings: {
+          serving: [{
+            serving_id: '991',
+            metric_serving_amount: '150',
+            metric_serving_unit: 'g',
+            calories: '120',
+            protein: '16',
+            carbohydrate: '6',
+            fat: '3',
+          }],
+        },
+      },
+    }));
+
+    const { handler } = makeHarness({
+      foods: [{
+        id: composedId,
+        user_id: USER_ID,
+        name: 'Morning Bowl',
+        calories: 320,
+        protein: 24,
+        carbs: 40,
+        fat: 8,
+        serving_size: 1,
+        serving_unit: 'meal',
+        source: 'saved_meal',
+        fdc_id: null,
+        description: encoded,
+        created_at: '2026-11-22T08:00:00Z',
+      }],
+    }, { resolveFatSecretFoods: resolver });
+
+    const res = await callTool(handler, 'search_foods', { query: 'Morning' });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    const foods = res.rpc.result?.structuredContent?.foods as Array<{ ingredients?: Array<Record<string, unknown>> }>;
+    expect(foods[0].ingredients?.[0]).toMatchObject({
+      name: 'Greek Yogurt · Chobani',
+      calories: 120,
+      protein: 16,
+      carbs: 6,
+      fat: 3,
+      serving_size: 150,
+      serving_unit: 'g',
+    });
+    expect(foods[0].ingredients?.[0].device_only_stub).toBeUndefined();
+    expect(res.rpc.result?.structuredContent?.food_data_attribution).toBe(FATSECRET_ATTRIBUTION);
+  });
+});
+
+describe('shared FatSecret live resolver helpers', () => {
+  it('parses external IDs and maps exact serving details matching src/lib/fatSecret.ts', () => {
+    expect(parseFatSecretExternalId('4411:991')).toEqual({ foodId: '4411', servingId: '991' });
+    expect(parseFatSecretExternalId('invalid')).toBeNull();
+    expect(parseFatSecretExternalId(null)).toBeNull();
+
+    const mapped = mapFatSecretFoodServing({
+      food_id: '4411',
+      food_name: 'Nonfat Greek Yogurt',
+      brand_name: 'Chobani',
+      servings: {
+        serving: [
+          { serving_id: '100', calories: '59', protein: '10', carbohydrate: '3.6', fat: '0.4', metric_serving_amount: '100', metric_serving_unit: 'g' },
+          { serving_id: '991', calories: '120', protein: '16.24', carbohydrate: '6', fat: '3.06', metric_serving_amount: '150', metric_serving_unit: 'g' },
+        ],
+      },
+    }, '991');
+    expect(mapped).toEqual({
+      name: 'Nonfat Greek Yogurt · Chobani',
+      calories: 120,
+      protein: 16.2,
+      carbs: 6,
+      fat: 3.1,
+      serving_size: 150,
+      serving_unit: 'g',
+    });
+    expect(mapFatSecretFoodServing({ food_id: '4411', food_name: 'Chobani Yogurt', brand_name: 'Chobani', servings: { serving: [{ serving_id: '1', calories: '90', protein: '12', carbohydrate: '8', fat: '0' }] } }, '1')).toEqual({
+      name: 'Chobani Yogurt',
+      calories: 90,
+      protein: 12,
+      carbs: 8,
+      fat: 0,
+      serving_size: 1,
+      serving_unit: 'serving',
+    });
+  });
+
+  it('reuses only the OAuth token across calls, refreshes on 401, and never caches food payloads', async () => {
+    let tokenCalls = 0;
+    let foodCalls = 0;
+    const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('oauth.fatsecret.com')) {
+        tokenCalls += 1;
+        return new Response(JSON.stringify({ access_token: `tok-${tokenCalls}`, expires_in: 3600 }), { status: 200 });
+      }
+      foodCalls += 1;
+      const auth = (init?.headers as Record<string, string>)?.Authorization;
+      if (foodCalls === 2 && auth === 'Bearer tok-1') {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      return new Response(JSON.stringify({
+        food: {
+          food_id: '4411',
+          food_name: 'Greek Yogurt',
+          brand_name: 'Chobani',
+          servings: { serving: [{ serving_id: '991', calories: String(100 + foodCalls), protein: '15', carbohydrate: '6', fat: '2' }] },
+        },
+      }), { status: 200 });
+    });
+
+    const resolve = createFatSecretFoodResolver({
+      getConfig: () => fatSecretConfigFrom((k) => ({
+        FATSECRET_ENABLED: '1',
+        FATSECRET_CLIENT_ID: 'cid',
+        FATSECRET_CLIENT_SECRET: 'csec',
+      })[k]),
+      send: send as unknown as typeof fetch,
+      now: () => 1_000_000,
+    });
+
+    const first = await resolve(['4411', '4411']);
+    expect(first['4411']?.food_name).toBe('Greek Yogurt');
+    expect(tokenCalls).toBe(1);
+    expect(foodCalls).toBe(1);
+
+    // Second call fetches fresh from FatSecret (never cached), hits 401 on tok-1, refreshes to tok-2 and succeeds.
+    const second = await resolve(['4411']);
+    expect(second['4411']?.food_name).toBe('Greek Yogurt');
+    expect(tokenCalls).toBe(2);
+    expect(foodCalls).toBe(3);
+
+    // Disabled config returns empty without touching the network.
+    const disabled = createFatSecretFoodResolver({
+      getConfig: () => fatSecretConfigFrom(() => undefined),
+      send: send as unknown as typeof fetch,
+    });
+    expect(await disabled(['4411'])).toEqual({});
+    expect(tokenCalls).toBe(2);
+  });
 });
 
 describe('MCP Edge Function module boundaries & security wiring', () => {
-  it('keeps handler/tools/types free of Deno globals and esm.sh imports', () => {
-    for (const file of ['handler.ts', 'tools.ts', 'types.ts']) {
-      const source = readFileSync(new URL(`../supabase/functions/mcp/${file}`, import.meta.url), 'utf8');
+  it('keeps handler/tools/types and _shared/fatsecret free of Deno globals and esm.sh imports', () => {
+    for (const rel of ['mcp/handler.ts', 'mcp/tools.ts', 'mcp/types.ts', '_shared/fatsecret.ts']) {
+      const source = readFileSync(new URL(`../supabase/functions/${rel}`, import.meta.url), 'utf8');
       expect(source).not.toMatch(/\bDeno\./);
       expect(source).not.toContain('https://esm.sh/');
     }

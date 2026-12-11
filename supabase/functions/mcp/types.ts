@@ -1,6 +1,12 @@
 // Pure TypeScript types for hyPer's Remote MCP Server. Kept free of Deno and
 // network imports so Vitest can type-check and exercise the server directly.
 
+import type { FatSecretFoodPayload } from '../_shared/fatsecret.ts';
+
+export type FatSecretFoodResolver = (
+  foodIds: readonly string[],
+) => Promise<Record<string, FatSecretFoodPayload>>;
+
 export type MealName = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type NamedMealLabel = 'breakfast' | 'lunch' | 'dinner';
 export type WeightUnit = 'lb' | 'kg';
@@ -303,6 +309,8 @@ export interface McpServices {
   checkApproval(userId: string): Promise<ApprovalRefusal | null>;
   /** Returns a user-scoped repository whose queries run under Postgres RLS for that token. */
   repositoryFor(userId: string, token: string): McpRepository;
+  /** Optional live FatSecret food.get.v6 resolver for per-request hydration of device-only stubs. */
+  resolveFatSecretFoods?: FatSecretFoodResolver;
   /** Optional clock for tests. */
   now?: () => Date;
   /** Optional UUID generator for tests. */
