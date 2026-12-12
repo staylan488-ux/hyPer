@@ -21,7 +21,7 @@ export function useNativeHealthSync(userId: string | undefined, onImported?: () 
   });
 
   useEffect(() => {
-    if (!userId || !hasNativeHealth() || !isHealthWeightSyncEnabled()) return;
+    if (!userId || !hasNativeHealth() || !isHealthWeightSyncEnabled(userId)) return;
     const controller = new AbortController();
     let listener: { remove: () => Promise<void> } | null = null;
     let syncing = false;

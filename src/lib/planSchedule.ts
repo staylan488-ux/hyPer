@@ -45,8 +45,8 @@ export interface PlanScheduleChoices {
   weekdays: readonly number[];
   /**
    * Fixed: the weekday that carries the program's first day, kept when it is
-   * still a training day (a saved schedule's first weekday). Otherwise the
-   * first training day of the Monday-first week does.
+   * still a training day. Omit for a new start to put the first session
+   * on the first selected weekday on or after the chosen date.
    */
   firstWeekday?: number;
   /** Flexible: the split day that is up next. */
@@ -60,10 +60,21 @@ export function buildPlanSchedule(
 ): PlanSchedule {
   const dayCount = split.days.length;
   const flexIndex = dayCount > 0 ? normalizeBySize(choices.flexDayIndex, dayCount) : undefined;
-  const weekdays = choices.mode === 'fixed' ? orderTrainingWeekdays(choices.weekdays, choices.firstWeekday) : [];
+  let startDate = choices.startDate;
+  let first = choices.firstWeekday;
+  if (choices.mode === 'fixed' && first === undefined && choices.weekdays.length) {
+    // Save the actual first training date. An earlier rest day would move
+    // the anchor into the previous week for multi-week rotations.
+    const start = parseISO(startDate);
+    const offset = Math.min(...choices.weekdays.map((day) => normalizeBySize(day - start.getDay(), 7)));
+    const firstDate = addDays(start, offset);
+    startDate = format(firstDate, 'yyyy-MM-dd');
+    first = firstDate.getDay();
+  }
+  const weekdays = choices.mode === 'fixed' ? orderTrainingWeekdays(choices.weekdays, first) : [];
   return {
     splitId: split.id,
-    startDate: choices.startDate,
+    startDate,
     mode: choices.mode,
     weekdays,
     anchorDay: choices.mode === 'fixed' ? weekdays[0] ?? 1 : 0,

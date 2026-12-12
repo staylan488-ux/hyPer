@@ -230,40 +230,62 @@ export async function logWeighIn(kilograms: number, measuredAt: Date = new Date(
 
 type HealthState = { enabled: boolean; busy: boolean; message: { text: string; alert?: boolean } | null };
 
-export const useHealthStore = create<HealthState>(() => ({
-  enabled: isHealthWeightSyncEnabled(),
-  busy: false,
-  message: null,
-}));
+function healthState(): HealthState {
+  const userId = currentUserId();
+  return { enabled: !!userId && isHealthWeightSyncEnabled(userId), busy: false, message: null };
+}
+
+export const useHealthStore = create<HealthState>(healthState);
+let manualSync: AbortController | null = null;
+
+function resetHealth() {
+  manualSync?.abort();
+  manualSync = null;
+  useHealthStore.setState(healthState());
+}
+
+useAuthStore.subscribe((next, previous) => {
+  if (next.user?.id !== previous.user?.id) resetHealth();
+});
 
 /** First tap: asks iOS for access and turns automatic sync on. Later taps sync now. */
 export async function connectOrSyncHealth(): Promise<boolean> {
   const userId = currentUserId();
   const { enabled, busy } = useHealthStore.getState();
   if (!userId || busy) return false;
+  const controller = new AbortController();
+  manualSync = controller;
   useHealthStore.setState({ busy: true, message: null });
   try {
-    const result = await connectOrSyncHealthWeights(userId, enabled);
+    const result = await connectOrSyncHealthWeights(userId, enabled, controller.signal);
+    if (controller.signal.aborted) return false;
     useHealthStore.setState({ enabled: true, message: { text: healthSyncMessage(result) } });
     // An import can bring years of older weigh-ins: once every weigh-in was read, read them all again.
     await loadWeights({ all: useWeightStore.getState().all !== null });
     return true;
   } catch (error) {
+    if (controller.signal.aborted) return false;
     useHealthStore.setState({
       // The switch follows the stored setting: once access was granted it is
       // on, even if that first sync failed, and automatic sync retries.
-      enabled: isHealthWeightSyncEnabled(),
+      enabled: isHealthWeightSyncEnabled(userId),
       message: { text: error instanceof Error ? error.message : 'Apple Health sync failed.', alert: true },
     });
     return false;
   } finally {
-    useHealthStore.setState({ busy: false });
+    if (manualSync === controller) {
+      manualSync = null;
+      useHealthStore.setState({ busy: false });
+    }
   }
 }
 
 /** Stops automatic sync on this phone; imported weigh-ins and iOS's permission stay. */
 export function stopHealthSync() {
-  setHealthWeightSyncEnabled(false);
+  const userId = currentUserId();
+  if (!userId) return;
+  setHealthWeightSyncEnabled(userId, false);
+  resetHealth();
   useHealthStore.setState({ enabled: false, message: { text: HEALTH_SYNC_STOPPED_MESSAGE } });
 }
 
@@ -666,7 +688,7 @@ export function resetYou() {
   useWeightStore.setState({ history: [], historySince: null, loading: true, failed: false, all: null, allFailed: false });
   useTargetsStore.setState({ status: 'loading', staged: null, message: null });
   useYouMealsStore.setState({ meals: null, failed: false });
-  useHealthStore.setState({ busy: false, message: null });
+  resetHealth();
   revokingAgents.clear();
   useAgentGrantsStore.setState({ grants: null, loading: false, failed: false });
   useAgentActionsStore.setState({ actions: null, loading: false, failed: false, tableMissing: false, undoingIds: [] });

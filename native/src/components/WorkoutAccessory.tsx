@@ -7,6 +7,7 @@ import { speak, spokenClock } from '~/lib/accessibility';
 import { formatClock } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { restLeft, useRestStore } from '~/lib/rest';
+import { workoutEndLabel } from '~/lib/sessionModel';
 import { useNow, useSessionModel } from '~/lib/session';
 import { useBlanc } from '~/theme/blanc';
 import { openTrain } from '~/lib/openTrain';
@@ -45,11 +46,7 @@ export function WorkoutAccessory() {
       ? `Rest paused · ${formatClock(left)}`
       : session.current
         ? `${session.current.movement.name} · Set ${session.current.setNumber} of ${session.current.movement.sets.length}`
-        : session.movements.length === 0
-          ? 'No movements yet'
-          : session.sets.length > 0
-            ? 'All sets logged'
-            : 'Nothing left to log';
+        : workoutEndLabel(session);
   // The clock in words: "Rest, 1 minute 5 seconds left".
   const spokenStatus = resting
     ? `Rest, ${spokenClock(left)} left`

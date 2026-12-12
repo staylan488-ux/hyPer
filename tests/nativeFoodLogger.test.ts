@@ -2953,14 +2953,16 @@ describe('Log food: the pinned head', () => {
     expect(title).not.toContain('Recent');
     expect(pinned).toEqual({ search: true, segments: false, methods: false, reviewMeal: false });
     // right under the pinned head, before the list they open
-    expect(next).toEqual({ search: false, segments: true, methods: true, reviewMeal: false });
+    expect(next).toEqual({ search: false, segments: false, methods: true, reviewMeal: false });
+    expect(h.text()).toContain('Recent');
+    expect(h.text()).toContain('Saved');
     // they still work from there
-    await h.tab('manual');
+    await act(async () => { h.captured.methods!.onSelect('manual'); });
     expect(h.captured.manual).toBeDefined();
-    await h.tab('recent');
+    await h.click('Back to foods');
     await h.click('Build a meal');
     expect(head(h).pinned).toEqual({ search: true, segments: false, methods: false, reviewMeal: false });
-    expect(head(h).next).toEqual({ search: false, segments: true, methods: true, reviewMeal: true });
+    expect(head(h).next).toEqual({ search: false, segments: false, methods: true, reviewMeal: true });
     // while searching only the field shows, still pinned, with the meal line under it
     await h.search('milk');
     expect(head(h).pinned).toEqual({ search: true, segments: false, methods: false, reviewMeal: false });

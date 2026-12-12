@@ -151,12 +151,19 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   useAnnounce(estimateWords ? `Estimate for ${estimateWords}` : null);
   useAnnounce(mealMessage && !mealMessage.alert ? mealMessage.text : null);
 
+  // Let iOS retain the live text through re-renders. Only an explicit
+  // replacement (saved suggestion or estimate) should reset the fields.
+  const [initial, setInitial] = useState(() => ({ revision: 0, fields: draft.fields }));
+  const replaceFields = (fields: ManualFoodFields) =>
+    setInitial((prior) => ({ revision: prior.revision + 1, fields }));
   const setField = (field: keyof ManualFoodFields, value: string) => setDraft((current) => ({ ...current, fields: { ...current.fields, [field]: value } }));
 
   const applyEstimate = (result: FoodDescriptionResult) => {
+    const fields = manualFromFood({ name: result.name, calories: result.calories, protein: result.protein_g, carbs: result.carbs_g, fat: result.fat_g });
+    replaceFields(fields);
     setDraft((current) => ({
       ...current,
-      fields: manualFromFood({ name: result.name, calories: result.calories, protein: result.protein_g, carbs: result.carbs_g, fat: result.fat_g }),
+      fields,
       selectedSavedMealId: null,
       saveAsReusable: true,
     }));
@@ -193,8 +200,10 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
 
   const pickSuggestion = (meal: Food) => {
     Keyboard.dismiss();
+    const fields = manualFromFood(meal);
+    replaceFields(fields);
     describeGate.invalidate();
-    setDraft((current) => ({ ...current, fields: manualFromFood(meal), selectedSavedMealId: meal.id, saveAsReusable: false }));
+    setDraft((current) => ({ ...current, fields, selectedSavedMealId: meal.id, saveAsReusable: false }));
     setNameFocused(false);
     setMealMessage(null);
   };
@@ -392,12 +401,12 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
       </Section>
       )}
 
-      <Section title="Food" note="per serving" style={onGeminiHandoff ? { marginTop: 0 } : undefined}>
+      <Section key={initial.revision} title="Food" note="per serving" style={onGeminiHandoff ? { marginTop: 0 } : undefined}>
         <Label>
           <FieldRow
             label="Name"
             wide
-            value={draft.fields.name}
+            defaultValue={initial.fields.name}
             onChangeText={(text) => setField('name', text)}
             onFocus={() => setNameFocused(true)}
             onBlur={() => setTimeout(() => setNameFocused(false), 150)}
@@ -437,7 +446,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
                   }}
                   label={key[0].toUpperCase() + key.slice(1)}
                   unit={key === 'calories' ? 'kcal' : 'g'}
-                  value={draft.fields[key]}
+                  defaultValue={initial.fields[key]}
                   onChangeText={(text) => setField(key, text)}
                   keyboardType="decimal-pad"
                   placeholder="0"

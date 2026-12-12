@@ -55,10 +55,10 @@ export function effortSpoken(rpe: number, scale: EffortScale): string {
   return `${rir} ${rir === 1 ? 'rep' : 'reps'} in reserve`;
 }
 
-/** The chip that rates a set: "Add RIR" or "RIR 2", and what VoiceOver says for it. */
+/** The chip that rates a set: "Reps left" or "RIR 2", and what VoiceOver says for it. */
 export function effortChip(rpe: number | null | undefined, scale: EffortScale): { label: string; accessibilityLabel: string } {
   if (rpe) return { label: effortLabel(rpe, scale), accessibilityLabel: `${effortSpoken(rpe, scale)}. Change` };
-  return scale === 'rpe' ? { label: 'Add RPE', accessibilityLabel: 'Add RPE' } : { label: 'Add RIR', accessibilityLabel: 'Add reps in reserve' };
+  return scale === 'rpe' ? { label: 'Add RPE', accessibilityLabel: 'Add RPE' } : { label: 'Reps left', accessibilityLabel: 'Add reps in reserve' };
 }
 
 /** A typed weight or rep count: zero or more, with a comma read as a decimal point. */

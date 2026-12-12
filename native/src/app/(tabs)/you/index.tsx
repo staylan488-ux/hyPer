@@ -7,6 +7,7 @@ import { useEffect, useMemo } from 'react';
 import { Pressable, RefreshControl, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
+import { useAiConsentStore } from '~/lib/aiConsent';
 import { connectionsSummaryLabel } from '@/lib/agentGrants';
 import { formatWeight } from '@/lib/weightDisplayCore';
 import { DEFAULT_WEIGHT_RANGE, weightLatestRunDays, weightRange } from '@/lib/weightHistory';
@@ -60,6 +61,7 @@ export default function YouScreen() {
   const whoop = useAppStore((state) => state.whoopConnection);
   const health = useHealthStore((state) => state.enabled);
   const agents = useAgentGrantsStore((state) => state.grants);
+  const consent = useAiConsentStore((state) => state.granted);
   const analysis = useAnalysisModeStore((state) => state.mode);
   const early = useEarlyAccess();
   const { refreshing, refresh } = usePullRefresh(loadYou);
@@ -118,7 +120,7 @@ export default function YouScreen() {
                   <Hairline />
                   <Row
                     title="Food analysis"
-                    value={early && analysis === 'worker' ? 'Your Mac' : 'Gemini'}
+                    value={early && analysis === 'worker' ? 'Your Mac' : consent ? 'Gemini' : 'Ask first'}
                     chevron
                     onPress={() => router.push('/you/analysis')}
                   />

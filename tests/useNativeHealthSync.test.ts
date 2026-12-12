@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/healthWeights', () => ({
-  isHealthWeightSyncEnabled: () => true,
+  isHealthWeightSyncEnabled: (id: string) => id === 'user-1',
   syncNativeBodyWeights: mocks.sync,
 }));
 vi.mock('@/lib/appVisibility', () => ({
@@ -62,6 +62,15 @@ describe('automatic Health sync lifecycle', () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+  });
+
+  it('never imports for a second account that has not opted in', async () => {
+    await render('user-1');
+    await render('user-2');
+    mocks.changed?.();
+    mocks.visible?.();
+    expect(mocks.sync.mock.calls.map(([id]) => id)).toEqual(['user-1']);
+    expect(mocks.enable).toHaveBeenCalledTimes(1);
   });
 
   it('aborts the active importer and ignores queued callbacks when the switch turns off', async () => {

@@ -158,6 +158,13 @@ fragment float4 shade(VOut in [[stage_in]], texture2d<float> uDye [[texture(0)]]
   // strongest edge is then about #C4C4C3 on chalk, #4D4D4D on black).
   if (u.quiet != 0) g = min(g, u.light == 0 ? .3 : .4);
   c = u.light == 0 ? clamp(c, 0., 1.) * g : mix(float3(.949, .945, .929), c, g);
+  // Soften the brightest dark-mode reflections behind the page's text.
+  // Scale all channels together to preserve the hue of the warm wave.
+  if (u.light == 0) {
+    float peak = max(max(c.r, c.g), c.b);
+    float excess = max(peak - .25, 0.);
+    if (excess > 0.) c *= (.25 + excess / (1. + 8. * excess)) / peak;
+  }
   return float4(c, 1.);
 }
 

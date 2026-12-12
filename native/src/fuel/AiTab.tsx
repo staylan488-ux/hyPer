@@ -121,7 +121,9 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   const large = useLargeText();
   const logger = useLogger();
   const [busy, setBusyState] = useState<'analysis' | 'save' | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [issue, setError] = useState<string | { camera: string } | null>(null);
+  const error = typeof issue === 'string' ? issue : issue?.camera ?? null;
+  const clearCameraError = () => setError((current) => typeof current === 'string' ? current : null);
   // The AI said no for today (this account's limit, everyone's, or switched off).
   const [limit, setLimit] = useState<AiLimit | null>(null);
   // Switched off on the server: said before anyone types, not after Analyze.
@@ -181,7 +183,7 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
       haptics.select();
       setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
     } catch (cause) {
-      if (live.current) setError(cause instanceof Error ? cause.message : 'Could not open the camera.');
+      if (live.current) setError({ camera: cause instanceof Error ? cause.message : 'Could not open the camera.' });
     }
   };
 
@@ -301,7 +303,7 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
       announce('Analyzing meal');
       void analyze({ photos });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not open the camera.');
+      setError({ camera: cause instanceof Error ? cause.message : 'Could not open the camera.' });
     }
   });
   useEffect(() => {
@@ -328,6 +330,7 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   useEffect(() => {
     if (focusRequest === seenFocus.current) return;
     seenFocus.current = focusRequest;
+    clearCameraError();
     // after the tab switch has drawn the field
     const timer = setTimeout(() => hintField.current?.focus(), 50);
     return () => clearTimeout(timer);
@@ -556,7 +559,10 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
               selectionColor={c.ink}
               ref={hintField}
               value={draft.hint}
-              onChangeText={(text) => setDraft((current) => ({ ...current, hint: text.slice(0, LIMIT) }))}
+              onChangeText={(text) => {
+                if (issue && typeof issue !== 'string') clearCameraError();
+                setDraft((current) => ({ ...current, hint: text.slice(0, LIMIT) }));
+              }}
               editable={busy === null}
               multiline
               // Return closes the keyboard; Analyze meal sends it.

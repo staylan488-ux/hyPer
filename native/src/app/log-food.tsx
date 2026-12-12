@@ -324,6 +324,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   }, [selectedKey]);
 
   const [tab, setTab] = useState<Tab>(editing ? 'manual' : startCamera ? 'photo' : 'recent');
+  const [lastList, setLastList] = useState<BrowseTab>('recent');
   const [chosen, setChosen] = useState<{ food: Food; meta: ChosenMeta; servings?: number } | null>(() =>
     editing?.food && !decodeMealComposition(editing.food.description) && hasOwnServingBasis(editing.food)
       ? { food: editing.food, meta: null, servings: editing.servings }
@@ -757,6 +758,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const searching = tab === 'search';
 
   const showTab = (next: Tab) => {
+    if (isBrowse(next)) setLastList(next);
     setTab(next);
     setChosen(null);
     // Leaving Search by any way (Cancel, Snap a meal) empties its field and puts the keyboard away.
@@ -960,6 +962,11 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   // Search foods, as iOS's search field: focusing it or typing takes the
   // sheet over, with Cancel beside it to go back.
   const picking = !chosen && !(meal && mealReview && !paused);
+  const entering = picking && !isList(tab);
+  const backToFoods = () => {
+    Keyboard.dismiss();
+    openTab(lastList);
+  };
   const searchRow = picking ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <SearchField
@@ -997,18 +1004,38 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       {/* The lists to pick from. While an entry method is on screen no
           segment is chosen, so the control never claims a list that
           isn't showing; a tap on one goes back to it. */}
-      <Host ignoreSafeArea="all" matchContents={{ vertical: true }}>
-        {/* Keep a save's result visible on its original tab. */}
-        <Picker
-          selection={isBrowse(tab) ? tab : NO_LIST}
-          onSelectionChange={(value: BrowseTab | typeof NO_LIST) => {
-            if (value !== NO_LIST) openTab(value);
-          }}
-          modifiers={[pickerStyle('segmented'), disabled(saving)]}>
-          <SwiftText modifiers={[tag('recent')]}>Recent</SwiftText>
-          <SwiftText modifiers={[tag('saved')]}>Saved</SwiftText>
-        </Picker>
-      </Host>
+      {large ? (
+        <View accessibilityRole="tablist" style={{ gap: 4 }}>
+          {(['recent', 'saved'] as const).map((list) => (
+            <Pressable
+              key={list}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === list, disabled: saving }}
+              disabled={saving}
+              onPress={() => openTab(list)}
+              style={({ pressed }) => ({
+                minHeight: 44, borderRadius: 18, paddingVertical: 8, paddingHorizontal: 14,
+                justifyContent: 'center', alignItems: 'center',
+                backgroundColor: tab === list ? c.fill : pressed ? c.pressed : 'transparent',
+              })}>
+              <BlancText variant="secondary" weight={tab === list ? '600' : '400'}>{list === 'recent' ? 'Recent' : 'Saved'}</BlancText>
+            </Pressable>
+          ))}
+        </View>
+      ) : (
+        <Host ignoreSafeArea="all" matchContents={{ vertical: true }}>
+          {/* Keep a save's result visible on its original tab. */}
+          <Picker
+            selection={isBrowse(tab) ? tab : NO_LIST}
+            onSelectionChange={(value: BrowseTab | typeof NO_LIST) => {
+              if (value !== NO_LIST) openTab(value);
+            }}
+            modifiers={[pickerStyle('segmented'), disabled(saving)]}>
+            <SwiftText modifiers={[tag('recent')]}>Recent</SwiftText>
+            <SwiftText modifiers={[tag('saved')]}>Saved</SwiftText>
+          </Picker>
+        </Host>
+      )}
       {/* The ways to enter a food that isn't listed. */}
       <EntryMethods
         selected={isList(tab) ? null : tab === 'photo' && gemini ? door : tab}
@@ -1064,7 +1091,9 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
         onScrollBeginDrag={() => dismissOpenSwipeRow()}>
         <View style={{ backgroundColor: c.ground, paddingBottom: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16 }}>
-            {chosen && !openedOnFood ? (
+            {entering ? (
+              <GlassButton symbol="chevron.left" accessibilityLabel="Back to foods" disabled={saving} onPress={backToFoods} />
+            ) : chosen && !openedOnFood ? (
               <GlassButton symbol="chevron.left" accessibilityLabel="Back" disabled={saving} onPress={() => setChosen(null)} />
             ) : loggingSaved && mealReview && !paused && !meal?.locked ? (
               // A saved meal's review goes back to the lists, as a food's does.
@@ -1108,7 +1137,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
                     marginHorizontal: -DESTINATION_REACH.horizontal,
                     opacity: pressed ? 0.5 : 1,
                   })}>
-                  <BlancText variant="footnote" tone="graphite">
+                  <BlancText variant="footnote" weight={changesDestination ? '600' : '400'} tone={changesDestination ? 'ink' : 'graphite'} style={{ flexShrink: 1 }}>
                     {subtitle}
                   </BlancText>
                   {changesDestination ? <SymbolView name="chevron.down" size={10} weight="semibold" tintColor={c.graphite} style={{ marginLeft: 4 }} /> : null}
@@ -1138,13 +1167,16 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
                   Discard
                 </BlancText>
               </Pressable>
+            ) : entering ? (
+              <GlassButton symbol="xmark" accessibilityLabel="Close" disabled={saving} onPress={() => router.back()} />
             ) : (
               <View style={{ width: 44 }} />
             )}
           </View>
 
+          {/* Keep the native search field mounted across method changes. Only browsing needs the picker. */}
           {searchRow ? (
-            <View style={{ marginHorizontal: 16, marginTop: 14, gap: 10 }}>
+            <View style={entering ? { display: 'none' } : { marginHorizontal: 16, marginTop: 14, gap: 10 }}>
               {searchRow}
               {large ? null : lists}
             </View>
@@ -1156,7 +1188,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
             the pinned head's 8-point foot, so each part keeps its pinned spacing. */}
         {scrollsWithContent ? (
           <View style={{ marginTop: -8, paddingBottom: 8 }}>
-            {lists ? <View style={{ marginHorizontal: 16, marginTop: 10, gap: 10 }}>{lists}</View> : null}
+            {lists ? <View style={entering ? { display: 'none' } : { marginHorizontal: 16, marginTop: 10, gap: 10 }}>{lists}</View> : null}
             {mealLine}
             {errorLine}
           </View>

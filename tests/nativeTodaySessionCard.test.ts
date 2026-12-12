@@ -180,6 +180,15 @@ describe('Today\'s live workout card', () => {
     expect(buttons()).toEqual(['Finish']);
   });
 
+  it('offers Finish without claiming a skipped movement was logged', async () => {
+    const skipped = { ...movement([]), skipped: true };
+    session = live([movement([set('s1', true)]), skipped], null);
+    await open();
+    expect(host.textContent).toContain('Ready to finish');
+    expect(host.textContent).not.toContain('All sets logged');
+    expect(buttons()).toEqual(['Finish']);
+  });
+
   it('still names the next set while one is left', async () => {
     const open1 = set('s1', false);
     const row = movement([open1]);

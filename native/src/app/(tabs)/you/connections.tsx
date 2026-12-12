@@ -1,4 +1,4 @@
-import { Stack, useFocusEffect } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, RefreshControl, Share, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -50,6 +50,7 @@ import { copyText } from '../../../../modules/hyper-view';
  * connected keeps it to sync or disconnect.
  */
 export default function ConnectionsScreen() {
+  const healthFirst = useLocalSearchParams<{ section?: string }>().section === 'health';
   const early = useEarlyAccess();
   const connected = useAppStore((state) => Boolean(state.whoopConnection));
   const { refreshing, refresh } = usePullRefresh(async () => {
@@ -63,10 +64,11 @@ export default function ConnectionsScreen() {
     <>
       <Stack.Screen options={{ title: 'Connections' }} />
       <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+        {healthFirst ? <Health /> : null}
         <Agents />
         <RecentAgentActivity />
         {early || connected ? <Whoop /> : null}
-        <Health />
+        {healthFirst ? null : <Health />}
       </TabScroll>
     </>
   );
@@ -451,7 +453,9 @@ function Health() {
       </Label>
       <FormNote alert={message?.alert}>
         {message?.text ??
-          'Imports body-weight readings, including those from smart scales. Turning it off keeps what was imported.'}
+          (enabled
+            ? 'Syncing weight from this iPhone to this account. Turning it off keeps previous readings.'
+            : 'Import past and future weight readings from this iPhone into this account. Turn this on only for your own account.')}
       </FormNote>
     </Section>
   );

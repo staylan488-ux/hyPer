@@ -54,7 +54,7 @@ describe('rating a set', () => {
     expect(entry.effortLabel(6, 'rir')).toBe('RIR 4+');
     expect(entry.effortLabel(8, 'rpe')).toBe('RPE 8');
     expect(entry.effortChip(9, 'rir')).toEqual({ label: 'RIR 1', accessibilityLabel: '1 rep in reserve. Change' });
-    expect(entry.effortChip(null, 'rir')).toEqual({ label: 'Add RIR', accessibilityLabel: 'Add reps in reserve' });
+    expect(entry.effortChip(null, 'rir')).toEqual({ label: 'Reps left', accessibilityLabel: 'Add reps in reserve' });
     expect(entry.effortChip(null, 'rpe')).toEqual({ label: 'Add RPE', accessibilityLabel: 'Add RPE' });
   });
 });

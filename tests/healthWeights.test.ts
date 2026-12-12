@@ -47,12 +47,16 @@ describe('HealthKit body-weight normalization', () => {
     expect(normalizeNativeWeightSample('user-1', { ...base, measuredAt: 'bad' })).toBeNull();
   });
 
-  it('persists the opt-in flag explicitly', () => {
+  it('requires a separate opt-in per account even on phones with the legacy switch on', () => {
     const storage = memoryStorage();
-    expect(isHealthWeightSyncEnabled(storage)).toBe(false);
-    setHealthWeightSyncEnabled(true, storage);
-    expect(isHealthWeightSyncEnabled(storage)).toBe(true);
-    setHealthWeightSyncEnabled(false, storage);
-    expect(isHealthWeightSyncEnabled(storage)).toBe(false);
+    storage.setItem('hyper:health-weight-sync-enabled', '1');
+    expect(isHealthWeightSyncEnabled('a', storage)).toBe(false);
+    setHealthWeightSyncEnabled('a', true, storage);
+    expect(isHealthWeightSyncEnabled('a', storage)).toBe(true);
+    expect(isHealthWeightSyncEnabled('b', storage)).toBe(false);
+    setHealthWeightSyncEnabled('b', true, storage);
+    setHealthWeightSyncEnabled('a', false, storage);
+    expect(isHealthWeightSyncEnabled('a', storage)).toBe(false);
+    expect(isHealthWeightSyncEnabled('b', storage)).toBe(true);
   });
 });

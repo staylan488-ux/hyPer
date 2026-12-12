@@ -8,7 +8,6 @@ import {
 import { supabase } from '@/lib/supabase';
 
 export {
-  HEALTH_WEIGHT_SYNC_ENABLED_KEY,
   buildManualWeightMeasurement,
   isHealthWeightSyncEnabled,
   isPlausibleBodyWeightKg,
@@ -233,21 +232,24 @@ export async function syncNativeBodyWeights(userId: string, signal?: AbortSignal
   return { imported: importedIds.size, latest: await getLatestBodyWeight(userId) };
 }
 
-export async function enableNativeBodyWeightSync(userId: string): Promise<HealthWeightSyncResult> {
+export async function enableNativeBodyWeightSync(userId: string, signal?: AbortSignal): Promise<HealthWeightSyncResult> {
   if (!hasNativeHealth()) throw new Error('Apple Health is only available in the iPhone app.');
+  checkSyncCancelled(signal);
   const access = await NativeHealth.requestBodyMeasurementAccess();
+  checkSyncCancelled(signal);
   if (!access.available) throw new Error('Apple Health is unavailable on this device.');
   await NativeHealth.enableWeightUpdates();
-  setHealthWeightSyncEnabled(true);
-  return syncNativeBodyWeights(userId);
+  checkSyncCancelled(signal);
+  setHealthWeightSyncEnabled(userId, true);
+  return syncNativeBodyWeights(userId, signal);
 }
 
 /**
  * You's Apple Health button: the first tap asks for access and turns on
  * automatic sync; later taps sync now.
  */
-export function connectOrSyncHealthWeights(userId: string, enabled: boolean): Promise<HealthWeightSyncResult> {
-  return enabled ? syncNativeBodyWeights(userId) : enableNativeBodyWeightSync(userId);
+export function connectOrSyncHealthWeights(userId: string, enabled: boolean, signal?: AbortSignal): Promise<HealthWeightSyncResult> {
+  return enabled ? syncNativeBodyWeights(userId, signal) : enableNativeBodyWeightSync(userId, signal);
 }
 
 export function healthSyncMessage(result: HealthWeightSyncResult): string {

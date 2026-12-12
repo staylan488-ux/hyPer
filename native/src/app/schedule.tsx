@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
-import { buildFixedWeekdays, buildPlanSchedule, orderTrainingWeekdays, savePlanSchedule, type PlanMode, type PlanSchedule } from '@/lib/planSchedule';
+import { buildFixedWeekdays, buildPlanSchedule, orderTrainingWeekdays, plannedDayForDate, savePlanSchedule, type PlanMode, type PlanSchedule } from '@/lib/planSchedule';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import type { Split, SplitDay } from '@/types';
@@ -93,13 +93,18 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
     if (done) router.back();
   }, [done]);
 
+  const scheduleFor = (date: string) => buildPlanSchedule(split, {
+    startDate: date, mode, weekdays, flexDayIndex,
+    firstWeekday: date === saved?.startDate ? savedWeekdays?.[0] : undefined,
+  });
+  const preview = mode === 'fixed' && !noTrainingDays ? scheduleFor(startDate) : null;
+  const firstWorkout = preview ? firstScheduledWorkout(preview, split.days) : null;
+
   const save = () => {
     if (!userId || done || flexWaiting || noTrainingDays) return;
     // Read again here: the one above is kept with the choice, so a sheet left
     // open past midnight would start the plan on yesterday.
-    savePlanSchedule(userId, buildPlanSchedule(split, {
-      startDate: startDateFor(choice, picked), mode, weekdays, firstWeekday: savedWeekdays?.[0], flexDayIndex,
-    }));
+    savePlanSchedule(userId, scheduleFor(startDateFor(choice, picked)));
     bump();
     haptics.success();
     announce('Schedule saved');
@@ -134,7 +139,7 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
         <View style={{ width: 44 }} />
       </View>
 
-      <Section title="Day 1" style={{ marginTop: 18 }}>
+      <Section title="Start date" style={{ marginTop: 18 }}>
         <Host ignoreSafeArea="all" matchContents={{ vertical: true }} style={{ marginHorizontal: space.inset }}>
           <Picker selection={choice} onSelectionChange={select(setChoice)} modifiers={[pickerStyle('segmented')]}>
             <SwiftText modifiers={[tag('today')]}>Today</SwiftText>
@@ -197,6 +202,11 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
               })}
             </View>
             <FormNote>{weekdaysNote(weekdays.length, dayCount)}</FormNote>
+            {firstWorkout ? (
+              <BlancText variant="secondary" weight="500" style={{ marginHorizontal: space.gutter, marginTop: 12 }}>
+                {firstWorkout}
+              </BlancText>
+            ) : null}
           </>
         ) : (
           <>
@@ -217,6 +227,17 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
       <Capsule title="Save" size="large" fill disabled={flexWaiting || noTrainingDays} onPress={save} style={{ marginHorizontal: space.inset, marginTop: space.section }} />
     </ScrollView>
   );
+}
+
+/** Use the same rotation that Today will read, including older saved schedules. */
+function firstScheduledWorkout(schedule: PlanSchedule, days: SplitDay[]): string | null {
+  const start = parseISO(schedule.startDate);
+  for (let offset = 0; offset < 7; offset++) {
+    const date = addDays(start, offset);
+    const day = plannedDayForDate(date, days, schedule, 0);
+    if (day) return `First workout · ${day.day_name} · ${format(date, 'EEE, MMM d')}`;
+  }
+  return null;
 }
 
 /** Under the week: what a tap does, and how the program's days fit the days picked. */

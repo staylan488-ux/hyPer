@@ -14,7 +14,6 @@ import { useFinishedStore } from '~/lib/finished';
 import { resetFuel } from '~/lib/fuel';
 import { useFuelReminder } from '~/lib/fuelReminder';
 import { haptics } from '~/lib/haptics';
-import { useHealthCarryOver } from '~/lib/healthCarryOver';
 import { resetHistory } from '~/lib/history';
 import { useLaunchActionRunner } from '~/lib/launch';
 import { useNotesStore } from '~/lib/notes';
@@ -81,13 +80,11 @@ export default function TabsLayout() {
   // once turned on in You.
   const userId = useAuthStore((state) => state.user?.id);
   useWhoopForegroundSync(userId);
-  // The released app turns Health sync back on once if the Capacitor app had it on.
-  const healthReady = useHealthCarryOver(userId);
   // It follows the switch in You: Stop prevents further import pages (an
   // upload already sent may finish); turning it on needs no relaunch. New
   // weigh-ins reach You's body weight as they arrive.
   const healthOn = useHealthStore((state) => state.enabled);
-  useNativeHealthSync(healthReady && healthOn ? userId : undefined, loadWeights);
+  useNativeHealthSync(healthOn ? userId : undefined, loadWeights);
   // The tabs unmount only on sign-out: leave nothing of this account behind.
   // (The rest, its notification and the lock-screen card are cleared by the
   // shared sign-out guard in useRestLifecycle. The fuel reminder clears itself

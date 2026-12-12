@@ -262,7 +262,7 @@ export default function WeightScreen() {
           <Label style={{ marginTop: space.section }}>
             <UnitRow unit={unit} />
             <Hairline />
-            <Row title="Apple Health" value={health ? 'On' : 'Off'} chevron onPress={() => router.push('/you/connections')} />
+            <Row title="Apple Health" value={health ? 'On' : 'Off'} chevron onPress={() => router.push({ pathname: '/you/connections', params: { section: 'health' } })} />
           </Label>
         </Animated.View>
       </TabScroll>

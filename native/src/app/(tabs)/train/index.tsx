@@ -8,6 +8,7 @@ import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { heldMovement, moveMovementBlock, movementBlocks } from '@/lib/movementOrder';
+import { visibleTemplateItems } from '@/lib/programSummary';
 import { getSetAutofillValues, previousSetTarget, type PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import { isBarbellMovement, offersWarmup } from '@/lib/warmupPlates';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
@@ -39,7 +40,7 @@ import { rowLayout } from '~/lib/motion';
 import { confirmRemoveMovement, errorMessage, renameSession, reorderMovements, setSkipped } from '~/lib/movement';
 import { restSecondsFor, startRest } from '~/lib/rest';
 import { liveSessionModel, useFocusStore, usePreviousHistory, usePreviousNotes, usePreviousStarts, usePreviousTargets, useSessionModel, useStartSession, type SessionModel } from '~/lib/session';
-import { afterLoggedSet } from '~/lib/sessionModel';
+import { afterLoggedSet, workoutEndLabel } from '~/lib/sessionModel';
 import { chooseRpe, effortChip, isBodyweight, parseNumber, useEffortScaleStore, weightToLog } from '~/lib/setEntry';
 import { FIRST_TIME, firstTimeHint, isLastSet, sessionTargets, setTargetFor, targetFigures, targetLabel, targetLine, targetMoment, type SessionTargets } from '~/lib/setTargets';
 import { useFinishedToday, useTodayPlan } from '~/lib/today';
@@ -166,12 +167,27 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   // swap, one brought back or tapped in the list): its card shows with its
   // name, rather than staying scrolled under the bar from typing or the list.
   const currentId = current?.movement.exerciseId ?? null;
+  const [editing, setEditing] = useState<'weight' | 'reps' | null>(null);
   const currentSeen = useRef(currentId);
-  const onCurrentChange = useEffectEvent(() => revealCard());
+  const onCurrentChange = useEffectEvent(() => {
+    setEditing(null);
+    if (!Keyboard.isVisible()) {
+      if (currentId) revealCard();
+      return;
+    }
+    // iOS adjusts the scroll offset while dismissing the keyboard. Wait
+    // for its final inset before measuring the next exercise.
+    const hidden = Keyboard.addListener('keyboardDidHide', () => {
+      hidden.remove();
+      if (currentId) revealCard();
+    });
+    Keyboard.dismiss();
+    return () => hidden.remove();
+  });
   useEffect(() => {
     if (currentSeen.current === currentId) return;
     currentSeen.current = currentId;
-    if (currentId) onCurrentChange();
+    return onCurrentChange();
   }, [currentId]);
 
   const [draft, setDraft] = useState<Draft | null>(() => (current ? suggestedDraft(current, previous, targets) : null));
@@ -180,7 +196,6 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   // movement's card never does, so Retry can't log numbers for the wrong set.
   const [failedSetId, setFailedSetId] = useState<string | null>(null);
   const failed = failedSetId !== null && failedSetId === current?.set.id;
-  const [editing, setEditing] = useState<'weight' | 'reps' | null>(null);
   // The last saved set, when it reached its target or, with no target, beat
   // last time. Its line shows in place of the note for a moment (`fresh`),
   // and stays on "All sets logged".
@@ -308,6 +323,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
 
   const log = async () => {
     if (!current || !draft || weight === null || reps === null || saving || blocked) return;
+    setEditing(null);
     Keyboard.dismiss();
     setSaving(true);
     setFailedSetId(null);
@@ -377,6 +393,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   // With a set logged it ends early instead: the logged sets stay and count,
   // the rest are dropped when the workout finishes.
   const skip = (movement: Movement) => {
+    setEditing(null);
     Keyboard.dismiss();
     const wasCurrent = movement.exerciseId === current?.movement.exerciseId;
     const key = nextSkipKey();
@@ -406,7 +423,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   const magicLog = () => {
     if (closing) return;
     if (!current || !draft) {
-      announce(session.movements.length === 0 ? 'Add a movement first' : session.sets.length > 0 ? 'All sets logged' : 'Nothing left to log');
+      announce(session.movements.length === 0 ? 'Add a movement first' : workoutEndLabel(session));
       return;
     }
     if (saving) return announce('Saving the set');
@@ -725,6 +742,9 @@ function LiveWorkout({ session }: { session: SessionModel }) {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         automaticallyAdjustKeyboardInsets
+        // The offset under a native large title is negative. RN otherwise
+        // clamps scrollTo at zero, leaving the next name under the bar.
+        scrollToOverflowEnabled
         onScroll={(event) => {
           scrollOffset.current = event.nativeEvent.contentOffset.y;
           followScroll(event.nativeEvent.contentOffset.y);
@@ -840,6 +860,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
             </Animated.View>
 
             <FigureRow
+              stacked={large}
               size={figure}
               weight={
                 <BigValue
@@ -951,7 +972,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
           <Label style={{ marginTop: 18, padding: 18, paddingRight: 16, gap: 14 }}>
             <View style={{ gap: 4 }}>
               {/* Everything left was skipped when nothing was logged. */}
-              <BlancText variant="headline">{session.sets.length > 0 ? 'All sets logged' : 'Nothing left to log'}</BlancText>
+              <BlancText variant="headline">{workoutEndLabel(session)}</BlancText>
               {beat ? <BeatLine key={beat.key} text={beat.text} mark={beat.mark} /> : null}
             </View>
             <Capsule title="Finish workout" tone="effort" size="large" fill busy={closing} onPress={finish} />
@@ -976,6 +997,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
             spokenStep={editing === 'weight' ? '5 pounds' : '1 rep'}
             onMinus={() => bump(editing, editing === 'weight' ? -5 : -1)}
             onPlus={() => bump(editing, editing === 'weight' ? 5 : 1)}
+            onDone={() => setEditing(null)}
             onNext={editing === 'weight' ? () => repsField.current?.focus() : undefined}
           />
         </KeyboardStickyView>
@@ -1035,14 +1057,20 @@ function BeatLine({ text, mark, style }: { text: string; mark: 'up' | 'check'; s
 
 /**
  * Weight × reps at the figures' shared `size`. It holds the largest figures'
- * height, so a step down in size never moves the card. At the accessibility
- * text sizes the capped figures and their grown units no longer fit side by
- * side, so "× reps" wraps under the weight when it must.
+ * height, so a step down in size never moves the card. At accessibility
+ * sizes reserve both lines from the start. Adding a digit must not move
+ * the active reps field onto a new line under the keyboard.
  */
-function FigureRow({ weight, reps, size }: { weight: ReactNode; reps: ReactNode; size: number }) {
-  // Weight and reps outgrow the card from the larger standard text sizes on;
-  // the wrapping row looks the same while they still fit.
-  const large = useWindowDimensions().fontScale > 1;
+function FigureRow({ weight, reps, size, stacked }: { weight: ReactNode; reps: ReactNode; size: number; stacked: boolean }) {
+  const canWrap = useWindowDimensions().fontScale > 1;
+  if (stacked) {
+    return (
+      <View style={{ alignItems: 'flex-start', gap: 4, marginTop: 14 }}>
+        {weight}
+        {reps}
+      </View>
+    );
+  }
   const minHeight = Math.round(FIGURE_SIZE * 1.1);
   // The fields name themselves; the "×" is only drawn.
   const times = (
@@ -1057,7 +1085,7 @@ function FigureRow({ weight, reps, size }: { weight: ReactNode; reps: ReactNode;
       ×
     </BlancText>
   );
-  return large ? (
+  return canWrap ? (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', columnGap: 14, rowGap: 4, marginTop: 14, minHeight }}>
       {weight}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 14 }}>
@@ -1192,6 +1220,7 @@ function KeyBar({
   spokenStep,
   onMinus,
   onPlus,
+  onDone,
   onNext,
 }: {
   step: string;
@@ -1199,6 +1228,7 @@ function KeyBar({
   spokenStep: string;
   onMinus: () => void;
   onPlus: () => void;
+  onDone: () => void;
   onNext?: () => void;
 }) {
   const c = useBlanc();
@@ -1250,6 +1280,7 @@ function KeyBar({
             'Done',
             () => {
               haptics.tap();
+              onDone();
               Keyboard.dismiss();
             },
             'Done',
@@ -1336,6 +1367,33 @@ function useStartHeader(title: string) {
   return <Stack.Screen options={options} />;
 }
 
+/** A one-off session uses the same save and resume path as a named flexible workout. */
+function useFlexibleStart() {
+  const startFlexibleWorkout = useAppStore((state) => state.startFlexibleWorkout);
+  const [pending, setPending] = useState<string | null>(null);
+  const starting = pending !== null;
+  const begin = async (label: string, template: string | null) => {
+    if (!label || starting) return;
+    Keyboard.dismiss();
+    setPending(template ?? '');
+    try {
+      const workout = await startFlexibleWorkout(label, template);
+      if (!workout) {
+        haptics.error();
+        Alert.alert('Finish your other workout first', 'A program session from today is still open.');
+        return;
+      }
+      haptics.success();
+    } catch (error) {
+      haptics.error();
+      Alert.alert('Could not start', errorMessage(error, 'Check your connection and try again.'));
+    } finally {
+      setPending(null);
+    }
+  };
+  return { starting, pending, begin };
+}
+
 /** Program mode: today's card by the schedule, then any other day to start instead. */
 function StartPlanned() {
   const large = useLargeText();
@@ -1343,7 +1401,15 @@ function StartPlanned() {
   const { starting, start } = useStartSession();
   const plan = useTodayPlan();
   const header = useStartHeader('Train');
-  const { refreshing, refresh } = useAccountRefresh();
+  const free = useFlexibleStart();
+  const offerFree = plan.hero.kind === 'first-run' && !plan.seeded;
+  const templates = useAppStore((state) => state.flexTemplates);
+  const fetchTemplates = useAppStore((state) => state.fetchFlexTemplates);
+  // Keep a saved free workout reachable where the person started it.
+  useEffect(() => {
+    if (offerFree) void fetchTemplates();
+  }, [offerFree, fetchTemplates]);
+  const { refreshing, refresh } = useAccountRefresh(offerFree ? () => fetchTemplates({ force: true }) : undefined);
   // The account's day, as the card below: the week moves on with it overnight.
   const dayKey = useAccountDay((state) => state.dayKey);
   const week = plan.schedule
@@ -1376,6 +1442,36 @@ function StartPlanned() {
           </BlancText>
         ) : null}
         <PlanCard hero={plan.hero} next={plan.next} place="train" seeded={plan.seeded} />
+        {offerFree ? (
+          <Capsule
+            title="Start a free workout"
+            tone="effort"
+            size="large"
+            fill
+            busy={free.pending === ''}
+            disabled={starting !== null || free.starting}
+            onPress={() => void free.begin('Free workout', null)}
+            style={{ marginHorizontal: space.inset, marginTop: space.section }}
+          />
+        ) : null}
+        {offerFree && templates.length > 0 ? (
+          <Section title="Quick starts">
+            <Label>
+              {templates.map((template, index) => (
+                <View key={template.id}>
+                  {index > 0 ? <Hairline /> : null}
+                  <Row
+                    title={template.label}
+                    detail={visibleTemplateItems(template).map((item) => item.exercise_name || 'Exercise').join(' · ')}
+                    value={free.pending === template.label ? 'Starting' : 'Start'}
+                    disabled={starting !== null || free.starting}
+                    onPress={() => void free.begin(template.label, template.label)}
+                  />
+                </View>
+              ))}
+            </Label>
+          </Section>
+        ) : null}
         {otherDays.length > 0 ? (
           // Arrives with the card's fade, once its rows are known.
           <Animated.View entering={FadeIn.duration(220)}>
@@ -1427,14 +1523,13 @@ function StartFlexible() {
   const c = useBlanc();
   const templates = useAppStore((state) => state.flexTemplates);
   const fetchFlexTemplates = useAppStore((state) => state.fetchFlexTemplates);
-  const startFlexibleWorkout = useAppStore((state) => state.startFlexibleWorkout);
+  const { starting, begin } = useFlexibleStart();
   const header = useStartHeader('Train');
   const [name, setName] = useState('');
   // The field keeps its own text while typing (a controlled field can lose
   // keystrokes typed during a re-render); a quick start remounts it filled.
   const [field, setField] = useState({ key: 0, text: '' });
   const [template, setTemplate] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
   const label = name.trim();
   const refreshTemplates = useCallback(() => fetchFlexTemplates({ force: true }), [fetchFlexTemplates]);
   const { refreshing, refresh } = useAccountRefresh(refreshTemplates);
@@ -1443,25 +1538,7 @@ function StartFlexible() {
     void fetchFlexTemplates();
   }, [fetchFlexTemplates]);
 
-  const start = async () => {
-    if (!label || starting) return;
-    Keyboard.dismiss();
-    setStarting(true);
-    try {
-      const workout = await startFlexibleWorkout(label, template);
-      if (!workout) {
-        haptics.error();
-        Alert.alert('Finish your other workout first', 'A program session from today is still open.');
-        return;
-      }
-      haptics.success();
-    } catch (error) {
-      haptics.error();
-      Alert.alert('Could not start', errorMessage(error, 'Check your connection and try again.'));
-    } finally {
-      setStarting(false);
-    }
-  };
+  const start = () => begin(label, template);
 
   return (
     <>

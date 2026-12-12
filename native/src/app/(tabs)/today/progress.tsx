@@ -247,7 +247,11 @@ export default function ProgressScreen() {
           <Label style={{ paddingLeft: 18, paddingRight: 16, paddingVertical: 16 }}>
             {hours ? (
               <>
-                <HoursChart points={hours} />
+                {hours.some((week) => week.totalMinutes > 0) ? (
+                  <HoursChart points={hours} />
+                ) : (
+                  <BlancText variant="secondary" tone="graphite">Your weekly total will appear after your first workout.</BlancText>
+                )}
                 {hoursFailed ? (
                   <BlancText variant="footnote" tone="graphite" style={{ marginTop: 10 }}>
                     Couldn’t refresh. Pull down to try again.

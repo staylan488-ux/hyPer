@@ -66,7 +66,7 @@ function youHarness() {
   };
   const health = {
     enabledFlag: false,
-    connectOrSyncHealthWeights: vi.fn<(userId: string, enabled: boolean) => Promise<HealthResult>>(),
+    connectOrSyncHealthWeights: vi.fn<(userId: string, enabled: boolean, signal: AbortSignal) => Promise<HealthResult>>(),
   };
   const preview = { active: false };
   const deleteManualBodyWeight = vi.fn<(userId: string, id: string) => Promise<void>>(async () => {});
@@ -120,9 +120,9 @@ function youHarness() {
       getAllBodyWeights,
       getBodyWeightHistorySince,
       healthSyncMessage: () => 'Apple Health weight is up to date.',
-      isHealthWeightSyncEnabled: () => health.enabledFlag,
+      isHealthWeightSyncEnabled: (id: string) => id === 'user-1' && health.enabledFlag,
       recordManualBodyWeight: vi.fn(),
-      setHealthWeightSyncEnabled: (on: boolean) => { health.enabledFlag = on; },
+      setHealthWeightSyncEnabled: (_id: string, on: boolean) => { health.enabledFlag = on; },
     },
     '@/lib/mealComposition': { decodeMealComposition: () => null },
     '@/lib/nutritionProfile': { getNutritionProfile },
@@ -551,6 +551,22 @@ describe('Apple Health switch after a failed first sync', () => {
     });
   });
 
+  it('cancels a pending sync and restores only the signed-in account’s choice', async () => {
+    const { you, health, useAuthStore } = youHarness();
+    const pending = deferred<HealthResult>();
+    health.connectOrSyncHealthWeights.mockReturnValue(pending.promise);
+    const sync = you.connectOrSyncHealth();
+    health.enabledFlag = true;
+    useAuthStore.setState({ user: null });
+    useAuthStore.setState({ user: { id: 'user-2' } });
+    expect(health.connectOrSyncHealthWeights.mock.calls[0][2].aborted).toBe(true);
+    pending.resolve({ imported: 1, latest: null });
+    await sync;
+    expect(you.useHealthStore.getState()).toMatchObject({ enabled: false, busy: false, message: null });
+    useAuthStore.setState({ user: { id: 'user-1' } });
+    expect(you.useHealthStore.getState().enabled).toBe(true);
+  });
+
   it('stays off when access was not granted', async () => {
     const { you, health } = youHarness();
     health.connectOrSyncHealthWeights.mockRejectedValue(new Error('Apple Health is unavailable on this device.'));
@@ -674,6 +690,7 @@ describe('Food analysis after the Mac worker is saved', () => {
       'expo-router': {
         router: { push: vi.fn() },
         Stack: { Screen: () => null },
+        useLocalSearchParams: () => ({}),
         useFocusEffect: (effect: () => void) => {
           focus = effect;
           useEffect(() => effect(), [effect]);
@@ -876,6 +893,7 @@ function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof yo
     '@/stores/appStore': { useAppStore: harness.useAppStore },
     '@/stores/authStore': { useAuthStore: harness.useAuthStore },
     '~/components/FuelReminderSetting': { FuelReminderSetting: () => null },
+    '~/lib/aiConsent': { useAiConsentStore: create(() => ({ granted: false })) },
     '~/lib/earlyAccess': { useEarlyAccess: () => false },
     '~/lib/format': { formatWhole: String },
     '~/lib/fuel': { dayKey: (date: Date) => dateFns.format(date, 'yyyy-MM-dd') },
@@ -1440,6 +1458,7 @@ describe('AI agents in Connections', () => {
     const Screen = loadNativeModule<{ default: ComponentType }>('app/(tabs)/you/connections.tsx', {
       'expo-router': {
         Stack: { Screen: () => null },
+        useLocalSearchParams: () => ({}),
         useFocusEffect: (effect: () => void) => {
           useEffect(() => effect(), [effect]);
         },

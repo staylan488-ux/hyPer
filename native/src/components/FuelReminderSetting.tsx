@@ -46,7 +46,14 @@ export function FuelReminderSetting({ rows, top = space.section }: { rows?: Reac
           </>
         ) : null}
         {/* Among You's list rows: a list switch, as Adaptive scheduling's. */}
-        <ToggleRow list label="Fuel reminder" value={settings.enabled} disabled={!ready} onChange={setFuelReminderEnabled} />
+        <ToggleRow
+          list
+          label="Fuel reminder"
+          detail={settings.enabled && denied ? 'Notifications off' : undefined}
+          value={settings.enabled}
+          disabled={!ready}
+          onChange={setFuelReminderEnabled}
+        />
         {settings.enabled ? (
           <Animated.View entering={rowEnter} exiting={blockExit}>
             <Hairline />

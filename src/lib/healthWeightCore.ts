@@ -1,6 +1,8 @@
 import type { NativeWeightSample } from '@/lib/nativeBridge';
 
-export const HEALTH_WEIGHT_SYNC_ENABLED_KEY = 'hyper:health-weight-sync-enabled';
+// The old phone-wide flag and previously imported samples have no reliable
+// owner on this device. Neither grants permission for a new account.
+const syncKey = (userId: string) => `hyper:health-weight-sync-enabled:${userId}`;
 
 export type BodyWeightSource = 'apple_health' | 'manual';
 
@@ -20,16 +22,18 @@ export function isPlausibleBodyWeightKg(kilograms: number): boolean {
   return Number.isFinite(kilograms) && kilograms > 0 && kilograms < 500;
 }
 
-export function isHealthWeightSyncEnabled(storage: Pick<Storage, 'getItem'> = localStorage): boolean {
-  return storage.getItem(HEALTH_WEIGHT_SYNC_ENABLED_KEY) === '1';
+export function isHealthWeightSyncEnabled(userId: string, storage: Pick<Storage, 'getItem'> = localStorage): boolean {
+  return !!userId && storage.getItem(syncKey(userId)) === '1';
 }
 
 export function setHealthWeightSyncEnabled(
+  userId: string,
   enabled: boolean,
   storage: Pick<Storage, 'setItem' | 'removeItem'> = localStorage,
 ): void {
-  if (enabled) storage.setItem(HEALTH_WEIGHT_SYNC_ENABLED_KEY, '1');
-  else storage.removeItem(HEALTH_WEIGHT_SYNC_ENABLED_KEY);
+  if (!userId) return;
+  if (enabled) storage.setItem(syncKey(userId), '1');
+  else storage.removeItem(syncKey(userId));
 }
 
 export function normalizeNativeWeightSample(

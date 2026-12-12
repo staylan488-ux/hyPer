@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const nativeMock = vi.hoisted(() => ({
   isNativeIOS: vi.fn(() => true),
   readWeightSamples: vi.fn(),
+  requestBodyMeasurementAccess: vi.fn(),
+  enableWeightUpdates: vi.fn(),
 }));
 
 const supabaseMock = vi.hoisted(() => ({
@@ -14,14 +16,14 @@ const supabaseMock = vi.hoisted(() => ({
 vi.mock('@/lib/nativeBridge', () => ({
   isNativeIOS: nativeMock.isNativeIOS,
   hasNativeHealth: nativeMock.isNativeIOS,
-  NativeHealth: { readWeightSamples: nativeMock.readWeightSamples },
+  NativeHealth: nativeMock,
 }));
 
 vi.mock('@/lib/supabase', () => ({
   supabase: { from: supabaseMock.from },
 }));
 
-import { syncNativeBodyWeights } from '@/lib/healthWeights';
+import { enableNativeBodyWeightSync, isHealthWeightSyncEnabled, syncNativeBodyWeights } from '@/lib/healthWeights';
 
 const USER = 'user-1';
 const CURSOR_KEY = `hyper:health-weight-sync-cursor:${USER}`;
@@ -61,6 +63,8 @@ beforeEach(() => {
   });
   nativeMock.isNativeIOS.mockReturnValue(true);
   nativeMock.readWeightSamples.mockReset();
+  nativeMock.requestBodyMeasurementAccess.mockReset();
+  nativeMock.enableWeightUpdates.mockReset();
   supabaseMock.upsert.mockReset();
   supabaseMock.upsert.mockResolvedValue({ error: null });
   supabaseMock.from.mockReset();
@@ -82,6 +86,19 @@ function queuePages(...pages: Sample[][]) {
 }
 
 describe('Apple Health weight catch-up sync', () => {
+  it('does not enable or import if the account changed during the iOS consent prompt', async () => {
+    const controller = new AbortController();
+    nativeMock.requestBodyMeasurementAccess.mockResolvedValueOnce({ available: true });
+    const pending = enableNativeBodyWeightSync(USER, controller.signal);
+    expect(nativeMock.requestBodyMeasurementAccess).toHaveBeenCalledOnce();
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(isHealthWeightSyncEnabled(USER)).toBe(false);
+    expect(nativeMock.enableWeightUpdates).not.toHaveBeenCalled();
+    expect(nativeMock.readWeightSamples).not.toHaveBeenCalled();
+    expect(supabaseMock.upsert).not.toHaveBeenCalled();
+  });
+
   it('does no work when the sync was already stopped', async () => {
     const controller = new AbortController();
     controller.abort();

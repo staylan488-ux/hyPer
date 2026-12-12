@@ -30,7 +30,7 @@ import { RollingText } from '~/components/RollingText';
 import { Hairline, Row, type DetailParts } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { SwipeRow } from '~/components/SwipeRow';
-import { tabBarCover, TabScroll } from '~/components/TabScroll';
+import { scrolledFromRest, tabBarCover, TabScroll } from '~/components/TabScroll';
 import { UndoBar } from '~/components/UndoBar';
 import { Track } from '~/components/Track';
 import { DayMark } from '~/fuel/DayMark';
@@ -251,6 +251,7 @@ export default function FuelScreen() {
   // midnight with the screen's rather than staying memoized with their entries.
   const todayKey = useTodayKey();
   const live = selected === todayKey;
+  const [dateHidden, setDateHidden] = useState(false);
   const totals = sumMacros(logs);
   const summary = fuelDaySummary({ totals, target, live, selectedDate, goal });
   // Each day's kcal in the loaded month, for the week strip's marks.
@@ -293,7 +294,7 @@ export default function FuelScreen() {
     <>
       <Stack.Screen
         options={{
-          title: 'Fuel',
+          title: !live && dateHidden ? format(selectedDate, 'EEE, MMM d') : 'Fuel',
           // The date under the title opens the month; the clock opens the
           // logged days by week, in Train's History's place, with + at the edge.
           unstable_headerRightItems: () => [
@@ -318,7 +319,12 @@ export default function FuelScreen() {
           ],
         }}
       />
-      <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <TabScroll
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+        onScroll={({ nativeEvent }) => {
+          const hidden = scrolledFromRest(nativeEvent.contentOffset.y) > 72;
+          if (hidden !== dateHidden) setDateHidden(hidden);
+        }}>
         {/* The date under the large title is the month's button, with the
             small chevron Log food's destination line has. It stays in the
             page, so the native large title keeps its collapse. */}

@@ -801,13 +801,13 @@ describe('planSchedule', () => {
 describe('buildPlanSchedule', () => {
   const split = { id: 'split-1', days: [{}, {}, {}] };
 
-  it('saves the training days picked, Monday first, the first carrying the program’s first day', () => {
+  it('starts on the next training day when the chosen date is a rest day', () => {
     expect(buildPlanSchedule(split, { startDate: '2026-10-27', mode: 'fixed', weekdays: [5, 1, 3], flexDayIndex: 1 })).toEqual({
       splitId: 'split-1',
-      startDate: '2026-10-27',
+      startDate: '2026-10-28',
       mode: 'fixed',
-      weekdays: [1, 3, 5],
-      anchorDay: 1,
+      weekdays: [3, 5, 1],
+      anchorDay: 3,
       flexAnchorIndex: undefined,
     });
   });
@@ -852,6 +852,18 @@ describe('exact weekdays plan the days picked and rest the others', () => {
   // Monday 2026-11-02 to Sunday 2026-11-08.
   const week = (schedule: PlanSchedule, program = days) => Array.from({ length: 14 }, (_, offset) =>
     plannedDayForDate(new Date(2026, 10, 2 + offset), program, schedule, 0, [], false)?.day_name ?? 'rest');
+
+  it('puts the first workout first for every start weekday, including uneven rotations', () => {
+    const four = [...days, { ...days[0], id: 'd3', day_name: 'Arms', day_order: 3 }];
+    for (let date = 2; date <= 8; date++) {
+      const schedule = buildPlanSchedule({ id: 'split-1', days: four }, {
+        startDate: `2026-11-0${date}`, mode: 'fixed', weekdays: [1, 3, 5], flexDayIndex: 0,
+      });
+      const sessions = week(schedule, four).filter((name) => name !== 'rest');
+      expect(sessions.slice(0, 3)).toEqual(['Push', 'Pull', 'Legs']);
+      expect(week(schedule, four).indexOf('Push')).toBe([0, 2, 2, 4, 4, 7, 7][date - 2]);
+    }
+  });
 
   it('trains Tuesday, Thursday and Saturday in program order each week', () => {
     const schedule = buildPlanSchedule({ id: 'split-1', days }, { startDate: '2026-11-02', mode: 'fixed', weekdays: [6, 2, 4], flexDayIndex: 0 });

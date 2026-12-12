@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
+import { workoutEndLabel } from '../native/src/lib/sessionModel';
+import * as programSummary from '@/lib/programSummary';
 import * as movementOrder from '@/lib/movementOrder';
 import * as setAutofill from '@/lib/setAutofill';
 import * as warmupPlates from '@/lib/warmupPlates';
@@ -146,7 +148,7 @@ async function open() {
       'date-fns': dates,
       'react-native': {
         Alert: { alert: vi.fn(), prompt: vi.fn() },
-        Keyboard: { dismiss: vi.fn() },
+        Keyboard: { dismiss: vi.fn(), isVisible: () => false },
         Pressable,
         RefreshControl: Empty,
         ScrollView: Box,
@@ -165,6 +167,7 @@ async function open() {
       },
       'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
       '@/lib/movementOrder': movementOrder,
+      '@/lib/programSummary': programSummary,
       '@/lib/setAutofill': setAutofill,
       '@/lib/warmupPlates': warmupPlates,
       '@/lib/workoutSessions': { TRAINING_WEEK: { weekStartsOn: 1 } },
@@ -214,7 +217,7 @@ async function open() {
         useSessionModel: () => session,
         useStartSession: () => ({ starting: null, start: vi.fn() }),
       },
-      '~/lib/sessionModel': { afterLoggedSet: () => ({ nextExerciseId: null, rest: false }) },
+      '~/lib/sessionModel': { workoutEndLabel, afterLoggedSet: () => ({ nextExerciseId: null, rest: false }) },
       '~/lib/setEntry': setEntry,
       '~/lib/setTargets': nativeSetTargets,
       '~/lib/today': { useFinishedToday: () => undefined, useTodayPlan: () => ({}) },
@@ -328,6 +331,22 @@ describe('the set card\'s target', () => {
     await open();
     const faded = [...host.querySelectorAll<HTMLElement>('[data-fades]')];
     expect(faded[0].textContent).toContain('Target · one more rep than last time');
+  });
+
+  it('keeps both inputs on their own lines through a second digit at accessibility sizes', async () => {
+    largeText = true;
+    try {
+      await open();
+      const reps = host.querySelector('[data-field="Reps"]');
+      expect(reps).not.toBeNull();
+      expect(textNamed('×')).toBeUndefined();
+      await type('Reps', '10');
+      expect(host.querySelector('[data-field="Reps"]')).toBe(reps);
+      expect(reps?.textContent).toBe('10');
+      expect(textNamed('×')).toBeUndefined();
+    } finally {
+      largeText = false;
+    }
   });
 
   it('keeps the reason at the accessibility sizes, free to wrap', async () => {
@@ -524,7 +543,7 @@ describe('the set card\'s warm-up and plates', () => {
   it('offers warm-ups before a barbell movement\'s first set, opening them at the weight typed', async () => {
     fresh = true;
     await open();
-    expect(chips()).toEqual(['Add RIR', 'Warm-up', 'Log set']);
+    expect(chips()).toEqual(['Reps left', 'Warm-up', 'Log set']);
     expect(chip('Warm-up').getAttribute('aria-label')).toBe('Warm-up sets');
     await act(async () => chip('Warm-up').click());
     expect(push).toHaveBeenCalledWith({ pathname: '/warm-up', params: { id: 'row', weight: '80' } });
@@ -534,17 +553,17 @@ describe('the set card\'s warm-up and plates', () => {
     fresh = true;
     previous = { row: { 1: { weight: 80, reps: 8, rpe: 8 }, 2: { weight: 80, reps: 8, rpe: 8.5 }, 3: { weight: 80, reps: 8, rpe: 9 } } };
     await open();
-    expect(chips()[0]).toBe('Add RIR');
+    expect(chips()[0]).toBe('Reps left');
   });
 
   it('offers the plates on later sets, and nothing at or under the bar', async () => {
     await open();
-    expect(chips()).toEqual(['Add RIR', 'Plates', 'Log set']);
+    expect(chips()).toEqual(['Reps left', 'Plates', 'Log set']);
     expect(chip('Plates').getAttribute('aria-label')).toBe('Plates for 80 pounds');
     await type('Weight in pounds', '45');
-    expect(chips()).toEqual(['Add RIR', 'Log set']);
+    expect(chips()).toEqual(['Reps left', 'Log set']);
     await type('Weight in pounds', '');
-    expect(chips()).toEqual(['Add RIR', 'Log set']);
+    expect(chips()).toEqual(['Reps left', 'Log set']);
   });
 
   it('keeps warm-ups off a first set too light to ramp up to', async () => {
@@ -552,6 +571,6 @@ describe('the set card\'s warm-up and plates', () => {
     await open();
     await type('Weight in pounds', '50');
     // Only 5 lb over the bar: no warm-up, but the plates still help.
-    expect(chips()).toEqual(['Add RIR', 'Plates', 'Log set']);
+    expect(chips()).toEqual(['Reps left', 'Plates', 'Log set']);
   });
 });

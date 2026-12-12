@@ -246,7 +246,10 @@ function SessionLabel({ session, actions }: { session: SessionModel; actions?: {
   const empty = session.movements.length === 0;
   const { finish, closing } = useFinishWorkout(session);
   const openWorkout = openTrain;
-  const title = current ? current.movement.name : empty ? 'No movements yet' : session.sets.length > 0 ? 'All sets logged' : 'Nothing left to log';
+  const title = current ? current.movement.name
+    : empty ? 'No movements yet'
+    : !session.sets.length ? 'Nothing left to log'
+    : session.movements.some((movement) => movement.skipped) ? 'Ready to finish' : 'All sets logged';
   // The set's target, as Train fills it in, while the set holds no numbers of its own.
   const history = usePreviousHistory(session.workoutId);
   const starts = usePreviousStarts(session.workoutId);

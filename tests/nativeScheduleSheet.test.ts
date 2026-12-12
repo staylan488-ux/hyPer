@@ -250,13 +250,24 @@ describe('Schedule sheet, set weekdays', () => {
 describe('Schedule sheet, Day 1 today', () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('starts the plan on the day Save is tapped, though the sheet opened the evening before', async () => {
+  it('previews and saves A for a Friday start on a Monday, Wednesday, Friday plan', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 11, 12));
+    todayPlan.setState({ hero: { kind: 'no-schedule' }, schedule: null, upNext: null });
+    await open();
+    expect(host.textContent).toContain('First workout · Upper A · Fri, Dec 11');
+    await act(async () => { saveButton().click(); });
+    expect(save).toHaveBeenCalledWith('user-1', expect.objectContaining({ startDate: '2026-12-11', weekdays: [5, 1, 3] }));
+  });
+
+  it('rechecks Today at save after midnight and starts on the next selected weekday', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 4, 23, 50));
     todayPlan.setState({ hero: { kind: 'rest' }, schedule: null, upNext: null });
     await open();
     vi.setSystemTime(new Date(2026, 10, 5, 0, 10));
     await act(async () => { saveButton().click(); });
-    expect(save).toHaveBeenCalledWith('user-1', expect.objectContaining({ startDate: '2026-11-05' }));
+    // Thursday isn't selected. Friday is now Day 1.
+    expect(save).toHaveBeenCalledWith('user-1', expect.objectContaining({ startDate: '2026-11-06', weekdays: [5, 1, 3] }));
   });
 });

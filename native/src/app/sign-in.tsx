@@ -32,9 +32,6 @@ import { clearWidgetSnapshot } from '~/lib/widgets';
 import { SIGN_IN_CANCELLED } from '~/platform/nativeAuth';
 import { space, useBlanc } from '~/theme/blanc';
 
-// The same rules and words the Capacitor app's sign-in form used.
-const SIGNUP_SUCCESS_MESSAGE = 'Account created. Check your email to verify before signing in.';
-
 const RESET_NEEDS_EMAIL = 'Enter your email above, then tap Forgot password.';
 
 type Provider = 'apple' | 'google';
@@ -61,10 +58,9 @@ export default function SignIn() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [signupSuccess, setSignupSuccess] = useState<string | null>(null);
+  const [resent, setResent] = useState(false);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
   const [showSignInPrompt, setShowSignInPrompt] = useState(false);
-  const [signupButtonLocked, setSignupButtonLocked] = useState(false);
   const [resendingVerification, setResendingVerification] = useState(false);
   const [provider, setProvider] = useState<Provider | null>(null);
   const [sendingReset, setSendingReset] = useState(false);
@@ -85,14 +81,16 @@ export default function SignIn() {
   const shownError = error ?? linkError;
   // What a sighted person sees appear under the form, VoiceOver hears.
   useAnnounce(shownError);
-  useAnnounce(!isLogin && signupSuccess);
+  const verification = !isLogin && pendingVerificationEmail
+    ? `We ${resent ? 'resent' : 'sent'} a verification link to ${pendingVerificationEmail}. Open it on this iPhone to verify your account.`
+    : null;
+  useAnnounce(verification);
   useAnnounce(isLogin && resetNote);
 
   const clearSignupSignals = () => {
-    setSignupSuccess(null);
+    setResent(false);
     setPendingVerificationEmail(null);
     setShowSignInPrompt(false);
-    setSignupButtonLocked(false);
   };
 
   const clearMessages = () => {
@@ -122,23 +120,21 @@ export default function SignIn() {
       return;
     }
 
-    if (signupButtonLocked) return;
+    if (pendingVerificationEmail) return;
     const { error: signUpError, existingAccount } = await signUp(trimmedEmail, password, displayName);
     if (signUpError) {
       haptics.error();
       setError(authErrorWords(signUpError.message));
       setShowSignInPrompt(existingAccount);
-      setSignupSuccess(null);
+      setResent(false);
       setPendingVerificationEmail(null);
-      setSignupButtonLocked(false);
       return;
     }
 
     haptics.success();
-    setSignupSuccess(SIGNUP_SUCCESS_MESSAGE);
+    setResent(false);
     setPendingVerificationEmail(trimmedEmail);
     setShowSignInPrompt(false);
-    setSignupButtonLocked(true);
     setDisplayName('');
     setPassword('');
   };
@@ -208,7 +204,7 @@ export default function SignIn() {
   };
 
   const resendVerification = async () => {
-    const targetEmail = pendingVerificationEmail || trimmedEmail;
+    const targetEmail = pendingVerificationEmail;
     if (!targetEmail || resendingVerification) return;
     setResendingVerification(true);
     setError(null);
@@ -220,11 +216,36 @@ export default function SignIn() {
         return;
       }
       haptics.success();
-      setSignupSuccess(`Verification email resent to ${targetEmail}. Check spam or promotions if it doesn't appear.`);
+      setResent(true);
     } finally {
       setResendingVerification(false);
     }
   };
+
+  if (verification) {
+    return (
+      <KeyboardAwareScrollView
+        style={{ flex: 1, backgroundColor: c.ground }}
+        contentContainerStyle={{ paddingTop: insets.top + 44, paddingBottom: insets.bottom + 28, paddingHorizontal: space.gutter, gap: 16 }}>
+        <BrandMark size={EMBLEM_MARK_SIZE} anchor tight />
+        <BlancText variant="title" accessibilityRole="header">Check your email</BlancText>
+        <BlancText variant="body">{verification}</BlancText>
+        <BlancText variant="secondary" tone="graphite">If you don’t see it, check spam or promotions.</BlancText>
+        {shownError ? <BlancText variant="secondary" tone="live" accessibilityRole="alert">{shownError}</BlancText> : null}
+        <Capsule
+          title={resendingVerification ? 'Resending…' : 'Resend verification email'}
+          size="large"
+          fill
+          disabled={resendingVerification}
+          onPress={() => void resendVerification()}
+        />
+        <View style={{ alignItems: 'center' }}>
+          <TextLink title="Use a different email" disabled={resendingVerification} onPress={() => switchMode(false)} />
+          <TextLink title="Back to sign in" disabled={resendingVerification} onPress={() => switchMode(true)} />
+        </View>
+      </KeyboardAwareScrollView>
+    );
+  }
 
   return (
     <KeyboardAwareScrollView showsVerticalScrollIndicator={false}
@@ -311,28 +332,13 @@ export default function SignIn() {
         </Label>
 
         <View style={{ marginHorizontal: space.gutter, marginTop: 14, gap: 8 }}>
-          {!isLogin && signupSuccess ? (
-            <>
-              <BlancText variant="secondary">{signupSuccess}</BlancText>
-              <BlancText variant="footnote" tone="graphite">
-                Verification emails can land in spam, junk, or promotions.
-              </BlancText>
-              {pendingVerificationEmail || trimmedEmail ? (
-                <TextLink
-                  title={resendingVerification ? 'Resending…' : 'Resend verification email'}
-                  onPress={() => void resendVerification()}
-                  disabled={resendingVerification}
-                />
-              ) : null}
-            </>
-          ) : null}
           {isLogin && resetNote ? <BlancText variant="secondary">{resetNote}</BlancText> : null}
           {shownError ? (
             <BlancText variant="secondary" tone="live" accessibilityRole="alert">
               {shownError}
             </BlancText>
           ) : null}
-          {!isLogin && !signupSuccess && !shownError && password.length > 0 && password.length < minLength ? (
+          {!isLogin && !shownError && password.length > 0 && password.length < minLength ? (
             <BlancText variant="footnote" tone="graphite">
               {`At least ${minLength} characters`}
             </BlancText>
@@ -352,11 +358,11 @@ export default function SignIn() {
 
         <View style={{ marginHorizontal: space.inset, marginTop: 18, gap: 12 }}>
           <Capsule
-            title={isLogin ? 'Sign in' : signupButtonLocked ? 'Check your email' : 'Create account'}
+            title={isLogin ? 'Sign in' : 'Create account'}
             size="large"
             fill
-            busy={loading && provider === null && !(signupButtonLocked && !isLogin)}
-            disabled={!canSubmit || provider !== null || (!isLogin && signupButtonLocked)}
+            busy={loading && provider === null}
+            disabled={!canSubmit || provider !== null}
             onPress={() => void submit()}
           />
 

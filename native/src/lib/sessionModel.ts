@@ -274,6 +274,13 @@ function namesLine(names: string[], verb: string, after = ''): string | null {
   return `${verb} ${names.length} movements${after}.`;
 }
 
+/** Shared by Train, Today and the live tab accessory once nothing remains. */
+export function workoutEndLabel(session: Pick<SessionModel, 'movements' | 'sets'>): string {
+  if (!session.movements.length) return 'No movements yet';
+  if (!session.sets.length) return 'Nothing left to log';
+  return session.movements.some((movement) => movement.skipped) ? 'Ready to finish' : 'All sets logged';
+}
+
 /**
  * What Finish says about skipped movements: their names, or how many. One
  * skipped after a set was logged is named as ended early instead.
