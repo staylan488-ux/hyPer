@@ -5,6 +5,24 @@ export type MealName = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type NamedMealLabel = 'breakfast' | 'lunch' | 'dinner';
 export type WeightUnit = 'lb' | 'kg';
 
+export type AgentLevel = 'off' | 'read' | 'edit';
+export interface AgentAccess {
+  nutrition: AgentLevel;
+  weight: AgentLevel | 'recent' | 'recent_log';
+  workouts: AgentLevel;
+}
+
+export type WeightReading = Pick<BodyWeightRow, 'id' | 'measured_at' | 'kilograms' | 'source' | 'source_name'>;
+export interface NutritionDay {
+  date: string;
+  entries: number;
+  calories: number | null;
+  protein: number | null;
+  carbs: number | null;
+  fat: number | null;
+  incomplete: boolean;
+}
+
 export interface FoodRow {
   id: string;
   user_id: string | null;
@@ -270,10 +288,13 @@ export interface McpRepository {
   insertNutritionLogs(logs: NewNutritionLogInsert[]): Promise<NutritionLogRow[]>;
   updateNutritionLog(userId: string, logId: string, patch: NutritionLogPatch): Promise<NutritionLogRow | null>;
   deleteNutritionLog(userId: string, logId: string): Promise<boolean>;
-  getRecentBodyWeights(userId: string, limit: number): Promise<BodyWeightRow[]>;
+  getNutritionDays(start: string, end: string): Promise<NutritionDay[]>;
+  getWorkoutSets(start: string, end: string, offset: number): Promise<Record<string, unknown>[]>;
+  editWorkoutSet(workoutId: string, setId: string, version: string, patch: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+  getWeightHistory(start: string | null, end: string | null, timezone: string, offset: number): Promise<WeightReading[]>;
   insertBodyWeight(row: NewBodyWeightInsert): Promise<BodyWeightRow>;
   /** Records an undoable audit entry in public.agent_actions. Optional for partial test fakes. */
-  insertAgentAction?(action: NewAgentActionInsert): Promise<AgentActionRow | null>;
+  insertAgentAction?(action: NewAgentActionInsert): Promise<Pick<AgentActionRow, 'id'> | null>;
   /** Reads the user's saved IANA timezone from public.profiles. Optional for partial test fakes. */
   getUserTimezone?(userId: string): Promise<string | null>;
   /** Saves the user's IANA timezone to public.profiles. Optional for partial test fakes. */
@@ -301,6 +322,8 @@ export interface McpServices {
   authenticate(token: string): Promise<AuthenticatedCaller | null>;
   /** Returns null when approved, or a 403/503 refusal (fail closed). */
   checkApproval(userId: string): Promise<ApprovalRefusal | null>;
+  /** Fresh permissions for the verified client. Revoked grants return null. */
+  getAccess(token: string, clientId: string): Promise<AgentAccess | null>;
   /** Returns a user-scoped repository whose queries run under Postgres RLS for that token. */
   repositoryFor(userId: string, token: string): McpRepository;
   /** Optional clock for tests. */

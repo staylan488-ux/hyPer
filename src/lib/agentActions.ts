@@ -9,6 +9,7 @@ import { supabase } from '@/lib/supabase';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
 
 export type AgentActionToolName =
+  | 'update_workout_set'
   | 'log_food'
   | 'update_food_log'
   | 'delete_food_log'
@@ -19,6 +20,7 @@ export type AgentActionToolName =
 export type AgentMealName = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
 export type AgentUndoPayload =
+  | { kind: 'update_workout_set'; workout_id: string; set_id: string }
   | {
       kind: 'log_food';
       date: string;
@@ -120,6 +122,7 @@ export const MAX_RECENT_AGENT_ACTIONS = 20;
 
 const TABLE = 'agent_actions';
 const VALID_TOOLS = new Set<AgentActionToolName>([
+  'update_workout_set',
   'log_food',
   'update_food_log',
   'delete_food_log',
@@ -144,6 +147,12 @@ function asFiniteNumber(value: unknown): number | null {
 
 function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
   if (!isRecord(raw) || typeof raw.kind !== 'string') return null;
+
+  // The database keeps and validates the two snapshots for a set correction.
+  if (raw.kind === 'update_workout_set') {
+    if (typeof raw.workout_id !== 'string' || !raw.workout_id || typeof raw.set_id !== 'string' || !raw.set_id) return null;
+    return { kind: raw.kind, workout_id: raw.workout_id, set_id: raw.set_id };
+  }
 
   if (raw.kind === 'log_food') {
     const logIds = Array.isArray(raw.log_ids)
@@ -381,8 +390,15 @@ export async function undoAgentAction(
   userId: string,
   action: AgentAction,
   now: Date = new Date(),
-): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'meals' }> {
+): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'meals' | 'workout' }> {
   const payload = action.undo_payload;
+  if (payload.kind === 'update_workout_set') {
+    if (action.undone_at) return { undoneAt: action.undone_at, affected: 'workout' };
+    const { data, error } = await supabase.rpc('undo_agent_set', { p_action: action.id });
+    if (error) throw error;
+    if (!data) throw new Error('The set changed or is no longer available. Your latest edit is safe.');
+    return { undoneAt: data as string, affected: 'workout' };
+  }
   const affected: 'nutrition' | 'weight' | 'meals' = payload.kind === 'log_body_weight'
     ? 'weight'
     : payload.kind === 'create_food' || payload.kind === 'update_food'

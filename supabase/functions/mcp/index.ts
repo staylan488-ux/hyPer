@@ -1,7 +1,7 @@
 // hyPer Remote MCP Server Edge Function.
 // Deployed with verify_jwt = false (see supabase/config.toml) so RFC 9728 OAuth
 // Protected Resource Metadata discovery and 401 WWW-Authenticate challenges work,
-// and Bearer tokens are validated in-code via getUser.
+// and Bearer tokens are validated in-code via getClaims.
 //
 // Security invariant:
 // - The service-role client is used ONLY for approvalRefusal (approved_users has
@@ -15,7 +15,7 @@ import { approvalRefusal } from '../_shared/approval.ts';
 import {
   MCP_CORS_HEADERS,
   createMcpHandler,
-  type AgentActionRow,
+  type AgentAccess,
   type BodyWeightRow,
   type FoodPatch,
   type FoodRow,
@@ -52,6 +52,14 @@ function chunkIds(ids: string[], size: number): string[][] {
 }
 
 function createUserRepository(client: SupabaseClient): McpRepository {
+  // One repository per tool call. Never cache permissions or preferences across requests.
+  const getPreferences = async () => {
+    const { data, error } = await client.rpc('agent_preferences');
+    if (error) throw error;
+    return data as { timezone: string | null; nutrition: Omit<NutritionProfileRow, 'user_id'> | null } | null;
+  };
+  let preferences: ReturnType<typeof getPreferences> | undefined;
+
   return {
     async getMacroTargets(userId: string): Promise<MacroTargetRow | null> {
       const { data, error } = await client
@@ -64,13 +72,8 @@ function createUserRepository(client: SupabaseClient): McpRepository {
     },
 
     async getNutritionProfile(userId: string): Promise<NutritionProfileRow | null> {
-      const { data, error } = await client
-        .from('nutrition_profiles')
-        .select('user_id, unit_system, goal, adaptive_enabled')
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (error) throw error;
-      return (data as NutritionProfileRow | null) ?? null;
+      const profile = await (preferences ??= getPreferences());
+      return profile?.nutrition ? { ...profile.nutrition, user_id: userId } : null;
     },
 
     async getNutritionGroupsForDate(userId: string, date: string): Promise<NutritionGroupRow[]> {
@@ -226,63 +229,56 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return Boolean(data);
     },
 
-    async getRecentBodyWeights(userId: string, limit: number): Promise<BodyWeightRow[]> {
-      const { data, error } = await client
-        .from('body_weight_measurements')
-        .select('id, user_id, source, external_id, measured_at, kilograms, source_bundle, source_name, created_at')
-        .eq('user_id', userId)
-        .order('measured_at', { ascending: false })
-        .order('id', { ascending: true })
-        .limit(limit);
+    async getNutritionDays(start, end) {
+      const { data, error } = await client.rpc('agent_nutrition_days', { p_start: start, p_end: end });
       if (error) throw error;
-      return (data ?? []) as BodyWeightRow[];
+      return data;
+    },
+
+    async getWorkoutSets(start, end, offset) {
+      const { data, error } = await client.rpc('agent_workout_sets', { p_start: start, p_end: end, p_offset: offset });
+      if (error) throw error;
+      return data;
+    },
+
+    async editWorkoutSet(workoutId, setId, version, patch) {
+      const { data, error } = await client.rpc('agent_edit_set', {
+        p_workout: workoutId, p_set: setId, p_version: version, p_patch: patch,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async getWeightHistory(start, end, timezone, offset) {
+      const { data, error } = await client.rpc('agent_weights', {
+        p_start: start, p_end: end, p_timezone: timezone, p_offset: offset,
+      });
+      if (error) throw error;
+      return data;
     },
 
     async insertBodyWeight(row: NewBodyWeightInsert): Promise<BodyWeightRow> {
-      const { data, error } = await client
-        .from('body_weight_measurements')
-        .insert(row)
-        .select('id, user_id, source, external_id, measured_at, kilograms, source_bundle, source_name, created_at')
-        .single();
-      if (error || !data) throw error ?? new Error('Could not insert body weight');
-      return data as BodyWeightRow;
-    },
-
-    async insertAgentAction(action: NewAgentActionInsert): Promise<AgentActionRow | null> {
-      const { data, error } = await client
-        .from('agent_actions')
-        .insert(action)
-        .select('id, user_id, created_at, client_id, agent_name, tool_name, summary, undo_payload, undone_at')
-        .single();
+      // The ID is generated in the tool. No SELECT grant on the full history is necessary.
+      const { error } = await client.from('body_weight_measurements').insert(row);
       if (error) throw error;
-      return (data as AgentActionRow | null) ?? null;
+      return row;
     },
 
-    async getUserTimezone(userId: string): Promise<string | null> {
-      const { data, error } = await client
-        .from('profiles')
-        .select('timezone')
-        .eq('id', userId)
-        .maybeSingle();
-      if (error) {
-        const code = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
-        if (code === '42703' || code === 'PGRST204') return null;
-        throw error;
-      }
-      const tz = (data as { timezone?: unknown } | null)?.timezone;
-      return typeof tz === 'string' && tz.trim() ? tz.trim() : null;
+    async insertAgentAction(action: NewAgentActionInsert) {
+      const id = crypto.randomUUID();
+      const { error } = await client.from('agent_actions').insert({ ...action, id });
+      if (error) throw error;
+      return { id };
     },
 
-    async updateUserTimezone(userId: string, timezone: string): Promise<void> {
-      const { error } = await client
-        .from('profiles')
-        .update({ timezone })
-        .eq('id', userId);
-      if (error) {
-        const code = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
-        if (code === '42703' || code === 'PGRST204') return;
-        throw error;
-      }
+    async getUserTimezone() {
+      const profile = await (preferences ??= getPreferences());
+      return profile?.timezone ?? null;
+    },
+
+    async updateUserTimezone(_userId, timezone) {
+      const { error } = await client.rpc('agent_save_timezone', { p_timezone: timezone });
+      if (error) throw error;
     },
   };
 }
@@ -354,6 +350,11 @@ Deno.serve(async (request: Request) => {
     checkApproval(userId: string) {
       if (skipApprovalGate) return Promise.resolve(null);
       return approvalRefusal(service, userId, 'hyPer MCP is temporarily unavailable.');
+    },
+    async getAccess(token, clientId) {
+      const { data, error } = await getUserClient(token).rpc('agent_access').eq('client_id', clientId).maybeSingle<AgentAccess>();
+      if (error) throw error;
+      return data;
     },
     repositoryFor(_userId: string, token: string) {
       return createUserRepository(getUserClient(token));

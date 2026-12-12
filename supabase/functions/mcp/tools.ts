@@ -6,7 +6,8 @@ import type {
   AgentActionRow,
   AgentActionToolName,
   AgentUndoPayload,
-  BodyWeightRow,
+  AgentAccess,
+  WeightReading,
   FoodPatch,
   FoodRow,
   MacroTargetRow,
@@ -73,6 +74,7 @@ export interface ToolContext {
   userId: string;
   clientId?: string | null;
   repo: McpRepository;
+  access: AgentAccess;
   now: () => Date;
   generateId: () => string;
   log?: (message: string, error?: unknown) => void;
@@ -95,7 +97,7 @@ async function recordAgentAction(
   toolName: AgentActionToolName,
   summary: string,
   undoPayload: AgentUndoPayload,
-): Promise<AgentActionRow | null> {
+): Promise<Pick<AgentActionRow, 'id'> | null> {
   if (typeof ctx.repo.insertAgentAction !== 'function') return null;
   try {
     return await ctx.repo.insertAgentAction({
@@ -206,7 +208,7 @@ async function resolveUserTimezone(ctx: ToolContext, explicitTz?: string): Promi
   }
 
   if (explicitTz) {
-    if (explicitTz !== storedTz && typeof ctx.repo.updateUserTimezone === 'function') {
+    if (ctx.access.nutrition === 'edit' && explicitTz !== storedTz && typeof ctx.repo.updateUserTimezone === 'function') {
       try {
         await ctx.repo.updateUserTimezone(ctx.userId, explicitTz);
       } catch (error) {
@@ -915,7 +917,7 @@ function dayTotalSummarySentence(dayState: Awaited<ReturnType<typeof computeDayT
   return `Day total: ${t.calories}/${target.calories} kcal (${t.protein}/${target.protein}g P, ${rem.calories} kcal remaining).`;
 }
 
-function formatWeighInOutput(row: BodyWeightRow) {
+function formatWeighInOutput(row: WeightReading) {
   const kilograms = roundTo(num(row.kilograms), 3);
   return {
     id: row.id,
@@ -1083,12 +1085,19 @@ const LOG_ITEM_SCHEMA: Record<string, unknown> = {
   additionalProperties: false,
 };
 
+const rangeFields = {
+  start_date: { type: 'string', format: 'date', description: 'First calendar day (YYYY-MM-DD).' },
+  end_date: { type: 'string', format: 'date', description: 'Last calendar day, inclusive (YYYY-MM-DD).' },
+};
+const offsetField = { type: 'integer', minimum: 0, description: 'Use next_offset from the preceding page.' };
+const historyHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
 export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'get_day_summary',
     title: 'Get Day Nutrition & Weight Summary',
     description:
-      'Returns the user\'s nutrition summary for a given date (defaults to today in the user\'s saved timezone, falling back to UTC): resolved timezone, daily macro targets, logged totals, remaining macros, nutrition profile preferences, meal groups, logged food entries with calculated macros, and the 7 most recent body-weight weigh-ins in both kg and lb.',
+      'Returns the user\'s nutrition summary for a given date (defaults to today in the user\'s saved timezone, falling back to UTC): resolved timezone, daily macro targets, logged totals, remaining macros, nutrition profile preferences, meal groups, logged food entries with calculated macros, and, when permitted, the 7 most recent body-weight weigh-ins in both kg and lb.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1100,7 +1109,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         timezone: {
           type: 'string',
           maxLength: MAX_TIMEZONE_LEN,
-          description: 'Optional IANA timezone (e.g. "America/Los_Angeles"). Used to compute today\'s date when date is omitted, and remembered on the user\'s profile for future calls.',
+          description: 'Optional IANA timezone (e.g. "America/Los_Angeles"). Used to compute today\'s date when date is omitted, and saved only with food editing permission.',
         },
       },
       additionalProperties: false,
@@ -1448,9 +1457,164 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       openWorldHint: false,
     },
   },
+  {
+    name: 'get_nutrition_summary',
+    title: 'Nutrition by day',
+    description: 'Daily macro totals, coverage and averages for up to 92 inclusive calendar days. Missing days and incomplete days are excluded from averages. Targets are current.',
+    inputSchema: { type: 'object', required: ['start_date', 'end_date'], properties: rangeFields, additionalProperties: false },
+    annotations: historyHints,
+  },
+  {
+    name: 'get_weight_history',
+    title: 'Body weight history',
+    description: 'Omit dates for the latest seven weigh-ins. With full history access, request both dates for up to 366 inclusive days. Follow next_offset until null.',
+    inputSchema: {
+      type: 'object',
+      properties: { ...rangeFields, timezone: { type: 'string', description: 'IANA time zone. Defaults to the saved zone or UTC.' }, offset: offsetField },
+      additionalProperties: false,
+    },
+    annotations: historyHints,
+  },
+  {
+    name: 'get_workout_history',
+    title: 'Completed lifting sets',
+    description: 'Logged sets from completed strength workouts, including exercise, weight in pounds, reps and RPE. Up to 366 inclusive days. Pages can split a workout. Follow next_offset until null and group by workout_id.',
+    inputSchema: {
+      type: 'object', required: ['start_date', 'end_date'],
+      properties: { ...rangeFields, offset: offsetField }, additionalProperties: false,
+    },
+    annotations: historyHints,
+  },
+  {
+    name: 'update_workout_set',
+    title: 'Correct a logged set',
+    description: 'Correct one completed set at the user’s request. Use workout_id, set_id and version from get_workout_history. Supply only the fields to change. A null RPE clears effort. Leaves live workouts and programs untouched.',
+    inputSchema: {
+      type: 'object', required: ['workout_id', 'set_id', 'version'], additionalProperties: false,
+      properties: {
+        workout_id: { type: 'string', format: 'uuid' }, set_id: { type: 'string', format: 'uuid' },
+        version: { type: 'string', pattern: '^[a-f0-9]{32}$' },
+        weight_lb: { type: 'number', minimum: 0, maximum: 99999999.99, multipleOf: 0.01 },
+        reps: { type: 'integer', minimum: 0, maximum: 2147483647, description: 'Use zero for a failed first rep.' },
+        rpe: { type: ['number', 'null'], minimum: 1, maximum: 10, multipleOf: 0.1 },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 /* ── Tool implementations ──────────────────────────────────────────────── */
+
+/** One allowlist for discovery and execution, including calls from clients with a cached tool list. */
+export function toolAllowed(name: string, access: AgentAccess): boolean {
+  switch (name) {
+    case 'get_day_summary':
+    case 'get_nutrition_summary':
+    case 'search_foods': return access.nutrition === 'read' || access.nutrition === 'edit';
+    case 'create_food':
+    case 'update_food':
+    case 'log_food':
+    case 'update_food_log':
+    case 'delete_food_log': return access.nutrition === 'edit';
+    case 'get_weight_history': return ['read', 'edit', 'recent', 'recent_log'].includes(access.weight);
+    case 'log_body_weight': return access.weight === 'edit' || access.weight === 'recent_log';
+    case 'get_workout_history': return access.workouts === 'read' || access.workouts === 'edit';
+    case 'update_workout_set': return access.workouts === 'edit';
+    default: return false;
+  }
+}
+
+function dateRange(args: Record<string, unknown>, maximum = 366) {
+  const start = parseDateArg(args.start_date, 'start_date', '');
+  const end = parseDateArg(args.end_date, 'end_date', '');
+  const days = 1 + (Date.parse(end) - Date.parse(start)) / 86400000;
+  if (!Number.isInteger(days) || days < 1 || days > maximum) {
+    throw new ToolValidationError(`Provide start_date and end_date in order, spanning at most ${maximum} days inclusive.`);
+  }
+  return { start, end, days };
+}
+
+function pageOffset(offset: unknown = 0): number {
+  if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > 2147483547) {
+    throw new ToolValidationError('offset must be a non-negative integer returned by the previous page.');
+  }
+  return offset;
+}
+
+async function runNutritionSummary(raw: unknown, ctx: ToolContext) {
+  const { start, end, days } = dateRange(asRecord(raw), 92);
+  const [daily, targets] = await Promise.all([
+    ctx.repo.getNutritionDays(start, end),
+    ctx.repo.getMacroTargets(ctx.userId),
+  ]);
+  const complete = daily.filter((day) => !day.incomplete);
+  const macros = ['calories', 'protein', 'carbs', 'fat'] as const;
+  const averages = complete.length ? Object.fromEntries(macros.map((key) => {
+    const sum = complete.reduce((total, day) => total + num(day[key]), 0);
+    return [key, roundTo(sum / complete.length, 1)];
+  })) : null;
+  return okResult(`${daily.length} days logged. Averages include ${complete.length} complete days.`, {
+    start_date: start, end_date: end, days, logged_days: daily.length, missing_days: days - daily.length,
+    incomplete_days: daily.length - complete.length, current_targets: formatMacroTargets(targets),
+    averages, daily,
+  });
+}
+
+async function runWeightHistory(raw: unknown, ctx: ToolContext) {
+  const args = asRecord(raw);
+  const offset = pageOffset(args.offset);
+  const range = args.start_date === undefined && args.end_date === undefined ? null : dateRange(args);
+  if (!range && offset !== 0) throw new ToolValidationError('Provide both dates to page through weight history.');
+  if (range && ctx.access.weight !== 'read' && ctx.access.weight !== 'edit') {
+    throw new ToolValidationError('Only recent weigh-ins are enabled. Full history requires access in hyPer.');
+  }
+  const timezone = args.timezone === undefined ? await resolveUserTimezone(ctx) : parseTimezoneArg(args.timezone);
+  const rows = await ctx.repo.getWeightHistory(range?.start ?? null, range?.end ?? null, timezone, offset);
+  const weighIns = rows.slice(0, range ? 100 : RECENT_WEIGH_IN_LIMIT).map((row) => ({
+    ...formatWeighInOutput(row), date: dateInTimezone(new Date(row.measured_at), timezone),
+  }));
+  return okResult(`${weighIns.length} weigh-ins, newest first.`, {
+    timezone, weigh_ins: weighIns, next_offset: range && rows.length > 100 ? offset + 100 : null,
+  });
+}
+
+async function runWorkoutHistory(raw: unknown, ctx: ToolContext) {
+  const args = asRecord(raw);
+  const { start, end } = dateRange(args);
+  const offset = pageOffset(args.offset);
+  const rows = await ctx.repo.getWorkoutSets(start, end, offset);
+  return okResult(`${Math.min(rows.length, 100)} logged sets on this page. Lifting weights are in pounds.`, {
+    start_date: start, end_date: end, sets: rows.slice(0, 100), next_offset: rows.length > 100 ? offset + 100 : null,
+  });
+}
+
+async function runUpdateWorkoutSet(raw: unknown, ctx: ToolContext) {
+  const { workout_id, set_id, version, ...patch } = asRecord(raw);
+  const workoutId = parseUuidArg(workout_id, 'workout_id');
+  const setId = parseUuidArg(set_id, 'set_id');
+  if (typeof version !== 'string' || !/^[a-f0-9]{32}$/.test(version)) {
+    throw new ToolValidationError('Provide the set version from get_workout_history.');
+  }
+  if (!Object.keys(patch).length || Object.keys(patch).some((key) => !['weight_lb', 'reps', 'rpe'].includes(key))) {
+    throw new ToolValidationError('Supply changes to weight_lb, reps or rpe only.');
+  }
+  if ('weight_lb' in patch) {
+    const weight = parseNonNegativeNumber(patch.weight_lb, 'weight_lb', 99999999.99);
+    if (roundTo(weight, 2) !== weight) throw new ToolValidationError('weight_lb allows two decimal places.');
+  }
+  if ('reps' in patch && !Number.isInteger(parseNonNegativeNumber(patch.reps, 'reps', 2147483647))) {
+    throw new ToolValidationError('reps must be a non-negative integer.');
+  }
+  if ('rpe' in patch && patch.rpe !== null) {
+    const rpe = parsePositiveNumber(patch.rpe, 'rpe', 10);
+    if (rpe < 1 || roundTo(rpe, 1) !== rpe) throw new ToolValidationError('rpe must be 1 to 10 with at most one decimal place.');
+  }
+  const saved = await ctx.repo.editWorkoutSet(workoutId, setId, version, patch);
+  if (!saved) throw new ToolValidationError('Set unavailable or changed. Read the workout again before making a correction.');
+  return okResult(saved.changed ? 'Set corrected. You can undo this in hyPer.' : 'Set already matches.', {
+    workout_id: workoutId, set_id: setId, ...saved,
+  });
+}
 
 async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
@@ -1463,7 +1627,7 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
     ctx.repo.getMacroTargets(ctx.userId),
     ctx.repo.getNutritionProfile(ctx.userId),
-    ctx.repo.getRecentBodyWeights(ctx.userId, RECENT_WEIGH_IN_LIMIT),
+    toolAllowed('get_weight_history', ctx.access) ? ctx.repo.getWeightHistory(null, null, timezone, 0) : null,
   ]);
 
   const foodIds = [...new Set(logs.map((log) => log.food_id).filter(Boolean))];
@@ -1531,7 +1695,7 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     sort_order: group.sort_order,
   }));
 
-  const recentWeighIns = recentWeights.map(formatWeighInOutput);
+  const recentWeighIns = recentWeights?.slice(0, RECENT_WEIGH_IN_LIMIT).map(formatWeighInOutput);
 
   const payload: Record<string, unknown> = {
     date,
@@ -1542,15 +1706,15 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     nutrition_profile: nutritionProfile,
     groups,
     entries,
-    recent_weigh_ins: recentWeighIns,
+    ...(recentWeighIns ? { recent_weigh_ins: recentWeighIns } : {}),
     ...(hasDeviceStub ? { incomplete: true } : {}),
   };
 
   const summary =
     `Summary for ${date}: ${totals.calories}/${macroTargets.calories} kcal, `
     + `${totals.protein}/${macroTargets.protein}g P, ${totals.carbs}/${macroTargets.carbs}g C, `
-    + `${totals.fat}/${macroTargets.fat}g F (${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}, `
-    + `${recentWeighIns.length} recent weigh-in${recentWeighIns.length === 1 ? '' : 's'}).`;
+    + `${totals.fat}/${macroTargets.fat}g F (${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`
+    + (recentWeighIns ? `, ${recentWeighIns.length} recent weigh-in${recentWeighIns.length === 1 ? '' : 's'}).` : ').');
 
   return okResult(summary, payload);
 }
@@ -2507,6 +2671,10 @@ async function runLogBodyWeight(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
 }
 
 const TOOL_HANDLERS: Record<string, (rawArgs: unknown, ctx: ToolContext) => Promise<McpToolCallResult>> = {
+  get_nutrition_summary: runNutritionSummary,
+  get_weight_history: runWeightHistory,
+  get_workout_history: runWorkoutHistory,
+  update_workout_set: runUpdateWorkoutSet,
   get_day_summary: runGetDaySummary,
   search_foods: runSearchFoods,
   create_food: runCreateFood,

@@ -2036,8 +2036,7 @@ phone.addFood?.addEventListener('click', () => showPhoneTab('fuel'));
 phone.openFuel?.addEventListener('click', () => showPhoneTab('fuel'));
 phone.openYou?.addEventListener('click', () => showPhoneTab('you'));
 
-/* ── The server address: one tap to copy ──────────────────────────────── */
-
+/* ── Assistant setup ──────────────────────────────────────────────────── */
 
 function copyByHand(text) {
   const area = document.createElement('textarea');
@@ -2056,42 +2055,44 @@ function copyByHand(text) {
   return ok;
 }
 
-// Each row copies the address it shows.
-for (const row of document.querySelectorAll('.address')) {
-  const button = row.querySelector('[data-copy]');
-  const url = row.querySelector('.address__url');
-  const label = button ? button.querySelector('.capsule__label') : null;
-  if (!button || !url) continue;
+// Both actions copy exactly the text the reader can inspect.
+for (const button of document.querySelectorAll('[data-copy]')) {
+  const prompt = button.dataset.copy === 'prompt';
+  const source = prompt ? $('mcp-prompt') : button.closest('.address')?.querySelector('.address__url');
+  const label = button.querySelector('.capsule__label');
+  if (!source || !label) continue;
+  const original = label.textContent;
   let timer = 0;
   button.addEventListener('click', async () => {
-    const address = (url.textContent || '').trim();
+    const text = source.textContent.trim();
     let ok = false;
     try {
-      await navigator.clipboard.writeText(address);
+      await navigator.clipboard.writeText(text);
       ok = true;
     } catch {
-      ok = copyByHand(address);
+      ok = copyByHand(text);
     }
     if (!ok) {
-      // Nothing may write to the clipboard here: leave the address selected, ready to copy.
+      // A browser may block both clipboard APIs. Reveal and select the text instead.
+      if (prompt) source.closest('details').open = true;
       const range = document.createRange();
-      range.selectNodeContents(url);
+      range.selectNodeContents(source);
       const selection = window.getSelection();
       if (selection) {
         selection.removeAllRanges();
         selection.addRange(range);
       }
+      announce('Copy unavailable. Copy the selected text manually.');
       return;
     }
-    // As the app's row answers: "Copied" for two seconds.
-    if (label) swapText(label, () => {
+    swapText(label, () => {
       label.textContent = 'Copied';
     });
-    announce('Server address copied');
+    announce(prompt ? 'Setup prompt copied. Paste it into your agent.' : 'Server address copied');
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
-      if (label) swapText(label, () => {
-        label.textContent = 'Copy';
+      swapText(label, () => {
+        label.textContent = original;
       });
     }, 2000);
   });

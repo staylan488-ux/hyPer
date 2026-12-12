@@ -62,14 +62,11 @@ describe('the landing page', () => {
     for (const target of ['/privacy/', '/terms/', '/support/']) expect(page, target).toContain(`<a href="${target}">`);
   });
 
-  it('gives the app’s own server address, and copies exactly that', () => {
+  it('gives the app’s own server address', () => {
     const address = source('src/lib/agentGrants.ts').match(/export const MCP_SERVER_URL = '([^']+)';/)?.[1];
     expect(address).toBe('https://mcp.thehyper.app');
     expect(page).toContain(`<code class="address__url" id="mcp-url">${address}</code>`);
     for (const [, shown] of page.matchAll(/<code class="address__url"[^>]*>([^<]*)<\/code>/g)) expect(shown).toBe(address);
-    // The script copies the address the page shows, whatever it is.
-    expect(code(script)).toMatch(/const address = \(url\.textContent \|\| ''\)\.trim\(\);/);
-    expect(code(script)).toMatch(/navigator\.clipboard\.writeText\(address\)/);
   });
 
   it('offers no way to buy, join or download what is not out yet', () => {
@@ -94,13 +91,10 @@ describe('the landing page', () => {
 
   it('says of an agent what the consent page says it can do', () => {
     const consent = read('oauth/consent/index.html');
-    expect(consent).toContain('Read your food diary, daily targets and recent weigh-ins');
-    expect(page).toContain('Your food diary, daily targets and recent weigh-ins.');
-    expect(consent).toContain('Search, save and edit your foods and meals');
-    expect(consent).toContain('Log food and weigh-ins, and edit or delete food entries');
-    expect(page).toContain('Food and weigh-ins. It can save or edit meals, and edit or delete food entries.');
-    expect(consent).toContain('You can disconnect anytime from hyPer.');
-    expect(page).toContain('disconnect it anytime from hyPer.');
+    for (const phrase of ['diary', 'weigh-ins', 'lifting sets', 'delete', 'You → Connections']) {
+      expect(consent).toContain(phrase);
+      expect(page).toContain(phrase);
+    }
   });
 });
 

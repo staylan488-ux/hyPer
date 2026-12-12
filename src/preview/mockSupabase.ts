@@ -486,6 +486,7 @@ export function createMockClient(options?: { setSaveFailures?: number }): Supaba
   const scenario: MockScenario = { remainingSetFailures: options?.setSaveFailures ?? 0, delayMs: 0 };
   const previewGrantTime = new Date();
   previewGrantTime.setHours(Math.max(0, previewGrantTime.getHours() - 2), 15, 0, 0);
+  let previewAccess = { nutrition: 'edit', weight: 'recent_log', workouts: 'off' };
   const previewOAuthGrants = [
     {
       client: {
@@ -527,9 +528,17 @@ export function createMockClient(options?: { setSaveFailures?: number }): Supaba
   const client = {
     auth,
     from: (table: string) => new MockBuilder(table, scenario),
-    rpc: async (name: string, params: Row) => name === 'save_split_snapshot'
-      ? saveMockSplitSnapshot(params)
-      : { data: null, error: { message: `${name} is not available in preview`, code: 'PREVIEW_UNSUPPORTED' } },
+    rpc: async (name: string, params: Row) => {
+      if (name === 'save_split_snapshot') return saveMockSplitSnapshot(params);
+      if (name === 'agent_access') {
+        return { data: previewOAuthGrants.map((g) => ({ client_id: g.client.id, granted_at: g.granted_at, ...previewAccess })), error: null };
+      }
+      if (name === 'set_agent_access' && previewOAuthGrants.some((g) => g.client.id === params.p_client_id && g.granted_at === params.p_granted_at)) {
+        previewAccess = { nutrition: String(params.p_nutrition), weight: String(params.p_weight), workouts: String(params.p_workouts) };
+        return { data: null, error: null };
+      }
+      return { data: null, error: { message: `${name} is not available in preview`, code: 'PREVIEW_UNSUPPORTED' } };
+    },
     functions: {
       invoke: async (name: string, options?: { body?: Record<string, unknown> }) => name === 'food-lookup'
         ? { data: mockFoodLookup(options?.body), error: null }
