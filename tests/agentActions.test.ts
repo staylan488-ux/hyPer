@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { fromMock } = vi.hoisted(() => ({ fromMock: vi.fn() }));
+const { fromMock, rpcMock } = vi.hoisted(() => ({ fromMock: vi.fn(), rpcMock: vi.fn() }));
 
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: fromMock,
+    rpc: rpcMock,
   },
 }));
 
@@ -440,4 +441,17 @@ describe('listAgentActions and undoAgentAction', () => {
     });
     expect(restoreInPlace.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Egg Panini', calories: 520 }));
   });
+});
+
+it('undoes a set atomically and warns when the latest version has changed', async () => {
+  const action = normalizeAgentAction({
+    id: 'action', user_id: USER_ID, created_at: '2026-12-10T12:00:00Z', summary: 'Corrected Bench press',
+    tool_name: 'update_workout_set', undo_payload: { kind: 'update_workout_set', workout_id: 'workout', set_id: 'set' },
+  })!;
+  expect(action.summary).toBe('Corrected Bench press');
+  rpcMock.mockResolvedValueOnce({ data: null, error: null });
+  await expect(undoAgentAction(USER_ID, action)).rejects.toThrow('set changed');
+  rpcMock.mockResolvedValueOnce({ data: '2026-12-10T12:15:00Z', error: null });
+  await expect(undoAgentAction(USER_ID, action)).resolves.toMatchObject({ affected: 'workout' });
+  expect(rpcMock).toHaveBeenCalledWith('undo_agent_set', { p_action: 'action' });
 });

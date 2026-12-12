@@ -24,6 +24,7 @@ import {
   isValidIanaTimezone,
   kgToLb,
   lbToKg,
+  type AgentAccess,
   type AgentActionRow,
   type BodyWeightRow,
   type FoodPatch,
@@ -44,6 +45,7 @@ import {
   type NutritionProfileRow,
 } from '../supabase/functions/mcp/handler';
 
+const allAccess = async (): Promise<AgentAccess> => ({ nutrition: 'edit', weight: 'edit', workouts: 'edit' });
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
 const RESOURCE_URL = 'https://project.supabase.co/functions/v1/mcp';
@@ -177,11 +179,17 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         db.logs.splice(index, 1);
         return true;
       },
-      async getRecentBodyWeights(userId: string, limit: number) {
+      async getNutritionDays() { return []; },
+      async getWorkoutSets() { return []; },
+      async editWorkoutSet() { return null; },
+      async getWeightHistory(start, end, timezone, offset) {
         return db.weights
-          .filter((w) => w.user_id === callerUserId && w.user_id === userId)
+          .filter((w) => {
+            const date = dateInTimezone(new Date(w.measured_at), timezone);
+            return w.user_id === callerUserId && (!start || date >= start) && (!end || date <= end);
+          })
           .sort((a, b) => b.measured_at.localeCompare(a.measured_at) || a.id.localeCompare(b.id))
-          .slice(0, limit);
+          .slice(offset, offset + (start ? 101 : 7));
       },
       async insertBodyWeight(row: NewBodyWeightInsert) {
         const inserted: BodyWeightRow = {
@@ -223,10 +231,11 @@ function makeHarness(
     resourceUrl: RESOURCE_URL,
     authIssuer: AUTH_ISSUER,
     authenticate: vi.fn(async (token: string) => {
-      if (token === 'valid-token') return USER_ID;
-      if (token === 'other-token') return OTHER_USER_ID;
+      if (token === 'valid-token') return { userId: USER_ID, clientId: 'test' };
+      if (token === 'other-token') return { userId: OTHER_USER_ID, clientId: 'test' };
       return null;
     }),
+    getAccess: allAccess,
     checkApproval: vi.fn(async () => null),
     repositoryFor: vi.fn((userId: string) => repositoryFor(userId)),
     now: () => FIXED_NOW,
@@ -453,7 +462,7 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
     expect(await response.json()).toEqual({ jsonrpc: '2.0', id: 'p-1', result: {} });
   });
 
-  it('lists all 8 MCP tools with expected MCP annotations', async () => {
+  it('lists all permitted MCP tools with expected MCP annotations', async () => {
     const { handler } = makeHarness();
     const response = await handler(mcpPost({ jsonrpc: '2.0', id: 3, method: 'tools/list' }));
     expect(response.status).toBe(200);
@@ -468,6 +477,7 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
       'update_food_log',
       'delete_food_log',
       'log_body_weight',
+      'get_nutrition_summary', 'get_weight_history', 'get_workout_history', 'update_workout_set',
     ]);
 
     const byName = new Map(tools.map((t) => [t.name, t]));
@@ -924,7 +934,8 @@ describe('Tool 3: log_food', () => {
     const handler = createMcpHandler({
       resourceUrl: RESOURCE_URL,
       authIssuer: AUTH_ISSUER,
-      authenticate: async () => USER_ID,
+      authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
+      getAccess: allAccess,
       checkApproval: async () => null,
       repositoryFor: () => racingRepo,
       now: () => FIXED_NOW,
@@ -1303,6 +1314,7 @@ describe('Agent action audit log (before/after undo snapshots)', () => {
       resourceUrl: RESOURCE_URL,
       authIssuer: AUTH_ISSUER,
       authenticate: async () => ({ userId: USER_ID, clientId: 'oauth-claude' }),
+      getAccess: allAccess,
       checkApproval: async () => null,
       repositoryFor: (userId) => ({
         ...repositoryFor(userId),
@@ -2151,5 +2163,107 @@ describe('MCP Edge Function module boundaries & security wiring', () => {
     expect(source).toContain('Authorization: `Bearer ${token}`');
     expect(source).toContain('approvalRefusal(service, userId');
     expect(source).not.toContain('createUserRepository(service)');
+  });
+});
+
+describe('MCP grant permissions and history', () => {
+  const range = { start_date: '2026-11-01', end_date: '2026-11-30' };
+  const tools = async (handler: ReturnType<typeof createMcpHandler>) => {
+    const response = await handler(mcpPost({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+    return (await response.json()).result.tools.map((tool: McpToolDefinition) => tool.name);
+  };
+
+  it('checks the grant on every request, including cached calls and batches, without hidden weight reads or timezone writes', async () => {
+    let access: AgentAccess = { nutrition: 'read', weight: 'off', workouts: 'off' };
+    const getAccess = vi.fn(async () => access);
+    const { handler, db } = makeHarness({}, { getAccess });
+    expect(await tools(handler)).toEqual(['get_day_summary', 'search_foods', 'get_nutrition_summary']);
+    expect(getAccess).toHaveBeenCalledWith('valid-token', 'test');
+    const summary = await callTool(handler, 'get_day_summary', { timezone: 'Europe/Paris' });
+    expect(summary.rpc.result?.structuredContent?.timezone).toBe('Europe/Paris');
+    expect(summary.rpc.result?.structuredContent).not.toHaveProperty('recent_weigh_ins');
+    expect(db.timezones.size).toBe(0);
+    const forbidden = ['create_food', 'log_food', 'delete_food_log', 'update_food', 'update_food_log',
+      'log_body_weight', 'get_weight_history', 'get_workout_history', 'update_workout_set'];
+    const batch = await handler(mcpPost(forbidden.map((name, id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } }))));
+    expect((await batch.json()).map((item: { error: { code: number } }) => item.error.code)).toEqual(forbidden.map(() => -32003));
+    access = { nutrition: 'off', weight: 'recent', workouts: 'read' };
+    expect(await tools(handler)).toEqual(['get_weight_history', 'get_workout_history']);
+    expect((await callTool(handler, 'get_day_summary')).rpc.error?.code).toBe(-32003);
+    expect((await callTool(handler, 'get_weight_history', range)).rpc.result?.isError).toBe(true);
+    expect((await callTool(handler, 'get_weight_history')).rpc.result?.structuredContent?.weigh_ins).toEqual([]);
+    expect((await callTool(handler, 'update_workout_set')).rpc.error?.code).toBe(-32003);
+    expect(db.agentActions).toEqual([]);
+  });
+
+  it('fails closed for revoked grants, unidentified clients and permission service failures', async () => {
+    for (const [overrides, status] of [
+      [{ getAccess: async () => null }, 401],
+      [{ authenticate: async () => USER_ID }, 401],
+      [{ getAccess: async () => { throw new Error('offline'); } }, 503],
+    ] as const) {
+      const { handler, services } = makeHarness({}, overrides);
+      expect((await callTool(handler, 'log_body_weight', { weight: 73, unit: 'kg' })).status).toBe(status);
+      expect(services.repositoryFor).not.toHaveBeenCalled();
+    }
+  });
+
+  it('averages complete logged days and distinguishes missing, incomplete and zero days', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    repo.getNutritionDays = vi.fn(async () => [
+      { date: '2026-11-01', entries: 2, calories: 2000, protein: 112, carbs: 202, fat: 45, incomplete: false },
+      { date: '2026-11-02', entries: 1, calories: 0, protein: 0, carbs: 0, fat: 0, incomplete: false },
+      { date: '2026-11-03', entries: 2, calories: 500, protein: 12, carbs: 20, fat: 15, incomplete: true },
+    ]);
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    const summary = await callTool(handler, 'get_nutrition_summary', range);
+    expect(summary.rpc.result?.structuredContent).toMatchObject({
+      logged_days: 3, missing_days: 27, incomplete_days: 1, averages: { calories: 1000, protein: 56, fat: 22.5 },
+    });
+    expect(repo.getNutritionDays).toHaveBeenCalledWith(range.start_date, range.end_date);
+    for (const start_date of ['2026-11-31', '2026-12-01', '2025-11-01', undefined]) {
+      expect((await callTool(handler, 'get_nutrition_summary', { ...range, start_date })).rpc.result?.isError).toBe(true);
+    }
+    expect(repo.getNutritionDays).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns local dates, both weight units and paginated history beyond seven readings', async () => {
+    const weights: BodyWeightRow[] = Array.from({ length: 102 }, (_, i) => ({
+      id: makeUuid(i), user_id: i === 0 ? OTHER_USER_ID : USER_ID, source: 'manual', external_id: String(i),
+      measured_at: '2026-12-01T02:00:00Z', kilograms: 80, source_name: 'Agent', source_bundle: 'agent',
+    }));
+    const { handler } = makeHarness({ weights });
+    const args = { ...range, timezone: 'America/Los_Angeles' };
+    const result = (await callTool(handler, 'get_weight_history', args)).rpc.result?.structuredContent;
+    expect(result?.weigh_ins).toHaveLength(100);
+    expect(result?.next_offset).toBe(100);
+    const page = await callTool(handler, 'get_weight_history', { ...args, offset: 100 });
+    expect(page.rpc.result?.structuredContent).toMatchObject({
+      next_offset: null, weigh_ins: [{ date: '2026-11-30', kilograms: 80, pounds: kgToLb(80), id: makeUuid(101) }],
+    });
+    expect((await callTool(handler, 'get_weight_history', range)).rpc.result?.structuredContent?.weigh_ins).toEqual([]);
+    expect((await callTool(handler, 'get_weight_history', { offset: 7 })).rpc.result?.isError).toBe(true);
+  });
+
+  it('requires the exact version and only allows explicit changes to weight, reps or RPE', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    const ids = { set_id: makeUuid(1), workout_id: makeUuid(2), version: 'a'.repeat(32) };
+    repo.getWorkoutSets = vi.fn(async () => Array.from({ length: 101 }, () => ids));
+    const edit = vi.fn<McpRepository['editWorkoutSet']>().mockResolvedValueOnce({ changed: true, reps: 0 }).mockResolvedValue(null);
+    repo.editWorkoutSet = edit;
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    const history = (await callTool(handler, 'get_workout_history', range)).rpc.result?.structuredContent;
+    expect(history?.sets).toHaveLength(100);
+    expect(history?.next_offset).toBe(100);
+    for (const invalid of [{}, { reps: 1.1 }, { reps: -1 }, { reps: 9, completed: true }, { rpe: 11 }, { weight_lb: -1 }, { weight_lb: 1.012 }, { version: '', reps: 9 }]) {
+      expect((await callTool(handler, 'update_workout_set', { ...ids, ...invalid })).rpc.result?.isError).toBe(true);
+    }
+    expect(edit).not.toHaveBeenCalled();
+    const patch = { reps: 0, weight_lb: 0, rpe: null };
+    const corrected = await callTool(handler, 'update_workout_set', { ...ids, ...patch });
+    expect(corrected.rpc.result?.structuredContent).toMatchObject({ changed: true, reps: 0 });
+    expect(edit).toHaveBeenCalledWith(ids.workout_id, ids.set_id, ids.version, patch);
+    const stale = await callTool(handler, 'update_workout_set', { ...ids, ...patch });
+    expect(stale.rpc.result?.isError).toBe(true);
   });
 });

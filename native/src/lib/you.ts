@@ -9,7 +9,7 @@ import { create } from 'zustand';
 
 import { captureAccountScope } from '@/lib/accountScope';
 import { listAgentActions, undoAgentAction, type AgentAction } from '@/lib/agentActions';
-import { listAgentGrants, revokeAgentGrant, sortAgentGrants, type AgentGrant } from '@/lib/agentGrants';
+import { listAgentGrants, revokeAgentGrant, setAgentAccess, sortAgentGrants, type AgentAccess, type AgentGrant } from '@/lib/agentGrants';
 import { getFoodAnalysisMode, saveFoodAnalysisMode } from '@/lib/foodTrial';
 import { WEIGHT_TREND_WINDOW_DAYS } from '@/lib/bodyWeightSummary';
 import {
@@ -541,6 +541,24 @@ export async function loadAgentGrants(): Promise<void> {
   }
 }
 
+export async function saveAgentAccess(grant: AgentGrant, access: AgentAccess): Promise<boolean> {
+  const userId = currentUserId();
+  if (!userId || revokingAgents.has(grant.clientId) || !useAgentGrantsStore.getState().grants?.includes(grant)) return false;
+  const isCurrent = captureAccountScope();
+  try {
+    await setAgentAccess(userId, grant, access);
+    if (!isCurrent()) return false;
+    agentReadsShown = ++agentReadsStarted;
+    useAgentGrantsStore.setState((state) => ({
+      grants: state.grants?.map((item) => item.clientId === grant.clientId && item.grantedAt === grant.grantedAt
+        ? { ...item, access } : item) ?? null,
+    }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Disconnects an OAuth agent optimistically; puts it back if revocation fails. */
 export async function disconnectAgent(grant: AgentGrant): Promise<boolean> {
   const userId = currentUserId();
@@ -636,7 +654,9 @@ export async function undoRecentAgentAction(action: AgentAction): Promise<{ ok: 
         ? state.actions.map((candidate) => (candidate.id === action.id ? { ...candidate, undone_at: undoneAt } : candidate))
         : state.actions,
     }));
-    if (affected === 'weight') {
+    if (affected === 'workout') {
+      void useAppStore.getState().calculateWeeklyVolume();
+    } else if (affected === 'weight') {
       void loadWeights({ all: useWeightStore.getState().all !== null });
     } else if (affected === 'meals') {
       void loadYouMeals();

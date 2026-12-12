@@ -3245,6 +3245,74 @@ main,
 
 /* ── Agents ───────────────────────────────────────────────────────────── */
 
+.connection {
+  margin-top: 26px;
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.connection summary {
+  cursor: pointer;
+  font-weight: 500;
+  font-size: calc(16rem / 17);
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.connection summary::-webkit-details-marker {
+  display: none;
+}
+
+.connection > summary::after {
+  content: "+";
+  color: var(--brand);
+  font-size: 1.35rem;
+  font-weight: 400;
+}
+
+.connection[open] > summary::after {
+  content: "−";
+}
+
+.connection .pillar__quiet {
+  margin-top: 0;
+}
+
+.setup {
+  display: flow-root;
+  margin: 16px 0 24px;
+}
+
+.setup .capsule {
+  float: left;
+  margin-right: 20px;
+  min-width: 8.2rem;
+}
+
+.setup-preview summary {
+  min-height: 44px;
+  width: fit-content;
+  color: var(--graphite);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.setup-preview p {
+  clear: both;
+  margin: 12px 0 0;
+  font-size: calc(15rem / 17);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.connection .address {
+  margin-top: 12px;
+}
+
 /* The address an agent is given, and one tap to copy it: the app's own row. */
 .address {
   display: flex;

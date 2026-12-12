@@ -3,8 +3,9 @@
 // Kept free of Deno and network imports so Vitest can test it directly
 // (index.ts wires the real Supabase clients).
 
-import { TOOL_DEFINITIONS, executeTool, hasTool } from './tools.ts';
+import { TOOL_DEFINITIONS, executeTool, hasTool, toolAllowed } from './tools.ts';
 import type {
+  AgentAccess,
   JsonRpcId,
   JsonRpcResponse,
   McpServices,
@@ -28,7 +29,7 @@ export {
 
 export const MCP_SERVER_INFO = {
   name: 'hyPer',
-  version: '1.1.0',
+  version: '1.2.0',
 } as const;
 
 export const SUPPORTED_PROTOCOL_VERSIONS = [
@@ -47,7 +48,7 @@ export const MCP_CORS_HEADERS = {
 } as const;
 
 const SERVER_INSTRUCTIONS =
-  'hyPer nutrition and body-weight tracker. Use get_day_summary to view daily macro targets, totals, meal groups, food logs, and recent weigh-ins (dates default to the user\'s saved timezone, or pass an IANA timezone like "America/Los_Angeles"). Use search_foods to find existing foods and composed meals before calling log_food. Use create_food to save reusable foods or ingredient-based composed meals without logging them, and update_food to edit a saved food\'s macros or ingredients. log_food, update_food_log, and delete_food_log all return updated day_totals and day_remaining. Use log_body_weight to record weigh-ins.';
+  'hyPer tracks nutrition, body weight and strength training. Only use the tools granted by the user. Search saved foods before logging. Use get_nutrition_summary for date ranges. Use get_workout_history to find a completed set before correcting it. Never infer a correction from a target. Permissions can be changed in hyPer under You → Connections.';
 
 const MAX_BODY_BYTES = 1_048_576;
 const MAX_BATCH_SIZE = 20;
@@ -169,7 +170,8 @@ export function createMcpHandler(services: McpServices) {
   async function dispatchRpcMessage(
     raw: unknown,
     userId: string,
-    clientId: string | null,
+    clientId: string,
+    access: AgentAccess,
     token: string,
   ): Promise<{ response: JsonRpcResponse | null; protocolVersion?: string }> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -219,7 +221,7 @@ export function createMcpHandler(services: McpServices) {
 
     if (method === 'tools/list') {
       return {
-        response: isNotification ? null : rpcResult(id, { tools: TOOL_DEFINITIONS }),
+        response: isNotification ? null : rpcResult(id, { tools: TOOL_DEFINITIONS.filter((tool) => toolAllowed(tool.name, access)) }),
       };
     }
 
@@ -249,10 +251,14 @@ export function createMcpHandler(services: McpServices) {
         };
       }
 
+      if (!toolAllowed(params.name, access)) {
+        return { response: rpcError(id, -32003, 'Access denied. Check this agent in hyPer under You → Connections.') };
+      }
       const repo = services.repositoryFor(userId, token);
       const result = await executeTool(params.name, params.arguments ?? {}, {
         userId,
         clientId,
+        access,
         repo,
         resolveFatSecretFoods: services.resolveFatSecretFoods,
         now,
@@ -333,6 +339,16 @@ export function createMcpHandler(services: McpServices) {
       return jsonResponse({ error: 'hyPer MCP is temporarily unavailable.' }, 503);
     }
 
+    if (!clientId) return unauthorizedResponse(services.resourceUrl);
+    let access: AgentAccess | null;
+    try {
+      access = await services.getAccess(token, clientId);
+    } catch (error) {
+      log('mcp: permissions unavailable', error);
+      return jsonResponse({ error: 'Could not verify agent permissions.' }, 503);
+    }
+    if (!access) return unauthorizedResponse(services.resourceUrl);
+
     // Stateless Streamable HTTP: GET does not open a server-initiated SSE stream;
     // DELETE acknowledges stateless session teardown cleanly.
     if (request.method === 'GET') {
@@ -384,7 +400,7 @@ export function createMcpHandler(services: McpServices) {
         const responses: JsonRpcResponse[] = [];
         let negotiatedVersion: string | undefined;
         for (const entry of parsed) {
-          const outcome = await dispatchRpcMessage(entry, userId, clientId, token);
+          const outcome = await dispatchRpcMessage(entry, userId, clientId, access, token);
           if (outcome.protocolVersion) negotiatedVersion = outcome.protocolVersion;
           if (outcome.response) responses.push(outcome.response);
         }
@@ -401,7 +417,7 @@ export function createMcpHandler(services: McpServices) {
         return jsonResponse(responses, 200, responseProtocolHeader(negotiatedVersion));
       }
 
-      const outcome = await dispatchRpcMessage(parsed, userId, clientId, token);
+      const outcome = await dispatchRpcMessage(parsed, userId, clientId, access, token);
       if (!outcome.response) {
         return new Response(null, {
           status: 202,

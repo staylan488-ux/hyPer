@@ -391,6 +391,31 @@
   text-wrap: balance;
 }
 
+.rows label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  font-weight: 500;
+}
+
+.rows select {
+  min-height: 44px;
+  max-width: 100%;
+  font: inherit;
+  font-size: max(1rem, 16px);
+  color: var(--ink);
+  background: var(--ground);
+  border: 0;
+  cursor: pointer;
+}
+
+.rows p {
+  margin-top: 3px;
+  text-wrap: pretty;
+}
+
 .scopes {
   margin-top: 10px;
 }

@@ -8,7 +8,7 @@ import {
   formatAgentActionTitle,
   type AgentAction,
 } from '@/lib/agentActions';
-import { agentDetail, MCP_SERVER_URL, type AgentGrant } from '@/lib/agentGrants';
+import { agentDetail, MCP_SERVER_URL, MCP_SETUP_PROMPT, type AgentGrant } from '@/lib/agentGrants';
 import { onAppVisible } from '@/lib/appVisibility';
 import { whoopSyncMessage, whoopSyncedLabel } from '@/lib/whoopStatus';
 import { useAppStore } from '@/stores/appStore';
@@ -31,6 +31,7 @@ import {
   disconnectAgent,
   loadAgentActions,
   loadAgentGrants,
+  saveAgentAccess,
   stopHealthSync,
   undoRecentAgentAction,
   useAgentActionsStore,
@@ -77,7 +78,8 @@ function Agents() {
   const loading = useAgentGrantsStore((state) => state.loading);
   const failed = useAgentGrantsStore((state) => state.failed);
   const todayKey = useCurrentDayKey();
-  const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'prompt' | 'address' | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useFocusEffect(
@@ -94,21 +96,18 @@ function Agents() {
     if (copyTimer.current) clearTimeout(copyTimer.current);
   }, []);
 
-  const shareAddress = async () => {
-    await Share.share({ message: MCP_SERVER_URL }).catch(() => {});
+  const share = async (message: string) => {
+    await Share.share({ message }).catch(() => {});
   };
 
-  const copyAddress = async () => {
-    const ok = await copyText(MCP_SERVER_URL);
-    if (!ok) {
-      await shareAddress();
-      return;
-    }
+  const copy = async (item: 'prompt' | 'address') => {
+    const text = item === 'prompt' ? MCP_SETUP_PROMPT : MCP_SERVER_URL;
+    if (!(await copyText(text))) return share(text);
     haptics.success();
-    setCopied(true);
-    announce('Server address copied');
+    setCopied(item);
+    announce(item === 'prompt' ? 'Setup prompt copied. Paste it into your agent.' : 'Server address copied');
     if (copyTimer.current) clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => setCopied(false), 2000);
+    copyTimer.current = setTimeout(() => setCopied(null), 2000);
   };
 
   const disconnect = async (grant: AgentGrant) => {
@@ -144,22 +143,38 @@ function Agents() {
       : { text: 'Couldn’t load connected agents. Check your connection and try again.', alert: true }
     : grants === null && loading
       ? { text: 'Checking connected agents…' }
-      : shown.length > 0
-        ? { text: 'Add this address in Claude or another MCP app to log food and weigh-ins. Swipe or tap an agent to disconnect it.' }
-        : { text: 'Paste this address into Claude or another MCP app, then sign in to read your day and log food or weigh-ins.' };
+      : shown.some((grant) => !grant.access)
+        ? { text: 'Couldn’t load access settings. Pull down to retry or swipe an agent to disconnect it.', alert: true }
+        : shown.length > 0
+          ? { text: 'Tap an agent to change its access. Swipe left to disconnect it.' }
+          : { text: 'Sign in to choose what your agent can read or change. For manual setup, use the server address.' };
 
   return (
     <Section title="AI agents" style={{ marginTop: 8 }}>
       <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
         <Row
+          title="Setup prompt"
+          detail="Paste into your coding agent"
+          value={copied === 'prompt' ? 'Copied' : 'Copy'}
+          onPress={() => void copy('prompt')}
+          menu={[
+            { title: 'Copy prompt', symbol: 'doc.on.doc', run: () => void copy('prompt') },
+            { title: 'View prompt', symbol: 'doc.text', run: () => Alert.alert('Setup prompt', MCP_SETUP_PROMPT, [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Copy', onPress: () => void copy('prompt') },
+            ]) },
+            { title: 'Share prompt', symbol: 'square.and.arrow.up', run: () => void share(MCP_SETUP_PROMPT) },
+          ]}
+        />
+        <Hairline />
+        <Row
           title="Server address"
           detail={MCP_SERVER_URL}
-          value={copied ? 'Copied' : 'Copy'}
-          accessibilityLabel={`Server address, ${MCP_SERVER_URL}, ${copied ? 'copied' : 'copy'}`}
-          onPress={() => void copyAddress()}
+          value={copied === 'address' ? 'Copied' : 'Copy'}
+          onPress={() => void copy('address')}
           menu={[
-            { title: 'Copy address', symbol: 'doc.on.doc', run: () => void copyAddress() },
-            { title: 'Share address', symbol: 'square.and.arrow.up', run: () => void shareAddress() },
+            { title: 'Copy address', symbol: 'doc.on.doc', run: () => void copy('address') },
+            { title: 'Share address', symbol: 'square.and.arrow.up', run: () => void share(MCP_SERVER_URL) },
           ]}
         />
         {failed && shown.length === 0 ? (
@@ -178,7 +193,10 @@ function Agents() {
                 <Row
                   title={grant.name}
                   detail={agentDetail(grant, todayKey)}
-                  onPress={() => confirmDisconnect(grant)}
+                  value={grant.access ? (expanded === grant.clientId ? 'Done' : 'Access') : 'Disconnect'}
+                  onPress={() => grant.access
+                    ? setExpanded(expanded === grant.clientId ? null : grant.clientId)
+                    : confirmDisconnect(grant)}
                   menu={[
                     {
                       title: 'Disconnect',
@@ -192,11 +210,77 @@ function Agents() {
                 />
               </View>
             </SwipeRow>
+            {expanded === grant.clientId ? (
+              <AgentPermissions grant={grant} disconnect={() => confirmDisconnect(grant)} />
+            ) : null}
           </Animated.View>
         ))}
       </Label>
       <FormNote alert={note.alert}>{note.text}</FormNote>
     </Section>
+  );
+}
+
+const ACCESS_OPTIONS = [
+  {
+    field: 'nutrition', title: 'Food',
+    message: 'Editors can save foods and meals, and log, change or delete food entries.',
+    choices: [['off', 'Off'], ['read', 'Read only'], ['edit', 'Read and edit']],
+  },
+  {
+    field: 'weight', title: 'Body weight',
+    message: 'Choose how many readings to share and whether this agent can add weigh-ins.',
+    choices: [['off', 'Off'], ['recent', 'Last 7 readings'], ['recent_log', 'Last 7 and log'], ['read', 'Full history'], ['edit', 'Full history and log']],
+  },
+  {
+    field: 'workouts', title: 'Workouts',
+    message: 'Completed lifting sets only. Editors can correct weight, reps and effort.',
+    choices: [['off', 'Off'], ['read', 'Read only'], ['edit', 'Read and edit']],
+  },
+] as const;
+
+function AgentPermissions({ grant, disconnect }: { grant: AgentGrant; disconnect: () => void }) {
+  const [saving, setSaving] = useState<string | null>(null);
+  const access = grant.access;
+  if (!access) return null;
+  const choose = (option: typeof ACCESS_OPTIONS[number]) => {
+    const { choices, field, title, message } = option;
+    ActionSheetIOS.showActionSheetWithOptions({
+      title: `${grant.name} · ${title}`,
+      message,
+      options: [...choices.map(([, label]) => label), 'Cancel'],
+      cancelButtonIndex: choices.length,
+    }, async (index) => {
+      const choice = choices[index];
+      if (!choice || choice[0] === access[field]) return;
+      setSaving(field);
+      const ok = await saveAgentAccess(grant, { ...access, [field]: choice[0] });
+      setSaving(null);
+      if (ok) {
+        haptics.success();
+        announce(`${title} access changed to ${choice[1]}`);
+      } else {
+        haptics.error();
+        Alert.alert('Couldn’t confirm access', 'Pull down to refresh before trying again.');
+      }
+    });
+  };
+  return (
+    <Animated.View entering={rowEnter} exiting={rowExit}>
+      {ACCESS_OPTIONS.map((option) => (
+        <View key={option.field}>
+          <Hairline />
+          <Row
+            title={option.title}
+            value={saving === option.field ? 'Saving…' : option.choices.find(([key]) => key === access[option.field])?.[1]}
+            onPress={() => choose(option)}
+            disabled={saving !== null}
+          />
+        </View>
+      ))}
+      <Hairline />
+      <Row title={`Disconnect ${grant.name}`} destructive disabled={saving !== null} onPress={disconnect} />
+    </Animated.View>
   );
 }
 

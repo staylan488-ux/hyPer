@@ -73,6 +73,7 @@ function youHarness() {
   const getNutritionProfile = vi.fn<(userId: string) => Promise<NutritionProfile | null>>(async () => null);
   const getBodyWeightHistorySince = vi.fn<(userId: string, days: number) => Promise<unknown[]>>(async () => []);
   const getAllBodyWeights = vi.fn<(userId: string) => Promise<unknown[]>>(async () => []);
+  const setAgentAccess = vi.fn(async () => {});
   const listAgentGrants = vi.fn<() => Promise<agentGrants.AgentGrant[]>>(async () => []);
   const revokeAgentGrant = vi.fn<(clientId: string) => Promise<void>>(async () => {});
   const listAgentActions = vi.fn<(userId: string) => Promise<{ actions: agentActions.AgentAction[]; tableMissing: boolean }>>(
@@ -109,7 +110,7 @@ function youHarness() {
     zustand: { create },
     '@/lib/accountScope': { captureAccountScope },
     '@/lib/agentActions': { ...agentActions, listAgentActions, undoAgentAction },
-    '@/lib/agentGrants': { ...agentGrants, listAgentGrants, revokeAgentGrant },
+    '@/lib/agentGrants': { ...agentGrants, listAgentGrants, setAgentAccess, revokeAgentGrant },
     '@/lib/foodTrial': { getFoodAnalysisMode: () => 'gemini', saveFoodAnalysisMode: vi.fn() },
     '@/lib/bodyWeightSummary': { WEIGHT_TREND_WINDOW_DAYS: 60 },
     '@/lib/healthWeights': {
@@ -139,7 +140,7 @@ function youHarness() {
     '~/platform/previewFlag': { isPreviewActive: () => preview.active },
   };
   const you = loadNativeModule<YouModule>('lib/you.ts', imports);
-  return { you, reads, saves, health, preview, useAppStore, useAuthStore, openAuthSessionAsync, imports, getNutritionProfile, getBodyWeightHistorySince, getAllBodyWeights, deleteManualBodyWeight, listAgentGrants, revokeAgentGrant, listAgentActions, undoAgentAction, refreshAfterWrite };
+  return { you, reads, saves, health, preview, useAppStore, useAuthStore, openAuthSessionAsync, imports, getNutritionProfile, getBodyWeightHistorySince, getAllBodyWeights, deleteManualBodyWeight, listAgentGrants, setAgentAccess, revokeAgentGrant, listAgentActions, undoAgentAction, refreshAfterWrite };
 }
 
 let root: Root | null = null;
@@ -1425,7 +1426,7 @@ describe('AI agents in Connections', () => {
   function connectionsHarness() {
     const harness = youHarness();
     const you = harness.you as unknown as AgentsYou;
-    const rows: Array<{ title: string; detail?: string | readonly string[]; value?: string; onPress?: () => void }> = [];
+    const rows: Array<{ title: string; detail?: string | readonly string[]; value?: string; onPress?: () => void; menu?: MenuAction[] }> = [];
     const capsules: Array<{ title: string; accessibilityLabel?: string; busy?: boolean; onPress?: () => void }> = [];
     const sections: Array<{ title: string }> = [];
     const swipes: Array<{ name: string; actions: Array<{ label: string; destructive?: boolean; onPress: () => void }> }> = [];
@@ -1530,6 +1531,32 @@ describe('AI agents in Connections', () => {
     };
   }
 
+  it('copies, previews and shares the public prompt separately from the manual server address', async () => {
+    clock.key = '2026-11-23';
+    const { Screen, rows, announcements, copyText, share, alerts } = connectionsHarness();
+    await mount(createElement(Screen));
+    const row = (title: string) => rows.filter((item) => item.title === title).at(-1)!;
+    const prompt = () => row('Setup prompt');
+    const menu = (title: string) => prompt().menu?.find((item) => item.title === title)?.run?.();
+    menu('View prompt');
+    expect(alerts.at(-1)?.message).toBe(agentGrants.MCP_SETUP_PROMPT);
+    expect(copyText).not.toHaveBeenCalled();
+
+    await act(async () => { prompt().onPress?.(); });
+    expect(copyText).toHaveBeenCalledWith(agentGrants.MCP_SETUP_PROMPT);
+    expect(announcements).toContain('Setup prompt copied. Paste it into your agent.');
+    expect(prompt().value).toBe('Copied');
+    expect(row('Server address').value).toBe('Copy');
+    await act(async () => { row('Server address').onPress?.(); });
+    expect(prompt().value).toBe('Copy');
+    expect(row('Server address').value).toBe('Copied');
+
+    copyText.mockResolvedValueOnce(false);
+    await act(async () => { menu('Copy prompt'); });
+    expect(share).toHaveBeenCalledWith({ message: agentGrants.MCP_SETUP_PROMPT });
+    expect(prompt().value).toBe('Copy');
+  });
+
   it('copies the server address on tap and falls back to Share when copyText is unavailable', async () => {
     clock.key = '2026-11-23';
     const { Screen, rows, announcements, copyText, share } = connectionsHarness();
@@ -1545,6 +1572,30 @@ describe('AI agents in Connections', () => {
     copyText.mockResolvedValueOnce(false);
     await act(async () => { address().onPress?.(); });
     expect(share).toHaveBeenCalledWith({ message: 'https://mcp.thehyper.app' });
+  });
+
+  it('opens per-agent permissions and keeps the last confirmed setting when a save fails', async () => {
+    clock.key = '2026-11-23';
+    const grant: agentGrants.AgentGrant = {
+      clientId: 'client', name: 'Claude', host: 'claude.ai', grantedAt: '2026-11-23T11:00:00Z',
+      access: { nutrition: 'edit', weight: 'recent_log', workouts: 'off' },
+    };
+    const { harness, Screen, rows, sheets, alerts, announcements } = connectionsHarness();
+    harness.listAgentGrants.mockResolvedValue([grant]);
+    await mount(createElement(Screen));
+    const row = (name: string) => rows.filter((item) => item.title === name).at(-1)!;
+    await act(async () => { row('Claude').onPress?.(); });
+    expect(row('Workouts').value).toBe('Off');
+    await act(async () => { row('Workouts').onPress?.(); });
+    await act(async () => { sheets.at(-1)!.choose(1); });
+    expect(harness.setAgentAccess).toHaveBeenCalledWith('user-1', grant, { ...grant.access, workouts: 'read' });
+    expect(row('Workouts').value).toBe('Read only');
+    expect(announcements).toContain('Workouts access changed to Read only');
+    harness.setAgentAccess.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { row('Workouts').onPress?.(); });
+    await act(async () => { sheets.at(-1)!.choose(2); });
+    expect(alerts.at(-1)?.title).toBe('Couldn’t confirm access');
+    expect(row('Workouts').value).toBe('Read only');
   });
 
   it('lists connected agents, disconnects via swipe or tap confirmation, and restores on failure', async () => {
