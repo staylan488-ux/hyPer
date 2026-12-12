@@ -25,6 +25,7 @@ authority, and `SUPABASE_*` values are provided by the platform):
 | `analyze-food-trial` | `GEMINI_API_KEY`, `TAVILY_API_KEY`, `FOOD_ANALYSIS_BUCKET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | `FOOD_ANALYSIS_ALLOWED_ORIGINS` (browser origins; the app sends none), `FOOD_ANALYSIS_MAX_DAILY_REQUESTS` (ceiling over every account's own limit, default 40) |
 | `delete-account` | `FOOD_ANALYSIS_BUCKET`, `FOOD_ANALYSIS_DATABASE_LEDGER_READY` (must be `true`; see [the ledger notes](../../../../docs/food-analysis-ledger.md)), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_CLIENT_ID`, `APPLE_PRIVATE_KEY` (Sign in with Apple revocation; see [sign-up and limits](../../../../docs/sign-up-and-limits.md)) |
 | `apple-auth-token` | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_CLIENT_ID`, `APPLE_PRIVATE_KEY` (exchanges native Sign in with Apple auth code for a refresh token stored in `apple_sign_in_tokens`) |
+| `mcp` | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (approval lookup only) | `MCP_RESOURCE_URL`, `MCP_AUTH_ISSUER`, `MCP_APPROVAL_GATE`, `FATSECRET_ENABLED` (`1` enables live per-request hydration of FatSecret stubs with zero server storage), `FATSECRET_CLIENT_ID`, `FATSECRET_CLIENT_SECRET`, `FATSECRET_SCOPE` |
 
 The app's client ([native/src/platform/supabase.ts](../../../../native/src/platform/supabase.ts))
 requires `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` unless

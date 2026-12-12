@@ -2,12 +2,21 @@
 // creation and editing, food logging/editing/deleting, and body-weight logging.
 // Pure TypeScript with strict input validation and zero Deno or network globals.
 
+import {
+  FATSECRET_ATTRIBUTION,
+  FATSECRET_FOODS_PER_REQUEST,
+  mapFatSecretFoodServing,
+  parseFatSecretExternalId,
+  type FatSecretFoodPayload,
+  type HydratedFatSecretServing,
+} from '../_shared/fatsecret.ts';
 import type {
   AgentActionRow,
   AgentActionToolName,
   AgentUndoPayload,
   AgentAccess,
   WeightReading,
+  FatSecretFoodResolver,
   FoodPatch,
   FoodRow,
   MacroTargetRow,
@@ -75,6 +84,7 @@ export interface ToolContext {
   clientId?: string | null;
   repo: McpRepository;
   access: AgentAccess;
+  resolveFatSecretFoods?: FatSecretFoodResolver;
   now: () => Date;
   generateId: () => string;
   log?: (message: string, error?: unknown) => void;
@@ -457,33 +467,167 @@ function parseRawMealComposition(description: string | null | undefined): Encode
   }
 }
 
-export function decodeMealCompositionForMcp(description: string | null | undefined): McpMealIngredientOutput[] | null {
+export function decodeMealCompositionForMcp(
+  description: string | null | undefined,
+  resolvedServings?: ReadonlyMap<string, HydratedFatSecretServing>,
+): McpMealIngredientOutput[] | null {
   const parsed = parseRawMealComposition(description);
   if (!parsed) return null;
   return parsed.map(({ food, servings }) => {
-    const stub = isDeviceOnlyFoodStub(food);
+    const rawStub = isDeviceOnlyFoodStub(food);
+    const parsedId = rawStub ? parseFatSecretExternalId(food.external_id) : null;
+    const hydrated = parsedId ? resolvedServings?.get(`${parsedId.foodId}:${parsedId.servingId}`) ?? null : null;
+    const unresolvedStub = rawStub && !hydrated;
     const roundedServings = roundTo(servings, 3);
-    const calPer = stub ? 0 : roundTo(food.calories, 1);
-    const proPer = stub ? 0 : roundTo(food.protein, 1);
-    const carbPer = stub ? 0 : roundTo(food.carbs, 1);
-    const fatPer = stub ? 0 : roundTo(food.fat, 1);
+    const name = hydrated ? hydrated.name : food.name;
+    const servingSize = hydrated ? hydrated.serving_size : food.serving_size;
+    const servingUnit = hydrated ? hydrated.serving_unit : food.serving_unit;
+    const calSource = hydrated ? hydrated.calories : food.calories;
+    const proSource = hydrated ? hydrated.protein : food.protein;
+    const carbSource = hydrated ? hydrated.carbs : food.carbs;
+    const fatSource = hydrated ? hydrated.fat : food.fat;
+    const calPer = unresolvedStub ? 0 : roundTo(calSource, 1);
+    const proPer = unresolvedStub ? 0 : roundTo(proSource, 1);
+    const carbPer = unresolvedStub ? 0 : roundTo(carbSource, 1);
+    const fatPer = unresolvedStub ? 0 : roundTo(fatSource, 1);
     return {
       food_id: food.id,
-      name: food.name,
+      name,
       servings: roundedServings,
-      serving_size: roundTo(food.serving_size, 2),
-      serving_unit: food.serving_unit.trim() || 'serving',
+      serving_size: roundTo(servingSize, 2),
+      serving_unit: servingUnit.trim() || 'serving',
       calories_per_serving: calPer,
       protein_per_serving: proPer,
       carbs_per_serving: carbPer,
       fat_per_serving: fatPer,
-      calories: stub ? 0 : roundTo(food.calories * servings, 1),
-      protein: stub ? 0 : roundTo(food.protein * servings, 1),
-      carbs: stub ? 0 : roundTo(food.carbs * servings, 1),
-      fat: stub ? 0 : roundTo(food.fat * servings, 1),
-      ...(stub ? { device_only_stub: true as const } : {}),
+      calories: unresolvedStub ? 0 : roundTo(calSource * servings, 1),
+      protein: unresolvedStub ? 0 : roundTo(proSource * servings, 1),
+      carbs: unresolvedStub ? 0 : roundTo(carbSource * servings, 1),
+      fat: unresolvedStub ? 0 : roundTo(fatSource * servings, 1),
+      ...(unresolvedStub ? { device_only_stub: true as const } : {}),
     };
   });
+}
+
+interface HydratedFoodsResult {
+  byId: Map<string, FoodRow>;
+  rawById: Map<string, FoodRow>;
+  unresolvedStubIds: Set<string>;
+  hydratedStubIds: Set<string>;
+  resolvedServings: Map<string, HydratedFatSecretServing>;
+  usedFatSecret: boolean;
+}
+
+/**
+ * Resolves FatSecret device-only stubs live in memory for a single MCP
+ * request. Nothing FatSecret returns is cached or persisted to Postgres.
+ * Fails open to the original stub if FatSecret is disabled, times out, or
+ * no longer carries the food/serving.
+ */
+async function hydrateFoodsForRead(
+  rows: readonly FoodRow[],
+  ctx: ToolContext,
+): Promise<HydratedFoodsResult> {
+  const byId = new Map<string, FoodRow>();
+  const rawById = new Map<string, FoodRow>();
+  const unresolvedStubIds = new Set<string>();
+  const hydratedStubIds = new Set<string>();
+  const resolvedServings = new Map<string, HydratedFatSecretServing>();
+
+  const topLevelStubs: Array<{ row: FoodRow; foodId: string; servingId: string }> = [];
+  const embeddedPairs: Array<{ foodId: string; servingId: string }> = [];
+  const uniqueFatSecretFoodIds = new Set<string>();
+
+  for (const row of rows) {
+    byId.set(row.id, row);
+    rawById.set(row.id, row);
+
+    if (isDeviceOnlyFoodStub(row)) {
+      unresolvedStubIds.add(row.id);
+      const parsed = parseFatSecretExternalId(row.external_id);
+      if (parsed) {
+        topLevelStubs.push({ row, foodId: parsed.foodId, servingId: parsed.servingId });
+        if (uniqueFatSecretFoodIds.size < FATSECRET_FOODS_PER_REQUEST) {
+          uniqueFatSecretFoodIds.add(parsed.foodId);
+        }
+      }
+      continue;
+    }
+
+    const ingredients = parseRawMealComposition(row.description);
+    if (ingredients) {
+      for (const part of ingredients) {
+        if (!isDeviceOnlyFoodStub(part.food)) continue;
+        const parsed = parseFatSecretExternalId(part.food.external_id);
+        if (!parsed) continue;
+        embeddedPairs.push(parsed);
+        if (uniqueFatSecretFoodIds.size < FATSECRET_FOODS_PER_REQUEST) {
+          uniqueFatSecretFoodIds.add(parsed.foodId);
+        }
+      }
+    }
+  }
+
+  if (uniqueFatSecretFoodIds.size === 0 || !ctx.resolveFatSecretFoods) {
+    return {
+      byId,
+      rawById,
+      unresolvedStubIds,
+      hydratedStubIds,
+      resolvedServings,
+      usedFatSecret: false,
+    };
+  }
+
+  let payloads: Record<string, FatSecretFoodPayload> = {};
+  try {
+    payloads = await ctx.resolveFatSecretFoods([...uniqueFatSecretFoodIds]);
+  } catch (error) {
+    ctx.log?.('mcp: failed to hydrate FatSecret food stubs', error);
+    return {
+      byId,
+      rawById,
+      unresolvedStubIds,
+      hydratedStubIds,
+      resolvedServings,
+      usedFatSecret: false,
+    };
+  }
+
+  for (const stub of topLevelStubs) {
+    const payload = payloads[stub.foodId];
+    const mapped = mapFatSecretFoodServing(payload, stub.servingId);
+    if (!mapped) continue;
+    resolvedServings.set(`${stub.foodId}:${stub.servingId}`, mapped);
+    byId.set(stub.row.id, {
+      ...stub.row,
+      name: mapped.name,
+      calories: mapped.calories,
+      protein: mapped.protein,
+      carbs: mapped.carbs,
+      fat: mapped.fat,
+      serving_size: mapped.serving_size,
+      serving_unit: mapped.serving_unit,
+    });
+    unresolvedStubIds.delete(stub.row.id);
+    hydratedStubIds.add(stub.row.id);
+  }
+
+  for (const pair of embeddedPairs) {
+    const key = `${pair.foodId}:${pair.servingId}`;
+    if (resolvedServings.has(key)) continue;
+    const mapped = mapFatSecretFoodServing(payloads[pair.foodId], pair.servingId);
+    if (mapped) resolvedServings.set(key, mapped);
+  }
+
+  return {
+    byId,
+    rawById,
+    unresolvedStubIds,
+    hydratedStubIds,
+    resolvedServings,
+    usedFatSecret: hydratedStubIds.size > 0 || resolvedServings.size > 0,
+  };
 }
 
 function encodeMealCompositionForMcp(ingredients: EncodedMealIngredient[]): string {
@@ -494,8 +638,11 @@ function encodeMealCompositionForMcp(ingredients: EncodedMealIngredient[]): stri
   return payload;
 }
 
-function formatFoodOutput(row: FoodRow) {
-  const ingredients = decodeMealCompositionForMcp(row.description);
+function formatFoodOutput(
+  row: FoodRow,
+  resolvedServings?: ReadonlyMap<string, HydratedFatSecretServing>,
+) {
+  const ingredients = decodeMealCompositionForMcp(row.description, resolvedServings);
   return {
     id: row.id,
     name: row.name,
@@ -816,9 +963,13 @@ function logTimestampMs(log: Pick<NutritionLogRow, 'logged_at' | 'created_at' | 
   return Date.parse(`${log.date}T12:00:00.000Z`);
 }
 
-function formatEntryOutput(log: NutritionLogRow, food: FoodRow | null) {
+function formatEntryOutput(
+  log: NutritionLogRow,
+  food: FoodRow | null,
+  options?: { unresolvedStub?: boolean },
+) {
   const servings = roundTo(num(log.servings, 0), 2);
-  const stub = food ? isDeviceOnlyFoodStub(food) : false;
+  const stub = options?.unresolvedStub ?? (food ? isDeviceOnlyFoodStub(food) : false);
   const composed = food ? Boolean(parseRawMealComposition(food.description)) : false;
   const calories = food && !stub ? roundTo(num(food.calories) * servings, 1) : 0;
   const protein = food && !stub ? roundTo(num(food.protein) * servings, 1) : 0;
@@ -868,8 +1019,8 @@ async function computeDayTotals(ctx: ToolContext, date: string) {
     ctx.repo.getMacroTargets(ctx.userId),
   ]);
   const foodIds = [...new Set(logs.map((log) => log.food_id).filter(Boolean))];
-  const foods = foodIds.length > 0 ? await ctx.repo.getFoodsByIds(foodIds) : [];
-  const foodById = new Map(foods.map((food) => [food.id, food]));
+  const rawFoods = foodIds.length > 0 ? await ctx.repo.getFoodsByIds(foodIds) : [];
+  const hydration = await hydrateFoodsForRead(rawFoods, ctx);
 
   let rawCalories = 0;
   let rawProtein = 0;
@@ -878,9 +1029,9 @@ async function computeDayTotals(ctx: ToolContext, date: string) {
   let incomplete = false;
 
   for (const log of logs) {
-    const food = foodById.get(log.food_id) ?? null;
+    const food = hydration.byId.get(log.food_id) ?? null;
     const servings = num(log.servings, 0);
-    if (food && isDeviceOnlyFoodStub(food)) {
+    if (food && hydration.unresolvedStubIds.has(food.id)) {
       incomplete = true;
     } else if (food) {
       rawCalories += num(food.calories) * servings;
@@ -909,6 +1060,7 @@ async function computeDayTotals(ctx: ToolContext, date: string) {
     macro_targets: macroTargets,
     day_remaining: remaining,
     ...(incomplete ? { day_incomplete: true as const } : {}),
+    ...(hydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 }
 
@@ -1631,8 +1783,8 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
   ]);
 
   const foodIds = [...new Set(logs.map((log) => log.food_id).filter(Boolean))];
-  const foods = foodIds.length > 0 ? await ctx.repo.getFoodsByIds(foodIds) : [];
-  const foodById = new Map(foods.map((food) => [food.id, food]));
+  const rawFoods = foodIds.length > 0 ? await ctx.repo.getFoodsByIds(foodIds) : [];
+  const hydration = await hydrateFoodsForRead(rawFoods, ctx);
 
   const sortedGroups = sortGroups(rawGroups);
   const groupOrderById = new Map(sortedGroups.map((group, index) => [group.id, index]));
@@ -1650,9 +1802,10 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
   let hasDeviceStub = false;
 
   const entries = sortedLogs.map((log) => {
-    const food = foodById.get(log.food_id) ?? null;
+    const food = hydration.byId.get(log.food_id) ?? null;
+    const unresolvedStub = food ? hydration.unresolvedStubIds.has(food.id) : false;
     const servings = num(log.servings, 0);
-    if (food && isDeviceOnlyFoodStub(food)) {
+    if (unresolvedStub) {
       hasDeviceStub = true;
     } else if (food) {
       rawCalories += num(food.calories) * servings;
@@ -1660,7 +1813,7 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
       rawCarbs += num(food.carbs) * servings;
       rawFat += num(food.fat) * servings;
     }
-    return formatEntryOutput(log, food);
+    return formatEntryOutput(log, food, { unresolvedStub });
   });
 
   const macroTargets = formatMacroTargets(targetRow);
@@ -1708,6 +1861,7 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     entries,
     ...(recentWeighIns ? { recent_weigh_ins: recentWeighIns } : {}),
     ...(hasDeviceStub ? { incomplete: true } : {}),
+    ...(hydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 
   const summary =
@@ -1799,12 +1953,15 @@ async function runSearchFoods(rawArgs: unknown, ctx: ToolContext): Promise<McpTo
     });
   }
 
-  const foods = deduped.slice(0, limit).map(formatFoodOutput);
+  const topRows = deduped.slice(0, limit);
+  const hydration = await hydrateFoodsForRead(topRows, ctx);
+  const foods = topRows.map((row) => formatFoodOutput(row, hydration.resolvedServings));
 
   const payload: Record<string, unknown> = {
     query,
     count: foods.length,
     foods,
+    ...(hydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 
   const summary = query
@@ -2302,26 +2459,33 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
   }
 
   // Verify every referenced food_id exists and resolve any composed meals BEFORE inserting anything.
-  const existingFoodMap = new Map<string, FoodRow>();
+  const rawExistingFoods: FoodRow[] = [];
+  const rawExistingFoodIds = new Set<string>();
   const resolvedComposedByIndex = new Map<number, Awaited<ReturnType<typeof resolveComposedMeal>>>();
   for (let index = 0; index < parsedItems.length; index++) {
     const item = parsedItems[index];
     if (item.kind === 'existing') {
-      if (existingFoodMap.has(item.foodId)) continue;
+      if (rawExistingFoodIds.has(item.foodId)) continue;
       const food = await ctx.repo.getFoodById(item.foodId);
       if (!food) {
         throw new ToolValidationError(`Food not found or not accessible: ${item.foodId}`);
       }
-      if (isDeviceOnlyFoodStub(food)) {
-        throw new ToolValidationError(
-          `Food ${item.foodId} is a device-only brand food whose details are stored only on the user's phone; provide inline macros instead.`,
-        );
-      }
-      existingFoodMap.set(item.foodId, food);
+      rawExistingFoodIds.add(item.foodId);
+      rawExistingFoods.push(food);
     } else if (item.kind === 'composed') {
       resolvedComposedByIndex.set(index, await resolveComposedMeal(item.ingredients, ctx));
     }
   }
+
+  const existingHydration = await hydrateFoodsForRead(rawExistingFoods, ctx);
+  for (const rawFood of rawExistingFoods) {
+    if (existingHydration.unresolvedStubIds.has(rawFood.id)) {
+      throw new ToolValidationError(
+        `Food ${rawFood.id} is a device-only brand food whose details are stored only on the user's phone; provide inline macros instead.`,
+      );
+    }
+  }
+  const existingFoodMap = existingHydration.byId;
 
   // Resolve or create the matching nutrition_groups row and compute next sort_order.
   const [{ group, allGroups }, existingLogs] = await Promise.all([
@@ -2405,7 +2569,7 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
       totalFat += num(food.fat) * servings;
     }
     return {
-      ...formatEntryOutput(log, food),
+      ...formatEntryOutput(log, food, { unresolvedStub: false }),
       created_food: resolved?.createdFood ?? false,
     };
   });
@@ -2417,22 +2581,37 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
     fat: roundTo(totalFat, 1),
   };
 
-  const firstFoodName = entries[0]?.food_name ?? 'Food';
-  const actionSummary = entries.length === 1
-    ? `Logged ${firstFoodName}`
+  // Never persist FatSecret food names or single-item macros into public.agent_actions.
+  const persistedNameFor = (index: number): string => {
+    const entry = entries[index];
+    if (!entry) return 'Food';
+    return existingHydration.hydratedStubIds.has(entry.food_id) ? DEVICE_ONLY_FOOD_NAME : entry.food_name;
+  };
+  const persistedFirstFoodName = persistedNameFor(0);
+  const persistedActionSummary = entries.length === 1
+    ? `Logged ${persistedFirstFoodName}`
     : entries.length === 2
-      ? `Logged ${entries[0].food_name} and ${entries[1].food_name}`
+      ? `Logged ${persistedNameFor(0)} and ${persistedNameFor(1)}`
       : `Logged ${entries.length} items`;
+  const persistedTotalCalories = existingHydration.hydratedStubIds.size > 0
+    ? roundTo(
+        entries.reduce(
+          (sum, entry) => sum + (existingHydration.hydratedStubIds.has(entry.food_id) ? 0 : entry.calories),
+          0,
+        ),
+        1,
+      )
+    : loggedTotals.calories;
 
   const [action, dayState] = await Promise.all([
-    recordAgentAction(ctx, 'log_food', actionSummary, {
+    recordAgentAction(ctx, 'log_food', persistedActionSummary, {
       kind: 'log_food',
       date,
       meal,
       log_ids: insertedLogs.map((log) => log.id),
-      total_calories: loggedTotals.calories,
+      total_calories: persistedTotalCalories,
       item_count: entries.length,
-      first_food_name: firstFoodName,
+      first_food_name: persistedFirstFoodName,
     }),
     computeDayTotals(ctx, date),
   ]);
@@ -2451,6 +2630,7 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
     ...dayState,
     entries,
     ...(action ? { action_id: action.id } : {}),
+    ...(existingHydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 
   const summary =
@@ -2530,13 +2710,20 @@ async function runUpdateFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     throw new ToolValidationError('Food log entry not found.');
   }
 
-  const food = await ctx.repo.getFoodById(updated.food_id);
-  const entry = formatEntryOutput(updated, food);
+  const rawFood = await ctx.repo.getFoodById(updated.food_id);
+  const foodHydration = await hydrateFoodsForRead(rawFood ? [rawFood] : [], ctx);
+  const food = rawFood ? (foodHydration.byId.get(rawFood.id) ?? rawFood) : null;
+  const unresolvedStub = rawFood ? foodHydration.unresolvedStubIds.has(rawFood.id) : false;
+  const entry = formatEntryOutput(updated, food, { unresolvedStub });
+  // Never persist FatSecret food names into public.agent_actions.
+  const persistedFoodName = rawFood && foodHydration.hydratedStubIds.has(rawFood.id)
+    ? DEVICE_ONLY_FOOD_NAME
+    : entry.food_name;
 
   const [action, dayState] = await Promise.all([
-    recordAgentAction(ctx, 'update_food_log', `Updated ${entry.food_name}`, {
+    recordAgentAction(ctx, 'update_food_log', `Updated ${persistedFoodName}`, {
       kind: 'update_food_log',
-      food_name: entry.food_name,
+      food_name: persistedFoodName,
       before: beforeSnapshot,
       after: {
         date: updated.date,
@@ -2553,6 +2740,7 @@ async function runUpdateFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     entry,
     ...dayState,
     ...(action ? { action_id: action.id } : {}),
+    ...(foodHydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 
   const summary =
@@ -2572,8 +2760,15 @@ async function runDeleteFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     throw new ToolValidationError('Food log entry not found.');
   }
 
-  const food = await ctx.repo.getFoodById(existing.food_id);
-  const entry = formatEntryOutput(existing, food);
+  const rawFood = await ctx.repo.getFoodById(existing.food_id);
+  const foodHydration = await hydrateFoodsForRead(rawFood ? [rawFood] : [], ctx);
+  const food = rawFood ? (foodHydration.byId.get(rawFood.id) ?? rawFood) : null;
+  const unresolvedStub = rawFood ? foodHydration.unresolvedStubIds.has(rawFood.id) : false;
+  const entry = formatEntryOutput(existing, food, { unresolvedStub });
+  // Never persist FatSecret food names or single-item macros into public.agent_actions.
+  const isHydratedStub = Boolean(rawFood && foodHydration.hydratedStubIds.has(rawFood.id));
+  const persistedFoodName = isHydratedStub ? DEVICE_ONLY_FOOD_NAME : entry.food_name;
+  const persistedCalories = isHydratedStub ? 0 : entry.calories;
 
   const deleted = await ctx.repo.deleteNutritionLog(ctx.userId, logId);
   if (!deleted) {
@@ -2581,10 +2776,10 @@ async function runDeleteFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
   }
 
   const [action, dayState] = await Promise.all([
-    recordAgentAction(ctx, 'delete_food_log', `Removed ${entry.food_name}`, {
+    recordAgentAction(ctx, 'delete_food_log', `Removed ${persistedFoodName}`, {
       kind: 'delete_food_log',
-      food_name: entry.food_name,
-      calories: entry.calories,
+      food_name: persistedFoodName,
+      calories: persistedCalories,
       deleted_row: {
         id: existing.id,
         date: existing.date,
@@ -2605,6 +2800,7 @@ async function runDeleteFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     entry,
     ...dayState,
     ...(action ? { action_id: action.id } : {}),
+    ...(foodHydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 
   const summary = `Deleted "${entry.food_name}" (${entry.calories} kcal) from ${entry.date}. ${dayTotalSummarySentence(dayState)}`;

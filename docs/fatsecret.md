@@ -40,6 +40,11 @@ nutritional values locally on the user's device inside the app indefinitely."
   server.
 - `food-lookup` stores nothing FatSecret says about a food. It caches only
   which food ID a barcode belongs to.
+- `mcp` (Remote MCP server) hydrates FatSecret stubs live per request via
+  `food.get.v6` (`supabase/functions/_shared/fatsecret.ts`) so connected AI
+  assistants see accurate brand names and daily totals without storing or
+  caching any FatSecret food data on hyPer's servers (and `agent_actions` keeps
+  only `"Brand food"` / `0` kcal for stub items).
 - `food-lookup` answers FatSecret lookups only for builds that send
   `keeps: 'device'`. An older build, which saved FatSecret's name and numbers
   on the server, is told FatSecret is off and uses the other providers.

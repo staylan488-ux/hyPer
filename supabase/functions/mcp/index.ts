@@ -12,6 +12,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
 import { approvalRefusal } from '../_shared/approval.ts';
+import { createFatSecretFoodResolver, fatSecretConfigFrom } from '../_shared/fatsecret.ts';
 import {
   MCP_CORS_HEADERS,
   createMcpHandler,
@@ -34,6 +35,13 @@ import {
 
 const FETCH_TIMEOUT_MS = 15_000;
 const FOOD_ID_CHUNK_SIZE = 200;
+
+// Reuses only the OAuth2 bearer token per Edge Function isolate; food payloads
+// are fetched live per request and never cached or stored server-side.
+const resolveFatSecretFoods = createFatSecretFoodResolver({
+  getConfig: () => fatSecretConfigFrom((name) => Deno.env.get(name)),
+  log: (message, error) => console.error(`mcp: ${message}`, error instanceof Error ? error.message : error ?? ''),
+});
 
 function timedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   return fetch(input, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
@@ -359,6 +367,7 @@ Deno.serve(async (request: Request) => {
     repositoryFor(_userId: string, token: string) {
       return createUserRepository(getUserClient(token));
     },
+    resolveFatSecretFoods,
     log: (message, error) => console.error(message, error instanceof Error ? error.message : error ?? ''),
   });
 
