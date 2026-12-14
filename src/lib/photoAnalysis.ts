@@ -1,4 +1,5 @@
 import { isPreviewActive } from '@/preview/flag';
+import { getPhotoWorkerUrl, isLocalPhotoWorkerDev } from '@/lib/env';
 import { createRequestIdempotencyKey } from '@/lib/requestIdempotency';
 import { patientPost } from '@/lib/patientFetch';
 import { supabase } from '@/lib/supabase';
@@ -41,18 +42,32 @@ const PROVIDER_KEY = 'hyper.photo-worker.provider';
 export const COACH_GOALS_KEY = 'hyper.coach.goals';
 // account that owns the device-wide AI settings above
 const AI_SETTINGS_OWNER_KEY = 'hyper.ai-settings.owner';
+// Mirrors authStore's persisted early-access list so non-early-access accounts
+// skip the boot-time auth.getUser() lookup for the Mac photo worker.
+const EARLY_ACCESS_KEY = 'hyper.early-access';
+
+function hasStoredEarlyAccess(storage: Pick<Storage, 'getItem'>, userId: string): boolean {
+  try {
+    const ids = JSON.parse(storage.getItem(EARLY_ACCESS_KEY) ?? '[]') as unknown;
+    return Array.isArray(ids) && ids.includes(userId);
+  } catch {
+    return false;
+  }
+}
 // Baked in at build time so phones/simulators reach the private worker without
-// anyone typing a URL. In dev we fall back to a local worker; in a production
-// build with no URL configured we return empty so callers surface the
-// "set the worker URL" guard instead of silently hitting localhost.
-const DEFAULT_URL = import.meta.env.VITE_PHOTO_WORKER_URL?.trim()
-  || (import.meta.env.DEV ? 'http://127.0.0.1:8788' : '');
+// anyone typing a URL. Only non-native local dev falls back to localhost; on
+// native (even __DEV__ builds) and production with no URL configured we return
+// empty so callers surface the "set the worker URL" guard instead of silently
+// hitting localhost on the phone.
+function defaultPhotoWorkerUrl(): string {
+  return getPhotoWorkerUrl() || (isLocalPhotoWorkerDev() ? 'http://127.0.0.1:8788' : '');
+}
 
 export function getPhotoWorkerSettings(): PhotoWorkerSettings {
   const storage = globalThis.localStorage;
   const storedProvider = storage?.getItem(PROVIDER_KEY);
   return {
-    url: storage?.getItem(URL_KEY)?.trim() || DEFAULT_URL,
+    url: storage?.getItem(URL_KEY)?.trim() || defaultPhotoWorkerUrl(),
     provider: storedProvider === 'anthropic' ? 'anthropic' : 'openai',
   };
 }
@@ -79,7 +94,10 @@ let hydratingFor: string | null = null;
 // reinstall). Local values always win — the mirror only fills in when the
 // local copy is gone, so a saved choice holds until the user explicitly
 // changes it.
-export async function hydratePhotoWorkerSettings(userId?: string): Promise<void> {
+export async function hydratePhotoWorkerSettings(
+  userId?: string,
+  options?: { force?: boolean },
+): Promise<void> {
   const storage = globalThis.localStorage;
   if (!storage) return;
   // runs synchronously before any await, so a different account's goal text
@@ -99,6 +117,7 @@ export async function hydratePhotoWorkerSettings(userId?: string): Promise<void>
     }
   }
   if (storage.getItem(PROVIDER_KEY) !== null || storage.getItem(URL_KEY) !== null) return;
+  if (!options?.force && (!userId || !hasStoredEarlyAccess(storage, userId))) return;
   if (userId && (hydratedFor === userId || hydratingFor === userId)) return;
   if (userId) hydratingFor = userId;
   try {

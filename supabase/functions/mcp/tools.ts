@@ -15,10 +15,12 @@ import type {
   McpToolDefinition,
   MealName,
   NamedMealLabel,
+  NewFoodInsert,
   NewNutritionLogInsert,
   NutritionGroupRow,
   NutritionLogPatch,
   NutritionLogRow,
+  NutritionProfileRow,
   WeightUnit,
 } from './types.ts';
 
@@ -55,7 +57,10 @@ const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2
 const MAX_LOG_ITEMS = 25;
 const MAX_INGREDIENTS = 50;
 const MAX_DECODE_INGREDIENTS = 200;
-const MAX_COMPOSITION_LENGTH = 1_000_000;
+// Matches public.foods foods_description_size CHECK for composed meals.
+const MAX_COMPOSITION_LENGTH = 65_536;
+// Matches src/lib/mealComposition.ts MAX_PAYLOAD_LENGTH so legacy rows still decode.
+const MAX_DECODE_COMPOSITION_LENGTH = 1_000_000;
 const MAX_TIMEZONE_LEN = 80;
 const MAX_SERVINGS = 1000;
 const MAX_CALORIES = 50_000;
@@ -330,16 +335,25 @@ function normalizeFoodName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/** Matches src/lib/deviceFoods.ts FATSECRET_ID: FatSecret food_id:serving_id pair. */
+const FATSECRET_ID_PATTERN = /^\d{1,20}:\d{1,20}$/;
+
 /**
- * Mirrors src/lib/deviceFoods.ts: FatSecret rows stored on the server carry
- * only their IDs, placeholder name "Brand food", and zero macros because
- * FatSecret's terms forbid storing their nutrition values server-side.
+ * Mirrors src/lib/deviceFoods.ts (isDeviceFoodStub): FatSecret rows stored on
+ * the server carry only their numeric food:serving IDs, placeholder name
+ * "Brand food", and zero macros because FatSecret's terms forbid storing their
+ * nutrition values server-side.
  */
 export function isDeviceOnlyFoodStub(
   food: Pick<FoodRow, 'name' | 'source' | 'external_source' | 'external_id'>,
 ): boolean {
   const provider = food.external_source ?? food.source;
-  return provider === 'fatsecret' && food.name === DEVICE_ONLY_FOOD_NAME;
+  return (
+    provider === 'fatsecret'
+    && typeof food.external_id === 'string'
+    && FATSECRET_ID_PATTERN.test(food.external_id)
+    && food.name === DEVICE_ONLY_FOOD_NAME
+  );
 }
 
 /* ── Composed meal encoding & decoding (matches src/lib/mealComposition.ts) ── */
@@ -359,6 +373,7 @@ interface EncodedMealFood {
   description?: string;
   external_source?: string;
   external_id?: string;
+  serving_label?: string;
 }
 
 interface EncodedMealIngredient {
@@ -396,7 +411,7 @@ function normalizeFoodSource(source: string | null | undefined): (typeof VALID_F
 }
 
 function parseRawMealComposition(description: string | null | undefined): EncodedMealIngredient[] | null {
-  if (!description || !description.startsWith(MEAL_COMPOSITION_PREFIX) || description.length > MAX_COMPOSITION_LENGTH) {
+  if (!description || !description.startsWith(MEAL_COMPOSITION_PREFIX) || description.length > MAX_DECODE_COMPOSITION_LENGTH) {
     return null;
   }
   try {
@@ -427,6 +442,21 @@ function parseRawMealComposition(description: string | null | undefined): Encode
       ) {
         return null;
       }
+      for (const key of ['description', 'external_source', 'external_id', 'serving_label'] as const) {
+        const value = f[key];
+        const maxLen = key === 'description' ? 100_000 : 500;
+        if (value !== undefined && value !== null && (typeof value !== 'string' || value.length > maxLen)) {
+          return null;
+        }
+      }
+      if (
+        !Number.isFinite(f.calories * rawItem.servings)
+        || !Number.isFinite(f.protein * rawItem.servings)
+        || !Number.isFinite(f.carbs * rawItem.servings)
+        || !Number.isFinite(f.fat * rawItem.servings)
+      ) {
+        return null;
+      }
       seenIds.add(rawItem.id);
       result.push({
         id: rawItem.id,
@@ -446,10 +476,15 @@ function parseRawMealComposition(description: string | null | undefined): Encode
           ...(typeof f.description === 'string' ? { description: f.description } : {}),
           ...(typeof f.external_source === 'string' ? { external_source: f.external_source } : {}),
           ...(typeof f.external_id === 'string' ? { external_id: f.external_id } : {}),
+          ...(typeof f.serving_label === 'string' ? { serving_label: f.serving_label } : {}),
         },
       });
     }
-    return result;
+    const totals = result.reduce(
+      (sum, item) => sum + (item.food.calories + item.food.protein + item.food.carbs + item.food.fat) * item.servings,
+      0,
+    );
+    return Number.isFinite(totals) ? result : null;
   } catch {
     return null;
   }
@@ -593,6 +628,7 @@ function parseIngredientInputs(raw: unknown, prefix: string): ParsedIngredientIn
 async function resolveComposedMeal(
   parsedInputs: ParsedIngredientInput[],
   ctx: ToolContext,
+  prefetchedFoods?: ReadonlyMap<string, FoodRow>,
 ): Promise<{
   calories: number;
   protein: number;
@@ -600,10 +636,27 @@ async function resolveComposedMeal(
   fat: number;
   description: string;
 }> {
+  const missingIds: string[] = [];
+  const seenMissing = new Set<string>();
+  for (const item of parsedInputs) {
+    if (item.kind !== 'existing') continue;
+    if (prefetchedFoods?.has(item.foodId) || seenMissing.has(item.foodId)) continue;
+    seenMissing.add(item.foodId);
+    missingIds.push(item.foodId);
+  }
+
+  const fetchedById = new Map<string, FoodRow>(prefetchedFoods ?? []);
+  if (missingIds.length > 0) {
+    const fetched = await ctx.repo.getFoodsByIds(missingIds);
+    for (const food of fetched) {
+      fetchedById.set(food.id, food);
+    }
+  }
+
   const referencedFoods = new Map<string, FoodRow>();
   for (const item of parsedInputs) {
     if (item.kind !== 'existing' || referencedFoods.has(item.foodId)) continue;
-    const found = await ctx.repo.getFoodById(item.foodId);
+    const found = fetchedById.get(item.foodId);
     if (!found) {
       throw new ToolValidationError(`Ingredient food not found or not accessible: ${item.foodId}`);
     }
@@ -702,7 +755,7 @@ function sortGroups(groups: readonly NutritionGroupRow[]): NutritionGroupRow[] {
   );
 }
 
-function groupTitle(group: NutritionGroupRow, allGroups: readonly NutritionGroupRow[]): string {
+export function groupTitle(group: NutritionGroupRow, allGroups: readonly NutritionGroupRow[]): string {
   if (group.label) {
     return group.label.charAt(0).toUpperCase() + group.label.slice(1);
   }
@@ -713,13 +766,13 @@ function groupTitle(group: NutritionGroupRow, allGroups: readonly NutritionGroup
   return unnamedSameKind.length === 1 && ordinal === 1 ? base : `${base} ${ordinal}`;
 }
 
-function legacyMealTypeForGroup(group: NutritionGroupRow | null): MealName | null {
+export function legacyMealTypeForGroup(group: NutritionGroupRow | null): MealName | null {
   if (!group) return null;
   if (group.label) return group.label;
   return group.kind === 'snack' ? 'snack' : null;
 }
 
-function normalizeGroupOrder(groups: readonly NutritionGroupRow[]): NutritionGroupRow[] {
+export function normalizeGroupOrder(groups: readonly NutritionGroupRow[]): NutritionGroupRow[] {
   const ordered = sortGroups(groups);
   const namedMeals = ordered
     .filter((group): group is NutritionGroupRow & { label: NamedMealLabel } => group.label !== null)
@@ -860,14 +913,48 @@ function formatMacroTargets(targetRow: MacroTargetRow | null) {
       };
 }
 
-async function computeDayTotals(ctx: ToolContext, date: string) {
+async function resolveFoodsForLogs(
+  logs: readonly NutritionLogRow[],
+  ctx: ToolContext,
+  knownFoods?: ReadonlyMap<string, FoodRow>,
+): Promise<Map<string, FoodRow>> {
+  const foodById = new Map<string, FoodRow>(knownFoods ?? []);
+  const missingIds: string[] = [];
+  const seenMissing = new Set<string>();
+  for (const log of logs) {
+    if (!log.food_id) continue;
+    if (log.food !== undefined) {
+      if (log.food && !foodById.has(log.food_id)) foodById.set(log.food_id, log.food);
+      continue;
+    }
+    if (!foodById.has(log.food_id) && !seenMissing.has(log.food_id)) {
+      seenMissing.add(log.food_id);
+      missingIds.push(log.food_id);
+    }
+  }
+  if (missingIds.length > 0) {
+    const fetched = await ctx.repo.getFoodsByIds(missingIds);
+    for (const food of fetched) {
+      foodById.set(food.id, food);
+    }
+  }
+  return foodById;
+}
+
+async function computeDayTotals(
+  ctx: ToolContext,
+  date: string,
+  preloaded?: {
+    logs?: readonly NutritionLogRow[];
+    targetRow?: MacroTargetRow | null;
+    knownFoods?: ReadonlyMap<string, FoodRow>;
+  },
+) {
   const [logs, targetRow] = await Promise.all([
-    ctx.repo.getNutritionLogsForDate(ctx.userId, date),
-    ctx.repo.getMacroTargets(ctx.userId),
+    preloaded?.logs !== undefined ? Promise.resolve(preloaded.logs) : ctx.repo.getNutritionLogsForDate(ctx.userId, date),
+    preloaded?.targetRow !== undefined ? Promise.resolve(preloaded.targetRow) : ctx.repo.getMacroTargets(ctx.userId),
   ]);
-  const foodIds = [...new Set(logs.map((log) => log.food_id).filter(Boolean))];
-  const foods = foodIds.length > 0 ? await ctx.repo.getFoodsByIds(foodIds) : [];
-  const foodById = new Map(foods.map((food) => [food.id, food]));
+  const foodById = await resolveFoodsForLogs(logs, ctx, preloaded?.knownFoods);
 
   let rawCalories = 0;
   let rawProtein = 0;
@@ -1455,20 +1542,47 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
 async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
   const explicitTz = args.timezone === undefined ? undefined : parseTimezoneArg(args.timezone, 'timezone');
-  const timezone = await resolveUserTimezone(ctx, explicitTz);
-  const date = parseDateArg(args.date, 'date', dateInTimezone(ctx.now(), timezone));
+  const explicitDate = args.date === undefined ? null : parseDateArg(args.date, 'date', '');
 
-  const [logs, rawGroups, targetRow, profileRow, recentWeights] = await Promise.all([
-    ctx.repo.getNutritionLogsForDate(ctx.userId, date),
-    ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
-    ctx.repo.getMacroTargets(ctx.userId),
-    ctx.repo.getNutritionProfile(ctx.userId),
-    ctx.repo.getRecentBodyWeights(ctx.userId, RECENT_WEIGH_IN_LIMIT),
-  ]);
+  let timezone: string;
+  let date: string;
+  let logs: NutritionLogRow[];
+  let rawGroups: NutritionGroupRow[];
+  let targetRow: MacroTargetRow | null;
+  let profileRow: NutritionProfileRow | null;
+  let recentWeights: BodyWeightRow[];
 
-  const foodIds = [...new Set(logs.map((log) => log.food_id).filter(Boolean))];
-  const foods = foodIds.length > 0 ? await ctx.repo.getFoodsByIds(foodIds) : [];
-  const foodById = new Map(foods.map((food) => [food.id, food]));
+  if (explicitDate !== null) {
+    date = explicitDate;
+    [timezone, logs, rawGroups, targetRow, profileRow, recentWeights] = await Promise.all([
+      resolveUserTimezone(ctx, explicitTz),
+      ctx.repo.getNutritionLogsForDate(ctx.userId, date),
+      ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
+      ctx.repo.getMacroTargets(ctx.userId),
+      ctx.repo.getNutritionProfile(ctx.userId),
+      ctx.repo.getRecentBodyWeights(ctx.userId, RECENT_WEIGH_IN_LIMIT),
+    ]);
+  } else {
+    // Overlap date-independent reads with timezone resolution so default-date calls save a roundtrip.
+    const targetsPromise = ctx.repo.getMacroTargets(ctx.userId);
+    const profilePromise = ctx.repo.getNutritionProfile(ctx.userId);
+    const weightsPromise = ctx.repo.getRecentBodyWeights(ctx.userId, RECENT_WEIGH_IN_LIMIT);
+    void targetsPromise.catch(() => {});
+    void profilePromise.catch(() => {});
+    void weightsPromise.catch(() => {});
+
+    timezone = await resolveUserTimezone(ctx, explicitTz);
+    date = dateInTimezone(ctx.now(), timezone);
+    [logs, rawGroups, targetRow, profileRow, recentWeights] = await Promise.all([
+      ctx.repo.getNutritionLogsForDate(ctx.userId, date),
+      ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
+      targetsPromise,
+      profilePromise,
+      weightsPromise,
+    ]);
+  }
+
+  const foodById = await resolveFoodsForLogs(logs, ctx);
 
   const sortedGroups = sortGroups(rawGroups);
   const groupOrderById = new Map(sortedGroups.map((group, index) => [group.id, index]));
@@ -2137,14 +2251,37 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
     throw new ToolValidationError('Provide items or single-item fields (food_id, inline macros, or name + ingredients).');
   }
 
-  // Verify every referenced food_id exists and resolve any composed meals BEFORE inserting anything.
+  // Batch-read every referenced food_id across top-level items and composed
+  // ingredients in a single query BEFORE inserting anything (fail-fast).
+  const referencedIds: string[] = [];
+  const seenRefIds = new Set<string>();
+  const addRefId = (id: string) => {
+    if (!seenRefIds.has(id)) {
+      seenRefIds.add(id);
+      referencedIds.push(id);
+    }
+  };
+  for (const item of parsedItems) {
+    if (item.kind === 'existing') addRefId(item.foodId);
+    else if (item.kind === 'composed') {
+      for (const ingredient of item.ingredients) {
+        if (ingredient.kind === 'existing') addRefId(ingredient.foodId);
+      }
+    }
+  }
+  const prefetchedFoods = new Map<string, FoodRow>();
+  if (referencedIds.length > 0) {
+    const fetched = await ctx.repo.getFoodsByIds(referencedIds);
+    for (const food of fetched) prefetchedFoods.set(food.id, food);
+  }
+
   const existingFoodMap = new Map<string, FoodRow>();
   const resolvedComposedByIndex = new Map<number, Awaited<ReturnType<typeof resolveComposedMeal>>>();
   for (let index = 0; index < parsedItems.length; index++) {
     const item = parsedItems[index];
     if (item.kind === 'existing') {
       if (existingFoodMap.has(item.foodId)) continue;
-      const food = await ctx.repo.getFoodById(item.foodId);
+      const food = prefetchedFoods.get(item.foodId);
       if (!food) {
         throw new ToolValidationError(`Food not found or not accessible: ${item.foodId}`);
       }
@@ -2155,61 +2292,96 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
       }
       existingFoodMap.set(item.foodId, food);
     } else if (item.kind === 'composed') {
-      resolvedComposedByIndex.set(index, await resolveComposedMeal(item.ingredients, ctx));
+      resolvedComposedByIndex.set(index, await resolveComposedMeal(item.ingredients, ctx, prefetchedFoods));
     }
   }
 
-  // Resolve or create the matching nutrition_groups row and compute next sort_order.
-  const [{ group, allGroups }, existingLogs] = await Promise.all([
+  const pendingFoodInserts: Array<{ itemIndex: number; row: NewFoodInsert }> = [];
+  for (let index = 0; index < parsedItems.length; index++) {
+    const item = parsedItems[index];
+    if (item.kind === 'composed') {
+      const composed = resolvedComposedByIndex.get(index)!;
+      pendingFoodInserts.push({
+        itemIndex: index,
+        row: {
+          user_id: ctx.userId,
+          name: item.name,
+          calories: composed.calories,
+          protein: composed.protein,
+          carbs: composed.carbs,
+          fat: composed.fat,
+          serving_size: item.servingSize,
+          serving_unit: item.servingUnit,
+          source: item.saveAsMeal ? 'saved_meal' : 'manual_entry',
+          description: composed.description,
+        },
+      });
+    } else if (item.kind === 'inline') {
+      pendingFoodInserts.push({
+        itemIndex: index,
+        row: {
+          user_id: ctx.userId,
+          name: item.name,
+          calories: item.calories,
+          protein: item.protein,
+          carbs: item.carbs,
+          fat: item.fat,
+          serving_size: item.servingSize,
+          serving_unit: item.servingUnit,
+          source: item.saveAsMeal ? 'saved_meal' : 'manual_entry',
+          ...(item.description ? { description: item.description } : {}),
+        },
+      });
+    }
+  }
+
+  const insertPendingFoods = async (): Promise<FoodRow[]> => {
+    if (pendingFoodInserts.length === 0) return [];
+    const rows = pendingFoodInserts.map((entry) => entry.row);
+    const inserted = typeof ctx.repo.insertFoods === 'function'
+      ? await ctx.repo.insertFoods(rows)
+      : await Promise.all(rows.map((row) => ctx.repo.insertFood(row)));
+    if (inserted.length !== pendingFoodInserts.length) {
+      throw new Error('Could not insert foods');
+    }
+    return inserted;
+  };
+
+  // Resolve/create the group, read today's logs + macro targets, and bulk-insert
+  // any new inline/composed foods together in one parallel roundtrip.
+  const [{ group, allGroups }, existingLogs, insertedFoods, targetRow] = await Promise.all([
     resolveOrCreateGroup(ctx.repo, ctx.userId, date, meal),
     ctx.repo.getNutritionLogsForDate(ctx.userId, date),
+    insertPendingFoods(),
+    ctx.repo.getMacroTargets(ctx.userId),
   ]);
   const baseSortOrder = existingLogs.filter((log) => log.group_id === group.id).length;
   const mealType = legacyMealTypeForGroup(group);
 
-  // Create inline/composed foods rows where needed, then insert all nutrition_logs rows.
-  const resolvedFoods: Array<{ food: FoodRow; servings: number; createdFood: boolean; logSource: string }> = [];
-  for (let index = 0; index < parsedItems.length; index++) {
-    const item = parsedItems[index];
-    if (item.kind === 'existing') {
-      const food = existingFoodMap.get(item.foodId) as FoodRow;
-      resolvedFoods.push({
-        food,
-        servings: item.servings,
-        createdFood: false,
-        logSource: food.source === 'usda' ? 'usda' : 'manual',
-      });
-    } else if (item.kind === 'composed') {
-      const composed = resolvedComposedByIndex.get(index)!;
-      const inserted = await ctx.repo.insertFood({
-        user_id: ctx.userId,
-        name: item.name,
-        calories: composed.calories,
-        protein: composed.protein,
-        carbs: composed.carbs,
-        fat: composed.fat,
-        serving_size: item.servingSize,
-        serving_unit: item.servingUnit,
-        source: item.saveAsMeal ? 'saved_meal' : 'manual_entry',
-        description: composed.description,
-      });
-      resolvedFoods.push({ food: inserted, servings: item.servings, createdFood: true, logSource: 'meal_builder' });
-    } else {
-      const inserted = await ctx.repo.insertFood({
-        user_id: ctx.userId,
-        name: item.name,
-        calories: item.calories,
-        protein: item.protein,
-        carbs: item.carbs,
-        fat: item.fat,
-        serving_size: item.servingSize,
-        serving_unit: item.servingUnit,
-        source: item.saveAsMeal ? 'saved_meal' : 'manual_entry',
-        ...(item.description ? { description: item.description } : {}),
-      });
-      resolvedFoods.push({ food: inserted, servings: item.servings, createdFood: true, logSource: 'manual' });
-    }
+  const insertedFoodByItemIndex = new Map<number, FoodRow>();
+  for (let i = 0; i < pendingFoodInserts.length; i++) {
+    insertedFoodByItemIndex.set(pendingFoodInserts[i].itemIndex, insertedFoods[i]);
   }
+
+  const resolvedFoods: Array<{ food: FoodRow; servings: number; createdFood: boolean; logSource: string }> =
+    parsedItems.map((item, index) => {
+      if (item.kind === 'existing') {
+        const food = existingFoodMap.get(item.foodId) as FoodRow;
+        return {
+          food,
+          servings: item.servings,
+          createdFood: false,
+          logSource: food.source === 'usda' ? 'usda' : 'manual',
+        };
+      }
+      const inserted = insertedFoodByItemIndex.get(index) as FoodRow;
+      return {
+        food: inserted,
+        servings: item.servings,
+        createdFood: true,
+        logSource: item.kind === 'composed' ? 'meal_builder' : 'manual',
+      };
+    });
 
   const logInserts: NewNutritionLogInsert[] = resolvedFoods.map(({ food, servings, logSource }, index) => ({
     user_id: ctx.userId,
@@ -2260,6 +2432,9 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
       ? `Logged ${entries[0].food_name} and ${entries[1].food_name}`
       : `Logged ${entries.length} items`;
 
+  const knownFoods = new Map<string, FoodRow>(existingFoodMap);
+  for (const { food } of resolvedFoods) knownFoods.set(food.id, food);
+
   const [action, dayState] = await Promise.all([
     recordAgentAction(ctx, 'log_food', actionSummary, {
       kind: 'log_food',
@@ -2270,7 +2445,11 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
       item_count: entries.length,
       first_food_name: firstFoodName,
     }),
-    computeDayTotals(ctx, date),
+    computeDayTotals(ctx, date, {
+      logs: [...existingLogs, ...insertedLogs],
+      targetRow,
+      knownFoods,
+    }),
   ]);
 
   const payload: Record<string, unknown> = {
@@ -2366,9 +2545,12 @@ async function runUpdateFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     throw new ToolValidationError('Food log entry not found.');
   }
 
-  const food = await ctx.repo.getFoodById(updated.food_id);
+  const food = updated.food !== undefined
+    ? updated.food
+    : (existing.food !== undefined ? existing.food : await ctx.repo.getFoodById(updated.food_id));
   const entry = formatEntryOutput(updated, food);
 
+  const knownFoods = food ? new Map<string, FoodRow>([[food.id, food]]) : undefined;
   const [action, dayState] = await Promise.all([
     recordAgentAction(ctx, 'update_food_log', `Updated ${entry.food_name}`, {
       kind: 'update_food_log',
@@ -2381,7 +2563,7 @@ async function runUpdateFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
         meal_type: updated.meal_type ?? null,
       },
     }),
-    computeDayTotals(ctx, entry.date),
+    computeDayTotals(ctx, entry.date, { knownFoods }),
   ]);
 
   const payload: Record<string, unknown> = {
@@ -2408,7 +2590,7 @@ async function runDeleteFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     throw new ToolValidationError('Food log entry not found.');
   }
 
-  const food = await ctx.repo.getFoodById(existing.food_id);
+  const food = existing.food !== undefined ? existing.food : await ctx.repo.getFoodById(existing.food_id);
   const entry = formatEntryOutput(existing, food);
 
   const deleted = await ctx.repo.deleteNutritionLog(ctx.userId, logId);

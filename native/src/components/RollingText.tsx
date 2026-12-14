@@ -60,20 +60,29 @@ function hostSide(textAlign: TextStyle['textAlign'], room: number): ViewStyle {
  * React Native text, so layout, baselines and VoiceOver stay exactly as a
  * BlancText's. Reduce Motion swaps the roll for a plain change.
  *
- * One line only. `countsDown` fixes the direction (a countdown); otherwise
- * it follows the number. When the figure gains or loses a digit, its
- * drawn frame grows or shrinks over the roll while the hidden copy takes
- * the new width at once: text beside it moves on the same spring
+ * One line only. The roll follows the number. When the figure gains or loses a
+ * digit, its drawn frame grows or shrinks over the roll while the hidden copy
+ * takes the new width at once: text beside it moves on the same spring
  * (`figureLayout`), and a figure whose right edge is fixed aligns right.
  */
-export function RollingText({ children, countsDown, style, variant = 'body', tone = 'ink', size, weight, ...rest }: Omit<BlancTextProps, 'children'> & {
+export function RollingText({ children, ...rest }: Omit<BlancTextProps, 'children'> & { children: string }) {
+  // Followed live: turning Reduce Motion on swaps the SwiftUI Host for a plain BlancText.
+  const reducedMotion = useReduceMotion();
+  if (reducedMotion) {
+    return (
+      <BlancText {...rest} numberOfLines={1}>
+        {children}
+      </BlancText>
+    );
+  }
+  return <RollingTextAnimated {...rest}>{children}</RollingTextAnimated>;
+}
+
+function RollingTextAnimated({ children, style, variant = 'body', tone = 'ink', size, weight, ...rest }: Omit<BlancTextProps, 'children'> & {
   children: string;
-  countsDown?: boolean;
 }) {
   const c = useBlanc();
   const { fontScale, width: room } = useWindowDimensions();
-  // Followed live: turning Reduce Motion on stops the next roll.
-  const reducedMotion = useReduceMotion();
   const text = children;
 
   // Each change is one step of the animation, with its own direction.
@@ -109,13 +118,13 @@ export function RollingText({ children, countsDown, style, variant = 'body', ton
     lineLimit(1),
     fixedSize(),
     accessibilityHidden(true),
-    ...(reducedMotion ? [] : [contentTransition('numericText', { countsDown: countsDown ?? step.down })]),
+    contentTransition('numericText', { countsDown: step.down }),
     // The copy keeps its place in the Host's box however tall or wide it is
     // (the Host would centre an overflow)...
     frame({ minWidth: 0, maxWidth: Infinity, minHeight: 0, maxHeight: Infinity, alignment: placed }),
     // ...and the animation takes its frame from the old width to the new one
     // along with the digits, as a SwiftUI figure in a row does.
-    ...(reducedMotion ? [] : [animation(Animation.smooth({ duration: ROLL_SECONDS }), step.count)]),
+    animation(Animation.smooth({ duration: ROLL_SECONDS }), step.count),
   ];
 
   return (

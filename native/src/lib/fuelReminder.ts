@@ -154,24 +154,18 @@ function readPicksLogs(userId: string) {
 const pendingReminderIds = async () =>
   (await Notifications.getAllScheduledNotificationsAsync()).map((request) => request.identifier).filter(isFuelReminderId);
 
-/** Takes back what is no longer wanted and hands over the rest, noting each step in the account's history as it lands. */
+/** Takes back what is no longer wanted and hands over the rest, writing the account's history at most once when it changed. */
 async function hold(userId: string, now: Date, requests: ReminderRequest[], pending: string[]) {
   const wantedIds = new Set(requests.map((request) => request.id));
-  const next: ReminderHistory = { ...(historyFor === userId ? history : parseReminderHistory(read(historyKey(userId)))) };
-  // Saved after every step, so an app suspended or closed part-way never
-  // leaves iOS holding a day the record lacks (that day could go out twice).
-  const save = () => {
-    const pruned = pruneReminderHistory(next, now);
-    if (historyFor === userId) history = pruned;
-    write(historyKey(userId), JSON.stringify(pruned));
-  };
+  const base = historyFor === userId ? history : parseReminderHistory(read(historyKey(userId)));
+  const beforeSerialized = JSON.stringify(base);
+  const next: ReminderHistory = { ...base };
   try {
     for (const id of pending) {
       if (wantedIds.has(id)) continue;
       await Notifications.cancelScheduledNotificationAsync(id);
       // Taken back before it was due: that day can still have one.
       delete next[reminderDay(id)];
-      save();
     }
     for (const request of requests) {
       await Notifications.scheduleNotificationAsync({
@@ -189,11 +183,14 @@ async function hold(userId: string, now: Date, requests: ReminderRequest[], pend
         trigger: { type: Notifications.SchedulableTriggerInputTypes.CALENDAR, ...request.at, second: 0, repeats: false },
       });
       next[request.day] = request.atMs;
-      save();
     }
   } finally {
-    // Also prunes when there was nothing to change.
-    save();
+    const pruned = pruneReminderHistory(next, now);
+    const serialized = JSON.stringify(pruned);
+    if (historyFor === userId) history = pruned;
+    if (serialized !== beforeSerialized) {
+      write(historyKey(userId), serialized);
+    }
   }
 }
 
@@ -208,7 +205,25 @@ async function dismissDelivered(only?: string) {
 const REMINDER_OPENS_FUEL = 'fuel';
 
 let applied: string | null = null;
+let appliedContext: string | null = null;
 let queued = false;
+
+function localContext(now: Date): string {
+  const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+  let tz = '';
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+  } catch {
+    // offset alone still catches zone shifts
+  }
+  return `${day}|${now.getTimezoneOffset()}|${tz}`;
+}
+
+function resetApplied() {
+  applied = null;
+  appliedContext = null;
+}
+
 /** Hands the plan to iOS after the steps already queued; a burst of changes makes one run with the latest state. */
 function requestSync() {
   if (queued) return;
@@ -225,9 +240,10 @@ function requestSync() {
     const key = JSON.stringify(requests);
     const held = pending.length === requests.length && requests.every((request) => pendingIds.has(request.id));
     if (key !== applied || !held) {
-      applied = null;
+      resetApplied();
       await hold(want.userId, now, requests, pending);
       applied = key;
+      appliedContext = localContext(now);
       if (debugMinutes !== null) await logPending(want.inputs?.day);
     }
     // Enough logged: a reminder already showing for today goes too.
@@ -240,7 +256,8 @@ function requestSync() {
 
 /** Mount and return to the front: the time may have passed, Settings may now allow it, the zone may have changed. */
 function handOverAgain(userId: string) {
-  applied = null;
+  if (!useFuelReminderStore.getState().settings.enabled) return;
+  if (appliedContext !== null && appliedContext !== localContext(new Date())) resetApplied();
   readPicksLogs(userId);
   checkPermission();
   requestSync();
@@ -250,7 +267,7 @@ function handOverAgain(userId: string) {
 /** Nobody signed in (a sign-out, or a saved session that could not be restored): no reminder stays pending, shown or waiting to open. */
 export function clearFuelReminders(): Promise<void> {
   return inOrder(async () => {
-    applied = null;
+    resetApplied();
     for (const id of await pendingReminderIds()) await Notifications.cancelScheduledNotificationAsync(id);
     await dismissDelivered();
     const last = Notifications.getLastNotificationResponse();
@@ -261,7 +278,7 @@ export function clearFuelReminders(): Promise<void> {
 /** Sign-out from the tabs: the account's history also learns that its pending days were taken back. */
 function signOutOf(userId: string) {
   void inOrder(async () => {
-    applied = null;
+    resetApplied();
     await hold(userId, new Date(), [], await pendingReminderIds());
   });
   void clearFuelReminders();
@@ -301,7 +318,7 @@ export function checkFuelReminderSoon() {
     debugMinutes = minutes;
     history = { ...history };
     delete history[fuel.todayKey];
-    applied = null;
+    resetApplied();
     setFuelReminderEnabled(true);
     requestSync();
   };
@@ -311,21 +328,24 @@ export function checkFuelReminderSoon() {
 /** The signed-in account's reminder follows its food, targets, setting and permission until sign-out. */
 function followAccount(userId: string) {
   loadAccount(userId);
+  const syncIfEnabled = () => {
+    if (useFuelReminderStore.getState().settings.enabled) requestSync();
+  };
   const stopFuel = useFuelStore.subscribe((s, p) => {
     if (s.todayTotals !== p.todayTotals || s.todayKey !== p.todayKey || s.todayLoadedKey !== p.todayLoadedKey
-      || s.todayLoadedForUserId !== p.todayLoadedForUserId || s.totalsNeedRefresh !== p.totalsNeedRefresh) requestSync();
+      || s.todayLoadedForUserId !== p.todayLoadedForUserId || s.totalsNeedRefresh !== p.totalsNeedRefresh) syncIfEnabled();
   });
   const stopApp = useAppStore.subscribe((s, p) => {
     if (s.macroTarget !== p.macroTarget || s.nutritionProfile !== p.nutritionProfile
       || s.macroTargetLoadedForUserId !== p.macroTargetLoadedForUserId
-      || s.nutritionProfileLoadedForUserId !== p.nutritionProfileLoadedForUserId) requestSync();
+      || s.nutritionProfileLoadedForUserId !== p.nutritionProfileLoadedForUserId) syncIfEnabled();
   });
   const stopSelf = useFuelReminderStore.subscribe((s, p) => {
     if (s.settings.enabled && !p.settings.enabled) readPicksLogs(userId);
     if (s.settings !== p.settings || s.userId !== p.userId || s.permission !== p.permission) requestSync();
   });
   // Recent's logs landed or changed: the picks named may change.
-  const stopRecent = subscribeRecentCache(requestSync);
+  const stopRecent = subscribeRecentCache(syncIfEnabled);
   const stopVisible = onAppVisible(() => handOverAgain(userId));
   handOverAgain(userId);
   return () => {

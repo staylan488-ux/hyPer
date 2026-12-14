@@ -105,4 +105,22 @@ describe('History month name loading', () => {
     const result = await fetchHistoryMonth(month);
     expect(result.workouts[0].split_day).toEqual({ day_name: 'Unknown' });
   });
+
+  it('uses embedded split_day and workout_day_plans without making follow-up queries', async () => {
+    mocks.workouts.mockResolvedValue([
+      { ...workoutBase, id: 'program-workout', split_day_id: 'day-1', split_day: { day_name: 'Upper' }, workout_day_plans: null },
+      { ...workoutBase, id: 'flex-obj', split_day_id: null, split_day: null, workout_day_plans: { day_label: 'Quick session' } },
+      { ...workoutBase, id: 'flex-arr', split_day_id: null, split_day: null, workout_day_plans: [{ day_label: 'Array session' }] },
+      { ...workoutBase, id: 'missing-day', split_day_id: 'day-gone', split_day: null, workout_day_plans: null },
+    ]);
+    const result = await fetchHistoryMonth(month);
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(result.workouts.map((w) => [w.id, w.split_day?.day_name ?? null, w.day_label])).toEqual([
+      ['program-workout', 'Upper', null],
+      ['flex-obj', null, 'Quick session'],
+      ['flex-arr', null, 'Array session'],
+      ['missing-day', 'Unknown', null],
+    ]);
+    expect('workout_day_plans' in result.workouts[1]).toBe(false);
+  });
 });

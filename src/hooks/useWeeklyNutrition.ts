@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSessionUserId } from '@/lib/sessionUser';
-import { fetchNutritionLogsWithFoods } from '@/lib/nutritionLogQueries';
+import { localDateKey } from '@/lib/dates';
+import { fetchChunkedNutritionLogsWithFoods } from '@/lib/nutritionIntake';
 import { logMacro } from '@/lib/nutritionMacros';
-import { addDays, format, parseISO, subDays } from 'date-fns';
+import { parseISO, subDays } from 'date-fns';
 
 export interface DailyNutrition {
   date: string;
@@ -13,74 +14,75 @@ export interface DailyNutrition {
 export interface WeeklyNutritionData {
   weeklyNutrition: DailyNutrition[];
   loading: boolean;
+  refreshing: boolean;
   error: string | null;
+  refetch: () => Promise<void>;
 }
+
+const LOAD_ERROR = "Couldn’t load nutrition totals. Reopen Progress to try again.";
 
 /**
  * Calories and protein for each of `days` days (seven unless given), oldest
  * first: the days ending `lastDay` (a 'yyyy-MM-dd' key), or ending today when
  * none is given. Empty when nothing is logged in those days.
  */
-export function useWeeklyNutrition(lastDay?: string, days = 7) {
-  const [data, setData] = useState<WeeklyNutritionData>({
+export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionData {
+  const [data, setData] = useState<Omit<WeeklyNutritionData, 'refetch'>>({
     weeklyNutrition: [],
     loading: true,
+    refreshing: false,
     error: null,
   });
+  const requestIdRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const run = async () => {
-      const result = await fetchWeeklyNutrition(lastDay, days);
-      if (cancelled) return;
-      if (result) {
-        setData(result);
-      } else {
-        setData(prev => ({ ...prev, loading: false, error: "Couldn’t load nutrition totals. Reopen Progress to try again." }));
-      }
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
     };
+  }, []);
 
-    run();
+  const applyResult = useCallback(
+    async (requestId: number) => {
+      const result = await fetchWeeklyNutrition(lastDay, days);
+      if (!mountedRef.current || requestId !== requestIdRef.current) return;
+      if (result) {
+        setData({
+          weeklyNutrition: result.weeklyNutrition,
+          loading: false,
+          refreshing: false,
+          error: null,
+        });
+      } else {
+        setData((prev) => ({
+          ...prev,
+          loading: false,
+          refreshing: false,
+          error: LOAD_ERROR,
+        }));
+      }
+    },
+    [lastDay, days],
+  );
 
-    return () => { cancelled = true; };
-  }, [lastDay, days]);
+  useEffect(() => {
+    const requestId = (requestIdRef.current += 1);
+    void applyResult(requestId);
+  }, [applyResult]);
 
-  return data;
+  const refetch = useCallback(() => {
+    const requestId = (requestIdRef.current += 1);
+    setData((prev) => (prev.refreshing ? prev : { ...prev, refreshing: true }));
+    return applyResult(requestId);
+  }, [applyResult]);
+
+  return { ...data, refetch };
 }
-
-/**
- * The longest stretch read in one request, in days: a request returns at most
- * the server's row limit (1,000), which a month of logging stays well under.
- */
-const DAYS_PER_READ = 28;
 
 type DayLog = { date: string; servings: number; food_id: string };
 type DayFood = { id: string; calories: number; protein: number };
-
-/** The logs from `first` to `last` (Date), in reads of DAYS_PER_READ days at once. */
-async function readLogs(userId: string, first: Date, last: Date) {
-  const reads = [];
-  for (let from = first; from <= last; from = addDays(from, DAYS_PER_READ)) {
-    const to = addDays(from, DAYS_PER_READ - 1);
-    reads.push(
-      fetchNutritionLogsWithFoods<DayLog, DayFood>(
-        userId,
-        { from: format(from, 'yyyy-MM-dd'), to: format(to < last ? to : last, 'yyyy-MM-dd') },
-        'date, servings, food_id',
-        'id, calories, protein',
-      ),
-    );
-  }
-  const results = await Promise.all(reads);
-  const failed = results.find((result) => result.error);
-  if (failed?.error) throw failed.error;
-  // A brand food this phone could not read just now counts as nothing: an
-  // average over these days would be short, so the read fails and is tried
-  // again, like any other (see NutritionLogsWithFoodsResult.incomplete).
-  if (results.some((result) => result.incomplete)) throw new Error('Some logged foods could not be read');
-  return results.flatMap((result) => result.data ?? []);
-}
 
 export async function fetchWeeklyNutrition(lastDay?: string, days = 7) {
   try {
@@ -90,13 +92,18 @@ export async function fetchWeeklyNutrition(lastDay?: string, days = 7) {
     const end = lastDay ? parseISO(lastDay) : new Date();
     const count = Math.max(1, Math.round(days));
 
-    // The logs in those days, each with its food.
-    const nutritionLogs = await readLogs(userId, subDays(end, count - 1), end);
+    // The logs in those days, each with its food, chunked in 28-day windows.
+    const nutritionLogs = await fetchChunkedNutritionLogsWithFoods<DayLog, DayFood>(
+      userId,
+      { from: subDays(end, count - 1), to: end },
+      'date, servings, food_id',
+      'id, calories, protein',
+    );
 
     // Aggregate daily nutrition
     const dailyNutritionMap = new Map<string, DailyNutrition>();
     for (let i = 0; i < count; i++) {
-      const d = format(subDays(end, i), 'yyyy-MM-dd');
+      const d = localDateKey(subDays(end, i));
       dailyNutritionMap.set(d, { date: d, calories: 0, protein: 0 });
     }
 

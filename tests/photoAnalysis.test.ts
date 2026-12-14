@@ -100,8 +100,11 @@ describe('photo analysis transport', () => {
   });
 });
 
-function stubPreferences(initial: Record<string, string> = {}) {
+function stubPreferences(initial: Record<string, string> = {}, earlyAccessUsers: string[] = []) {
   const preferences = new Map(Object.entries(initial));
+  if (earlyAccessUsers.length > 0 && !preferences.has('hyper.early-access')) {
+    preferences.set('hyper.early-access', JSON.stringify(earlyAccessUsers));
+  }
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => preferences.get(key) ?? null,
     setItem: (key: string, value: string) => preferences.set(key, value),
@@ -115,8 +118,19 @@ function metadataUser(id: string, settings?: { url: string; provider: string }) 
 }
 
 describe('photo worker settings hydration', () => {
-  it('checks account metadata once per user per run', async () => {
+  it('skips the auth.getUser network lookup for accounts without early access', async () => {
     const preferences = stubPreferences();
+    supabaseMock.auth.getUser.mockReset();
+
+    await hydratePhotoWorkerSettings('public-user');
+
+    expect(supabaseMock.auth.getUser).not.toHaveBeenCalled();
+    expect(preferences.get('hyper.ai-settings.owner')).toBe('public-user');
+  });
+
+  it('checks account metadata once per early-access user per run', async () => {
+    const preferences = stubPreferences({}, ['hydrate-a', 'hydrate-b']);
+    supabaseMock.auth.getUser.mockReset();
     supabaseMock.auth.getUser.mockImplementation(async () => metadataUser('hydrate-a'));
 
     await Promise.all([hydratePhotoWorkerSettings('hydrate-a'), hydratePhotoWorkerSettings('hydrate-a')]);
@@ -133,7 +147,8 @@ describe('photo worker settings hydration', () => {
   });
 
   it('retries after an offline lookup, whether it throws or returns an error', async () => {
-    stubPreferences();
+    stubPreferences({}, ['hydrate-c']);
+    supabaseMock.auth.getUser.mockReset();
     supabaseMock.auth.getUser.mockRejectedValueOnce(new TypeError('Load failed'));
     await hydratePhotoWorkerSettings('hydrate-c');
     supabaseMock.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: new Error('offline') });
@@ -149,7 +164,8 @@ describe('photo worker settings hydration', () => {
   });
 
   it('never looks up metadata while local settings exist', async () => {
-    stubPreferences({ 'hyper.photo-worker.url': 'https://local.example' });
+    stubPreferences({ 'hyper.photo-worker.url': 'https://local.example' }, ['hydrate-d']);
+    supabaseMock.auth.getUser.mockReset();
     await hydratePhotoWorkerSettings('hydrate-d');
     expect(supabaseMock.auth.getUser).not.toHaveBeenCalled();
     expect(getPhotoWorkerSettings().url).toBe('https://local.example');
@@ -164,7 +180,8 @@ describe('device AI settings owner', () => {
   };
 
   it('adopts the signed-in account on existing installs and keeps its settings', async () => {
-    const preferences = stubPreferences(saved);
+    const preferences = stubPreferences(saved, ['owner-a']);
+    supabaseMock.auth.getUser.mockReset();
     await hydratePhotoWorkerSettings('owner-a');
 
     expect(preferences.get('hyper.ai-settings.owner')).toBe('owner-a');
@@ -174,7 +191,8 @@ describe('device AI settings owner', () => {
   });
 
   it('keeps settings and skips the lookup for the same owner', async () => {
-    const preferences = stubPreferences({ ...saved, 'hyper.ai-settings.owner': 'owner-a' });
+    const preferences = stubPreferences({ ...saved, 'hyper.ai-settings.owner': 'owner-a' }, ['owner-a']);
+    supabaseMock.auth.getUser.mockReset();
     await hydratePhotoWorkerSettings('owner-a');
 
     expect(preferences.get('hyper.coach.goals')).toBe('Account A goals');
@@ -182,8 +200,20 @@ describe('device AI settings owner', () => {
     expect(supabaseMock.auth.getUser).not.toHaveBeenCalled();
   });
 
-  it('clears the previous account settings and restores the new account metadata', async () => {
+  it('clears the previous account settings synchronously even when the new account lacks early access', async () => {
     const preferences = stubPreferences({ ...saved, 'hyper.ai-settings.owner': 'owner-a' });
+    supabaseMock.auth.getUser.mockReset();
+    await hydratePhotoWorkerSettings('public-owner-b');
+
+    expect(preferences.get('hyper.ai-settings.owner')).toBe('public-owner-b');
+    expect(preferences.has('hyper.coach.goals')).toBe(false);
+    expect(preferences.has('hyper.photo-worker.url')).toBe(false);
+    expect(supabaseMock.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it('clears the previous account settings and restores the new account metadata', async () => {
+    const preferences = stubPreferences({ ...saved, 'hyper.ai-settings.owner': 'owner-a' }, ['owner-a', 'owner-b']);
+    supabaseMock.auth.getUser.mockReset();
     supabaseMock.auth.getUser.mockResolvedValue(metadataUser('owner-b', {
       url: 'https://b.example', provider: 'openai',
     }));
@@ -197,7 +227,8 @@ describe('device AI settings owner', () => {
   });
 
   it('falls back to the build default when the new account has no saved choice', async () => {
-    const preferences = stubPreferences({ ...saved, 'hyper.ai-settings.owner': 'owner-a' });
+    const preferences = stubPreferences({ ...saved, 'hyper.ai-settings.owner': 'owner-a' }, ['owner-a', 'owner-c']);
+    supabaseMock.auth.getUser.mockReset();
     supabaseMock.auth.getUser.mockResolvedValue(metadataUser('owner-c'));
     await hydratePhotoWorkerSettings('owner-c');
 
@@ -210,7 +241,8 @@ describe('device AI settings owner', () => {
   });
 
   it('restores the first account after switching back even if a lookup failed in between', async () => {
-    const preferences = stubPreferences({ 'hyper.ai-settings.owner': 'owner-d' });
+    const preferences = stubPreferences({ 'hyper.ai-settings.owner': 'owner-d' }, ['owner-d', 'owner-e']);
+    supabaseMock.auth.getUser.mockReset();
     supabaseMock.auth.getUser.mockResolvedValueOnce(metadataUser('owner-d', {
       url: 'https://d.example', provider: 'openai',
     }));
@@ -227,7 +259,8 @@ describe('device AI settings owner', () => {
   });
 
   it('drops a lookup that lands after a different account took over', async () => {
-    const preferences = stubPreferences({ 'hyper.ai-settings.owner': 'owner-f' });
+    const preferences = stubPreferences({ 'hyper.ai-settings.owner': 'owner-f' }, ['owner-f', 'owner-g']);
+    supabaseMock.auth.getUser.mockReset();
     let release!: () => void;
     supabaseMock.auth.getUser.mockImplementationOnce(() => new Promise((done) => {
       release = () => done(metadataUser('owner-f', { url: 'https://f.example', provider: 'anthropic' }));

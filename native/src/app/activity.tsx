@@ -1,17 +1,16 @@
 import { endOfDay, format, parseISO } from 'date-fns';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
 import { View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
 import { activityTimeValue, buildActivityInput, keepUntouchedTiming } from '@/lib/activitySessions';
 import { ACTIVITY_TYPE_LABELS, ACTIVITY_TYPES, type ActivityType } from '@/types';
-import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldRow, FormNote, MenuRow, PickerRow, ToggleRow } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { Hairline, Row } from '~/components/Row';
+import { SheetHeader } from '~/components/SheetHeader';
 import { announce } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
@@ -57,7 +56,6 @@ export default function ActivitySheet() {
   const [notes, setNotes] = useState(initial.notes);
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
   const [failed, setFailed] = useState(false);
-  const [done, setDone] = useState(false);
 
   // Changes hold the sheet: closing asks before they go.
   const dirty =
@@ -68,11 +66,7 @@ export default function ActivitySheet() {
     (start?.getTime() ?? null) !== initial.start ||
     minutes !== initial.minutes ||
     notes !== initial.notes;
-  useLeaveGuard(dirty && !done, { title: editing ? 'Discard your changes?' : 'Discard this activity?' }, { busy: busy !== null });
-  // Closes once the guard has seen the saved or deleted state.
-  useEffect(() => {
-    if (done) router.back();
-  }, [done]);
+  const leave = useLeaveGuard(dirty, { title: editing ? 'Discard your changes?' : 'Discard this activity?' }, { busy: busy !== null });
 
   const save = async () => {
     if (busy) return;
@@ -93,7 +87,7 @@ export default function ActivitySheet() {
     if (saved) {
       haptics.success();
       announce(editing ? 'Activity saved' : 'Activity added');
-      setDone(true);
+      leave();
     } else {
       haptics.error();
       setFailed(true);
@@ -108,7 +102,7 @@ export default function ActivitySheet() {
       onConfirmed: () => setBusy('delete'),
       onDeleted: () => {
         announce('Activity deleted');
-        setDone(true);
+        leave();
       },
     }).then((deleted) => {
       if (!deleted) setBusy(null);
@@ -122,13 +116,7 @@ export default function ActivitySheet() {
       contentContainerStyle={{ paddingBottom: 40 }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive">
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <BlancText variant="headline" style={{ flex: 1, textAlign: 'center' }} accessibilityRole="header">
-          {editing ? 'Edit activity' : 'Add activity'}
-        </BlancText>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title={editing ? 'Edit activity' : 'Add activity'} />
 
       <Label style={{ marginTop: 22 }}>
         <MenuRow

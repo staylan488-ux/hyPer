@@ -2,26 +2,21 @@ import { addMonths, endOfMonth, format, isAfter, isSameDay, isSameMonth, parseIS
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
-import { buildCalendarDays } from '@/lib/nutritionCalendar';
 import { logMacro } from '@/lib/nutritionMacros';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/appStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { GlassButton } from '~/components/GlassButton';
+import { MonthCalendar } from '~/components/MonthCalendar';
 import { DayMark } from '~/fuel/DayMark';
-import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
+import { speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { formatWhole } from '~/lib/format';
 import { dayKey, useFuelStore } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { useBlanc } from '~/theme/blanc';
-
-/** Monday first, as the training week and every calendar in the app. */
-const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 /**
  * The days of `month` with food logged: null when they could not be read,
@@ -44,13 +39,6 @@ async function readLoggedDays(month: Date): Promise<Set<string> | null | undefin
     return null;
   }
 }
-
-/**
- * The month is a fixed grid of 44-point cells, seven across: its text stops
- * growing at about iOS's largest standard size, as Calendar's does; the
- * month's name above carries the large text.
- */
-const CELL_TEXT_MAX = 1.3;
 
 /** The loaded month's days with food, when `month` is the month Fuel has loaded. */
 function loadedMonthDays(month: Date): Set<string> | null {
@@ -100,7 +88,6 @@ export default function FuelMonthSheet() {
   const currentDay = useCurrentDayKey();
   const today = startOfDay(parseISO(currentDay));
   const showToday = !isSameDay(selected, today) || !isSameMonth(month, today);
-  const days = buildCalendarDays(month);
 
   // The dots: the loaded month's entries when it is this month, else a light read of dates.
   useEffect(() => {
@@ -125,106 +112,26 @@ export default function FuelMonthSheet() {
   }, [month, attempt]);
 
   const canGoForward = !isAfter(startOfMonth(addMonths(month, 1)), today);
-  // The chevrons tap on their own; a swipe ticks as the month changes.
-  // VoiceOver stays on the chevron, so it hears the new month's name.
-  const step = (months: number) => {
-    setMonth((value) => addMonths(value, months));
-    announce(format(addMonths(month, months), 'MMMM yyyy'));
-  };
-  const swipe = Gesture.Pan()
-    .activeOffsetX([-24, 24])
-    .failOffsetY([-14, 14])
-    .runOnJS(true)
-    .onEnd((event) => {
-      if (event.translationX < -50 && canGoForward) {
-        haptics.select();
-        step(1);
-      } else if (event.translationX > 50) {
-        haptics.select();
-        step(-1);
-      }
-    });
 
   const content = (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16, ...(large ? { gap: 8 } : null) }}>
-        <GlassButton symbol="chevron.left" accessibilityLabel="Previous month" onPress={() => step(-1)} />
-        <BlancText variant="headline" accessibilityRole="header" style={large ? { flexShrink: 1, textAlign: 'center' } : undefined}>
-          {format(month, 'MMMM yyyy')}
-        </BlancText>
-        <GlassButton symbol="chevron.right" accessibilityLabel="Next month" disabled={!canGoForward} onPress={() => step(1)} />
-      </View>
-
-      <GestureDetector gesture={swipe}>
-        <View>
-          {/* Each day's own name says its weekday. */}
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', paddingHorizontal: 12, marginTop: 18 }}>
-            {WEEKDAYS.map((label, index) => (
-              <BlancText key={index} variant="footnote" tone="graphite" maxFontSizeMultiplier={CELL_TEXT_MAX} style={{ flex: 1, textAlign: 'center' }}>
-                {label}
-              </BlancText>
-            ))}
-          </View>
-
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, marginTop: 6 }}>
-            {days.map((day) => {
-              const key = dayKey(day);
-              const inMonth = isSameMonth(day, month);
-              const future = isAfter(startOfDay(day), today);
-              const isSelected = isSameDay(day, selected);
-              const isToday = isSameDay(day, today);
-              const kcal = dayKcal?.get(key);
-              return (
-                <View key={key} style={{ width: `${100 / 7}%`, alignItems: 'center', paddingVertical: 3 }}>
-                  {inMonth ? (
-                    <Pressable
-                      disabled={future}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${isToday ? 'Today, ' : ''}${format(day, 'EEEE, MMMM d')}${kcal !== undefined ? `, ${speak(`${formatWhole(kcal)} kcal`)}` : logged.has(key) ? ', food logged' : ''}`}
-                      accessibilityState={{ selected: isSelected, disabled: future }}
-                      onPress={() => {
-                        haptics.select();
-                        useFuelStore.getState().select(key);
-                        router.back();
-                      }}
-                      style={({ pressed }) => ({
-                        width: 44,
-                        height: 48,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 4,
-                        opacity: future ? 0.3 : pressed ? 0.5 : 1,
-                      })}>
-                      {/* the week strip's day: a 36-point circle, its mark below */}
-                      <View
-                        style={{
-                          width: 36,
-                          height: 36,
-                          borderRadius: 18,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          backgroundColor: isSelected ? c.capsule : 'transparent',
-                        }}>
-                        <BlancText
-                          variant="body"
-                          weight={isToday || isSelected ? '600' : '400'}
-                          tone={isSelected ? 'onCapsule' : 'ink'}
-                          maxFontSizeMultiplier={CELL_TEXT_MAX}
-                          style={{ fontVariant: ['tabular-nums'] }}>
-                          {format(day, 'd')}
-                        </BlancText>
-                      </View>
-                      <DayMark logged={logged.has(key)} kcal={kcal} target={kcalTarget} goal={goal} />
-                    </Pressable>
-                  ) : (
-                    <View style={{ height: 48 }} />
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        </View>
-      </GestureDetector>
+      <MonthCalendar
+        variant="sheet"
+        month={month}
+        selectedKey={dayKey(selected)}
+        todayKey={currentDay}
+        hasNext={canGoForward}
+        onStepMonth={(step) => setMonth((value) => addMonths(value, step))}
+        onSelectDay={(_date, key) => {
+          useFuelStore.getState().select(key);
+          router.back();
+        }}
+        dayLabel={(cell) => {
+          const kcal = dayKcal?.get(cell.key);
+          return `${cell.today ? 'Today, ' : ''}${cell.label}${kcal !== undefined ? `, ${speak(`${formatWhole(kcal)} kcal`)}` : logged.has(cell.key) ? ', food logged' : ''}`;
+        }}
+        renderMark={(cell) => <DayMark logged={logged.has(cell.key)} kcal={dayKcal?.get(cell.key)} target={kcalTarget} goal={goal} />}
+      />
 
       {showToday ? (
         <View style={{ alignItems: 'center', marginTop: 12 }}>

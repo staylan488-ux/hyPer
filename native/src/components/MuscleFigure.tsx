@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, useColorScheme, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import Svg, { ClipPath, Defs, Ellipse, G, Path } from 'react-native-svg';
 
 import { mixRgb, parseColor, rgbToCss, shadeMuscles, type MuscleProgressState, type Rgb } from '@/lib/maquette';
@@ -7,8 +7,8 @@ import { doneOfPlanned } from '@/lib/muscleProgress';
 import { muscleLabel } from '@/lib/muscleVolume';
 import type { MuscleGroup } from '@/types';
 import { FIGURE, HEAD, MUSCLE_EDGES, pathOf, REGIONS, regionAt, SILHOUETTE, type ViewSide } from '~/lib/anatomy';
-import { useIncreaseContrast, useLargeText } from '~/lib/accessibility';
-import { useBlanc } from '~/theme/blanc';
+import { useLargeText } from '~/lib/accessibility';
+import { useBlancTheme } from '~/theme/blanc';
 import { muscleTonesFor } from '~/theme/muscleTones';
 
 import { BlancText } from './BlancText';
@@ -123,10 +123,8 @@ export function MuscleFigure({ done, planned, muscles, selected, onPick, height 
   onPick: (muscle: string | null) => void;
   height?: number;
 }) {
-  const c = useBlanc();
+  const { c, dark, contrast } = useBlancTheme();
   const large = useLargeText();
-  const dark = useColorScheme() === 'dark';
-  const contrast = useIncreaseContrast();
   const shades = useMemo(() => shadeMuscles(done, planned), [done, planned]);
   const tones = muscleTonesFor(dark, contrast);
   const palette = useMemo<Record<MuscleProgressState, Rgb>>(
@@ -210,7 +208,10 @@ export function MuscleFigure({ done, planned, muscles, selected, onPick, height 
       <Pressable
         accessible={false}
         style={{ marginTop: HEAD_ROOM }}
-        onLayout={(event) => setSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
+        onLayout={(event) => {
+          const { width: w, height: h } = event.nativeEvent.layout;
+          setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+        }}
         onPress={(event) => pick(event.nativeEvent.locationX, event.nativeEvent.locationY)}>
         <Svg
           pointerEvents="none"

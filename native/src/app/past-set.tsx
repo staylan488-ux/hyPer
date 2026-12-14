@@ -1,5 +1,5 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useRef, useState } from 'react';
 import { Keyboard, ScrollView, View } from 'react-native';
 
 import { buildPastSetUpdate } from '@/lib/historyMonth';
@@ -9,7 +9,7 @@ import { Capsule } from '~/components/Capsule';
 import { Chip } from '~/components/Chip';
 import { FigureInput } from '~/components/FigureInput';
 import type { TextField } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
+import { SheetHeader } from '~/components/SheetHeader';
 import { announce, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { editPastWorkout, useHistoryStore } from '~/lib/history';
@@ -36,7 +36,6 @@ export default function PastSetSheet() {
   const effortScale = useEffortScaleStore((state) => state.scale);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [saved, setSaved] = useState(false);
   const weightField = useRef<TextField>(null);
   const repsField = useRef<TextField>(null);
   const selectedOnce = useRef(false);
@@ -49,7 +48,7 @@ export default function PastSetSheet() {
     (weight.trim() !== (set.weight == null ? '' : String(set.weight)) ||
       reps.trim() !== (set.reps == null ? '' : String(set.reps)) ||
       rpe !== (set.rpe ?? null));
-  useLeaveGuard(dirty && !saved, { title: 'Discard this correction?' }, { busy: saving });
+  const leave = useLeaveGuard(dirty, { title: 'Discard this correction?' }, { busy: saving });
   useAnnounce(failed && 'Not saved. Your numbers are kept; try again.');
 
   const save = async () => {
@@ -74,17 +73,13 @@ export default function PastSetSheet() {
     if (ok) {
       haptics.success();
       announce(`Set ${number} saved`);
-      setSaved(true);
+      leave();
     } else {
       haptics.error();
       setFailed(true);
       setSaving(false);
     }
   };
-  // Closes once the guard has seen the saved state.
-  useEffect(() => {
-    if (saved) router.back();
-  }, [saved]);
 
   return (
     <ScrollView showsVerticalScrollIndicator={false}
@@ -93,18 +88,7 @@ export default function PastSetSheet() {
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       automaticallyAdjustKeyboardInsets>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <View style={{ flex: 1, alignItems: 'center' }} accessible accessibilityRole="header" accessibilityLabel={`${name}, set ${number}`}>
-          <BlancText variant="headline" numberOfLines={large ? undefined : 1} style={large ? { textAlign: 'center' } : undefined}>
-            {name}
-          </BlancText>
-          <BlancText variant="footnote" tone="graphite">
-            Set {number}
-          </BlancText>
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title={name} subtitle={`Set ${number}`} accessibilityLabel={`${name}, set ${number}`} />
 
       {set ? (
         <View style={{ paddingHorizontal: space.inset, paddingTop: 18 }}>

@@ -2,6 +2,7 @@
 // app's context in, suggested daily calories and macros out. The app clamps
 // and reconciles the numbers (src/lib/nutritionCoach.ts normalizeCoachResult)
 // and the person reviews them before anything is saved.
+import { buildGeminiJsonBody, callGeminiJson } from './gemini.ts';
 import { FOOD_TRIAL_MODEL, mealUsage, MealAnalysisError, type TrialUsage } from './model.ts';
 
 export interface CoachContextInput {
@@ -91,28 +92,29 @@ export async function suggestTargets(input: CoachInput, apiKey: string, fetcher:
     additionalProperties: false,
   };
   try {
-    const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${FOOD_TRIAL_MODEL}:generateContent`, {
-      method: 'POST', headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60000),
-      body: JSON.stringify({
-        store: false,
-        systemInstruction: { parts: [{ text: INSTRUCTION }] },
-        contents: [{ role: 'user', parts: [{ text: JSON.stringify({ goals: normalized.goals, context: normalized.context }) }] }],
-        generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' }, maxOutputTokens: 4096, responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema } } },
+    const { data: result } = await callGeminiJson({
+      model: FOOD_TRIAL_MODEL,
+      apiKey,
+      fetcher,
+      timeoutMs: 60000,
+      maxResponseBytes: 64000,
+      body: buildGeminiJsonBody({
+        systemInstruction: INSTRUCTION,
+        userParts: [{ text: JSON.stringify({ goals: normalized.goals, context: normalized.context }) }],
+        schema,
+        thinkingLevel: 'HIGH',
+        maxOutputTokens: 4096,
       }),
-    }).catch(() => { throw new Error('Target suggestions did not complete. Try again.'); });
-    const body = await response.text().catch(() => { throw new Error('Target suggestions did not complete. Try again.'); });
-    if (body.length > 64000) throw new Error('Gemini coach response exceeded its limit.');
-    let payload: unknown;
-    try { payload = JSON.parse(body); } catch { throw new Error('Gemini returned an unusable coach response.'); }
-    usage = { ...mealUsage(payload, new Date(), Date.now() - started), modelCalls: 1 };
-    if (!response.ok) throw new Error(response.status === 429 ? 'Gemini usage limit reached. Try again later.' : `Gemini coach request failed (${response.status}).`);
-    const candidates = record(payload).candidates;
-    const candidate = record(Array.isArray(candidates) ? candidates[0] : undefined);
-    if (candidate.finishReason !== 'STOP') throw new Error('Target suggestions were incomplete. Try again.');
-    const parts = record(candidate.content).parts;
-    const resultText = (Array.isArray(parts) ? parts : []).filter(part => record(part).thought !== true).map(part => record(part).text).filter(value => typeof value === 'string').join('');
-    let result: unknown;
-    try { result = JSON.parse(resultText); } catch { throw new Error('Gemini returned an unusable coach response.'); }
+      onEnvelope: (payload) => { usage = { ...mealUsage(payload, new Date(), Date.now() - started), modelCalls: 1 }; },
+      messages: {
+        networkError: 'Target suggestions did not complete. Try again.',
+        oversizedResponse: 'Gemini coach response exceeded its limit.',
+        unusableResponse: 'Gemini returned an unusable coach response.',
+        rateLimited: 'Gemini usage limit reached. Try again later.',
+        httpError: (status) => `Gemini coach request failed (${status}).`,
+        incomplete: 'Target suggestions were incomplete. Try again.',
+      },
+    });
     const values = record(result);
     const recommendation = {
       calories: values.calories, protein_g: values.protein_g, carbs_g: values.carbs_g, fat_g: values.fat_g,

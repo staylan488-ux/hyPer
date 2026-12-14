@@ -167,11 +167,14 @@ describe('Apple Health weight catch-up sync', () => {
       { since: newestIso(second), limit: 500 },
     ]);
     expect(supabaseMock.upsert).toHaveBeenCalledTimes(3);
+    expect(supabaseMock.from).toHaveBeenCalledTimes(3);
     expect(supabaseMock.upsert.mock.calls[0][1]).toEqual({ onConflict: 'user_id,source,external_id' });
     expect(stored.get(CURSOR_KEY)).toBe(newestIso(third));
-    // 1,118 distinct samples; the two repeated boundary samples are not double-counted.
+    // 1,118 distinct samples; the two repeated boundary samples are not double-counted or re-upserted.
+    expect(supabaseMock.upsert.mock.calls[1][0]).toHaveLength(499);
+    expect(supabaseMock.upsert.mock.calls[2][0]).toHaveLength(119);
     expect(result.imported).toBe(1118);
-    expect(result.latest).toEqual(supabaseMock.latest);
+    expect(result.latest).toBeNull();
   });
 
   it('makes exactly one native call for a short backlog, as before', async () => {
@@ -257,12 +260,52 @@ describe('Apple Health weight catch-up sync', () => {
     expect(result.imported).toBe(4);
   });
 
-  it('does not read Apple Health off iOS', async () => {
+  it('does not read Apple Health off iOS and skips latest lookup unless opted in', async () => {
     nativeMock.isNativeIOS.mockReturnValue(false);
 
     const result = await syncNativeBodyWeights(USER);
-
     expect(nativeMock.readWeightSamples).not.toHaveBeenCalled();
-    expect(result).toEqual({ imported: 0, latest: supabaseMock.latest });
+    expect(supabaseMock.from).not.toHaveBeenCalled();
+    expect(result).toEqual({ imported: 0, latest: null });
+
+    const withLatest = await syncNativeBodyWeights(USER, undefined, { includeLatest: true });
+    expect(withLatest).toEqual({ imported: 0, latest: supabaseMock.latest });
+  });
+
+  it('skips re-upserting already-synced samples on foreground resume within 24 hours', async () => {
+    const samples = page(0, 3);
+    queuePages(samples, samples);
+
+    const first = await syncNativeBodyWeights(USER);
+    expect(first).toEqual({ imported: 3, latest: null });
+    expect(supabaseMock.upsert).toHaveBeenCalledTimes(1);
+
+    const second = await syncNativeBodyWeights(USER);
+    expect(second).toEqual({ imported: 0, latest: null });
+    expect(supabaseMock.upsert).toHaveBeenCalledTimes(1);
+    expect(supabaseMock.from).toHaveBeenCalledTimes(1);
+  });
+
+  it('still imports a late-arriving sample in the 24-hour overlap window while skipping already-synced ones', async () => {
+    const initial = page(0, 2);
+    const late = page(1, 1, 'late');
+    queuePages(initial, [...initial, ...late]);
+
+    expect((await syncNativeBodyWeights(USER)).imported).toBe(2);
+    const second = await syncNativeBodyWeights(USER);
+
+    expect(second).toEqual({ imported: 1, latest: null });
+    expect(supabaseMock.upsert).toHaveBeenCalledTimes(2);
+    expect(supabaseMock.upsert.mock.calls[1][0]).toHaveLength(1);
+    expect(supabaseMock.upsert.mock.calls[1][0][0].external_id).toBe('late-1');
+  });
+
+  it('fetches latest body weight only when includeLatest is requested', async () => {
+    queuePages(page(0, 2));
+
+    const result = await syncNativeBodyWeights(USER, undefined, { includeLatest: true });
+
+    expect(result).toEqual({ imported: 2, latest: supabaseMock.latest });
+    expect(supabaseMock.from).toHaveBeenCalledTimes(2);
   });
 });

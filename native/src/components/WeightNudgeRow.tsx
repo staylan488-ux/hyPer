@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert } from 'react-native';
 
 import { describeWeightNudge, raisedTarget, weightNudge, type WeightNudge } from '@/lib/weightNudge';
 import { useAppStore } from '@/stores/appStore';
-import { announce, speak, useLargeText } from '~/lib/accessibility';
+import { announce } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { loadWeights, useWeightStore } from '~/lib/you';
 
-import { BlancText } from './BlancText';
-import { Capsule } from './Capsule';
+import { ActionNoticeRow } from './ActionNoticeRow';
 import { dayFromKey } from './TargetChangeRow';
 
 /**
@@ -40,10 +39,18 @@ export function useWeightNudge(): WeightNudge | null {
  * then the figure on the screen, and the row goes. Plain news, never red.
  * Renders nothing when there is no offer. `after` shows only with it.
  */
+async function tryUpdateTarget(next: ReturnType<typeof raisedTarget>): Promise<boolean> {
+  try {
+    await useAppStore.getState().updateMacroTarget(next);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function WeightNudgeRow({ after }: { after?: ReactNode }) {
   const nudge = useWeightNudge();
   const unit = useWeightStore((state) => state.unit);
-  const large = useLargeText();
   const [saving, setSaving] = useState(false);
   if (!nudge) return null;
   const { title, line, action } = describeWeightNudge(nudge, unit);
@@ -53,31 +60,29 @@ export function WeightNudgeRow({ after }: { after?: ReactNode }) {
     const target = useAppStore.getState().macroTarget;
     if (!target) return;
     setSaving(true);
-    try {
-      const next = raisedTarget(target, nudge.raiseKcal);
-      await useAppStore.getState().updateMacroTarget(next);
+    const next = raisedTarget(target, nudge.raiseKcal);
+    const ok = await tryUpdateTarget(next);
+    setSaving(false);
+    if (ok) {
       haptics.success();
       announce(`Target now ${formatWhole(next.calories)} kcal a day.`);
-    } catch {
+    } else {
       haptics.error();
       Alert.alert('Not saved', 'Check your connection and try again.');
-    } finally {
-      setSaving(false);
     }
   };
 
   return (
-    <View>
-      <View style={{ flexDirection: large ? 'column' : 'row', alignItems: large ? 'flex-start' : 'center', gap: 12, minHeight: 60, paddingVertical: 10, paddingLeft: 18, paddingRight: 16 }}>
-        <View accessible accessibilityLabel={speak(`${title}. ${line}`)} style={{ flex: large ? undefined : 1, minWidth: 0, gap: 1 }}>
-          <BlancText variant="bodyStrong">{title}</BlancText>
-          <BlancText variant="secondary" tone="graphite">
-            {line}
-          </BlancText>
-        </View>
-        <Capsule title={action} variant="quiet" size="small" busy={saving} accessibilityLabel={`${action} a day to your target`} onPress={() => void raise()} />
-      </View>
-      {after}
-    </View>
+    <ActionNoticeRow
+      title={title}
+      line={line}
+      action={{
+        title: action,
+        accessibilityLabel: `${action} a day to your target`,
+        busy: saving,
+        onPress: () => void raise(),
+      }}
+      after={after}
+    />
   );
 }

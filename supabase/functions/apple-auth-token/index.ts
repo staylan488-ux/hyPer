@@ -3,6 +3,7 @@
 // Deployed with verify_jwt = false (see config.toml): the bearer token is
 // checked in-code with getUser, as in delete-account and analyze-food-trial.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
+import { jsonResponse } from '../_shared/http.ts';
 import { appleConfigFrom, exchangeAppleAuthorizationCode } from '../_shared/apple.ts';
 import { createAppleAuthTokenHandler } from './handler.ts';
 
@@ -10,10 +11,7 @@ Deno.serve(async (request: Request) => {
   const url = Deno.env.get('SUPABASE_URL')?.trim();
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim();
   if (!url || !serviceKey) {
-    return new Response(JSON.stringify({ error: 'Apple token exchange is not configured.' }), {
-      status: 503,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-    });
+    return jsonResponse({ error: 'Apple token exchange is not configured.' }, 503, { cors: false, noStore: true });
   }
 
   const apple = appleConfigFrom((name) => Deno.env.get(name));

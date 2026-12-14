@@ -43,7 +43,6 @@ const backend = vi.hoisted(() => {
 
 vi.mock('@/lib/supabase', () => ({ supabase: backend.client }));
 
-import { recallTodayDay, rememberTodayDay } from '@/lib/todayDay';
 import { prepareWorkoutFinish } from '@/lib/workoutFinish';
 import { getWorkoutWriteSeq, resetAppData, useAppStore } from '@/stores/appStore';
 
@@ -323,13 +322,50 @@ describe('restoring flexible sessions with their required plan', () => {
     expect(useAppStore.getState().currentWorkout).toBeNull();
     expect(useAppStore.getState().currentWorkoutDayPlan).toBeNull();
   });
+
+  it.each([
+    ['object', plan],
+    ['array', [plan]],
+  ])('restores an embedded %s day plan in one roundtrip without querying workout_day_plans', async (_shape, embedded) => {
+    useAppStore.setState({ currentWorkout: null, currentWorkoutDayPlan: null });
+    const base = workoutWith(loggedSet);
+    answer('workouts', { data: { ...base, workout_day_plans: embedded }, error: null });
+
+    await useAppStore.getState().fetchCurrentWorkout();
+
+    expect(backend.calls).toEqual(['workouts']);
+    expect(useAppStore.getState().currentWorkout).toEqual(base);
+    expect(useAppStore.getState().currentWorkoutDayPlan).toEqual(plan);
+  });
+
+  it('restores a split workout with embedded null day plan in one roundtrip', async () => {
+    useAppStore.setState({ currentWorkout: null, currentWorkoutDayPlan: plan });
+    const splitWorkout = { ...workoutWith(openSet), split_day_id: 'split-day-1' };
+    answer('workouts', { data: { ...splitWorkout, workout_day_plans: null }, error: null });
+
+    await useAppStore.getState().fetchCurrentWorkout();
+
+    expect(backend.calls).toEqual(['workouts']);
+    expect(useAppStore.getState().currentWorkout).toEqual(splitWorkout);
+    expect(useAppStore.getState().currentWorkoutDayPlan).toBeNull();
+  });
+
+  it('leaves Start available when a flexible workout embeds workout_day_plans: null', async () => {
+    useAppStore.setState({ currentWorkout: null, currentWorkoutDayPlan: null });
+    answer('workouts', { data: { ...workoutWith(openSet), workout_day_plans: null }, error: null });
+
+    await useAppStore.getState().fetchCurrentWorkout();
+
+    expect(backend.calls).toEqual(['workouts']);
+    expect(useAppStore.getState().currentWorkout).toBeNull();
+    expect(useAppStore.getState().currentWorkoutDayPlan).toBeNull();
+  });
 });
 
-describe('remembered Today across a session started and finished elsewhere', () => {
-  it('does not trust "not done" after starting and finishing with no live workout on either side', async () => {
+describe('workout write sequence across a session started and finished', () => {
+  it('advances across starting and finishing even with no live workout on either side', async () => {
     useAppStore.setState({ currentWorkout: null });
-    const day = { nutritionTotals: { calories: 0, protein: 0, carbs: 0, fat: 0 }, todayDone: null };
-    rememberTodayDay('user-1', '2026-09-30', day, null, getWorkoutWriteSeq());
+    const before = getWorkoutWriteSeq();
 
     // Train: no open workout, the insert, the re-read, then the finish.
     answer('workouts', { data: null, error: null });
@@ -342,7 +378,6 @@ describe('remembered Today across a session started and finished elsewhere', () 
     await useAppStore.getState().completeWorkout();
     expect(useAppStore.getState().currentWorkout).toBeNull();
 
-    // Back on Today: the totals still show, but done waits for the read.
-    expect(recallTodayDay('user-1', '2026-09-30', null, getWorkoutWriteSeq())).toEqual({ ...day, todayDone: undefined });
+    expect(getWorkoutWriteSeq()).toBeGreaterThan(before);
   });
 });

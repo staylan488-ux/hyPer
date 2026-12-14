@@ -130,6 +130,18 @@ export async function persistExternalFood(
     .single();
 
   if (insertError || !newFood) {
+    // A concurrent log may have just created the same (user_id, external_source, external_id) row.
+    if ((insertError as { code?: string } | null)?.code === '23505') {
+      const { data: conflictFood } = await supabase
+        .from('foods')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('external_source', source)
+        .eq('external_id', food.external_id)
+        .limit(1)
+        .maybeSingle();
+      if (conflictFood) return conflictFood.id;
+    }
     console.error(`Error creating ${label} food:`, insertError);
     return null;
   }
@@ -161,6 +173,12 @@ export async function ensureFoodRow(food: Food): Promise<string | null> {
     if (!userId) {
       console.error('No user found while saving USDA food');
       return null;
+    }
+
+    // A USDA row loaded from this user's own foods table (e.g. Recent)
+    // already points at its persisted row for this serving basis.
+    if (food.user_id === userId && food.id && food.id !== food.fdc_id && !food.id.startsWith('usda-')) {
+      return food.id;
     }
 
     // Match on the serving basis too: a food cached before portions existed has a
@@ -212,11 +230,43 @@ export async function ensureFoodRow(food: Food): Promise<string | null> {
       console.error('No user found while saving barcode food');
       return null;
     }
+
+    // A persisted external row owned by this user (e.g. Recent) needs no
+    // lookup; FatSecret still checks and keeps its device-only details locally.
+    if (
+      food.user_id === userId
+      && food.id
+      && food.id !== food.external_id
+      && !food.id.startsWith('off-')
+      && !food.id.startsWith('fatsecret-')
+    ) {
+      if (food.source === 'fatsecret') {
+        const identified = { ...food, external_source: food.source };
+        if (!deviceFoodKey(identified)) {
+          console.error('FatSecret food without its IDs was not saved');
+          return null;
+        }
+        if (!isDeviceFoodStub(identified) && !keepDeviceFood(identified)) {
+          console.error('FatSecret food could not be kept on this device');
+          return null;
+        }
+      }
+      return food.id;
+    }
+
     return persistExternalFood({ ...food, external_id: food.external_id }, userId, food.source);
   }
 
   if (food.source === 'custom' || food.source === 'saved_meal' || food.source === 'manual_entry') {
     const hasTemporaryId = !food.id || food.id.startsWith('photo-');
+    const userId = await getSessionUserId();
+
+    // Rows loaded from this account's foods table (saved meals, saved
+    // barcodes, recent logs) are never hard-deleted (retiring updates source
+    // to manual_entry), so re-logging them needs no pre-SELECT roundtrip.
+    if (!hasTemporaryId && userId && food.user_id === userId) {
+      return food.id;
+    }
 
     if (!hasTemporaryId) {
       const { data: existingCustomFood, error: customLookupError } = await supabase
@@ -229,7 +279,6 @@ export async function ensureFoodRow(food: Food): Promise<string | null> {
       if (existingCustomFood) return existingCustomFood.id;
     }
 
-    const userId = await getSessionUserId();
     if (!userId) {
       console.error('No user found while creating custom food');
       return null;

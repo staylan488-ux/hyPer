@@ -1,5 +1,5 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useRef, useState } from 'react';
 import { Alert, Keyboard, ScrollView, View } from 'react-native';
 
 import { parseDecimal } from '@/lib/decimalText';
@@ -8,10 +8,10 @@ import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldRow, FormNote, type TextField } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { Hairline } from '~/components/Row';
-import { announce, useLargeText } from '~/lib/accessibility';
+import { SheetHeader } from '~/components/SheetHeader';
+import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { loadYouMeals, useYouMealsStore } from '~/lib/you';
@@ -35,7 +35,6 @@ const oneDecimal = (value: unknown) => String(Math.round((Number(value) || 0) * 
  */
 export default function SavedMealSheet() {
   const c = useBlanc();
-  const large = useLargeText();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [meal] = useState(() => useYouMealsStore.getState().meals?.find((entry) => entry.id === id) ?? null);
   const [initial] = useState<Draft>(() => ({
@@ -48,16 +47,11 @@ export default function SavedMealSheet() {
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
   // Next on the keyboard walks Name, then each number, in order.
   const fields = useRef<(TextField | null)[]>([]);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
 
-  useLeaveGuard(changed && !done, undefined, { busy: saving });
-
-  useEffect(() => {
-    if (done) router.back();
-  }, [done]);
+  const leave = useLeaveGuard(changed, undefined, { busy: saving });
 
   const save = async () => {
     if (!meal || saving) return;
@@ -97,21 +91,12 @@ export default function SavedMealSheet() {
       // The sheet closes on success: VoiceOver says it went through.
       announce('Saved meal updated');
     }
-    setDone(true);
+    leave();
   };
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          {/* At the accessibility sizes the title wraps, centred. */}
-          <BlancText variant="headline" accessibilityRole="header" style={large ? { textAlign: 'center' } : undefined}>
-            Edit saved meal
-          </BlancText>
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title="Edit saved meal" />
 
       {meal ? (
         <>

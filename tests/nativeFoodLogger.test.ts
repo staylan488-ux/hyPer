@@ -130,7 +130,7 @@ afterEach(async () => {
 /** What Fuel's close-the-gap card hands Log food to review (context.ts offerReview). */
 let reviewHandoff: { food: Food; servings: number } | null = null;
 
-function loggerHarness({ editing = false, entry = loggedMilk, worker = false, savedMeal = false, params = {}, device = true, clockGroup = null, realReview = false, realAi = false, realLists = false, realClock = false, realWhen = false, fuelActions, readRecent, readDayGroups, dayGroups = [], fuelDay = '2026-11-03', sameDay = true, large = false, rowActions = false }: {
+function loggerHarness({ editing = false, entry = loggedMilk, worker = false, savedMeal = false, params = {}, device = true, clockGroup = null, realReview = false, realAi = false, realLists = false, realClock = false, realWhen = false, compile = false, omitPhotoTab = false, fuelActions, readRecent, readDayGroups, dayGroups = [], fuelDay = '2026-11-03', sameDay = true, large = false, rowActions = false }: {
   editing?: boolean;
   entry?: typeof loggedMilk;
   worker?: boolean;
@@ -153,6 +153,10 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
   realClock?: boolean;
   /** The real WhenBlock instead of an empty stand-in. */
   realWhen?: boolean;
+  /** Compiles log-food.tsx (and real fuel tabs) through React Compiler with panicThreshold: 'all_errors'. */
+  compile?: boolean;
+  /** Omits ~/fuel/PhotoTab from module imports to prove default Gemini mode never requires it. */
+  omitPhotoTab?: boolean;
   fuelActions?: { refresh: () => Promise<void>; refreshAfterWrite: () => Promise<void>; invalidateTotals: () => void; deleteEntry?: (id: string) => Promise<boolean> };
   /** The day's meals as Fuel's store holds them. */
   dayGroups?: NutritionGroup[];
@@ -214,11 +218,20 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       };
     },
   });
-  const ContextProvider = createContext<Context | null>(null);
-  const useLogger = () => useContext(ContextProvider)!;
+  const quickAddStore = loadNativeModule<Record<string, unknown>>('fuel/quickAddStore.ts', { zustand });
+  const realContext = loadNativeModule<Record<string, unknown> & { useLogger: () => Record<string, unknown> }>('fuel/context.ts', {});
+  const contextModule = {
+    ...realContext,
+    takeReview: () => {
+      const taken = reviewHandoff;
+      reviewHandoff = null;
+      return taken;
+    },
+  };
+  const useLogger = contextModule.useLogger;
   const Probe = () => {
     const context = useLogger();
-    useEffect(() => { captured.context = context; }, [context]);
+    useEffect(() => { captured.context = context as unknown as Context; }, [context]);
     return null;
   };
   const lookup = deferred<{ status: 'stale' | 'miss' }>();
@@ -285,6 +298,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
   const cameraBack = vi.fn(closeCameraRoot);
   const openSettings = vi.fn();
   const dismissKeyboard = vi.fn();
+  const warmGenericFoods = vi.fn();
   const barcodeAvailable = vi.fn(async () => ({ available: false }));
   const scanBarcode = vi.fn<() => Promise<{ rawValue: string; format?: string }>>(async () => ({ rawValue: '0123456789012', format: 'ean13' }));
   // Fuel's addGroup: a new unlabelled meal or snack on the day Fuel shows, or a failure.
@@ -307,7 +321,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
         captured.segments = drawn;
         // forgotten once off screen (Search hides them)
         useEffect(() => () => { if (captured.segments === drawn) captured.segments = undefined; });
-        return Wrap(props);
+        return createElement('i', { 'data-part': 'segments' }, props.children);
       },
       Text: Wrap,
     },
@@ -351,7 +365,14 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       Image: {},
     },
     'react-native-keyboard-controller': {
-      KeyboardAwareScrollView: (props: NonNullable<typeof captured.scroll>) => { captured.scroll = props; return Wrap(props); },
+      KeyboardAwareScrollView: (props: NonNullable<typeof captured.scroll>) => {
+        captured.scroll = props;
+        return createElement(
+          Fragment,
+          null,
+          Children.toArray(props.children).map((child, index) => createElement('div', { key: index, 'data-scroll-child': String(index) }, child)),
+        );
+      },
     },
     'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
     '@/lib/foodLoggerUtils': { toLocalTimeInput: () => '10:00' },
@@ -369,6 +390,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
     '@/lib/manualFood': { resolveManualFood: resolveFood },
     '@/lib/savedBarcodeFoods': {},
     '@/lib/foodUnits': foodUnits,
+    '@/lib/genericFoods': { prepareGenericFoods: () => {}, warmGenericFoods, searchGenericFoods: () => [] },
     '@/lib/pendingEntryId': pendingEntry,
     '@/lib/requestGate': requestGate,
     '@/lib/barcodes': barcodes,
@@ -380,8 +402,9 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
     '@/lib/saveMealComposition': { assertComposedMealOptions, saveComposedMeal: saveMeal },
     '../../modules/hyper-barcode': { HyperBarcode: { getAvailability: barcodeAvailable, scanBarcode } },
     '~/components/BlancText': { BlancText: Wrap, blancTextStyle: () => ({}), textSizing: () => ({}) },
-    '~/components/Capsule': { Capsule: (props: Button) => { captured.buttons[props.title] = props; return null; } },
+    '~/components/Capsule': { Capsule: (props: Button) => { captured.buttons[props.title] = props; return createElement('i', { 'data-part': 'capsule', 'data-title': props.title }); } },
     '~/components/GlassButton': { GlassButton: (props: Button & { accessibilityLabel: string }) => { captured.buttons[props.accessibilityLabel] = props; return null; } },
+    '~/components/SheetHeader': { SheetHeader: ({ title }: { title: string }) => createElement('header', null, title) },
     '~/components/Label': { Label: Wrap },
     '~/components/RollingText': { RollingText: Wrap },
     '@/lib/nutritionMacros': nutritionMacros,
@@ -402,12 +425,19 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
     '~/lib/launchActions': launchActions,
     '~/lib/launchLink': { holdLogFoodLinks: () => noop },
     '~/lib/launch': { refusePress },
-    '~/lib/leaveGuard': { useLeaveGuard: (on: boolean, message: { title: string }, options: { busy?: boolean } = {}) => { captured.guard = { on, message, busy: options.busy }; } },
+    '~/lib/leaveGuard': {
+      useLeaveGuard: (on: boolean, message: { title: string }, options: { busy?: boolean } = {}) => {
+        captured.guard = { on, message, busy: options.busy };
+        return (run: () => void = back) => { run(); };
+      },
+    },
     '~/lib/you': { loadYouMeals: loadYou, useYouMealsStore },
     '~/lib/motion': {},
     '~/platform/previewFlag': { isPreviewActive: () => true },
-    '~/fuel/context': { LoggerContext: ContextProvider, takeReview: () => { const taken = reviewHandoff; reviewHandoff = null; return taken; } },
-    './context': { useLogger },
+    '~/fuel/context': contextModule,
+    './context': contextModule,
+    '~/fuel/quickAddStore': quickAddStore,
+    './quickAddStore': quickAddStore,
     './WhenBlock': { WhenBlock: Empty },
     './FoodLists': { spokenMacros: () => '' },
     '~/fuel/FoodLists': {
@@ -415,16 +445,16 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       // Search foods, kept by its placeholder as VoiceOver names it.
       SearchField: (props: { value: string; placeholder: string; editable?: boolean; onChange: (text: string) => void; onFocus?: () => void }) => {
         captured.inputs[props.placeholder] = { accessibilityLabel: props.placeholder, value: props.value, editable: props.editable, onChangeText: props.onChange, onFocus: props.onFocus };
-        return null;
+        return createElement('i', { 'data-part': 'search' });
       },
-      SearchTab: (props: { query: string }) => { captured.search = props; return null; },
+      SearchTab: (props: { query: string }) => { captured.search = props; return createElement('i', { 'data-part': 'searchTab' }); },
       SavedTab: (props: NonNullable<typeof captured.saved>) => { captured.saved = props; return null; } },
     '~/fuel/FoodReview': { FoodReview: (props: { food: Food }) => { captured.foodReview = props; return null; } },
     '~/fuel/RecentTab': { RecentTab: Empty },
     '~/fuel/EntryMethods': { EntryMethods: (props: NonNullable<typeof captured.methods>) => {
       captured.methods = props;
       useEffect(() => () => { if (captured.methods === props) captured.methods = undefined; });
-      return null;
+      return createElement('i', { 'data-part': 'methods' });
     } },
     '~/fuel/AiTab': {
       emptyAi: () => ({ hint: '', answer: '', photos: [], result: null, items: [] }),
@@ -452,20 +482,28 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       './SwipeRow': swipeRow,
     });
   }
-  const manualModule = loadNativeModule<NativeModule>('fuel/ManualTab.tsx', imports);
+  const manualModule = loadNativeModule<NativeModule>('fuel/ManualTab.tsx', imports, { compile });
   imports['~/fuel/ManualTab'] = { ...manualModule, ManualTab: (props: ManualProps) => {
     captured.manual = props;
-    captured.context = useLogger();
+    captured.context = useLogger() as unknown as Context;
     return createElement(manualModule.ManualTab as ComponentType<ManualProps>, props);
   } };
-  const reviewModule = loadNativeModule<NativeModule>('fuel/MealReview.tsx', imports);
+  const reviewModule = loadNativeModule<NativeModule>('fuel/MealReview.tsx', imports, { compile });
   imports['~/fuel/MealReview'] = { MealReview: (props: ReviewProps) => {
     captured.review = props;
     return createElement(reviewModule.MealReview as ComponentType<ReviewProps>, props);
   } };
-  // The real camera bridge and screen; only the camera itself, its permission and the photo library are stood in for.
+  // The real camera bridge, shared photoPicker, and camera screen; only the camera itself, its permission and the photo library are stood in for.
   const foodCamera = loadNativeModule<NativeModule>('fuel/foodCamera.ts', { 'expo-image-picker': imagePicker, 'expo-router': { router: { push: openCamera } } });
   imports['./foodCamera'] = foodCamera;
+  const photoPickerModule = loadNativeModule<NativeModule>('fuel/photoPicker.ts', {
+    'expo-image-manipulator': {},
+    'react-native': imports['react-native'],
+    '@/lib/photoReview': imports['@/lib/photoReview'],
+    './foodCamera': foodCamera,
+  });
+  imports['~/fuel/photoPicker'] = photoPickerModule;
+  imports['./photoPicker'] = photoPickerModule;
   const FoodCamera = loadNativeModule<{ default: ComponentType }>('app/food-camera.tsx', {
     ...imports,
     'expo-camera': {
@@ -489,13 +527,15 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
     '@/lib/appVisibility': { onAppVisible: () => noop },
     '~/fuel/foodCamera': foodCamera,
   }).default;
-  const photoModule = loadNativeModule<NativeModule>('fuel/PhotoTab.tsx', imports);
-  imports['~/fuel/PhotoTab'] = { ...photoModule, PhotoTab: (props: PhotoProps) => {
-    captured.photo = props;
-    captured.context = useLogger();
-    return createElement(photoModule.PhotoTab as ComponentType<PhotoProps>, props);
-  } };
-  imports['~/fuel/ScanTab'] = loadNativeModule('fuel/ScanTab.tsx', imports);
+  if (!omitPhotoTab) {
+    const photoModule = loadNativeModule<NativeModule>('fuel/PhotoTab.tsx', imports, { compile });
+    imports['~/fuel/PhotoTab'] = { ...photoModule, PhotoTab: (props: PhotoProps) => {
+      captured.photo = props;
+      captured.context = useLogger() as unknown as Context;
+      return createElement(photoModule.PhotoTab as ComponentType<PhotoProps>, props);
+    } };
+  }
+  imports['~/fuel/ScanTab'] = loadNativeModule('fuel/ScanTab.tsx', imports, { compile });
   if (realReview) {
     const servingHelper = loadNativeModule<NativeModule>('fuel/ServingHelper.tsx', {
       ...imports,
@@ -517,7 +557,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
         },
       },
       './ServingHelper': servingHelper,
-    });
+    }, { compile });
     imports['~/fuel/FoodReview'] = { FoodReview: (props: { food: Food }) => {
       captured.foodReview = props;
       return createElement(foodReview.FoodReview as ComponentType<{ food: Food }>, props);
@@ -547,8 +587,8 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       '~/lib/appConfig': { useAiPaused: () => false },
       '@/lib/analysisProgress': analysisProgress,
       './AnalysisProgress': { AnalysisProgress: Empty },
-      './PhotoTab': photoModule,
-    });
+      './photoPicker': photoPickerModule,
+    }, { compile });
     imports['~/fuel/AiTab'] = { ...aiModule, AiTab: (props: AiProps) => {
       captured.ai = props;
       return createElement(aiModule.AiTab as ComponentType<AiProps>, props);
@@ -560,16 +600,18 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       '@/lib/saveNutritionEntry': { ...saveNutrition, persistNutritionEntry: persistEntry },
       '@/lib/supabase': {},
     });
-    const listImports = {
+    const listImports: Record<string, unknown> = {
       ...imports,
       '@/lib/foodUnits': foodUnits,
-      '@/lib/genericFoods': { prepareGenericFoods: () => {}, searchGenericFoods: () => [] },
+      '@/lib/genericFoods': { prepareGenericFoods: () => {}, warmGenericFoods, searchGenericFoods: () => [] },
       '@/lib/nutritionLedger': nutritionLedger,
       '@/lib/saveNutritionEntry': saveNutrition,
       '@/lib/usdaClient': {},
       '~/lib/foodLogger': { ...imports['~/lib/foodLogger'] as NativeModule, saveFoodEntry: realFoodLogger.saveFoodEntry },
     };
-    const lists = loadNativeModule<NativeModule>('fuel/FoodLists.tsx', listImports);
+    const quickAddModule = loadNativeModule<NativeModule>('fuel/useQuickAdd.ts', listImports, { compile });
+    listImports['./useQuickAdd'] = quickAddModule;
+    const lists = loadNativeModule<NativeModule>('fuel/FoodLists.tsx', listImports, { compile });
     imports['~/fuel/FoodLists'] = lists;
     imports['~/fuel/RecentTab'] = loadNativeModule('fuel/RecentTab.tsx', {
       ...listImports,
@@ -583,7 +625,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
         useRecentLogs: () => ({ logs: [{ ...loggedMilk, food_id: milk.id }], failed: false, version: 0, settle: noop, retry: noop }),
         useHiddenRecentFoods: () => ({ hidden: {}, hide: noop }),
       },
-    });
+    }, { compile });
   }
   if (realClock) {
     imports['@/lib/foodLoggerUtils'] = loggerUtils;
@@ -614,16 +656,16 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
     const whenModule = loadNativeModule<NativeModule>('fuel/WhenBlock.tsx', {
       ...imports,
       '~/lib/accountData': { useCurrentDayKey: () => dates.format(new Date(), 'yyyy-MM-dd') },
-    });
+    }, { compile });
     imports['./WhenBlock'] = whenModule;
     // Reload ManualTab, MealReview and FoodReview with the real WhenBlock and realClock foodLogger/fuel mocks.
-    const manualReloaded = loadNativeModule<NativeModule>('fuel/ManualTab.tsx', imports);
+    const manualReloaded = loadNativeModule<NativeModule>('fuel/ManualTab.tsx', imports, { compile });
     imports['~/fuel/ManualTab'] = { ...manualReloaded, ManualTab: (props: ManualProps) => {
       captured.manual = props;
-      captured.context = useLogger();
+      captured.context = useLogger() as unknown as Context;
       return createElement(manualReloaded.ManualTab as ComponentType<ManualProps>, props);
     } };
-    const reviewReloaded = loadNativeModule<NativeModule>('fuel/MealReview.tsx', imports);
+    const reviewReloaded = loadNativeModule<NativeModule>('fuel/MealReview.tsx', imports, { compile });
     imports['~/fuel/MealReview'] = { MealReview: (props: ReviewProps) => {
       captured.review = props;
       return createElement(reviewReloaded.MealReview as ComponentType<ReviewProps>, props);
@@ -649,14 +691,14 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
           },
         },
         './ServingHelper': servingHelper,
-      });
+      }, { compile });
       imports['~/fuel/FoodReview'] = { FoodReview: (props: { food: Food }) => {
         captured.foodReview = props;
         return createElement(foodReview.FoodReview as ComponentType<{ food: Food }>, props);
       } };
     }
   }
-  const Sheet = loadNativeModule<{ default: ComponentType }>('app/log-food.tsx', imports).default;
+  const Sheet = loadNativeModule<{ default: ComponentType }>('app/log-food.tsx', imports, { compile }).default;
   let root: Root | undefined;
   let container: HTMLDivElement | undefined;
   const close = async () => { await act(async () => { closeCameraRoot(); root?.unmount(); root = undefined; }); };
@@ -732,9 +774,9 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
   // Snap a meal pressed while this sheet is on top (lib/launch.ts hands it over).
   const ask = (atMs?: number) => act(async () => { launchActions.askLoggerCamera(atMs); });
   return {
-    captured, imports, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
+    captured, imports, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
     token, ground, alert, tap, success, error, saveMeal, resolveDestination, saveFood, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
-    refusePress, announce, when, addGroup, dismissKeyboard, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
+    refusePress, announce, when, addGroup, dismissKeyboard, warmGenericFoods, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
   };
 }
 
@@ -2915,21 +2957,20 @@ function savedRow(h: ReturnType<typeof loggerHarness>, meal: string, present = t
 }
 
 describe('Log food: the pinned head', () => {
-  /** Whether an element tree holds a component of this type. */
-  const holds = (node: ReactNode, type: unknown): boolean =>
-    Children.toArray(node).some((child) => isValidElement<PropsWithChildren>(child) && (child.type === type || holds(child.props.children, type)));
-  /** The scroll view's children as React Native lays them out (empty ones dropped), and the one it pins. */
+  /** The scroll view's rendered children (empty ones dropped), and the one stickyHeaderIndices={[0]} pins. */
   const head = (h: ReturnType<typeof loggerHarness>) => {
     const scroll = h.captured.scroll!;
-    const children = Children.toArray(scroll.children);
     expect(scroll.stickyHeaderIndices).toEqual([0]);
-    const parts = (node: ReactNode) => ({
-      search: holds(node, (h.imports['~/fuel/FoodLists'] as NativeModule).SearchField),
-      segments: holds(node, (h.imports['@expo/ui/swift-ui'] as NativeModule).Picker),
-      methods: holds(node, (h.imports['~/fuel/EntryMethods'] as NativeModule).EntryMethods),
-      reviewMeal: holds(node, (h.imports['~/components/Capsule'] as NativeModule).Capsule),
+    const host = h.container()!;
+    const child0 = host.querySelector('[data-scroll-child="0"]');
+    const child1 = host.querySelector('[data-scroll-child="1"]');
+    const parts = (node: Element | null) => ({
+      search: Boolean(node?.querySelector('[data-part="search"]')),
+      segments: Boolean(node?.querySelector('[data-part="segments"]')),
+      methods: Boolean(node?.querySelector('[data-part="methods"]')),
+      reviewMeal: Boolean(node?.querySelector('[data-part="capsule"][data-title="Review meal"]')),
     });
-    return { pinned: parts(children[0]), title: textOf(children[0]), next: parts(children[1]) };
+    return { pinned: parts(child0), title: child0?.textContent ?? '', next: parts(child1) };
   };
 
   it('pins the title, Search foods, Recent | Saved and the entry methods at the standard sizes', async () => {
@@ -2971,10 +3012,10 @@ describe('Log food: the pinned head', () => {
     const h = loggerHarness({ large: true });
     await h.render();
     await h.search('milk');
-    const children = Children.toArray(h.captured.scroll!.children);
-    expect(holds(children[0], (h.imports['~/fuel/FoodLists'] as NativeModule).SearchField)).toBe(true);
+    const host = h.container()!;
+    expect(Boolean(host.querySelector('[data-scroll-child="0"] [data-part="search"]'))).toBe(true);
     // the results come straight after the pinned head
-    expect(holds(children[1], (h.imports['~/fuel/FoodLists'] as NativeModule).SearchTab)).toBe(true);
+    expect(Boolean(host.querySelector('[data-scroll-child="1"] [data-part="searchTab"]'))).toBe(true);
   });
 });
 
@@ -3133,5 +3174,184 @@ describe('auto-slotting by time of day, quick-add group readiness, and late-nigh
     // Tick stays on Lunch once the sheet updates to Lunch, and tapping it takes the entry back out.
     expect(h.text()).toContain('Adds to Lunch');
     expect(h.captured.pressables['Milk added. Take it out']).toBeDefined();
+  });
+
+  it('pre-warms the generic foods index during an idle callback on mount and cancels the handle on unmount', async () => {
+    const idleTasks: Array<{ id: number; run: () => void }> = [];
+    const requestIdle = vi.fn((callback: () => void) => {
+      const id = idleTasks.length + 1;
+      idleTasks.push({ id, run: callback });
+      return id;
+    });
+    const cancelIdle = vi.fn();
+    vi.stubGlobal('requestIdleCallback', requestIdle);
+    vi.stubGlobal('cancelIdleCallback', cancelIdle);
+
+    const h = loggerHarness();
+    await h.render();
+    expect(requestIdle).toHaveBeenCalledTimes(1);
+    expect(h.warmGenericFoods).not.toHaveBeenCalled();
+
+    // Once the idle callback fires, warmGenericFoods runs off the opening frame.
+    idleTasks[0].run();
+    expect(h.warmGenericFoods).toHaveBeenCalledTimes(1);
+
+    // Unmounting cancels the scheduled idle handle cleanly.
+    await h.close();
+    expect(cancelIdle).toHaveBeenCalledWith(1);
+  });
+});
+
+describe('Log food P2 decomposition: render isolation, lazy PhotoTab, and React Compiler', () => {
+  it('never requires or mounts early-access PhotoTab in default Gemini mode, and compiles cleanly with React Compiler', async () => {
+    // Omitting ~/fuel/PhotoTab proves neither log-food.tsx nor AiTab.tsx ever requires it in Gemini mode.
+    const h = loggerHarness({ realAi: true, realLists: true, compile: true, omitPhotoTab: true });
+    await h.render();
+    expect(h.text()).toContain('Log food');
+    expect(h.text()).toContain('Milk');
+    await h.press('Add Milk');
+    expect(h.persistEntry).toHaveBeenCalledOnce();
+    expect(h.text()).toContain('Added');
+  });
+
+  it('isolates quick-add state updates to the tapped row without re-rendering sibling rows, header, or hidden AiTab', async () => {
+    const oats: Food = {
+      ...milk,
+      id: 'oats',
+      name: 'Oats',
+      calories: 150,
+      protein: 5,
+      carbs: 27,
+      fat: 3,
+      serving_size: 40,
+      serving_unit: 'g',
+    };
+    const loggedOats = { ...loggedMilk, id: 'log-oats', food_id: oats.id, food: oats };
+    const readRecent = vi.fn<typeof recentFoods.loadRecentLogs>().mockResolvedValue({ logs: [loggedMilk, loggedOats], error: null });
+
+    let milkRowRenders = 0;
+    let oatsRowRenders = 0;
+    let aiTabRenders = 0;
+    let headerTitleRenders = 0;
+
+    const h = loggerHarness({ realLists: true, readRecent, compile: true });
+    // Instrument FoodRow, AiTab, and BlancText headline renders cleanly without breaking behavior.
+    const rawLists = h.imports['~/fuel/FoodLists'] as NativeModule & { FoodRow: ComponentType<{ food: Food }> };
+    const OrigFoodRow = rawLists.FoodRow;
+    const SpiedFoodRow = (props: { food: Food }) => {
+      if (props.food.id === milk.id) milkRowRenders += 1;
+      if (props.food.id === oats.id) oatsRowRenders += 1;
+      return createElement(OrigFoodRow, props);
+    };
+    const listImports: Record<string, unknown> = {
+      ...h.imports,
+      '@/lib/foodUnits': foodUnits,
+      '@/lib/genericFoods': { prepareGenericFoods: () => {}, warmGenericFoods: h.warmGenericFoods, searchGenericFoods: () => [] },
+      '@/lib/nutritionLedger': nutritionLedger,
+      '@/lib/saveNutritionEntry': saveNutrition,
+      '@/lib/usdaClient': {},
+      '~/lib/foodLogger': {
+        ...(h.imports['~/lib/foodLogger'] as NativeModule),
+        saveFoodEntry: loadNativeModule<NativeModule>('lib/foodLogger.ts', {
+          ...h.imports,
+          '@/lib/saveNutritionEntry': { ...saveNutrition, persistNutritionEntry: h.persistEntry },
+          '@/lib/supabase': {},
+        }).saveFoodEntry,
+      },
+    };
+    listImports['./useQuickAdd'] = loadNativeModule<NativeModule>('fuel/useQuickAdd.ts', listImports, { compile: true });
+    const spiedLists = { ...rawLists, FoodRow: SpiedFoodRow };
+    h.imports['~/fuel/FoodLists'] = spiedLists;
+    h.imports['~/fuel/RecentTab'] = loadNativeModule('fuel/RecentTab.tsx', {
+      ...listImports,
+      './FoodLists': spiedLists,
+      '@/lib/recentFoods': recentFoods,
+      './recent': {
+        useRecentLogs: () => ({ logs: [loggedMilk, loggedOats], failed: false, version: 0, settle: noop, retry: noop }),
+        useHiddenRecentFoods: () => ({ hidden: {}, hide: noop }),
+      },
+    }, { compile: true });
+
+    // Install spies BEFORE loading AiTab so AiTab and LoggerSession both receive the spied Section / BlancText.
+    const OrigBlancText = (h.imports['~/components/BlancText'] as { BlancText: ComponentType<PropsWithChildren<{ variant?: string }>> }).BlancText;
+    h.imports['~/components/BlancText'] = {
+      ...(h.imports['~/components/BlancText'] as NativeModule),
+      BlancText: (props: PropsWithChildren<{ variant?: string }>) => {
+        if (props.variant === 'headline' && props.children === 'Log food') headerTitleRenders += 1;
+        return createElement(OrigBlancText, props);
+      },
+    };
+    h.imports['~/components/Section'] = {
+      Section: (props: SectionProps) => {
+        if (props.title === 'Your meal') aiTabRenders += 1;
+        h.captured.sections[props.title] = props;
+        return Wrap(props);
+      },
+    };
+
+    const realAiModule = loadNativeModule<NativeModule>('fuel/AiTab.tsx', {
+      ...h.imports,
+      '@/lib/appVisibility': { isAppVisible: () => true, onAppVisible: () => noop },
+      '@/lib/foodAnalysisActivitySync': {
+        foodAnalysisMealLabel: () => 'Your meal',
+        foodAnalysisRunningPayload: () => ({ phase: 'running', title: '', detail: '', startedAtEpochMs: 0 }),
+        foodAnalysisReadyPayload: () => ({ phase: 'ready', title: '', detail: '', startedAtEpochMs: 0 }),
+        foodAnalysisClarifyPayload: () => ({ phase: 'clarify', title: '', detail: '', startedAtEpochMs: 0 }),
+        foodAnalysisFailedPayload: () => ({ phase: 'failed', title: '', detail: '', startedAtEpochMs: 0 }),
+      },
+      '~/lib/foodAnalysisActivity': {
+        syncFoodAnalysisActivity: noop,
+        endFoodAnalysisActivity: noop,
+        startFoodAnalysisBackgroundTask: () => ({ isExpired: () => false, wasBackgrounded: () => false, end: noop }),
+        waitForAppForeground: async () => {},
+      },
+      '@/lib/foodTrial': { ...foodTrial, getFoodAnalysisMode: () => 'gemini' },
+      '@/lib/foodTrialReview': foodTrialReview,
+      '@/lib/foodTrialUsage': { usageResetLabel: () => 'at 5 PM' },
+      '~/lib/aiConsent': { askAiConsent: async () => true },
+      '~/lib/appConfig': { useAiPaused: () => false },
+      '@/lib/analysisProgress': analysisProgress,
+      './AnalysisProgress': { AnalysisProgress: Empty },
+    }, { compile: true });
+    h.imports['~/fuel/AiTab'] = realAiModule;
+
+    const Sheet = loadNativeModule<{ default: ComponentType }>('app/log-food.tsx', h.imports, { compile: true }).default;
+    const host = document.createElement('div');
+    const localRoot = createRoot(host);
+    active.push(async () => { await act(async () => { localRoot.unmount(); }); });
+    await act(async () => { localRoot.render(createElement(Sheet)); });
+
+    const baselineMilk = milkRowRenders;
+    const baselineOats = oatsRowRenders;
+    const baselineAi = aiTabRenders;
+    const baselineHeader = headerTitleRenders;
+    expect(baselineMilk).toBeGreaterThanOrEqual(1);
+    expect(baselineOats).toBeGreaterThanOrEqual(1);
+    expect(baselineAi).toBeGreaterThanOrEqual(1);
+    expect(baselineHeader).toBeGreaterThanOrEqual(1);
+
+    // Tap + on Milk: ONLY Milk row re-renders; sibling Oats row, header title, and hidden AiTab do 0 extra renders!
+    const write = deferred<void>();
+    h.persistEntry.mockImplementationOnce(async (payload, _editingId, retryId) => {
+      h.entries.set(retryId!, payload);
+      await write.promise;
+    });
+    await act(async () => { h.captured.pressables['Add Milk'].onPress!(); });
+    expect(milkRowRenders).toBeGreaterThan(baselineMilk);
+    expect(oatsRowRenders).toBe(baselineOats);
+    expect(headerTitleRenders).toBe(baselineHeader);
+    expect(aiTabRenders).toBe(baselineAi);
+
+    await act(async () => { write.resolve(); });
+    await h.flush();
+    expect(h.captured.pressables['Milk added. Take it out']).toBeDefined();
+    expect(oatsRowRenders).toBe(baselineOats);
+    expect(headerTitleRenders).toBe(baselineHeader);
+    expect(aiTabRenders).toBe(baselineAi);
+
+    // Reloading saved meals or updating destination does NOT re-render hidden AiTab.
+    await act(async () => { h.captured.focus?.(); });
+    await h.flush();
+    expect(aiTabRenders).toBe(baselineAi);
   });
 });

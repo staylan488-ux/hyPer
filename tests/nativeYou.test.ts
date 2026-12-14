@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, Fragment, useEffect, type ComponentType, type PropsWithChildren, type ReactElement } from 'react';
+import { act, createElement, Fragment, useEffect, type ComponentType, type PropsWithChildren, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
@@ -37,6 +37,8 @@ type YouModule = {
   useTargetsLoaded: (what: 'targets' | 'profile') => { loaded: boolean; failed: boolean; retry: () => void };
   stageTargets: (draft: settingsUx.TargetDraft) => void;
   loadTargets: () => Promise<boolean>;
+  loadYou: (options?: { force?: boolean }) => Promise<void>;
+  useTargetsStore: { getState: () => { status: 'loading' | 'ready' | 'error' } };
 };
 
 function deferred<T>() {
@@ -84,12 +86,14 @@ function youHarness() {
       affected: action.undo_payload.kind === 'log_body_weight' ? 'weight' : 'nutrition',
     }),
   );
+  const loadSavedMeals = vi.fn(async () => ({ meals: [], error: null }));
   const refreshAfterWrite = vi.fn(async () => {});
   const useAppStore = create(() => ({
     macroTarget: null as typeof saved | null,
     nutritionProfile: null,
     macroTargetLoadedForUserId: null as string | null,
     nutritionProfileLoadedForUserId: null as string | null,
+    whoopConnection: null as { id: string } | null,
     updateMacroTarget: vi.fn<(target: unknown) => Promise<void>>(async () => {}),
     updateNutritionProfile: vi.fn<(input: unknown) => Promise<void>>(async () => {}),
     fetchTargetChange: vi.fn(async () => {}),
@@ -98,7 +102,7 @@ function youHarness() {
     syncWhoop: vi.fn(async () => null),
   }));
   const saves = { target: createSaveGate(), profile: createSaveGate() };
-  const useAuthStore = create(() => ({ user: { id: 'user-1' } as { id: string } | null }));
+  const useAuthStore = create(() => ({ user: { id: 'user-1' } as { id: string } | null, earlyAccess: false }));
   const openAuthSessionAsync = vi.fn<(url: string, returnTo: string, options: unknown) => Promise<{ type: string; url?: string }>>(
     async () => ({ type: 'success', url: 'app.hyper.mobile://settings?whoop=connected' }),
   );
@@ -126,7 +130,7 @@ function youHarness() {
     },
     '@/lib/mealComposition': { decodeMealComposition: () => null },
     '@/lib/nutritionProfile': { getNutritionProfile },
-    '@/lib/savedMeals': { loadSavedMeals: vi.fn(async () => ({ meals: [], error: null })) },
+    '@/lib/savedMeals': { loadSavedMeals },
     '@/lib/supabase': { supabase },
     '@/lib/weightDisplayCore': { getPreferredWeightUnit: () => 'lb', setPreferredWeightUnit: vi.fn() },
     '@/lib/weightHistory': weightHistory,
@@ -139,7 +143,7 @@ function youHarness() {
     '~/platform/previewFlag': { isPreviewActive: () => preview.active },
   };
   const you = loadNativeModule<YouModule>('lib/you.ts', imports);
-  return { you, reads, saves, health, preview, useAppStore, useAuthStore, openAuthSessionAsync, imports, getNutritionProfile, getBodyWeightHistorySince, getAllBodyWeights, deleteManualBodyWeight, listAgentGrants, revokeAgentGrant, listAgentActions, undoAgentAction, refreshAfterWrite };
+  return { you, reads, saves, health, preview, useAppStore, useAuthStore, openAuthSessionAsync, imports, getNutritionProfile, getBodyWeightHistorySince, getAllBodyWeights, deleteManualBodyWeight, loadSavedMeals, listAgentGrants, revokeAgentGrant, listAgentActions, undoAgentAction, refreshAfterWrite };
 }
 
 let root: Root | null = null;
@@ -259,14 +263,14 @@ describe('Edit targets opened before the targets are read', () => {
         },
         FormNote: text,
       },
-      '~/components/GlassButton': { GlassButton: () => null },
       '~/components/Label': { Label: Wrap },
       '~/components/Row': { Hairline: () => null },
       '~/components/Section': { Section: Wrap },
+      '~/components/SheetHeader': { SheetHeader: () => null },
       '~/lib/format': { formatWhole: (value: number) => String(Math.round(value)) },
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn() } },
-      '~/lib/leaveGuard': { useLeaveGuard: vi.fn() },
+      '~/lib/leaveGuard': { useLeaveGuard: vi.fn(() => (run: () => void = () => {}) => run()) },
       '~/lib/you': harness.you,
       '~/theme/blanc': { useBlanc: () => ({ ground: '#fff' }) },
     }).default;
@@ -423,16 +427,16 @@ describe('Calculate targets opened before the profile is read', () => {
       '~/components/BlancText': { BlancText: text },
       '~/components/Capsule': { Capsule: (props: ButtonProps) => { buttons[props.title] = props; return null; } },
       '~/components/Form': { ChoiceRow: () => null, FieldRow: (props: FieldProps) => { fields[props.label] = props; return null; }, FormNote: text },
-      '~/components/GlassButton': { GlassButton: () => null },
       '~/components/Label': { Label: Wrap },
       '~/components/RollingText': { RollingText: text },
       '~/components/Row': { Hairline: () => null, Row: () => null },
       '~/components/Section': { Section: Wrap },
+      '~/components/SheetHeader': { SheetHeader: () => null },
       '~/components/Stepper': { Stepper: () => null },
       '~/lib/format': { formatWhole: (value: number) => String(Math.round(value)) },
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn(), select: vi.fn() } },
-      '~/lib/leaveGuard': { useLeaveGuard: vi.fn() },
+      '~/lib/leaveGuard': { useLeaveGuard: vi.fn(() => (run: () => void = () => {}) => run()) },
       '~/lib/motion': { figureLayout: null },
       '~/lib/you': harness.you,
       '~/theme/blanc': { type: { field: {} }, useBlanc: () => ({ ground: '#fff', ink: '#000', pressed: '#eee', fill: '#ddd' }) },
@@ -722,6 +726,15 @@ type PressSeen = {
 type Modifier = Record<string, unknown> | null;
 type PickerSeen = { selection: string; onSelectionChange: (next: string) => void; modifiers?: Modifier[] };
 type HostSeen = { matchContents?: boolean | { vertical?: boolean; horizontal?: boolean }; style?: Record<string, unknown>; children?: ReactElement<PickerSeen> };
+type SectionListSeen = {
+  sections: Array<{ key?: string; title?: string; note?: string; data: unknown[] }>;
+  initialNumToRender?: number;
+  maxToRenderPerBatch?: number;
+  windowSize?: number;
+  stickySectionHeadersEnabled?: boolean;
+  keyExtractor?: (item: unknown, index: number) => string;
+};
+type SwipeSeen = { name: string; actions: Array<{ label: string; destructive?: boolean; onPress: () => void }> };
 type Seen = {
   charts?: ChartProps[];
   rows?: RowSeen[];
@@ -729,6 +742,8 @@ type Seen = {
   hosts?: HostSeen[];
   texts?: Array<{ modifiers?: Modifier[]; children?: unknown }>;
   sections?: Array<{ title: string; note?: string; action?: { title: string } }>;
+  lists?: SectionListSeen[];
+  swipes?: SwipeSeen[];
   scrolls?: Array<((event: unknown) => void) | undefined>;
   /** Each hold menu's actions, as drawn. */
   holds?: MenuAction[][];
@@ -796,13 +811,43 @@ function weightScreenImports(you: YouModule, seen: Seen) {
     'react-native': {
       ActivityIndicator: () => null,
       Alert: { alert: (title: string) => { seen.alerts?.push(title); } },
+      Platform: { OS: 'ios' },
       Pressable: (props: PropsWithChildren<PressSeen>) => {
         seen.presses?.push(props);
         return createElement(Fragment, null, props.children);
       },
       RefreshControl: () => null,
+      SectionList: (props: SectionListSeen & {
+        renderSectionHeader?: (info: { section: SectionListSeen['sections'][number] }) => ReactNode;
+        renderItem: (info: { item: unknown; index: number; section: SectionListSeen['sections'][number] }) => ReactNode;
+        ListHeaderComponent?: ReactNode;
+        ListEmptyComponent?: ReactNode;
+        ListFooterComponent?: ReactNode;
+        refreshControl?: ReactNode;
+      }) => {
+        seen.lists?.push(props);
+        if (props.sections.length === 0) {
+          return createElement(Fragment, null, props.refreshControl, props.ListHeaderComponent, props.ListEmptyComponent, props.ListFooterComponent);
+        }
+        const limit = props.initialNumToRender ?? Infinity;
+        let rendered = 0;
+        const nodes: ReactNode[] = [];
+        for (let sectionIndex = 0; sectionIndex < props.sections.length; sectionIndex += 1) {
+          if (rendered >= limit) break;
+          const section = props.sections[sectionIndex];
+          nodes.push(createElement(Fragment, { key: `h-${section.key ?? sectionIndex}` }, props.renderSectionHeader?.({ section })));
+          for (let index = 0; index < section.data.length && rendered < limit; index += 1) {
+            const item = section.data[index];
+            const key = props.keyExtractor ? props.keyExtractor(item, index) : `${sectionIndex}-${index}`;
+            nodes.push(createElement(Fragment, { key }, props.renderItem({ item, index, section })));
+            rendered += 1;
+          }
+        }
+        return createElement(Fragment, null, props.refreshControl, props.ListHeaderComponent, ...nodes, props.ListFooterComponent);
+      },
       View: Wrap,
     },
+    'react-native-safe-area-context': { initialWindowMetrics: { insets: { top: 59, bottom: 34, left: 0, right: 0 } } },
     'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
     '@/lib/bodyWeightSummary': bodyWeightSummary,
     '@/lib/weightDisplayCore': weightDisplayCore,
@@ -810,6 +855,7 @@ function weightScreenImports(you: YouModule, seen: Seen) {
     '@/lib/weightTrend': weightTrend,
     '~/components/BlancText': { BlancText: text },
     '~/components/Capsule': { Capsule: () => null },
+    '~/components/GlassField': { makeGlassScrollStir: () => () => {} },
     '~/components/HoldMenu': {
       ...holdMenu,
       hasHoldMenu: true,
@@ -827,11 +873,19 @@ function weightScreenImports(you: YouModule, seen: Seen) {
         return createElement(Fragment, null, props.children);
       },
     },
+    '~/components/SwipeRow': {
+      dismissOpenSwipeRow: () => {},
+      SwipeRow: (props: PropsWithChildren<SwipeSeen>) => {
+        seen.swipes?.push({ name: props.name, actions: props.actions });
+        return createElement(Fragment, null, props.children);
+      },
+    },
     '~/components/TabScroll': {
       TabScroll: (props: PropsWithChildren<{ onScroll?: (event: unknown) => void }>) => {
         seen.scrolls?.push(props.onScroll);
         return createElement(Fragment, null, props.children);
       },
+      tabBarCover: () => 83,
     },
     '~/components/WeighInRows': weighInRows,
     '~/components/WeightChart': { WeightChart: (props: ChartProps) => { seen.charts?.push(props); return null; } },
@@ -839,8 +893,10 @@ function weightScreenImports(you: YouModule, seen: Seen) {
     '~/lib/accessibility': silentAccessibility,
     '~/lib/haptics': { haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() } },
     '~/lib/motion': motion,
+    '~/lib/scrollRoom': { scrollRoomExtra: () => 0 },
     '~/lib/weightRate': weightRate,
     '~/lib/weightTrendLine': weightTrendLine,
+    '~/lib/workoutBar': { useWorkoutBarShown: () => false },
     '~/lib/you': you,
     '~/theme/blanc': { space: { gutter: 20, inset: 16, section: 32 }, useBlanc: () => ({ label: '#fff' }), figureLead: () => 0, restingFigure: {} },
   };
@@ -888,8 +944,8 @@ function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof yo
   return loadNativeModule<{ default: ComponentType }>('app/(tabs)/you/index.tsx', imports, options).default;
 }
 
-function loadWeighInsScreen(you: YouModule, seen: Seen) {
-  return loadNativeModule<{ default: ComponentType }>('app/(tabs)/you/weigh-ins.tsx', weightScreenImports(you, seen)).default;
+function loadWeighInsScreen(you: YouModule, seen: Seen, options: { compile?: boolean } = {}) {
+  return loadNativeModule<{ default: ComponentType }>('app/(tabs)/you/weigh-ins.tsx', weightScreenImports(you, seen), options).default;
 }
 
 // The chart's range picker (Units is the other one on the page).
@@ -1046,25 +1102,35 @@ describe('Weigh-in rows', () => {
 describe('All weigh-ins with a long history', () => {
   afterEach(() => { clock.key = ''; });
 
-  it('opens with about a screenful of rows and adds more as the end comes near', async () => {
+  it('virtualizes weigh-ins in SectionList with a bounded initial draw, preserves swipe delete, and compiles under React Compiler', async () => {
     clock.key = '2026-11-05';
     const { harness, you } = youWeights();
     harness.getAllBodyWeights.mockResolvedValue(
       Array.from({ length: 200 }, (_, index) => weighIn(`w${index}`, 80, dateFns.subDays(new Date(2026, 10, 5, 8), index).toISOString())),
     );
     const rows: RowSeen[] = [];
-    const scrolls: NonNullable<Seen['scrolls']> = [];
-    await mount(createElement(loadWeighInsScreen(you, { rows, scrolls })));
-    const drawn = () => new Set(rows.slice(-400).map((row) => row.title)).size;
-    rows.length = 0;
-    await act(async () => { root!.render(createElement(loadWeighInsScreen(you, { rows, scrolls }))); });
+    const lists: SectionListSeen[] = [];
+    const swipes: SwipeSeen[] = [];
+    const Screen = loadWeighInsScreen(you, { rows, lists, swipes }, { compile: true });
+    await mount(createElement(Screen));
+    const drawn = () => new Set(rows.map((row) => row.title)).size;
     expect(drawn()).toBe(16);
 
-    // Scrolled to within the last screen or so of what is drawn.
-    const nearEnd = { nativeEvent: { contentOffset: { y: 400 }, contentSize: { height: 1_500 }, layoutMeasurement: { height: 800 } } };
-    rows.length = 0;
-    await act(async () => { scrolls.at(-1)!(nearEnd); });
-    expect(drawn()).toBe(36);
+    const list = lists.at(-1)!;
+    expect(list.initialNumToRender).toBe(16);
+    expect(list.maxToRenderPerBatch).toBe(16);
+    expect(list.windowSize).toBe(7);
+    expect(list.stickySectionHeadersEnabled).toBe(false);
+    // All 200 entries are handed to SectionList grouped by month so it can virtualize and recycle rows on scroll.
+    const totalItems = list.sections.reduce((sum, section) => sum + section.data.length, 0);
+    expect(totalItems).toBe(200);
+
+    // Swipe-to-delete on a manual weigh-in deletes it optimistically.
+    const firstSwipe = swipes.find((swipe) => swipe.actions.some((action) => action.label === 'Delete'));
+    expect(firstSwipe).toBeDefined();
+    await act(async () => { firstSwipe!.actions[0].onPress(); });
+    expect(harness.deleteManualBodyWeight).toHaveBeenCalledWith('user-1', 'w0');
+    expect(you.useWeightStore.getState().all?.some((entry) => entry.id === 'w0')).toBe(false);
   });
 });
 
@@ -1718,6 +1784,37 @@ describe('AI agents in Connections', () => {
     harness.listAgentActions.mockResolvedValueOnce({ actions: [], tableMissing: true });
     await act(async () => { await you.loadAgentActions(); });
     expect(sections.some((section) => section.title === 'Recent activity')).toBe(false);
+  });
+});
+
+describe('loadYou query deduplication', () => {
+  it('avoids overlapping weight, saved-meal, loaded-target and non-eligible WHOOP queries', async () => {
+    const { harness, you } = youWeights();
+    const recent = weighIn('w1', 80, new Date().toISOString());
+    const older = weighIn('w0', 79, '2025-01-01T12:00:00Z');
+    harness.getAllBodyWeights.mockResolvedValue([recent, older]);
+    harness.useAppStore.setState({ macroTargetLoadedForUserId: 'user-1', nutritionProfileLoadedForUserId: 'user-1' });
+
+    await you.loadYou();
+
+    // Only one full weight read populates both `all` and recent `history`.
+    expect(harness.getAllBodyWeights).toHaveBeenCalledTimes(1);
+    expect(harness.getBodyWeightHistorySince).not.toHaveBeenCalled();
+    expect(you.useWeightStore.getState().all?.map((entry) => entry.id)).toEqual(['w1', 'w0']);
+    expect(you.useWeightStore.getState().history.map((entry) => entry.id)).toEqual(['w1']);
+    expect(harness.listAgentGrants).toHaveBeenCalledTimes(1);
+    expect(harness.loadSavedMeals).not.toHaveBeenCalled();
+    expect(harness.reads).toHaveLength(0);
+    expect(harness.useAppStore.getState().fetchWhoopConnection).not.toHaveBeenCalled();
+    expect(you.useTargetsStore.getState().status).toBe('ready');
+
+    // Pull-to-refresh (`force: true`) still refreshes targets, and eligible accounts still refresh WHOOP.
+    harness.useAuthStore.setState({ earlyAccess: true });
+    const forced = you.loadYou({ force: true });
+    expect(harness.reads).toHaveLength(1);
+    harness.reads[0].resolve({ data: saved, error: null });
+    await forced;
+    expect(harness.useAppStore.getState().fetchWhoopConnection).toHaveBeenCalledTimes(1);
   });
 });
 

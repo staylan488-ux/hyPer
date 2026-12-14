@@ -1,9 +1,10 @@
-// A small on-device trail of auth timing events, for diagnosing stalls like a
-// set save stuck behind a token refresh after iOS resumes the app. It stays on
-// the device: memory plus a capped localStorage copy, never sent anywhere.
+// A small in-memory trail of auth timing events, for diagnosing stalls like a
+// set save stuck behind a token refresh after iOS resumes the app. Kept only in
+// memory (never written to SQLite localStorage or sent anywhere).
 // Entries carry event names, outcomes and durations only — never tokens,
 // emails, user ids or server messages.
-export const AUTH_DIAGNOSTICS_STORAGE_KEY = 'hyper:auth-diagnostics';
+import { isLocalDev, isTestRuntime } from '@/lib/env';
+
 export const AUTH_DIAGNOSTICS_LIMIT = 50;
 
 export type AuthDiagnosticEvent =
@@ -26,27 +27,7 @@ export interface AuthDiagnostic {
   detail?: string;
 }
 
-let entries: AuthDiagnostic[] | null = null;
-
-function storage(): Storage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function load(): AuthDiagnostic[] {
-  if (entries) return entries;
-  entries = [];
-  try {
-    const parsed: unknown = JSON.parse(storage()?.getItem(AUTH_DIAGNOSTICS_STORAGE_KEY) ?? '[]');
-    if (Array.isArray(parsed)) entries = parsed.slice(-AUTH_DIAGNOSTICS_LIMIT) as AuthDiagnostic[];
-  } catch {
-    // A corrupt copy starts a fresh trail.
-  }
-  return entries;
-}
+let entries: AuthDiagnostic[] = [];
 
 export function recordAuthDiagnostic(
   event: AuthDiagnosticEvent,
@@ -54,31 +35,20 @@ export function recordAuthDiagnostic(
 ): void {
   try {
     const entry: AuthDiagnostic = { at: new Date().toISOString(), event, ...fields };
-    const list = load();
-    list.push(entry);
-    if (list.length > AUTH_DIAGNOSTICS_LIMIT) list.splice(0, list.length - AUTH_DIAGNOSTICS_LIMIT);
-    try {
-      storage()?.setItem(AUTH_DIAGNOSTICS_STORAGE_KEY, JSON.stringify(list));
-    } catch {
-      // Memory still holds the trail when storage is full or unavailable.
-    }
-    if (import.meta.env.DEV && import.meta.env.MODE !== 'test') console.info('[auth]', event, fields);
+    entries.push(entry);
+    if (entries.length > AUTH_DIAGNOSTICS_LIMIT) entries.splice(0, entries.length - AUTH_DIAGNOSTICS_LIMIT);
+    if (isLocalDev() && !isTestRuntime()) console.info('[auth]', event, fields);
   } catch {
     // Diagnostics must never affect the app.
   }
 }
 
 export function readAuthDiagnostics(): AuthDiagnostic[] {
-  return [...load()];
+  return [...entries];
 }
 
 export function clearAuthDiagnostics(): void {
   entries = [];
-  try {
-    storage()?.removeItem(AUTH_DIAGNOSTICS_STORAGE_KEY);
-  } catch {
-    // ignore
-  }
 }
 
 // A short, PII-free label for a failure: the error's class name or status.

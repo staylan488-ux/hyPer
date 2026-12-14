@@ -1,10 +1,8 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, useColorScheme, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  runOnJS,
-  runOnUI,
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
@@ -13,12 +11,13 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { useReduceMotion } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { liftShadow } from '~/lib/liftShadow';
 import { blockExit, rowEnter } from '~/lib/motion';
-import { radius, useBlanc } from '~/theme/blanc';
+import { radius, useBlanc, useBlancTheme } from '~/theme/blanc';
 
 import { dismissOpenSwipeRow, holdRowPresses, releaseRowPresses } from './SwipeRow';
 
@@ -156,11 +155,11 @@ export function DragList({ items, enabled, onMove, onHold, onDragging, revision 
   // signature or revision does.
   useEffect(() => {
     const next = signature ? signature.split('|') : [];
-    runOnUI(() => {
+    scheduleOnUI(() => {
       'worklet';
       if (active.get() === null) order.set(next);
       else pending.set(next);
-    })();
+    });
   }, [signature, revision, active, order, pending]);
 
   // The rows call the latest handlers through these stable ones, so a parent
@@ -199,10 +198,11 @@ export function DragList({ items, enabled, onMove, onHold, onDragging, revision 
   );
   const box = useAnimatedStyle(() => ({ height: height.get() ?? totalOf(order.get(), heights.get(), gap) }));
 
+  const RowComponent = cards ? CardDragRow : ListDragRow;
   return (
     <Animated.View style={box}>
       {items.map((item) => (
-        <DragRow
+        <RowComponent
           key={item.key}
           id={item.key}
           shared={shared}
@@ -211,13 +211,13 @@ export function DragList({ items, enabled, onMove, onHold, onDragging, revision 
           onHold={hold}
           onDragging={dragging}>
           {item.node}
-        </DragRow>
+        </RowComponent>
       ))}
     </Animated.View>
   );
 }
 
-function DragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: {
+type DragRowProps = {
   id: string;
   shared: Shared;
   enabled: boolean;
@@ -225,10 +225,10 @@ function DragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: 
   onHold?: (key: string) => void;
   onDragging?: (dragging: boolean) => void;
   children: ReactNode;
-}) {
-  const c = useBlanc();
-  const dark = useColorScheme() === 'dark';
-  const { order, pending, heights, active, startTop, dragY, lift, gap, cards, shown, shrink } = shared;
+};
+
+function useDragRow({ id, shared, enabled, onMove, onHold, onDragging }: Omit<DragRowProps, 'children'>) {
+  const { order, pending, heights, active, startTop, dragY, lift, gap, cards, shown } = shared;
   // This row's resting place; it glides to a new one as rows move around it.
   const top = useSharedValue<number | null>(null);
   const startIndex = useSharedValue(-1);
@@ -273,7 +273,7 @@ function DragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: 
         startIndex.set(order.get().indexOf(id));
         dragY.set(0);
         lift.set(withSpring(1, { damping: 18, stiffness: 320 }));
-        runOnJS(lifted)();
+        scheduleOnRN(lifted);
       })
       .onUpdate((event) => {
         const list = order.get();
@@ -302,7 +302,7 @@ function DragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: 
         }
         if (next !== list) {
           order.set(next);
-          runOnJS(haptics.select)();
+          scheduleOnRN(haptics.select);
         }
       })
       .onEnd((event) => {
@@ -311,7 +311,7 @@ function DragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: 
         const index = order.get().indexOf(id);
         const moved = index !== startIndex.get();
         const held = Math.abs(event.translationY) < HOLD_SLOP && Math.abs(event.translationX) < HOLD_SLOP;
-        runOnJS(setDown)(moved, index, held);
+        scheduleOnRN(setDown, moved, index, held);
       })
       .onFinalize(() => {
         if (active.get() !== id) return;
@@ -335,14 +335,71 @@ function DragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: 
       });
   }, [enabled, id, onDragging, onMove, onHold, active, startTop, startIndex, order, pending, heights, dragY, lift, gap, cards, shown]);
 
+  const measure = (height: number) => {
+    // Merged on the UI thread: a write from here lands later, so rows laid
+    // out together would each copy the same old heights and drop the others.
+    heights.modify((value) => {
+      'worklet';
+      return value[id] === height ? value : { ...value, [id]: height };
+    }, false);
+  };
+
+  return { top, pan, measure };
+}
+
+/** A page group row (`cards` mode): only registers the 2 animated styles used by glass cards. */
+function CardDragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: DragRowProps) {
+  const { c, dark } = useBlancTheme();
+  const { active, startTop, dragY, lift, shown, shrink } = shared;
+  const { top, pan, measure } = useDragRow({ id, shared, enabled, onMove, onHold, onDragging });
+
   const place = useAnimatedStyle(() => {
     const isActive = active.get() === id;
     const y = isActive ? startTop.get() + dragY.get() : (top.get() ?? 0);
     const raised = isActive ? lift.get() : 0;
-    if (cards) {
-      // A group draws in a little as its card arrives; the held one stays nearer its own size, above the rest.
-      return { transform: [{ translateY: y }, { scale: 1 - shrink * shown.get() + 0.02 * raised }], zIndex: isActive ? 10 : 0 };
-    }
+    // A group draws in a little as its card arrives; the held one stays nearer its own size, above the rest.
+    return { transform: [{ translateY: y }, { scale: 1 - shrink * shown.get() + 0.02 * raised }], zIndex: isActive ? 10 : 0 };
+  });
+  // A group's card: its edge and (before Liquid Glass) its fill fade with the cards; the held one casts the lift's shadow.
+  const card = useAnimatedStyle(() => ({
+    opacity: shown.get(),
+    boxShadow: liftShadow(active.get() === id ? lift.get() : 0),
+  }));
+
+  const corners = { borderRadius: CARD_RADIUS, borderCurve: 'continuous' as const };
+  return (
+    <GestureDetector gesture={pan}>
+      <Animated.View
+        entering={rowEnter}
+        exiting={blockExit}
+        onLayout={(event) => measure(event.nativeEvent.layout.height)}
+        style={[{ position: 'absolute', left: 0, right: 0, top: 0 }, place]}>
+        {/* The card fades with `shown`; its glass is only there while the cards are, so the bare page draws no glass at all. */}
+        <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: -CARD_PAD, bottom: -CARD_PAD }, corners, card]}>
+          {glassAvailable ? (
+            shared.glass ? <GlassView glassEffectStyle="regular" tintColor={dark ? undefined : 'rgba(255,255,255,0.9)'} style={[StyleSheet.absoluteFill, corners]} /> : null
+          ) : (
+            <View style={[StyleSheet.absoluteFill, corners, { backgroundColor: c.label }]} />
+          )}
+          {/* A hairline edge, so a card reads on true black, where glass has nothing behind it to bend. */}
+          <View style={[StyleSheet.absoluteFill, corners, { borderWidth: StyleSheet.hairlineWidth, borderColor: c.hairline }]} />
+        </Animated.View>
+        <View>{children}</View>
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
+/** A plain list row: lifts into its own surface with hairlines between rows. */
+function ListDragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: DragRowProps) {
+  const c = useBlanc();
+  const { order, active, startTop, dragY, lift } = shared;
+  const { top, pan, measure } = useDragRow({ id, shared, enabled, onMove, onHold, onDragging });
+
+  const place = useAnimatedStyle(() => {
+    const isActive = active.get() === id;
+    const y = isActive ? startTop.get() + dragY.get() : (top.get() ?? 0);
+    const raised = isActive ? lift.get() : 0;
     // Rows sit on the page with no card; a lifted row is a card of its own.
     const corner = radius.label * raised;
     return {
@@ -355,47 +412,10 @@ function DragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: 
   // The lifted row's own surface: it fades in as the row rises and out as it
   // settles, so a row at rest is transparent like the page under it.
   const surface = useAnimatedStyle(() => ({ opacity: active.get() === id ? lift.get() : 0 }));
-  // A group's card: its edge and (before Liquid Glass) its fill fade with the cards; the held one casts the lift's shadow.
-  const card = useAnimatedStyle(() => ({ boxShadow: liftShadow(active.get() === id ? lift.get() : 0) }));
-  const cardFace = useAnimatedStyle(() => ({ opacity: shown.get() }));
   // The rule above a row shows only where a row sits above it, and never on a lifted one.
   const rule = useAnimatedStyle(() => ({
     opacity: order.get().indexOf(id) > 0 && active.get() !== id ? 1 : 0,
   }));
-
-  const measure = (height: number) => {
-    // Merged on the UI thread: a write from here lands later, so rows laid
-    // out together would each copy the same old heights and drop the others.
-    heights.modify((value) => {
-      'worklet';
-      return value[id] === height ? value : { ...value, [id]: height };
-    }, false);
-  };
-
-  if (cards) {
-    const corners = { borderRadius: CARD_RADIUS, borderCurve: 'continuous' as const };
-    return (
-      <GestureDetector gesture={pan}>
-        <Animated.View
-          entering={rowEnter}
-          exiting={blockExit}
-          onLayout={(event) => measure(event.nativeEvent.layout.height)}
-          style={[{ position: 'absolute', left: 0, right: 0, top: 0 }, place]}>
-          {/* The card fades with `shown`; its glass is only there while the cards are, so the bare page draws no glass at all. */}
-          <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: -CARD_PAD, bottom: -CARD_PAD }, corners, card, cardFace]}>
-            {glassAvailable ? (
-              shared.glass ? <GlassView glassEffectStyle="regular" tintColor={dark ? undefined : 'rgba(255,255,255,0.9)'} style={[StyleSheet.absoluteFill, corners]} /> : null
-            ) : (
-              <View style={[StyleSheet.absoluteFill, corners, { backgroundColor: c.label }]} />
-            )}
-            {/* A hairline edge, so a card reads on true black, where glass has nothing behind it to bend. */}
-            <View style={[StyleSheet.absoluteFill, corners, { borderWidth: StyleSheet.hairlineWidth, borderColor: c.hairline }]} />
-          </Animated.View>
-          <View>{children}</View>
-        </Animated.View>
-      </GestureDetector>
-    );
-  }
 
   return (
     <GestureDetector gesture={pan}>

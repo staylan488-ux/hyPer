@@ -1,8 +1,7 @@
 import { DatePicker, Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { datePickerStyle, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { addDays, format, parseISO } from 'date-fns';
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { buildFixedWeekdays, buildPlanSchedule, orderTrainingWeekdays, savePlanSchedule, type PlanMode, type PlanSchedule } from '@/lib/planSchedule';
@@ -12,11 +11,11 @@ import type { Split, SplitDay } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { ChoiceRow, FormNote } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
-import { announce, useLargeText } from '~/lib/accessibility';
+import { SheetHeader } from '~/components/SheetHeader';
+import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { useScheduleRevision, useTodayPlan } from '~/lib/today';
@@ -50,7 +49,6 @@ export default function ScheduleSheet() {
 
 function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSchedule | null; upNext: SplitDay | null | undefined }) {
   const c = useBlanc();
-  const large = useLargeText();
   const userId = useAuthStore((state) => state.user?.id);
   const bump = useScheduleRevision((state) => state.bump);
   const dayCount = split.days.length;
@@ -87,14 +85,12 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
     mode !== opened.mode ||
     (mode === 'fixed' && weekdays.join() !== opened.weekdays) ||
     flexDayIndex !== defaultFlexIndex;
-  const [done, setDone] = useState(false);
-  useLeaveGuard(changed && !done, { title: 'Discard schedule changes?' });
-  useEffect(() => {
-    if (done) router.back();
-  }, [done]);
+  const submitted = useRef(false);
+  const leave = useLeaveGuard(changed, { title: 'Discard schedule changes?' });
 
   const save = () => {
-    if (!userId || done || flexWaiting || noTrainingDays) return;
+    if (!userId || submitted.current || flexWaiting || noTrainingDays) return;
+    submitted.current = true;
     // Read again here: the one above is kept with the choice, so a sheet left
     // open past midnight would start the plan on yesterday.
     savePlanSchedule(userId, buildPlanSchedule(split, {
@@ -103,7 +99,7 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
     bump();
     haptics.success();
     announce('Schedule saved');
-    setDone(true);
+    leave();
   };
 
   const select = <T,>(setter: (value: T) => void) => (value: T) => {
@@ -121,18 +117,7 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 40 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <BlancText variant="headline" accessibilityRole="header">
-            Schedule
-          </BlancText>
-          <BlancText variant="footnote" tone="graphite" numberOfLines={large ? undefined : 1} style={large ? { textAlign: 'center' } : undefined}>
-            {split.name}
-          </BlancText>
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title="Schedule" subtitle={split.name} />
 
       <Section title="Day 1" style={{ marginTop: 18 }}>
         <Host ignoreSafeArea="all" matchContents={{ vertical: true }} style={{ marginHorizontal: space.inset }}>

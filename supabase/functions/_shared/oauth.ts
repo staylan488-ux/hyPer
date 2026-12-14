@@ -1,20 +1,10 @@
 // Provider-agnostic OAuth helpers used by the WHOOP Edge Functions and kept
 // reusable for future integrations:
-// CORS, JSON responses, and the stateless HMAC-signed OAuth `state` parameter
-// that binds a browser callback to the Supabase user who initiated it.
+// Stateless HMAC-signed OAuth `state` parameter that binds a browser callback
+// to the Supabase user who initiated it. Generic CORS/JSON helpers live in
+// ./http.ts and are re-exported here for existing callers.
 
-export const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-};
-
-export function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
-}
+export { corsHeaders, jsonResponse } from './http.ts';
 
 /* ── Stateless signed OAuth state: base64url(payload).base64url(hmac) ── */
 
@@ -26,7 +16,7 @@ function base64UrlEncode(bytes: Uint8Array): string {
   return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-function base64UrlDecode(input: string): Uint8Array {
+function base64UrlDecode(input: string) {
   const padded = input.replace(/-/g, '+').replace(/_/g, '/');
   const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
   return Uint8Array.from(binary, (c) => c.charCodeAt(0));
@@ -63,20 +53,17 @@ export interface OAuthStatePayload {
   userId: string;
   expiresAtMs: number;
   nonce: string;
-  returnTo?: string;
 }
 
 export async function signOAuthState(
   secret: string,
   userId: string,
   ttlMs = 10 * 60 * 1000,
-  returnTo?: string,
 ): Promise<string> {
   const payload: OAuthStatePayload = {
     userId,
     expiresAtMs: Date.now() + ttlMs,
     nonce: crypto.randomUUID(),
-    ...(returnTo ? { returnTo } : {}),
   };
   const encoded = base64UrlEncode(encoder.encode(JSON.stringify(payload)));
   const mac = base64UrlEncode(await hmacSha256(secret, encoded));
@@ -92,7 +79,6 @@ export async function verifyOAuthState(secret: string, state: string): Promise<O
   try {
     const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(encoded))) as OAuthStatePayload;
     if (!payload.userId || typeof payload.expiresAtMs !== 'number') return null;
-    if (payload.returnTo !== undefined && typeof payload.returnTo !== 'string') return null;
     if (payload.expiresAtMs < Date.now()) return null;
     return payload;
   } catch {

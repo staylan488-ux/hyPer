@@ -50,7 +50,20 @@ const announce = vi.fn();
 let shownTrail: string[] | null = null;
 const openSettings = vi.fn();
 const enterManually = vi.fn();
-const logger = { purpose: 'log', editing: null, beginBusy: () => noop, beginSave: () => noop, when: {}, groups: [], reloadSavedMeals: noop, complete: noop, addIngredients: noop, enterManually };
+const logger = {
+  purpose: 'log',
+  editing: null,
+  selectedKey: '2026-11-03',
+  beginBusy: () => noop,
+  beginSave: () => noop,
+  when: {},
+  groups: [],
+  getDestination: () => ({ when: logger.when, groups: logger.groups }),
+  reloadSavedMeals: noop,
+  complete: noop,
+  addIngredients: noop,
+  enterManually,
+};
 // The answer to "Send this to Google Gemini?": allowed unless a test says otherwise.
 let allowed = true;
 const askAiConsent = vi.fn(async () => allowed);
@@ -148,18 +161,18 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
       return createElement('section', { 'data-progress': 'yes' });
     },
   },
-  './context': { useLogger: () => logger },
-  './PhotoTab': {
+  './context': { useLoggerActions: () => logger, useLoggerState: () => logger },
+  './photoPicker': {
     CAMERA_OFF,
     prepareImage: async () => ({ imageBase64: 'b64', mimeType: 'image/jpeg' }),
     pickFoodPhoto: pick,
     foodPickerUp: () => up,
-    // a photo's menu (PhotoTab holds it as up until it answers)
+    // a photo's menu (photoPicker holds it as up until it answers)
     showPhotoChoices: (options: { options: string[] }, callback: (index: number) => Promise<void>) => { sheetOptions = options; sheet = callback; },
     dropPhotoChoices: noop,
   },
   './WhenBlock': { WhenBlock: Empty },
-});
+}, { compile: true });
 
 const shot: Photo = { uri: 'shot', width: 10, height: 10 };
 let current: Draft;

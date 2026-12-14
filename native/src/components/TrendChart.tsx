@@ -1,5 +1,5 @@
 import { differenceInCalendarDays, format, parseISO } from 'date-fns';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
@@ -8,7 +8,7 @@ import { linearScale, monotonePath } from '@/lib/chartGeometry';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { weightScale } from '~/lib/weightChartScale';
-import { useBlanc } from '~/theme/blanc';
+import { useBlanc, type Palette } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
 
@@ -83,32 +83,50 @@ export function TrendChart({
     return { line, path: monotonePath(line), radius, grid };
   }, [points, width, plotWidth, height, minSpan]);
 
+  // A tap reads one session; holding then sliding reads them in turn. Sliding
+  // straight away is left to the page (scrolling, or iOS's swipe back).
+  // Memoized on geometry only so scrubbing never reconstructs gestures.
+  const gesture = useMemo(() => {
+    // The session nearest a finger.
+    const indexAt = (x: number): number | null => {
+      if (!geometry) return null;
+      let best = 0;
+      geometry.line.forEach((point, index) => {
+        if (Math.abs(point.x - x) < Math.abs(geometry.line[best].x - x)) best = index;
+      });
+      return best;
+    };
+    const select = (x: number) => {
+      const index = indexAt(x);
+      if (index === null) return;
+      setActive((current) => {
+        if (current === index) return current;
+        haptics.select();
+        return index;
+      });
+    };
+    // A tap on the session already read puts the summary back.
+    const tap = (x: number) => {
+      const index = indexAt(x);
+      if (index === null) return;
+      haptics.select();
+      setActive((current) => (current === index ? null : index));
+    };
+    return Gesture.Exclusive(
+      Gesture.Pan()
+        .activateAfterLongPress(160)
+        .runOnJS(true)
+        .onStart((event) => select(event.x))
+        .onUpdate((event) => select(event.x))
+        .onEnd(() => setActive(null)),
+      Gesture.Tap()
+        .runOnJS(true)
+        .onEnd((event) => tap(event.x)),
+    );
+  }, [geometry]);
+
   if (points.length < 2) return null;
 
-  // The session nearest a finger.
-  const indexAt = (x: number): number | null => {
-    if (!geometry) return null;
-    let best = 0;
-    geometry.line.forEach((point, index) => {
-      if (Math.abs(point.x - x) < Math.abs(geometry.line[best].x - x)) best = index;
-    });
-    return best;
-  };
-  const select = (x: number) => {
-    const index = indexAt(x);
-    if (index === null) return;
-    setActive((current) => {
-      if (current !== index) haptics.select();
-      return index;
-    });
-  };
-  // A tap on the session already read puts the summary back.
-  const tap = (x: number) => {
-    const index = indexAt(x);
-    if (index === null) return;
-    haptics.select();
-    setActive((current) => (current === index ? null : index));
-  };
   // VoiceOver: the first swipe reads the latest session, then one at a time.
   const step = (direction: 1 | -1) => {
     const last = points.length - 1;
@@ -116,19 +134,6 @@ export function TrendChart({
     if (next !== chosen) haptics.select();
     setActive(next);
   };
-  // A tap reads one session; holding then sliding reads them in turn. Sliding
-  // straight away is left to the page (scrolling, or iOS's swipe back).
-  const gesture = Gesture.Exclusive(
-    Gesture.Pan()
-      .activateAfterLongPress(160)
-      .runOnJS(true)
-      .onStart((event) => select(event.x))
-      .onUpdate((event) => select(event.x))
-      .onEnd(() => setActive(null)),
-    Gesture.Tap()
-      .runOnJS(true)
-      .onEnd((event) => tap(event.x)),
-  );
 
   const selected = chosen !== null ? points[chosen] : null;
   const firstDay = parseISO(points[0].day);
@@ -167,20 +172,12 @@ export function TrendChart({
             if (event.nativeEvent.actionName === 'decrement') step(-1);
           }}>
           {width > 0 && geometry ? (
-            <Svg width={width} height={height} style={{ overflow: 'visible' }}>
-              {geometry.grid.map((tick) => (
-                <Line key={tick.value} x1={0} x2={plotRight} y1={tick.y} y2={tick.y} stroke={c.hairline} strokeWidth={tick.axis ? 1 : 0.5} />
-              ))}
-              <Path d={geometry.path} stroke={c.ink} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-              {geometry.line.map((point, index) => (
-                <Circle key={index} cx={point.x} cy={point.y} r={geometry.radius} fill={c.mark} />
-              ))}
-              {activePoint ? (
-                <>
-                  <Line x1={activePoint.x} x2={activePoint.x} y1={0} y2={height} stroke={c.hairline} strokeWidth={1} />
-                  <Circle cx={activePoint.x} cy={activePoint.y} r={4.5} fill={c.ink} stroke={c.ground} strokeWidth={2} />
-                </>
-              ) : null}
+            <StaticTrendPlot width={width} height={height} plotRight={plotRight} geometry={geometry} c={c} />
+          ) : null}
+          {width > 0 && activePoint ? (
+            <Svg width={width} height={height} pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
+              <Line x1={activePoint.x} x2={activePoint.x} y1={0} y2={height} stroke={c.hairline} strokeWidth={1} />
+              <Circle cx={activePoint.x} cy={activePoint.y} r={4.5} fill={c.ink} stroke={c.ground} strokeWidth={2} />
             </Svg>
           ) : null}
           {/* The scale, for sight; VoiceOver reads each session's figures instead. */}
@@ -224,3 +221,37 @@ export function TrendChart({
     </View>
   );
 }
+
+type TrendGeometry = {
+  line: Array<{ x: number; y: number }>;
+  path: string;
+  radius: number;
+  grid: Array<{ value: number; y: number; axis: boolean; label: string }>;
+};
+
+/** Static chart layer memoized on geometry, size, and theme so scrubbing only updates the 2-node overlay. */
+const StaticTrendPlot = memo(function StaticTrendPlot({
+  width,
+  height,
+  plotRight,
+  geometry,
+  c,
+}: {
+  width: number;
+  height: number;
+  plotRight: number;
+  geometry: TrendGeometry;
+  c: Palette;
+}) {
+  return (
+    <Svg width={width} height={height} style={{ overflow: 'visible' }}>
+      {geometry.grid.map((tick) => (
+        <Line key={tick.value} x1={0} x2={plotRight} y1={tick.y} y2={tick.y} stroke={c.hairline} strokeWidth={tick.axis ? 1 : 0.5} />
+      ))}
+      <Path d={geometry.path} stroke={c.ink} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      {geometry.line.map((point, index) => (
+        <Circle key={index} cx={point.x} cy={point.y} r={geometry.radius} fill={c.mark} />
+      ))}
+    </Svg>
+  );
+});

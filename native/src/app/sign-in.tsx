@@ -44,7 +44,13 @@ export default function SignIn() {
   const insets = useSafeAreaInsets();
   const large = useLargeText();
   const rise = useIntroRise();
-  const { signIn, signUp, resendSignupConfirmation, requestPasswordReset, signInWithGoogle, signInWithApple, loading } = useAuthStore();
+  const loading = useAuthStore((state) => state.loading);
+  const signIn = useAuthStore((state) => state.signIn);
+  const signUp = useAuthStore((state) => state.signUp);
+  const resendSignupConfirmation = useAuthStore((state) => state.resendSignupConfirmation);
+  const requestPasswordReset = useAuthStore((state) => state.requestPasswordReset);
+  const signInWithGoogle = useAuthStore((state) => state.signInWithGoogle);
+  const signInWithApple = useAuthStore((state) => state.signInWithApple);
   // A reset or confirmation link that couldn't sign in says so here.
   const linkError = useAuthLinkError((state) => state.message);
 

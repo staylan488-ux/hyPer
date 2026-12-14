@@ -1,7 +1,5 @@
-import { endOfWeek, format, startOfWeek } from 'date-fns';
-
+import { trainingWeekRange as trainingWeekBounds } from '@/lib/dates';
 import { addMovementSets, type MuscleSets, type MuscleSource } from '@/lib/muscleVolume';
-import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import type { MuscleGroup, MuscleVolume } from '@/types';
 
 export type CompletedSetRow = {
@@ -16,10 +14,8 @@ export type WeeklyVolumeWorkoutRow = {
 // The Monday-to-Sunday training week containing `now`, as local
 // 'yyyy-MM-dd' dates for the workouts date filter.
 export function trainingWeekRange(now: Date): { weekStart: string; weekEnd: string } {
-  return {
-    weekStart: format(startOfWeek(now, TRAINING_WEEK), 'yyyy-MM-dd'),
-    weekEnd: format(endOfWeek(now, TRAINING_WEEK), 'yyyy-MM-dd'),
-  };
+  const { start, end } = trainingWeekBounds(now);
+  return { weekStart: start, weekEnd: end };
 }
 
 /**

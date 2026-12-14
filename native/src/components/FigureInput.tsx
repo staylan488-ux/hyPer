@@ -20,7 +20,10 @@ type FigureInputProps = Omit<TextInputProps, 'style'> & { ref?: Ref<TextField>; 
  */
 export function FigureInput({ ref, value, fontSize, placeholder = '–', keyboardType, returnKeyType, ...rest }: FigureInputProps) {
   const c = useBlanc();
-  const [width, setWidth] = useState(0);
+  const text = value || placeholder;
+  // Estimate initial width before onLayout lands so frame 1 never collapses to 2 pt.
+  const [measured, setMeasured] = useState<number | null>(null);
+  const width = measured ?? Math.max(1, text.length) * fontSize * 0.62;
   const fieldWidth = Math.ceil(width) + 2;
   const slop = Math.max(0, Math.ceil((44 - fieldWidth) / 2));
   const style: TextStyle[] = [
@@ -34,7 +37,10 @@ export function FigureInput({ ref, value, fontSize, placeholder = '–', keyboar
       <Text
         maxFontSizeMultiplier={FIGURE_MAX_SCALE}
         style={[...style, { position: 'absolute', opacity: 0 }]}
-        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+        onLayout={(event) => {
+          const next = event.nativeEvent.layout.width;
+          setMeasured((prev) => (prev === next ? prev : next));
+        }}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants">
         {value || placeholder}

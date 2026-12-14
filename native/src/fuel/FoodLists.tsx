@@ -1,15 +1,12 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, TextInput, View, type ViewStyle } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
-import { ensureFoodRow } from '@/lib/foodPersistence';
 import { formatMeasurementAmount } from '@/lib/foodUnits';
 import { prepareGenericFoods, searchGenericFoods } from '@/lib/genericFoods';
-import { createMealIngredient, decodeMealComposition } from '@/lib/mealComposition';
+import { decodeMealComposition } from '@/lib/mealComposition';
 import { servingLabel } from '@/lib/nutritionLedger';
-import { createPendingEntryId } from '@/lib/pendingEntryId';
-import { chosenFoodLogSource } from '@/lib/saveNutritionEntry';
 import { filterSavedMeals, retireSavedMeal } from '@/lib/savedMeals';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { foodLookupFailure, searchFatSecretFoodsSecure, searchUsdaFoodsSecureStrict, withUsdaPortion, type FoodLookupFailure } from '@/lib/usdaClient';
@@ -21,15 +18,16 @@ import { Label } from '~/components/Label';
 import { Hairline } from '~/components/Row';
 import { closeOpenSwipeRow, SwipeRow, useSwipeActions } from '~/components/SwipeRow';
 import { formatWhole } from '~/lib/format';
-import { saveFoodEntry, type When } from '~/lib/foodLogger';
-import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
-import { useFuelStore } from '~/lib/fuel';
+import { speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { type as typeScale, useBlanc } from '~/theme/blanc';
 
-import { useLogger, type QuickAddState } from './context';
+import { useLoggerActions, useLoggerSavedMeals, useLoggerState, type QuickAddState } from './context';
+import { useQuickAddRowState } from './quickAddStore';
+import { saveQuickAdd, useQuickAdd } from './useQuickAdd';
 
+export { saveQuickAdd, useQuickAdd };
 export type AddState = QuickAddState;
 
 /** A quick add whose save did not answer: it may have landed, and + retries the same entry. */
@@ -104,24 +102,6 @@ async function usdaWithPortion(food: Food): Promise<Food> {
   // Only a portion found is kept: a failed or empty detail read is tried again next time.
   if (key && full !== food) remember(usdaPortions, key, { food, full });
   return full;
-}
-
-/**
- * Saves a quick add: the food's row, then the entry. False when either fails.
- * The try lives out here because the React Compiler can't compile a hook that
- * throws inside one.
- */
-export async function saveQuickAdd(food: Food, entry: Omit<Parameters<typeof saveFoodEntry>[0], 'foodId'>): Promise<boolean> {
-  try {
-    // Exactly what the row shows (one serving of its basis, or the amount it
-    // names), never a portion it did not show.
-    const foodId = await ensureFoodRow(food);
-    if (!foodId) return false;
-    await saveFoodEntry({ ...entry, foodId });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -329,7 +309,7 @@ export function FoodRow({ food, state, opening, onOpen, onAdd, onTakeOut, menu, 
     </View>
   );
   return held && hasHoldMenu ? (
-    <HoldMenu actions={menu ?? []} backdrop={c.label}>
+    <HoldMenu actions={menu ?? []}>
       {row}
     </HoldMenu>
   ) : (
@@ -378,12 +358,6 @@ function RoundButton({ symbol, label, busy, done, onPress }: {
   );
 }
 
-/** A quick add's key: where it lands (the entry's day and meal), then the food's own key. */
-function quickAddKey(when: When, food: string): string {
-  const day = when.date;
-  return `${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}:${when.groupId ?? ''}|${food}`;
-}
-
 /**
  * The hold menu's quick add (VoiceOver offers it too), saying what it does
  * now: log the food, or take back out the entry its tick stands for. None
@@ -403,192 +377,53 @@ export function quickAddMenu({ purpose, state, logTitle, onAdd, onTakeOut }: {
 }
 
 /**
- * One-tap logging from a list: one serving now (or the amount given), into the
- * sheet's meal. Each food keeps its state per destination, so one added to
- * Breakfast can still go to Lunch, and keeps its retry-safe id and first
- * destination until its save is confirmed. A confirmed one stays done, and
- * can't be logged there again, until `takeOut` takes its entry back out.
- */
-export function useQuickAdd() {
-  const logger = useLogger();
-  const { quickAddStates: states, setQuickAddStates: setStates, pendingQuickAdds: pendingAdds, addedQuickAdds: addedEntries } = logger;
-  const [resolving, setResolving] = useState<Record<string, true>>({});
-  const resolvingRef = useRef(new Set<string>());
-  // The rows see only this destination's states, by food.
-  const here = quickAddKey(logger.when, '');
-  const added: Record<string, AddState> = {};
-  if (logger.purpose === 'log') {
-    for (const [key, state] of Object.entries(states)) if (key.startsWith(here)) added[key.slice(here.length)] = state;
-    for (const foodKey of Object.keys(resolving)) if (!added[foodKey]) added[foodKey] = 'saving';
-  }
-  // `add` and `takeOut` read the sheet as last drawn from here, so each stays
-  // one function and a list redraws only the row whose state changed.
-  const drawn = useRef(logger);
-  useLayoutEffect(() => {
-    drawn.current = logger;
-  });
-
-  const add = useCallback(async (foodKey: string, food: Food, options: { servings?: number; source?: string } = {}) => {
-    const sheet = drawn.current;
-    const servings = options.servings ?? 1;
-    if (sheet.purpose === 'ingredients') {
-      try {
-        sheet.addIngredients([createMealIngredient(food, servings)]);
-      } catch (cause) {
-        // No FormNote on this path: the sheet's error line is all a sighted person gets.
-        announce(cause instanceof Error ? cause.message : 'Could not add ingredient.');
-        throw cause;
-      }
-      return;
-    }
-    let targetWhen = sheet.when;
-    let targetGroups = sheet.groups;
-    let releaseResolve: (() => void) | null = null;
-    if (sheet.resolveQuickAddDestination) {
-      const destination = sheet.resolveQuickAddDestination();
-      if ('then' in destination) {
-        if (resolvingRef.current.has(foodKey)) return;
-        resolvingRef.current.add(foodKey);
-        releaseResolve = sheet.beginSave();
-        setResolving((current) => ({ ...current, [foodKey]: true }));
-        const resolved = await destination.catch(() => null);
-        resolvingRef.current.delete(foodKey);
-        setResolving((current) => {
-          if (!(foodKey in current)) return current;
-          const next = { ...current };
-          delete next[foodKey];
-          return next;
-        });
-        if (!resolved) {
-          releaseResolve();
-          releaseResolve = null;
-          return;
-        }
-        targetWhen = resolved.when;
-        targetGroups = resolved.groups;
-      } else {
-        targetWhen = destination.when;
-        targetGroups = destination.groups;
-      }
-    }
-    const key = quickAddKey(targetWhen, foodKey);
-    const kept = pendingAdds.get(key);
-    // One write at a time for a food and meal, read now rather than as drawn,
-    // so a second tap before the redraw can't start another; a confirmed one
-    // (its removal running or not) is not logged again.
-    if (kept?.inFlight || addedEntries.has(key)) {
-      releaseResolve?.();
-      return;
-    }
-    // A retry after an unconfirmed save writes that same entry: its id (the
-    // write upserts on it, so it can't log twice), its time and its meal.
-    const attempt = kept ?? { pending: createPendingEntryId(), when: targetWhen, groups: targetGroups, inFlight: false };
-    attempt.inFlight = true;
-    pendingAdds.set(key, attempt);
-    // The id this save writes under (the same one a retry reuses), kept for taking it back.
-    const entryId = attempt.pending.take();
-    const release = releaseResolve ?? sheet.beginSave();
-    setStates((state) => ({ ...state, [key]: 'saving' }));
-    const saved = await saveQuickAdd(food, {
-      servings,
-      source: options.source ?? chosenFoodLogSource(food),
-      when: attempt.when,
-      groups: attempt.groups,
-      pending: attempt.pending,
-    });
-    attempt.inFlight = false;
-    if (!saved) {
-      haptics.error();
-      setStates((state) => ({ ...state, [key]: 'error' }));
-      release();
-      announce(`Couldn't confirm ${food.name}`);
-      return;
-    }
-    pendingAdds.delete(key);
-    addedEntries.set(key, { id: entryId, name: food.name, removing: false });
-    haptics.success();
-    setStates((state) => ({ ...state, [key]: 'done' }));
-    release();
-    // The row says so too, but VoiceOver stays on the + it pressed.
-    announce(`${food.name} added`);
-    // Fuel, Today and the widgets show it at once, whether or not the sheet stays open.
-    void useFuelStore.getState().refreshAfterWrite();
-  }, [pendingAdds, addedEntries, setStates]);
-
-  // Takes back what a quick add logged (a mis-tapped +), and the + comes back.
-  // Its removal holds the food and meal as an add does: nothing logs it again
-  // until the removal has answered.
-  const takeOut = useCallback(async (foodKey: string) => {
-    const sheet = drawn.current;
-    const key = quickAddKey(sheet.when, foodKey);
-    const logged = addedEntries.get(key);
-    if (!logged || logged.removing) return;
-    logged.removing = true;
-    const release = sheet.beginSave();
-    setStates((state) => ({ ...state, [key]: 'saving' }));
-    const removed = await useFuelStore.getState().deleteEntry(logged.id).catch(() => false);
-    logged.removing = false;
-    release();
-    if (!removed) {
-      haptics.error();
-      setStates((state) => ({ ...state, [key]: 'done' }));
-      announce(`Couldn't take out ${logged.name}`);
-      return;
-    }
-    addedEntries.delete(key);
-    haptics.success();
-    setStates((state) => {
-      const next = { ...state };
-      delete next[key];
-      return next;
-    });
-    announce(`${logged.name} taken out`);
-    void useFuelStore.getState().refreshAfterWrite();
-  }, [addedEntries, setStates]);
-
-  return { added, add, takeOut, enabled: !logger.editing };
-}
-
-/**
  * Saved meals: review, quick add; each meal swipes (or holds) for Edit and
  * Delete, which VoiceOver offers as the row's own actions. A new saved meal is
  * the sheet's row under the list, as Build a meal is under Recent.
  */
 export function SavedTab({ onEditSavedMeal }: { onEditSavedMeal: (meal: Food) => void }) {
-  const logger = useLogger();
-  const { added, add: quickAdd, takeOut: quickTakeOut, enabled } = useQuickAdd();
-  const meals = logger.savedMeals;
+  const { chooseFood, composeMeal, reloadSavedMeals } = useLoggerActions();
+  const { purpose } = useLoggerState();
+  const meals = useLoggerSavedMeals();
+  const { add: quickAdd, takeOut: quickTakeOut, destinationPrefix, enabled } = useQuickAdd();
 
-  const open = (meal: Food) => {
-    if (logger.purpose === 'log' && decodeMealComposition(meal.description)) logger.composeMeal(meal);
-    else logger.chooseFood(meal);
-  };
-  const add = (meal: Food) => void quickAdd(meal.id, meal);
-  const takeOut = (meal: Food) => void quickTakeOut(meal.id);
+  const open = useCallback(
+    (meal: Food) => {
+      if (purpose === 'log' && decodeMealComposition(meal.description)) composeMeal(meal);
+      else chooseFood(meal);
+    },
+    [purpose, composeMeal, chooseFood],
+  );
+  const add = useCallback((meal: Food) => void quickAdd(meal.id, meal), [quickAdd]);
+  const takeOut = useCallback((meal: Food) => void quickTakeOut(meal.id), [quickTakeOut]);
 
   // A deleted meal slides away at once (no question, as a swipe in Mail; past
   // logs keep it) and comes back if retiring it fails.
   const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const retire = async (meal: Food) => {
-    setHidden((current) => new Set(current).add(meal.id));
-    const userId = await getSessionUserId();
-    const { error } = userId
-      ? await retireSavedMeal(userId, meal.id).catch((failure: unknown) => ({ error: failure }))
-      : { error: new Error('signed out') };
-    if (error) {
-      haptics.error();
-      setHidden((current) => {
-        const next = new Set(current);
-        next.delete(meal.id);
-        return next;
-      });
-      Alert.alert('Not deleted', userId ? 'Check your connection and try again.' : 'Please sign in again to delete saved meals.');
-      return;
-    }
-    haptics.success();
-    await logger.reloadSavedMeals();
-  };
-  const remove = (meal: Food) => void retire(meal);
+  const remove = useCallback(
+    (meal: Food) => {
+      void (async () => {
+        setHidden((current) => new Set(current).add(meal.id));
+        const userId = await getSessionUserId();
+        const { error } = userId
+          ? await retireSavedMeal(userId, meal.id).catch((failure: unknown) => ({ error: failure }))
+          : { error: new Error('signed out') };
+        if (error) {
+          haptics.error();
+          setHidden((current) => {
+            const next = new Set(current);
+            next.delete(meal.id);
+            return next;
+          });
+          Alert.alert('Not deleted', userId ? 'Check your connection and try again.' : 'Please sign in again to delete saved meals.');
+          return;
+        }
+        haptics.success();
+        await reloadSavedMeals();
+      })();
+    },
+    [reloadSavedMeals],
+  );
 
   // The sheet's Search foods field finds saved meals as well, so this list has no filter of its own.
   const visible = (meals ?? []).filter((meal) => !hidden.has(meal.id));
@@ -597,8 +432,8 @@ export function SavedTab({ onEditSavedMeal }: { onEditSavedMeal: (meal: Food) =>
       key={meal.id}
       meal={meal}
       divided={index > 0}
-      state={added[meal.id]}
-      purpose={logger.purpose}
+      destinationPrefix={destinationPrefix}
+      purpose={purpose}
       quickAdd={enabled}
       onOpen={open}
       onAdd={add}
@@ -629,11 +464,11 @@ export function SavedTab({ onEditSavedMeal }: { onEditSavedMeal: (meal: Food) =>
   );
 }
 
-/** One saved meal; drawn again only when its own meal or state changes. */
-function SavedRow({ meal, divided, state, purpose, quickAdd, onOpen, onAdd, onTakeOut, onEdit, onRemove }: {
+/** One saved meal; drawn again only when its own meal or quick-add state changes. */
+const SavedRow = memo(function SavedRow({ meal, divided, destinationPrefix, purpose, quickAdd, onOpen, onAdd, onTakeOut, onEdit, onRemove }: {
   meal: Food;
   divided: boolean;
-  state?: AddState;
+  destinationPrefix: string;
   purpose: 'log' | 'ingredients';
   quickAdd: boolean;
   onOpen: (meal: Food) => void;
@@ -642,6 +477,7 @@ function SavedRow({ meal, divided, state, purpose, quickAdd, onOpen, onAdd, onTa
   onEdit: (meal: Food) => void;
   onRemove: (meal: Food) => void;
 }) {
+  const state = useQuickAddRowState(purpose, destinationPrefix, meal.id);
   // Decoded once for the quick add, the menu and the row's line.
   const composed = Boolean(decodeMealComposition(meal.description));
   const canQuickAdd = quickAdd && !composed;
@@ -685,7 +521,7 @@ function SavedRow({ meal, divided, state, purpose, quickAdd, onOpen, onAdd, onTa
       )}
     </Animated.View>
   );
-}
+});
 
 /**
  * What a failed search says. Only a request that got no answer blames the
@@ -704,12 +540,14 @@ const SEARCH_FAILURES: Record<FoodLookupFailure, string> = {
  * words, so they outlast a food's review and an ingredient added.
  */
 export function SearchTab({ query }: { query: string }) {
-  const logger = useLogger();
+  const { beginRead, chooseFood, composeMeal, enterManually } = useLoggerActions();
+  const { purpose } = useLoggerState();
+  const savedMeals = useLoggerSavedMeals();
   // USDA's last answer, with the words it answers (no foods: the search failed, and why).
   const [found, setFound] = useState<{ query: string; foods: Food[] | null; failure?: FoodLookupFailure } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [opening, setOpening] = useState<string | null>(null);
-  const { added, add: quickAdd, takeOut: quickTakeOut, enabled } = useQuickAdd();
+  const { add: quickAdd, takeOut: quickTakeOut, destinationPrefix, enabled } = useQuickAdd();
   const trimmed = query.trim();
   // The app's own list of USDA's generic foods answers as each letter is typed,
   // the plain food first and each with its everyday serving (@/lib/genericFoods).
@@ -725,7 +563,6 @@ export function SearchTab({ query }: { query: string }) {
   // A result's portion read claims the sheet until the review opens, so Snap a
   // meal can't hide that review behind the camera. Closing meanwhile loses
   // nothing, so it is not held (beginRead, not beginBusy).
-  const { beginRead } = logger;
   useEffect(() => {
     if (!opening) return;
     return beginRead();
@@ -809,26 +646,32 @@ export function SearchTab({ query }: { query: string }) {
   }, [trimmed, attempt, brandsOff]);
 
   // Your own saved meals that match come first, found as you type; USDA's follow.
-  const saved = trimmed.length >= 2 ? filterSavedMeals(logger.savedMeals ?? [], trimmed) : [];
-  const openSaved = (meal: Food) => {
-    if (logger.purpose === 'log' && decodeMealComposition(meal.description)) logger.composeMeal(meal);
-    else logger.chooseFood(meal);
-  };
+  const saved = trimmed.length >= 2 ? filterSavedMeals(savedMeals ?? [], trimmed) : [];
+  const openSaved = useCallback(
+    (meal: Food) => {
+      if (purpose === 'log' && decodeMealComposition(meal.description)) composeMeal(meal);
+      else chooseFood(meal);
+    },
+    [purpose, composeMeal, chooseFood],
+  );
 
-  const open = async (food: Food) => {
-    if (opening) return;
-    // A food from the app's list, or a brand result, carries its serving already: nothing to read first.
-    if (listed || food.source === 'fatsecret') {
-      logger.chooseFood(food);
-      return;
-    }
-    setOpening(food.fdc_id || food.id);
-    // without its portion, the food opens as listed
-    logger.chooseFood(await usdaWithPortion(food).catch(() => food));
-    setOpening(null);
-  };
-  const add = (key: string, food: Food) => void quickAdd(key, food);
-  const takeOut = (key: string) => void quickTakeOut(key);
+  const open = useCallback(
+    async (food: Food) => {
+      if (opening) return;
+      // A food from the app's list, or a brand result, carries its serving already: nothing to read first.
+      if (listed || food.source === 'fatsecret') {
+        chooseFood(food);
+        return;
+      }
+      setOpening(food.fdc_id || food.id);
+      // without its portion, the food opens as listed
+      chooseFood(await usdaWithPortion(food).catch(() => food));
+      setOpening(null);
+    },
+    [opening, listed, chooseFood],
+  );
+  const add = useCallback((key: string, food: Food) => void quickAdd(key, food), [quickAdd]);
+  const takeOut = useCallback((key: string) => void quickTakeOut(key), [quickTakeOut]);
 
   // Named only while more than one kind shows, so a list of one kind carries no heading.
   const foodsShown = Boolean(results && results.length > 0);
@@ -840,22 +683,19 @@ export function SearchTab({ query }: { query: string }) {
         <>
           {both ? <GroupCaption>Saved</GroupCaption> : null}
           <Label style={{ marginTop: 6, overflow: 'hidden' }}>
-            {saved.map((meal, index) => {
-              const composed = Boolean(decodeMealComposition(meal.description));
-              return (
-                <View key={meal.id}>
-                  {index > 0 ? <Hairline /> : null}
-                  <FoodRow
-                    food={meal}
-                    composed={composed}
-                    state={added[meal.id]}
-                    onOpen={() => openSaved(meal)}
-                    onAdd={enabled && !composed ? () => add(meal.id, meal) : undefined}
-                    onTakeOut={() => takeOut(meal.id)}
-                  />
-                </View>
-              );
-            })}
+            {saved.map((meal, index) => (
+              <SearchSavedRow
+                key={meal.id}
+                meal={meal}
+                divided={index > 0}
+                purpose={purpose}
+                destinationPrefix={destinationPrefix}
+                quickAdd={enabled}
+                onOpen={openSaved}
+                onAdd={add}
+                onTakeOut={takeOut}
+              />
+            ))}
           </Label>
         </>
       ) : null}
@@ -871,7 +711,8 @@ export function SearchTab({ query }: { query: string }) {
                 food={food}
                 rowKey={key}
                 divided={index > 0}
-                state={added[key]}
+                purpose={purpose}
+                destinationPrefix={destinationPrefix}
                 opening={opening === key}
                 dimmed={Boolean(opening) && opening !== key}
                 quickAdd={enabled}
@@ -893,7 +734,8 @@ export function SearchTab({ query }: { query: string }) {
                 food={food}
                 rowKey={food.id}
                 divided={index > 0}
-                state={added[food.id]}
+                purpose={purpose}
+                destinationPrefix={destinationPrefix}
                 opening={false}
                 dimmed={Boolean(opening)}
                 quickAdd={enabled}
@@ -923,8 +765,8 @@ export function SearchTab({ query }: { query: string }) {
         <>
           <Empty text={nothingText} />
           {/* Not a dead end: the food can still go in by hand, with its name already typed. */}
-          {logger.purpose === 'log' && logger.enterManually ? (
-            <Capsule title="Enter it manually" variant="quiet" onPress={() => logger.enterManually?.(trimmed)} style={{ alignSelf: 'center', marginTop: 14 }} />
+          {purpose === 'log' && enterManually ? (
+            <Capsule title="Enter it manually" variant="quiet" onPress={() => enterManually(trimmed)} style={{ alignSelf: 'center', marginTop: 14 }} />
           ) : null}
         </>
       ) : null}
@@ -944,8 +786,8 @@ export function SearchTab({ query }: { query: string }) {
               }}
             />
             {/* Whatever stopped the search, typing it in is the way on. */}
-            {logger.purpose === 'log' && logger.enterManually ? (
-              <Capsule title="Enter it manually" variant="quiet" onPress={() => logger.enterManually?.(trimmed)} />
+            {purpose === 'log' && enterManually ? (
+              <Capsule title="Enter it manually" variant="quiet" onPress={() => enterManually(trimmed)} />
             ) : null}
           </View>
         </View>
@@ -963,12 +805,41 @@ function GroupCaption({ children }: { children: string }) {
   );
 }
 
-/** One USDA result; drawn again only when its own state changes or another opens. */
-function SearchRow({ food, rowKey, divided, state, opening, dimmed, quickAdd, onOpen, onAdd, onTakeOut }: {
+/** One saved meal match inside Search; subscribes only to its own quick-add state. */
+const SearchSavedRow = memo(function SearchSavedRow({ meal, divided, purpose, destinationPrefix, quickAdd, onOpen, onAdd, onTakeOut }: {
+  meal: Food;
+  divided: boolean;
+  purpose: 'log' | 'ingredients';
+  destinationPrefix: string;
+  quickAdd: boolean;
+  onOpen: (meal: Food) => void;
+  onAdd: (key: string, food: Food) => void;
+  onTakeOut: (key: string) => void;
+}) {
+  const state = useQuickAddRowState(purpose, destinationPrefix, meal.id);
+  const composed = Boolean(decodeMealComposition(meal.description));
+  return (
+    <View>
+      {divided ? <Hairline /> : null}
+      <FoodRow
+        food={meal}
+        composed={composed}
+        state={state}
+        onOpen={() => onOpen(meal)}
+        onAdd={quickAdd && !composed ? () => onAdd(meal.id, meal) : undefined}
+        onTakeOut={() => onTakeOut(meal.id)}
+      />
+    </View>
+  );
+});
+
+/** One USDA or brand result; drawn again only when its own quick-add state changes or another opens. */
+const SearchRow = memo(function SearchRow({ food, rowKey, divided, purpose, destinationPrefix, opening, dimmed, quickAdd, onOpen, onAdd, onTakeOut }: {
   food: Food;
   rowKey: string;
   divided: boolean;
-  state?: AddState;
+  purpose: 'log' | 'ingredients';
+  destinationPrefix: string;
   opening: boolean;
   /** Another result is opening. */
   dimmed: boolean;
@@ -977,6 +848,7 @@ function SearchRow({ food, rowKey, divided, state, opening, dimmed, quickAdd, on
   onAdd: (key: string, food: Food) => void;
   onTakeOut: (key: string) => void;
 }) {
+  const state = useQuickAddRowState(purpose, destinationPrefix, rowKey);
   return (
     <View style={{ opacity: dimmed ? 0.5 : 1 }}>
       {divided ? <Hairline /> : null}
@@ -991,7 +863,7 @@ function SearchRow({ food, rowKey, divided, state, opening, dimmed, quickAdd, on
       />
     </View>
   );
-}
+});
 
 export function Empty({ text }: { text: string }) {
   return (

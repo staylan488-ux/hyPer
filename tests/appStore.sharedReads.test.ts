@@ -139,20 +139,39 @@ describe('shared store reads', () => {
     expect(useAppStore.getState().activeSplit?.name).toBe('Upper Lower');
   });
 
-  it('reads splits again after a write, and a read from before it cannot overwrite', async () => {
+  it('updates splits locally on delete, and a read from before it cannot restore the deleted split', async () => {
+    const existing = split('Old name');
+    useAppStore.setState({ splits: [existing], activeSplit: existing });
     const releaseOld = hold('splits');
     const mountRead = useAppStore.getState().fetchSplits();
     await flush();
 
-    answer('splits', { data: null, error: null }); // the update
-    answer('splits', { data: [split('Renamed')], error: null }); // the read after it
-    await expect(useAppStore.getState().updateSplit('split-1', { name: 'Renamed' })).resolves.toEqual({ ok: true });
+    answer('splits', { data: null, error: null }); // the delete
+    await expect(useAppStore.getState().deleteSplit('split-1')).resolves.toEqual({ ok: true });
+    expect(useAppStore.getState().splits).toEqual([]);
+    expect(useAppStore.getState().activeSplit).toBeNull();
+
+    releaseOld({ data: [split('Old name')], error: null });
+    await mountRead;
+
+    expect(callsTo('splits')).toBe(2);
+    expect(useAppStore.getState().splits).toEqual([]);
+    expect(useAppStore.getState().activeSplit).toBeNull();
+  });
+
+  it('reads splits again on a forced fetch, and an older in-flight read cannot overwrite it', async () => {
+    const releaseOld = hold('splits');
+    const mountRead = useAppStore.getState().fetchSplits();
+    await flush();
+
+    answer('splits', { data: [split('Renamed')], error: null });
+    await useAppStore.getState().fetchSplits({ force: true });
     expect(useAppStore.getState().activeSplit?.name).toBe('Renamed');
 
     releaseOld({ data: [split('Old name')], error: null });
     await mountRead;
 
-    expect(callsTo('splits')).toBe(3);
+    expect(callsTo('splits')).toBe(2);
     expect(useAppStore.getState().activeSplit?.name).toBe('Renamed');
   });
 
@@ -222,7 +241,7 @@ describe('shared store reads', () => {
     expect(useAppStore.getState().workoutMode).toBe('flexible');
   });
 
-  it('shares the templates read and reads again after deleting one', async () => {
+  it('shares the templates read and updates locally on delete without a redundant reload', async () => {
     const template = { id: 'template-1', user_id: 'user-1', label: 'Arms', items: [] };
     answer('flex_day_templates', { data: [template], error: null });
     await Promise.all([
@@ -231,11 +250,17 @@ describe('shared store reads', () => {
     ]);
     expect(callsTo('flex_day_templates')).toBe(1);
 
+    const releaseOld = hold('flex_day_templates');
+    const staleRead = useAppStore.getState().fetchFlexTemplates();
+    await flush();
+
     answer('flex_day_templates', { data: null, error: null }); // the delete
-    answer('flex_day_templates', { data: [], error: null });
     await useAppStore.getState().deleteFlexTemplate('template-1');
 
-    expect(callsTo('flex_day_templates')).toBe(3);
+    releaseOld({ data: [template], error: null });
+    await staleRead;
+
+    expect(callsTo('flex_day_templates')).toBe(3); // initial read, stale in-flight read, delete (no post-delete reload)
     expect(useAppStore.getState().flexTemplates).toEqual([]);
   });
 

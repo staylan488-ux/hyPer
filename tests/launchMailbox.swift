@@ -11,6 +11,7 @@ enum LaunchMailboxCheck {
       return
     }
     precondition(mailbox.take().isEmpty)
+    precondition(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("test.lock").path))
     mailbox.post(["action": "train", "atMs": 100])
     mailbox.post(["action": "snap-meal", "atMs": 200])
     precondition(mailbox.take()["action"] as? String == "snap-meal")

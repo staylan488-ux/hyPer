@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import * as activityMetrics from '@/lib/activityMetrics';
 import * as activitySessions from '@/lib/activitySessions';
 import * as historyMonth from '@/lib/historyMonth';
+import * as nutritionCalendar from '@/lib/nutritionCalendar';
 import * as todayRefresh from '@/lib/todayRefresh';
 import * as workoutSessions from '@/lib/workoutSessions';
 import type { WorkoutSet } from '@/types';
@@ -86,11 +87,26 @@ let root: Root;
 let host: HTMLDivElement;
 
 async function open() {
+  const pan = { activeOffsetX: () => pan, failOffsetY: () => pan, runOnJS: () => pan, onEnd: () => pan };
+  const haptics = { error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn() };
+  const { MonthCalendar } = loadNativeModule<{ MonthCalendar: (props: Props) => ReactNode }>('components/MonthCalendar.tsx', {
+    'date-fns': dates,
+    'expo-symbols': { SymbolView: Empty },
+    'react-native': { Pressable: Box, ScrollView: Box, View: Box },
+    'react-native-gesture-handler': { Gesture: { Pan: () => pan }, GestureDetector: Box },
+    '@/lib/nutritionCalendar': nutritionCalendar,
+    '~/lib/accessibility': { ...silentAccessibility, useLargeText: () => large },
+    '~/lib/haptics': { haptics },
+    '~/theme/blanc': { useBlanc: () => ({ live: 'live' }) },
+    './BlancText': { BlancText: Box },
+    './GlassButton': { GlassButton: Empty },
+    './Label': { Label: Box },
+  });
   const { default: HistoryScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/train/history.tsx', {
     'date-fns': dates,
     'expo-router': { router: { dismissTo: vi.fn(), push: vi.fn() }, Stack: { Screen: Empty }, useFocusEffect: () => undefined },
     'expo-symbols': { SymbolView: Empty },
-    'react-native': { Alert: { alert: vi.fn() }, Pressable: Box, RefreshControl: Empty, ScrollView: Box, View: Box },
+    'react-native': { Alert: { alert: vi.fn() }, Pressable: Box, RefreshControl: Empty, View: Box },
     'react-native-reanimated': { default: { View: Box } },
     '@/lib/activityMetrics': activityMetrics,
     '@/lib/activitySessions': activitySessions,
@@ -100,6 +116,7 @@ async function open() {
     '~/components/BlancText': { BlancText: Box },
     '~/components/Label': { Label: Box },
     '~/components/HoldMenu': { showActionSheet: vi.fn() },
+    '~/components/MonthCalendar': { MonthCalendar },
     '~/components/Row': { Hairline: Empty, Row },
     '~/components/Section': { Section: Box },
     '~/components/SwipeRow': { SwipeRow: Box },
@@ -108,7 +125,7 @@ async function open() {
     '~/lib/accessibility': { ...silentAccessibility, useLargeText: () => large },
     '~/lib/accountData': accountData,
     '~/lib/format': format,
-    '~/lib/haptics': { haptics: { error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn() } },
+    '~/lib/haptics': { haptics },
     '~/lib/history': {
       confirmDeleteActivity: vi.fn(),
       confirmDeleteWorkout: vi.fn(),

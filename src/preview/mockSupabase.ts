@@ -4,7 +4,8 @@
 // previewTables until the app restarts, so preview flows (add -> navigate ->
 // re-fetch) behave like the real database; a relaunch re-seeds from scratch.
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { previewMacroTarget, previewTables, PREVIEW_USER_ID } from './previewData';
+import { isNativeRuntime } from '@/lib/env';
+import { ensurePreviewTables, getPreviewData, previewTables, PREVIEW_USER_ID } from './previewData';
 import { buildYouFixtures } from './youFixtures';
 
 let youFixturesApplied = false;
@@ -15,7 +16,7 @@ const PREVIEW_USER = {
   user_metadata: { full_name: 'Sam Rivera' },
   app_metadata: {},
   aud: 'authenticated',
-  created_at: new Date(0).toISOString(),
+  created_at: '1970-01-01T00:00:00.000Z',
 };
 
 /** Preview preferences persist on this origin; workout fixtures still reset. */
@@ -153,10 +154,16 @@ const relationships: Record<string, Record<string, [string, string, boolean]>> =
   splits: { split_days: ['id', 'split_id', true] },
   split_days: { split_exercises: ['id', 'split_day_id', true] },
   split_exercises: { exercises: ['exercise_id', 'id', false] },
-  workouts: { sets: ['id', 'workout_id', true], split_days: ['split_day_id', 'id', false] },
+  workouts: {
+    sets: ['id', 'workout_id', true],
+    split_days: ['split_day_id', 'id', false],
+    workout_day_plans: ['id', 'workout_id', false],
+  },
   sets: { exercises: ['exercise_id', 'id', false], workouts: ['workout_id', 'id', false] },
   nutrition_logs: { foods: ['food_id', 'id', false] },
 };
+
+type RelationFilter = { alias: string; predicate: Predicate };
 
 function selectionParts(selection: string): string[] {
   let depth = 0;
@@ -171,18 +178,29 @@ function selectionParts(selection: string): string[] {
   return parts;
 }
 
-function hydrate(table: string, row: Row, selection: string): Row {
+function hydrate(table: string, row: Row, selection: string, relationFilters: RelationFilter[] = []): Row | null {
   const result = structuredClone(row);
   for (const part of selectionParts(selection)) {
-    const match = part.trim().match(/^(?:(\w+):)?(\w+)(?:![\w]+)?\s*\(([\s\S]*)\)$/);
+    const match = part.trim().match(/^(?:(\w+):)?(\w+)((?:![\w]+)*)\s*\(([\s\S]*)\)$/);
     if (!match) continue;
-    const [, alias, relatedTable, nestedSelection] = match;
+    const [, alias, relatedTable, hints, nestedSelection] = match;
     const relation = relationships[table]?.[relatedTable];
     if (!relation) continue;
     const [localColumn, foreignColumn, many] = relation;
-    const matches = (previewTables[relatedTable] ?? []).filter((candidate) => candidate[foreignColumn] === row[localColumn]);
-    const values = matches.map((candidate) => hydrate(relatedTable, candidate, nestedSelection));
-    result[alias || relatedTable] = many ? values : values[0] ?? null;
+    const key = alias || relatedTable;
+    const isInner = hints.includes('!inner');
+    const localVal = row[localColumn];
+    let matches = localVal != null
+      ? (previewTables[relatedTable] ?? []).filter((candidate) => candidate[foreignColumn] === localVal)
+      : [];
+    for (const rf of relationFilters) {
+      if (rf.alias === key) matches = matches.filter(rf.predicate);
+    }
+    const values = matches
+      .map((candidate) => hydrate(relatedTable, candidate, nestedSelection))
+      .filter((candidate): candidate is Row => candidate !== null);
+    if (isInner && values.length === 0) return null;
+    result[key] = many ? values : values[0] ?? null;
   }
   return result;
 }
@@ -207,6 +225,7 @@ class MockBuilder implements PromiseLike<MockResult> {
   // live reference into previewTables so mutations persist across builders
   private live: Row[];
   private filters: Predicate[] = [];
+  private relationFilters: RelationFilter[] = [];
   private orderSpecs: { col: string; asc: boolean }[] = [];
   private selection = '*';
   private limitN: number | null = null;
@@ -225,6 +244,7 @@ class MockBuilder implements PromiseLike<MockResult> {
   private scenario: MockScenario;
 
   constructor(table: string, scenario: MockScenario) {
+    ensurePreviewTables();
     this.table = table;
     this.scenario = scenario;
     if (!previewTables[table]) previewTables[table] = [];
@@ -247,16 +267,28 @@ class MockBuilder implements PromiseLike<MockResult> {
   abortSignal() { return this; }
   delete() { this.del = true; return this; }
 
-  eq(col: string, val: unknown) { this.filters.push((r) => r[col] === val); return this; }
-  neq(col: string, val: unknown) { this.filters.push((r) => r[col] !== val); return this; }
-  in(col: string, arr: unknown[]) { this.filters.push((r) => arr.includes(r[col])); return this; }
+  private addFilter(col: string, predicate: (value: unknown) => boolean) {
+    const dot = col.indexOf('.');
+    if (dot > 0) {
+      const alias = col.slice(0, dot);
+      const field = col.slice(dot + 1);
+      this.relationFilters.push({ alias, predicate: (r) => predicate(r[field]) });
+    } else {
+      this.filters.push((r) => predicate(r[col]));
+    }
+    return this;
+  }
+
+  eq(col: string, val: unknown) { return this.addFilter(col, (v) => v === val); }
+  neq(col: string, val: unknown) { return this.addFilter(col, (v) => v !== val); }
+  in(col: string, arr: unknown[]) { return this.addFilter(col, (v) => arr.includes(v)); }
   // normalise undefined to null so `.is('col', null)` matches seeded rows that omit the key
-  is(col: string, val: unknown) { this.filters.push((r) => (r[col] ?? null) === val); return this; }
-  gte(col: string, val: unknown) { this.filters.push((r) => (r[col] as number | string) >= (val as number | string)); return this; }
-  lte(col: string, val: unknown) { this.filters.push((r) => (r[col] as number | string) <= (val as number | string)); return this; }
-  gt(col: string, val: unknown) { this.filters.push((r) => (r[col] as number | string) > (val as number | string)); return this; }
-  lt(col: string, val: unknown) { this.filters.push((r) => (r[col] as number | string) < (val as number | string)); return this; }
-  ilike(col: string, pattern: string) { const s = String(pattern).replace(/%/g, '').toLowerCase(); this.filters.push((r) => String(r[col] ?? '').toLowerCase().includes(s)); return this; }
+  is(col: string, val: unknown) { return this.addFilter(col, (v) => (v ?? null) === val); }
+  gte(col: string, val: unknown) { return this.addFilter(col, (v) => (v as number | string) >= (val as number | string)); }
+  lte(col: string, val: unknown) { return this.addFilter(col, (v) => (v as number | string) <= (val as number | string)); }
+  gt(col: string, val: unknown) { return this.addFilter(col, (v) => (v as number | string) > (val as number | string)); }
+  lt(col: string, val: unknown) { return this.addFilter(col, (v) => (v as number | string) < (val as number | string)); }
+  ilike(col: string, pattern: string) { const s = String(pattern).replace(/%/g, '').toLowerCase(); return this.addFilter(col, (v) => String(v ?? '').toLowerCase().includes(s)); }
   like(col: string, pattern: string) { return this.ilike(col, pattern); }
   contains() { return this; }
   not() { return this; }
@@ -276,7 +308,7 @@ class MockBuilder implements PromiseLike<MockResult> {
     if (this.insertVals) {
       const data = this.insertVals.map((r) => stampRow(this.table === 'sets' ? { weight: null, reps: null, rpe: null, completed_at: null, ...r } : r));
       this.live.push(...data);
-      const copies = data.map((r) => hydrate(this.table, r, this.selection));
+      const copies = data.map((r) => hydrate(this.table, r, this.selection)).filter((r): r is Row => r !== null);
       return { data: this.wantSingle ? copies[0] ?? null : copies, error: null, count: copies.length };
     }
     if (this.upsertVals) {
@@ -292,7 +324,7 @@ class MockBuilder implements PromiseLike<MockResult> {
           results.push(stamped);
         }
       }
-      const copies = results.map((r) => hydrate(this.table, r, this.selection));
+      const copies = results.map((r) => hydrate(this.table, r, this.selection)).filter((r): r is Row => r !== null);
       return { data: this.wantSingle ? copies[0] ?? null : copies, error: null, count: copies.length };
     }
     if (this.updateVals) {
@@ -302,14 +334,16 @@ class MockBuilder implements PromiseLike<MockResult> {
       }
       const targets = this.matching();
       targets.forEach((r) => Object.assign(r, this.updateVals));
-      const copies = targets.map((r) => hydrate(this.table, r, this.selection));
+      const copies = targets.map((r) => hydrate(this.table, r, this.selection)).filter((r): r is Row => r !== null);
       return { data: this.wantSingle ? copies[0] ?? null : copies, error: null, count: copies.length };
     }
     if (this.del) {
       const targets = new Set(this.matching());
       const count = targets.size;
       // Copied before the cascade so embedded rows can still be read.
-      const copies = this.returning ? [...targets].map((r) => hydrate(this.table, r, this.selection)) : null;
+      const copies = this.returning
+        ? [...targets].map((r) => hydrate(this.table, r, this.selection)).filter((r): r is Row => r !== null)
+        : null;
       cascadeDelete(this.table, targets);
       for (let i = this.live.length - 1; i >= 0; i--) {
         if (targets.has(this.live[i])) this.live.splice(i, 1);
@@ -317,7 +351,9 @@ class MockBuilder implements PromiseLike<MockResult> {
       if (!copies) return { data: null, error: null, count };
       return { data: this.wantSingle ? copies[0] ?? null : copies, error: null, count };
     }
-    let data = this.matching().map((r) => hydrate(this.table, r, this.selection));
+    let data = this.matching()
+      .map((r) => hydrate(this.table, r, this.selection, this.relationFilters))
+      .filter((r): r is Row => r !== null);
     if (this.orderSpecs.length) {
       data = [...data].sort((a, b) => {
         for (const { col, asc } of this.orderSpecs) {
@@ -393,9 +429,10 @@ function saveMockSplitSnapshot(params: Row): MockResult {
 }
 
 export function createMockClient(options?: { setSaveFailures?: number }): SupabaseClient {
+  const { macroTarget: previewMacroTarget } = getPreviewData();
   if (!youFixturesApplied) {
     youFixturesApplied = true;
-    if (import.meta.env.MODE === 'native') {
+    if (isNativeRuntime()) {
       // The native app's sample account also has a nutrition profile and
       // weigh-ins for You; WHOOP starts disconnected and saved meals stay as
       // Fuel knows them.

@@ -28,10 +28,19 @@ export function createStorageLedger(options: {
       return { response, data };
     } finally { clearTimeout(timer); }
   };
+  let privateVerified = false;
+  let privateCheck: Promise<void> | null = null;
   return {
     async assertPrivate() {
-      const { response, data } = await request(`${root}/bucket/${options.bucket}`);
-      if (!response.ok || data.public !== false || data.id !== options.bucket) throw new Error('Private ledger bucket is unavailable');
+      if (privateVerified) return;
+      if (!privateCheck) {
+        privateCheck = (async () => {
+          const { response, data } = await request(`${root}/bucket/${options.bucket}`);
+          if (!response.ok || data.public !== false || data.id !== options.bucket) throw new Error('Private ledger bucket is unavailable');
+          privateVerified = true;
+        })().finally(() => { privateCheck = null; });
+      }
+      return privateCheck;
     },
     async insert(path, value) {
       const { response, data } = await request(objectUrl(path), {

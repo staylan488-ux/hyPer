@@ -70,10 +70,6 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
   const shownDetail = large && detail ? detail.split(' · ').join('\n') : detail;
   // In parts on one line, the first gives way; at the large sizes the line wraps whole.
   const parts = typeof given !== 'string' && given && given.length > 1 && given[0] && !large ? given : null;
-  // Spoken as its words only: icons such as the chevron add nothing, and
-  // shorthand reads as words ("3 × 8–12 · last 135 lb" as "3 × 8 to 12,
-  // last 135 pounds").
-  const label = speak(accessibilityLabel ?? [title, detail, value].filter(Boolean).join(', '));
   // VoiceOver offers the menu's items (or the long-press action) and any
   // swipe actions around the row. A swipe action the menu covers (Delete in
   // both, or More, which opens the same items) is left out.
@@ -98,34 +94,42 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
       ? undefined
       : () => showActionSheet(title, menu ?? [])
     : onLongPress?.run;
+  // When the row itself is the accessible container, its label speaks every line
+  // once so inner BlancText nodes skip redundant shorthand work; a non-pressable
+  // row with a trailing control leaves VoiceOver to visit each child text.
+  const parentSpeaks = Boolean(onPress || longPress || held || !trailing);
+  // Spoken as its words only: icons such as the chevron add nothing, and
+  // shorthand reads as words ("3 × 8–12 · last 135 lb" as "3 × 8 to 12,
+  // last 135 pounds").
+  const label = parentSpeaks ? speak(accessibilityLabel ?? [title, detail, value].filter(Boolean).join(', ')) : undefined;
   const content = (
     <>
       {leading}
       <View style={{ flex: 1, minWidth: 0 }}>
         {/* One-line rows read in regular weight, as iOS's lists do; a row with a detail line leads with a medium title. */}
-        <BlancText variant={quiet || form || !detail ? 'body' : 'bodyStrong'} tone={destructive ? 'live' : quiet ? 'graphite' : 'ink'} numberOfLines={large ? undefined : 1}>
+        <BlancText variant={quiet || form || !detail ? 'body' : 'bodyStrong'} tone={destructive ? 'live' : quiet ? 'graphite' : 'ink'} numberOfLines={large ? undefined : 1} spoken={!parentSpeaks}>
           {title}
         </BlancText>
         {detail && detailMark ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 1 }}>
             {detailMark}
             {parts ? (
-              <PartsLine parts={parts} style={{ flex: 1 }} />
+              <PartsLine parts={parts} spoken={!parentSpeaks} style={{ flex: 1 }} />
             ) : (
-              <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} style={{ flexShrink: 1 }}>
+              <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} spoken={!parentSpeaks} style={{ flexShrink: 1 }}>
                 {shownDetail}
               </BlancText>
             )}
           </View>
         ) : parts ? (
-          <PartsLine parts={parts} style={{ marginTop: 1 }} />
+          <PartsLine parts={parts} spoken={!parentSpeaks} style={{ marginTop: 1 }} />
         ) : detail ? (
-          <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} style={{ marginTop: 1 }}>
+          <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} spoken={!parentSpeaks} style={{ marginTop: 1 }}>
             {shownDetail}
           </BlancText>
         ) : null}
         {value && large ? (
-          <BlancText variant={form ? 'body' : 'secondary'} tone="graphite" style={{ marginTop: 1, fontVariant: ['tabular-nums'] }}>
+          <BlancText variant={form ? 'body' : 'secondary'} tone="graphite" spoken={!parentSpeaks} style={{ marginTop: 1, fontVariant: ['tabular-nums'] }}>
             {value}
           </BlancText>
         ) : null}
@@ -135,6 +139,7 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
         <BlancText
           variant={form ? 'body' : 'secondary'}
           tone="graphite"
+          spoken={!parentSpeaks}
           style={[{ fontVariant: ['tabular-nums'] }, detail ? { alignSelf: 'flex-start', marginTop: 2 } : null]}>
           {value}
         </BlancText>
@@ -214,15 +219,15 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
  * an ellipsis while the rest stays whole beside it; only a rest wider than
  * the whole line is cut, at its end. The row's label speaks the full line.
  */
-function PartsLine({ parts: [shrinks, ...whole], style }: { parts: DetailParts; style?: ViewStyle }) {
+function PartsLine({ parts: [shrinks, ...whole], spoken, style }: { parts: DetailParts; spoken: boolean; style?: ViewStyle }) {
   const rest = whole.filter(Boolean).join(' · ');
   return (
     <View style={[{ flexDirection: 'row', minWidth: 0 }, style]}>
-      <BlancText variant="secondary" tone="graphite" numberOfLines={1} style={{ flexShrink: 1 }}>
+      <BlancText variant="secondary" tone="graphite" numberOfLines={1} spoken={spoken} style={{ flexShrink: 1 }}>
         {shrinks}
       </BlancText>
       {rest ? (
-        <BlancText variant="secondary" tone="graphite" numberOfLines={1} style={{ flexShrink: 0, maxWidth: '100%' }}>
+        <BlancText variant="secondary" tone="graphite" numberOfLines={1} spoken={spoken} style={{ flexShrink: 0, maxWidth: '100%' }}>
           {` · ${rest}`}
         </BlancText>
       ) : null}

@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The on-device auth trail: capped in memory and localStorage, and limited to
-// event names, outcomes and durations — never tokens or account details.
+// The in-memory auth trail: capped in memory, never written to SQLite
+// localStorage, and limited to event names, outcomes and durations — never
+// tokens or account details.
 type Diagnostics = typeof import('@/lib/authDiagnostics');
 
-let stored: Map<string, string>;
+const storageSpies = {
+  getItem: vi.fn(),
+  setItem: vi.fn(),
+  removeItem: vi.fn(),
+};
 
 async function freshModule(): Promise<Diagnostics> {
   vi.resetModules();
@@ -12,20 +17,17 @@ async function freshModule(): Promise<Diagnostics> {
 }
 
 beforeEach(() => {
-  stored = new Map();
-  vi.stubGlobal('window', {
-    localStorage: {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => { stored.set(key, value); },
-      removeItem: (key: string) => { stored.delete(key); },
-    },
-  });
+  storageSpies.getItem.mockReset();
+  storageSpies.setItem.mockReset();
+  storageSpies.removeItem.mockReset();
+  vi.stubGlobal('window', { localStorage: storageSpies });
+  vi.stubGlobal('localStorage', storageSpies);
 });
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('auth diagnostics ring buffer', () => {
-  it('keeps only the newest entries in memory and in storage', async () => {
+  it('keeps only the newest entries in memory without writing to localStorage', async () => {
     const diagnostics = await freshModule();
     const total = diagnostics.AUTH_DIAGNOSTICS_LIMIT + 7;
     for (let i = 0; i < total; i += 1) {
@@ -36,38 +38,20 @@ describe('auth diagnostics ring buffer', () => {
     expect(entries).toHaveLength(diagnostics.AUTH_DIAGNOSTICS_LIMIT);
     expect(entries[0].detail).toBe('n7');
     expect(entries.at(-1)?.detail).toBe(`n${total - 1}`);
-
-    const persisted = JSON.parse(stored.get(diagnostics.AUTH_DIAGNOSTICS_STORAGE_KEY) ?? '[]');
-    expect(persisted).toHaveLength(diagnostics.AUTH_DIAGNOSTICS_LIMIT);
-    expect(persisted[0].detail).toBe('n7');
+    expect(storageSpies.getItem).not.toHaveBeenCalled();
+    expect(storageSpies.setItem).not.toHaveBeenCalled();
+    expect(storageSpies.removeItem).not.toHaveBeenCalled();
   });
 
-  it('continues the persisted trail after a relaunch and tolerates a corrupt copy', async () => {
-    const first = await freshModule();
-    first.recordAuthDiagnostic('pause');
-    const relaunched = await freshModule();
-    relaunched.recordAuthDiagnostic('resume');
-    expect(relaunched.readAuthDiagnostics().map((entry) => entry.event)).toEqual(['pause', 'resume']);
-
-    stored.set(relaunched.AUTH_DIAGNOSTICS_STORAGE_KEY, '{not json');
-    const recovered = await freshModule();
-    recovered.recordAuthDiagnostic('resume');
-    expect(recovered.readAuthDiagnostics()).toHaveLength(1);
-  });
-
-  it('keeps recording in memory when storage throws', async () => {
-    vi.stubGlobal('window', {
-      localStorage: {
-        getItem: () => { throw new Error('denied'); },
-        setItem: () => { throw new Error('quota'); },
-        removeItem: () => { throw new Error('denied'); },
-      },
-    });
+  it('clears the in-memory trail without touching storage', async () => {
     const diagnostics = await freshModule();
-    expect(() => diagnostics.recordAuthDiagnostic('set-save:timeout')).not.toThrow();
+    diagnostics.recordAuthDiagnostic('set-save:timeout');
     expect(diagnostics.readAuthDiagnostics()).toHaveLength(1);
-    expect(() => diagnostics.clearAuthDiagnostics()).not.toThrow();
+    diagnostics.clearAuthDiagnostics();
     expect(diagnostics.readAuthDiagnostics()).toHaveLength(0);
+    expect(storageSpies.getItem).not.toHaveBeenCalled();
+    expect(storageSpies.setItem).not.toHaveBeenCalled();
+    expect(storageSpies.removeItem).not.toHaveBeenCalled();
   });
 
   it('times token refreshes without recording the request or response contents', async () => {
@@ -97,6 +81,7 @@ describe('auth diagnostics ring buffer', () => {
     ]);
     expect(entries.filter((entry) => entry.event === 'refresh:end').every((entry) => typeof entry.durationMs === 'number')).toBe(true);
     expect(inner).toHaveBeenCalledTimes(4);
-    expect(stored.get(diagnostics.AUTH_DIAGNOSTICS_STORAGE_KEY)).not.toMatch(/secret|token|abc\.supabase/);
+    expect(JSON.stringify(entries)).not.toMatch(/secret|token|abc\.supabase/);
+    expect(storageSpies.setItem).not.toHaveBeenCalled();
   });
 });

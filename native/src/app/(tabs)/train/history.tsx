@@ -1,25 +1,26 @@
 import { addMonths, format, isSameMonth, isToday, parseISO, startOfMonth } from 'date-fns';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { formatDistanceMi } from '@/lib/activityMetrics';
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle, sortActivitySessionsByStart } from '@/lib/activitySessions';
-import { buildCalendarDays, historyDayKey, historyWorkoutTitle, progressFromSets, type HistoryWorkout } from '@/lib/historyMonth';
+import { historyDayKey, historyWorkoutTitle, progressFromSets, type HistoryWorkout } from '@/lib/historyMonth';
 import { getWorkoutDurationMs } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import type { ActivitySession } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Label } from '~/components/Label';
 import { showActionSheet, type MenuAction } from '~/components/HoldMenu';
+import { MonthCalendar } from '~/components/MonthCalendar';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { SwipeRow } from '~/components/SwipeRow';
 import { TabScroll } from '~/components/TabScroll';
 import { Tally } from '~/components/Tally';
-import { announce, speak, useAnnounce, useLargeText, useReduceMotion } from '~/lib/accessibility';
+import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { formatMinutes } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
@@ -40,14 +41,6 @@ import { useSessionModel, type SessionModel } from '~/lib/session';
 import { isPreviewActive } from '~/platform/previewFlag';
 import { useBlanc, type Palette } from '~/theme/blanc';
 
-/** Monday first, as the training week and every calendar in the app. */
-const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-/**
- * A week's row in the month grid: a 48-point target holding the 34-point day
- * at its top, the dot 2 points under it, and the rest of the row below, so a
- * dot sits nearer its own day than the week under it.
- */
-const DAY_ROW = 48;
 /** A finished workout's tally fits beside its name up to four groups of five; longer ones read in words. */
 const TALLY_MAX_SETS = 20;
 
@@ -209,16 +202,9 @@ export default function HistoryScreen() {
 
 /**
  * The month grid: tap a day; swipe sideways or use the arrows to change month.
- * Three pages (last, this, next month) in a native paging scroll view, so the
- * swipe wins over iOS's swipe-back the way Apple's own pagers do, and it
- * recentres on this month after every page turn.
+ * Uses MonthCalendar's `paged` variant so sideways swipes win over iOS's swipe-back.
  */
 function Calendar({ month, day, workouts, activities }: { month: Date; day: string; workouts: HistoryWorkout[]; activities: ActivitySession[] }) {
-  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
-  const reduceMotion = useReduceMotion();
-  // An arrow ticks as it is pressed, so the page turn it starts stays quiet.
-  const arrowTurn = useRef(false);
-  const [width, setWidth] = useState(0);
   // Drawn again at midnight, so the bold day and the month pages follow the new today.
   const todayKey = useCurrentDayKey();
   // Each day's workouts (how many) and activities (their names, for VoiceOver).
@@ -235,252 +221,48 @@ function Calendar({ month, day, workouts, activities }: { month: Date; day: stri
   // History looks back: the month after this one is all days to come, so the
   // pages stop at this month (no next page to swipe to, the arrow dimmed).
   const hasNext = startOfMonth(month) < startOfMonth(parseISO(todayKey));
-  const pages = useMemo(() => (hasNext ? [addMonths(month, -1), month, addMonths(month, 1)] : [addMonths(month, -1), month]), [month, hasNext]);
-
-  // VoiceOver hears the new month however it turned (an arrow, a swipe, a
-  // day of the next month, Today), since focus stays where it was.
-  const monthName = format(month, 'MMMM yyyy');
-  const shownMonth = useRef(monthName);
-  useEffect(() => {
-    if (shownMonth.current !== monthName) announce(monthName);
-    shownMonth.current = monthName;
-  }, [monthName]);
-
-  // A new month sits on the middle page; jump there without animation, in the
-  // same frame as the new grids, so the turn looks seamless.
-  useLayoutEffect(() => {
-    if (width > 0) scroller.current?.scrollTo({ x: width, animated: false });
-  }, [month, width]);
 
   // A turned page selects its first day, or today in this month, like Calendar.
-  const turn = (step: 1 | -1) => {
-    if (arrowTurn.current) arrowTurn.current = false;
-    else haptics.select();
+  const stepMonth = (step: -1 | 1) => {
     const today = parseISO(todayKey);
     const target = startOfMonth(addMonths(month, step));
     selectHistoryDay(isSameMonth(target, today) ? today : target);
   };
 
   return (
-    <Label style={{ marginTop: 6, paddingTop: 4, paddingBottom: 4, overflow: 'hidden' }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: 6 }}>
-        <BlancText variant="headline" style={{ flex: 1 }} accessibilityRole="header">
-          {monthName}
-        </BlancText>
-        <MonthArrow
-          symbol="chevron.left"
-          label="Previous month"
-          onPress={() => {
-            // Reduce Motion: change the month in place instead of sliding the grid.
-            if (reduceMotion) {
-              arrowTurn.current = true;
-              turn(-1);
-              return;
-            }
-            arrowTurn.current = width > 0;
-            scroller.current?.scrollTo({ x: 0, animated: true });
-          }}
-        />
-        <MonthArrow
-          symbol="chevron.right"
-          label="Next month"
-          disabled={!hasNext}
-          onPress={() => {
-            if (reduceMotion) {
-              arrowTurn.current = true;
-              turn(1);
-              return;
-            }
-            arrowTurn.current = width > 0;
-            scroller.current?.scrollTo({ x: width * 2, animated: true });
-          }}
-        />
-      </View>
-      <View style={{ flexDirection: 'row', paddingHorizontal: 8, marginTop: 2 }} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-        {WEEKDAYS.map((weekday, index) => (
-          <BlancText key={index} variant="footnote" tone="graphite" style={{ flex: 1, textAlign: 'center' }}>
-            {weekday}
-          </BlancText>
-        ))}
-      </View>
-      <ScrollView showsVerticalScrollIndicator={false}
-        ref={scroller}
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        scrollsToTop={false}
-        // As tall as this month's weeks; the neighbours clip while they slide in.
-        style={{ height: (buildCalendarDays(month).length / 7) * DAY_ROW + 2 }}
-        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-        onScrollBeginDrag={() => {
-          arrowTurn.current = false;
-        }}
-        // Also fires after the arrows' animated scroll.
-        onMomentumScrollEnd={(event) => {
-          if (width <= 0) return;
-          const page = Math.round(event.nativeEvent.contentOffset.x / width);
-          if (page !== 1) turn(page === 0 ? -1 : 1);
-        }}>
-        {pages.map((page, index) => (
-          <View key={index} style={{ width: width || undefined }}>
-            {/* The chosen day is always in this month, and a cell shows it only in its own
-                month, so the neighbours never draw it and a tap redraws one grid. */}
-            <MonthGrid
-              month={page}
-              day={index === 1 ? day : null}
-              todayKey={todayKey}
-              marks={marks}
-              interactive={index === 1}
-            />
+    <MonthCalendar
+      variant="paged"
+      month={month}
+      selectedKey={day}
+      todayKey={todayKey}
+      hasNext={hasNext}
+      onStepMonth={stepMonth}
+      onSelectDay={(date) => selectHistoryDay(date)}
+      dayLabel={(cell) => {
+        const lifts = marks.lifts.get(cell.key) ?? 0;
+        const other = marks.other.get(cell.key)?.join(', ') ?? '';
+        // The date, then what the dots show: "Tuesday, November 4, today, workout, Running".
+        return [
+          cell.label,
+          cell.today ? 'today' : null,
+          lifts > 0 ? (lifts > 1 ? `${lifts} workouts` : 'workout') : null,
+          other || null,
+        ]
+          .filter(Boolean)
+          .join(', ');
+      }}
+      renderMark={(cell, c) => {
+        const lift = (marks.lifts.get(cell.key) ?? 0) > 0;
+        const other = (marks.other.get(cell.key)?.length ?? 0) > 0;
+        return (
+          /* 2 points under the 34-point disc: clear of a chosen day's ink, and plainly its own day's. */
+          <View style={{ flexDirection: 'row', gap: 3, height: 5, marginTop: 2 }}>
+            {/* One mark for a day with anything in it; the day's list says what. */}
+            {lift || other ? <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: lift ? c.ink : c.graphite }} /> : null}
           </View>
-        ))}
-      </ScrollView>
-    </Label>
-  );
-}
-
-function MonthGrid({
-  month,
-  day,
-  todayKey,
-  marks,
-  interactive,
-}: {
-  month: Date;
-  day: string | null;
-  todayKey: string;
-  marks: { lifts: Map<string, number>; other: Map<string, string[]> };
-  interactive: boolean;
-}) {
-  const c = useBlanc();
-  // Each cell's date and words, worked out once per month.
-  const cells = useMemo(
-    () =>
-      buildCalendarDays(month).map((date) => ({
-        date,
-        key: format(date, 'yyyy-MM-dd'),
-        label: format(date, 'EEEE, MMMM d'),
-        number: format(date, 'd'),
-        inMonth: isSameMonth(date, month),
-      })),
-    [month],
-  );
-  return (
-    <View
-      style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8, marginTop: 2 }}
-      importantForAccessibility={interactive ? 'auto' : 'no-hide-descendants'}
-      accessibilityElementsHidden={!interactive}>
-      {cells.map((cell) => (
-        <DayCell
-          key={cell.key}
-          date={cell.date}
-          label={cell.label}
-          number={cell.number}
-          inMonth={cell.inMonth}
-          selected={cell.key === day}
-          today={cell.key === todayKey}
-          future={cell.key > todayKey}
-          lifts={marks.lifts.get(cell.key) ?? 0}
-          activities={marks.other.get(cell.key)?.join(', ') ?? ''}
-          c={c}
-        />
-      ))}
-    </View>
-  );
-}
-
-/** One day of the month grid; it redraws only when its own look changes. */
-function DayCell({
-  date,
-  label,
-  number,
-  inMonth,
-  selected,
-  today,
-  future,
-  lifts,
-  activities,
-  c,
-}: {
-  date: Date;
-  label: string;
-  number: string;
-  inMonth: boolean;
-  selected: boolean;
-  today: boolean;
-  /** After today: in the quieter upcoming grey (4.5:1 or more), still tappable. */
-  future: boolean;
-  /** Workouts that day. */
-  lifts: number;
-  /** The day's activities by name ("Running, Cycling"), or empty. */
-  activities: string;
-  c: Palette;
-}) {
-  // Another month's days leave their places empty, as Calendar's month view
-  // does, so the month visibly ends; the arrows and a swipe turn the page.
-  if (!inMonth) return <View style={{ width: `${100 / 7}%`, height: DAY_ROW }} />;
-  const lift = lifts > 0;
-  const other = activities.length > 0;
-  // The date, then what the dots show: "Tuesday, November 4, today, workout, Running".
-  const spoken = [label, today ? 'today' : null, lift ? (lifts > 1 ? `${lifts} workouts` : 'workout') : null, other ? activities : null];
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityLabel={spoken.filter(Boolean).join(', ')}
-      onPress={() => {
-        haptics.select();
-        selectHistoryDay(date);
+        );
       }}
-      style={{ width: `${100 / 7}%`, height: DAY_ROW, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 2 }}>
-      <View
-        style={{
-          width: 34,
-          height: 34,
-          borderRadius: 17,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: selected ? c.ink : 'transparent',
-        }}>
-        <BlancText
-          variant="body"
-          weight={today || selected ? '600' : undefined}
-          // The grid's 34-point circles hold the number; the day's title
-          // below carries the date at the full text size.
-          maxFontSizeMultiplier={1.3}
-          style={{
-            fontVariant: ['tabular-nums'],
-            // Days to come read in the upcoming grey, still clear to tap (a chosen one stays on its disc).
-            color: selected ? c.ground : future ? c.upcoming : c.ink,
-          }}>
-          {number}
-        </BlancText>
-      </View>
-      {/* 2 points under the 34-point disc: clear of a chosen day's ink, and plainly its own day's. */}
-      <View style={{ flexDirection: 'row', gap: 3, height: 5, marginTop: 2 }}>
-        {/* One mark for a day with anything in it; the day's list says what. */}
-        {lift || other ? <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: lift ? c.ink : c.graphite }} /> : null}
-      </View>
-    </Pressable>
-  );
-}
-
-function MonthArrow({ symbol, label, disabled = false, onPress }: { symbol: 'chevron.left' | 'chevron.right'; label: string; disabled?: boolean; onPress: () => void }) {
-  const c = useBlanc();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={() => {
-        haptics.select();
-        onPress();
-      }}
-      style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.45 : 1 })}>
-      {/* With no month to turn to, the chevron stays in its place in the quiet upcoming grey. */}
-      <SymbolView name={symbol} size={16} weight="semibold" tintColor={disabled ? c.upcoming : c.ink} />
-    </Pressable>
+    />
   );
 }
 

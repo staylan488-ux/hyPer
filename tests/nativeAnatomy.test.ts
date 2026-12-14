@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { MUSCLE_PARTS } from '@/lib/maquette';
+import { MAQUETTE_MUSCLES } from '@/lib/maquette';
 import { distanceToPolygon, FIGURE, insidePolygon, REGIONS, regionAt, SILHOUETTE, SILHOUETTE_POINTS, type Pt, type ViewSide } from '../native/src/lib/anatomy';
 import { MUSCLE_TONES } from '../native/src/theme/muscleTones';
 
@@ -37,7 +37,7 @@ const close = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
 describe("Progress's muscle figure", () => {
   it('draws every muscle the shared shading grades', () => {
     const drawn = new Set([...REGIONS.front, ...REGIONS.back].map((region) => region.muscle));
-    expect([...drawn].sort()).toEqual([...new Set(MUSCLE_PARTS.map((part) => part.muscle))].sort());
+    expect([...drawn].sort()).toEqual([...MAQUETTE_MUSCLES].sort());
   });
 
   it('draws each muscle as one closed, unbroken outline', () => {

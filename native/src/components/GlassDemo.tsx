@@ -7,7 +7,7 @@
 import { router, useIsFocused } from 'expo-router';
 import { useEffect, type ComponentRef, type RefObject } from 'react';
 import { Settings, StyleSheet, useColorScheme, type ScrollView } from 'react-native';
-import Animated, { makeMutable, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { useAppStore } from '@/stores/appStore';
@@ -37,19 +37,22 @@ type Point = { x: number; y: number };
 type ScrollTarget = RefObject<ComponentRef<typeof ScrollView> | null>;
 let scrollTarget: ScrollTarget | null = null;
 
-/** TabScroll: the page on screen is the one the demo scrolls. */
-export function useDemoScrollTarget(ref: ScrollTarget) {
-  // The demo is fixed for the life of the process, so the hook order never changes; without
-  // it a page takes no interest in focus and is not rendered again on every tab change.
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  const focused = DEMO ? useIsFocused() : false;
+/** TabScroll: registers the focused tab page for the debug demo (`-hyperDemo glass`). */
+export function DemoScrollTarget({ targetRef }: { targetRef: ScrollTarget }) {
+  if (!__DEV__ || !DEMO) return null;
+  return <DemoScrollTargetActive targetRef={targetRef} />;
+}
+
+function DemoScrollTargetActive({ targetRef }: { targetRef: ScrollTarget }) {
+  const focused = useIsFocused();
   useEffect(() => {
-    if (!DEMO || !focused) return;
-    scrollTarget = ref;
+    if (!focused) return;
+    scrollTarget = targetRef;
     return () => {
-      if (scrollTarget === ref) scrollTarget = null;
+      if (scrollTarget === targetRef) scrollTarget = null;
     };
-  }, [ref, focused]);
+  }, [targetRef, focused]);
+  return null;
 }
 
 /** What a capsule offers the scripted finger: where it is, and its press without its action. */
@@ -66,7 +69,7 @@ const capsules = new Map<string, Set<ScriptedCapsule>>();
 /** Capsule: offers itself to the scripted finger under its title (debug demo only). */
 export function useScriptedCapsule(title: string, capsule: ScriptedCapsule) {
   useEffect(() => {
-    if (!DEMO) return;
+    if (!__DEV__ || !DEMO) return;
     const set = capsules.get(title) ?? new Set();
     capsules.set(title, set);
     set.add(capsule);
@@ -94,23 +97,28 @@ async function logNextSet() {
 
 // ---- The finger ----
 
-const fx = makeMutable(-100);
-const fy = makeMutable(-100);
-const shown = makeMutable(0);
-const pressed = makeMutable(0);
 let started = false;
-
-// A tab page at rest sits under the status bar and the large title (TabScroll's measure).
-const REST_Y = -((initialWindowMetrics?.insets.top ?? 62) + 106);
 
 /** The script, in ms from when the app is up (Today, with a live workout). */
 const START = 1500;
 
 export function GlassDemo() {
+  if (!__DEV__ || !DEMO) return null;
+  return <GlassDemoOverlay />;
+}
+
+function GlassDemoOverlay() {
   const dark = useColorScheme() !== 'light';
+  const fx = useSharedValue(-100);
+  const fy = useSharedValue(-100);
+  const shown = useSharedValue(0);
+  const pressed = useSharedValue(0);
+
   useEffect(() => {
-    if (!DEMO || started) return;
+    if (started) return;
     started = true;
+    // A tab page at rest sits under the status bar and the large title (TabScroll's measure).
+    const restY = -((initialWindowMetrics?.insets.top ?? 62) + 106);
     // A rest left running by an earlier take would show its bar before Log set.
     stopRest();
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -189,20 +197,19 @@ export function GlassDemo() {
     }
     // Today: settled glass, a slow drag up through the page, a scroll down and back, Resume.
     drag(1000, { x: 300, y: 690 }, { x: 110, y: 400 }, 1400);
-    scroll(3300, REST_Y + 480, { x: 220, y: 640 }, { x: 220, y: 300 });
-    scroll(4900, REST_Y, { x: 220, y: 300 }, { x: 220, y: 640 });
+    scroll(3300, restY + 480, { x: 220, y: 640 }, { x: 220, y: 300 });
+    scroll(4900, restY, { x: 220, y: 300 }, { x: 220, y: 640 });
     tap(6600, 'Resume', () => openTrain());
     // Train: a drag across the page, then Log set: the warm wave, and the rest begins.
     drag(8600, { x: 90, y: 760 }, { x: 320, y: 560 }, 1200);
     tap(10800, 'Log set', () => void logNextSet());
     return () => timers.forEach(clearTimeout);
-  }, []);
+  }, [fx, fy, shown, pressed]);
 
   const dot = useAnimatedStyle(() => ({
     opacity: shown.value * (0.6 + 0.4 * pressed.value),
     transform: [{ translateX: fx.value - 22 }, { translateY: fy.value - 22 }, { scale: 1 - 0.15 * pressed.value }],
   }));
-  if (!DEMO) return null;
   return (
     <Animated.View
       pointerEvents="none"

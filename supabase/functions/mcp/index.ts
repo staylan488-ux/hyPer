@@ -34,6 +34,26 @@ import {
 
 const FETCH_TIMEOUT_MS = 15_000;
 const FOOD_ID_CHUNK_SIZE = 200;
+const FOOD_SELECT = 'id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, source, fdc_id, external_source, external_id, description, created_at';
+const NUTRITION_LOG_SELECT = 'id, user_id, date, logged_at, food_id, servings, meal_type, group_id, sort_order, source, created_at';
+const NUTRITION_LOG_WITH_FOOD_SELECT = `${NUTRITION_LOG_SELECT}, food:foods(${FOOD_SELECT})`;
+
+// Track per-isolate whether PostgREST has the nutrition_logs -> foods FK in its
+// schema cache; falls back cleanly on PGRST200 without failing requests.
+let embedFoodSupported = true;
+
+function isMissingRelationshipError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { code?: unknown }).code === 'PGRST200');
+}
+
+function normalizeLogRow(raw: Record<string, unknown>): NutritionLogRow {
+  if (!('food' in raw)) return raw as unknown as NutritionLogRow;
+  const embedded = raw.food;
+  const food = Array.isArray(embedded)
+    ? ((embedded[0] as FoodRow | undefined) ?? null)
+    : ((embedded as FoodRow | null | undefined) ?? null);
+  return { ...(raw as unknown as NutritionLogRow), food };
+}
 
 function timedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   return fetch(input, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
@@ -86,9 +106,21 @@ function createUserRepository(client: SupabaseClient): McpRepository {
     },
 
     async getNutritionLogsForDate(userId: string, date: string): Promise<NutritionLogRow[]> {
+      if (embedFoodSupported) {
+        const { data, error } = await client
+          .from('nutrition_logs')
+          .select(NUTRITION_LOG_WITH_FOOD_SELECT)
+          .eq('user_id', userId)
+          .eq('date', date)
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true });
+        if (!error) return ((data ?? []) as Array<Record<string, unknown>>).map(normalizeLogRow);
+        if (!isMissingRelationshipError(error)) throw error;
+        embedFoodSupported = false;
+      }
       const { data, error } = await client
         .from('nutrition_logs')
-        .select('id, user_id, date, logged_at, food_id, servings, meal_type, group_id, sort_order, source, created_at')
+        .select(NUTRITION_LOG_SELECT)
         .eq('user_id', userId)
         .eq('date', date)
         .order('sort_order', { ascending: true })
@@ -98,9 +130,20 @@ function createUserRepository(client: SupabaseClient): McpRepository {
     },
 
     async getNutritionLogById(userId: string, logId: string): Promise<NutritionLogRow | null> {
+      if (embedFoodSupported) {
+        const { data, error } = await client
+          .from('nutrition_logs')
+          .select(NUTRITION_LOG_WITH_FOOD_SELECT)
+          .eq('id', logId)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (!error) return data ? normalizeLogRow(data as Record<string, unknown>) : null;
+        if (!isMissingRelationshipError(error)) throw error;
+        embedFoodSupported = false;
+      }
       const { data, error } = await client
         .from('nutrition_logs')
-        .select('id, user_id, date, logged_at, food_id, servings, meal_type, group_id, sort_order, source, created_at')
+        .select(NUTRITION_LOG_SELECT)
         .eq('id', logId)
         .eq('user_id', userId)
         .maybeSingle();
@@ -115,7 +158,7 @@ function createUserRepository(client: SupabaseClient): McpRepository {
         chunkIds(unique, FOOD_ID_CHUNK_SIZE).map((part) =>
           client
             .from('foods')
-            .select('id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, source, fdc_id, external_source, external_id, description, created_at')
+            .select(FOOD_SELECT)
             .in('id', part),
         ),
       );
@@ -130,7 +173,7 @@ function createUserRepository(client: SupabaseClient): McpRepository {
     async getFoodById(foodId: string): Promise<FoodRow | null> {
       const { data, error } = await client
         .from('foods')
-        .select('id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, source, fdc_id, external_source, external_id, description, created_at')
+        .select(FOOD_SELECT)
         .eq('id', foodId)
         .maybeSingle();
       if (error) throw error;
@@ -140,7 +183,7 @@ function createUserRepository(client: SupabaseClient): McpRepository {
     async searchUserFoods(userId: string, query: string | null, limit: number): Promise<FoodRow[]> {
       let builder = client
         .from('foods')
-        .select('id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, source, fdc_id, external_source, external_id, description, created_at')
+        .select(FOOD_SELECT)
         .eq('user_id', userId);
       if (query) {
         builder = builder.ilike('name', `%${escapeIlikePattern(query)}%`);
@@ -156,10 +199,20 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       const { data, error } = await client
         .from('foods')
         .insert(food)
-        .select('id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, source, fdc_id, external_source, external_id, description, created_at')
+        .select(FOOD_SELECT)
         .single();
       if (error || !data) throw error ?? new Error('Could not insert food');
       return data as FoodRow;
+    },
+
+    async insertFoods(foods: NewFoodInsert[]): Promise<FoodRow[]> {
+      if (foods.length === 0) return [];
+      const { data, error } = await client
+        .from('foods')
+        .insert(foods)
+        .select(FOOD_SELECT);
+      if (error || !data) throw error ?? new Error('Could not insert foods');
+      return data as FoodRow[];
     },
 
     async updateFood(userId: string, foodId: string, patch: FoodPatch): Promise<FoodRow | null> {
@@ -168,7 +221,7 @@ function createUserRepository(client: SupabaseClient): McpRepository {
         .update(patch)
         .eq('id', foodId)
         .eq('user_id', userId)
-        .select('id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, source, fdc_id, external_source, external_id, description, created_at')
+        .select(FOOD_SELECT)
         .maybeSingle();
       if (error) throw error;
       return (data as FoodRow | null) ?? null;

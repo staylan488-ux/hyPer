@@ -8,13 +8,14 @@ import {
   searchUsdaFoods,
   type UsdaFoodDetail,
 } from '@/lib/usdaSearch';
-import { mapOpenFoodFactsProduct } from '@/lib/openFoodFacts';
+import { mapOpenFoodFactsProduct, type OpenFoodFactsResponse } from '@/lib/openFoodFacts';
 import { deviceFoodIds, deviceFoodKey } from '@/lib/deviceFoods';
 import {
   mapFatSecretBarcodeFood,
   mapFatSecretFood,
   mapFatSecretSearch,
   type FatSecretBarcodeResponse,
+  type FatSecretFood,
   type FatSecretFoodsResponse,
   type FatSecretSearchResponse,
 } from '@/lib/fatSecret';
@@ -51,35 +52,50 @@ function failureReason(error: { name?: string; context?: unknown }): FoodLookupF
   return status === 429 ? 'limited' : 'unavailable';
 }
 
-async function invokeFoodLookup(body: Record<string, string>): Promise<Response> {
+async function invokeFoodLookup<T = unknown>(body: Record<string, string>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('food-lookup', { body });
   if (error) throw new FoodLookupError(failureReason(error), error.message);
-  return new Response(JSON.stringify(data), {
+  return data as T;
+}
+
+// Lightweight adapter for usdaSearch's fetch-shaped callback so we pass the
+// already-parsed JSON straight through without Response/JSON.stringify/parse.
+function jsonResponse(data: unknown): Response {
+  return {
+    ok: true,
     status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  });
+    json: async () => {
+      if (data === undefined) throw new SyntaxError('Empty food-lookup response');
+      return data;
+    },
+  } as Response;
 }
 
 export function searchUsdaFoodsSecure(query: string): Promise<Food[]> {
-  return searchUsdaFoods(query, 'server-side', () => invokeFoodLookup({ action: 'search', query }));
+  return searchUsdaFoods(query, 'server-side', async () => jsonResponse(await invokeFoodLookup({ action: 'search', query })));
 }
 
 // Throws on a failed lookup instead of returning [], for the manual search box.
 export function searchUsdaFoodsSecureStrict(query: string): Promise<Food[]> {
-  return searchUsdaFoods(query, 'server-side', () => invokeFoodLookup({ action: 'search', query }), { rethrow: true });
+  return searchUsdaFoods(
+    query,
+    'server-side',
+    async () => jsonResponse(await invokeFoodLookup({ action: 'search', query })),
+    { rethrow: true },
+  );
 }
 
 export function searchUsdaFoodByBarcodeSecure(barcode: string): Promise<Food | null> {
-  return searchUsdaFoodByBarcode(barcode, 'server-side', () => invokeFoodLookup({ action: 'barcode', barcode }));
+  return searchUsdaFoodByBarcode(barcode, 'server-side', async () => jsonResponse(await invokeFoodLookup({ action: 'barcode', barcode })));
 }
 
 export function fetchUsdaFoodDetailSecure(fdcId: string): Promise<UsdaFoodDetail | null> {
-  return fetchUsdaFoodDetail(fdcId, 'server-side', () => invokeFoodLookup({ action: 'detail', fdcId }));
+  return fetchUsdaFoodDetail(fdcId, 'server-side', async () => jsonResponse(await invokeFoodLookup({ action: 'detail', fdcId })));
 }
 
 export async function searchOpenFoodFactsByBarcodeSecure(barcode: string): Promise<Food | null> {
-  const response = await invokeFoodLookup({ action: 'open-food-facts-barcode', barcode });
-  return mapOpenFoodFactsProduct(await response.json(), barcode);
+  const payload = await invokeFoodLookup<OpenFoodFactsResponse>({ action: 'open-food-facts-barcode', barcode });
+  return mapOpenFoodFactsProduct(payload, barcode);
 }
 
 // Every FatSecret request says the phone keeps the details (`keeps`):
@@ -96,11 +112,80 @@ const DEVICE_KEEPS = { keeps: 'device' } as const;
 // before this rule answers without it and cannot read a food again by ID
 // (fetchFatSecretFoodsSecure), so a food saved from its answer as IDs alone
 // could never be shown on another phone: such an answer is passed over.
+export type CompositeBarcodeLookupResult =
+  | { supported: true; found: { food: Food; provider: 'fatsecret' | 'usda' | 'open_food_facts' } | null }
+  | { supported: false };
+
+type CompositeBarcodePayload =
+  | { resolved: true; provider: 'fatsecret'; configured?: boolean; food?: FatSecretFood }
+  | { resolved: true; provider: 'usda'; payload?: unknown }
+  | { resolved: true; provider: 'open_food_facts'; payload?: OpenFoodFactsResponse }
+  | { resolved: true; provider: null };
+
+/**
+ * Single-roundtrip composite barcode lookup: asks food-lookup to resolve
+ * FatSecret (when enabled, respecting `keeps: 'device'`), USDA, and Open Food
+ * Facts in priority order. Returns `{ supported: false }` when talking to an
+ * older food-lookup deployment or mock that does not recognize `resolve-barcode`
+ * so the caller can fall back cleanly to the 3 legacy actions.
+ */
+export async function resolveBarcodeSecure(barcode: string): Promise<CompositeBarcodeLookupResult> {
+  let response: { data: unknown; error: unknown };
+  try {
+    response = await supabase.functions.invoke('food-lookup', {
+      body: { action: 'resolve-barcode', barcode, ...DEVICE_KEEPS },
+    });
+  } catch {
+    return { supported: true, found: null };
+  }
+
+  if (response.error) {
+    const ctx = (response.error as { context?: unknown }).context as
+      | { status?: unknown; clone?: () => { json?: () => Promise<unknown> }; json?: () => Promise<unknown> }
+      | null
+      | undefined;
+    if (ctx?.status === 400) {
+      let errPayload: { error?: unknown } | null = null;
+      try {
+        const reader = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
+        if (typeof reader.json === 'function') {
+          errPayload = await reader.json() as { error?: unknown } | null;
+        }
+      } catch {
+        // Unreadable 400 body — treat as an older server rejecting the action.
+      }
+      if (!errPayload || errPayload.error === 'Unknown action') return { supported: false };
+      return { supported: true, found: null };
+    }
+    return { supported: true, found: null };
+  }
+
+  const payload = response.data as CompositeBarcodePayload | null;
+  if (!payload || payload.resolved !== true) return { supported: false };
+
+  if (payload.provider === 'fatsecret') {
+    if (payload.configured !== true || !payload.food) return { supported: true, found: null };
+    const food = mapFatSecretBarcodeFood({ food: payload.food });
+    return { supported: true, found: food ? { food, provider: 'fatsecret' } : null };
+  }
+  if (payload.provider === 'usda') {
+    const food = await searchUsdaFoodByBarcode(barcode, 'server-side', async () => jsonResponse(payload.payload));
+    return { supported: true, found: food ? { food, provider: 'usda' } : null };
+  }
+  if (payload.provider === 'open_food_facts') {
+    const food = mapOpenFoodFactsProduct(payload.payload, barcode);
+    return { supported: true, found: food ? { food, provider: 'open_food_facts' } : null };
+  }
+  return { supported: true, found: null };
+}
+
 export async function searchFatSecretByBarcodeSecure(barcode: string): Promise<Food | null> {
-  const response = await invokeFoodLookup({ action: 'fatsecret-barcode', barcode, ...DEVICE_KEEPS });
-  const payload = await response.json().catch(() => null) as
-    (FatSecretBarcodeResponse & { configured?: boolean }) | null;
-  if (!payload || payload.configured !== true || !payload.food) return null;
+  const payload = await invokeFoodLookup<(FatSecretBarcodeResponse & { configured?: boolean }) | null>({
+    action: 'fatsecret-barcode',
+    barcode,
+    ...DEVICE_KEEPS,
+  });
+  if (!payload || typeof payload !== 'object' || payload.configured !== true || !payload.food) return null;
   return mapFatSecretBarcodeFood(payload);
 }
 
@@ -110,9 +195,12 @@ export async function searchFatSecretByBarcodeSecure(barcode: string): Promise<F
  * all). Throws a FoodLookupError when the lookup fails.
  */
 export async function searchFatSecretFoodsSecure(query: string): Promise<Food[] | null> {
-  const response = await invokeFoodLookup({ action: 'fatsecret-search', query, ...DEVICE_KEEPS });
-  const payload = await response.json().catch(() => null) as FatSecretSearchResponse | null;
-  if (!payload || payload.configured === false) return null;
+  const payload = await invokeFoodLookup<FatSecretSearchResponse | null>({
+    action: 'fatsecret-search',
+    query,
+    ...DEVICE_KEEPS,
+  });
+  if (!payload || typeof payload !== 'object' || payload.configured === false) return null;
   return mapFatSecretSearch(payload);
 }
 
@@ -138,13 +226,12 @@ export async function fetchFatSecretFoodsSecure(keys: readonly string[]): Promis
   }).slice(0, FATSECRET_FOODS_PER_REQUEST);
   if (wanted.length === 0) return { configured: true, foods: new Map(), gone: [] };
 
-  const response = await invokeFoodLookup({
+  const payload = await invokeFoodLookup<FatSecretFoodsResponse | null>({
     action: 'fatsecret-foods',
     ids: [...new Set(wanted.map((item) => item.foodId))].join(','),
     ...DEVICE_KEEPS,
   });
-  const payload = await response.json().catch(() => null) as FatSecretFoodsResponse | null;
-  if (!payload) throw new FoodLookupError('unavailable', 'unreadable FatSecret answer');
+  if (!payload || typeof payload !== 'object') throw new FoodLookupError('unavailable', 'unreadable FatSecret answer');
   if (payload.configured === false) return { configured: false };
 
   const returned = new Map((Array.isArray(payload.foods) ? payload.foods : []).map((food) => [String(food?.food_id ?? ''), food]));

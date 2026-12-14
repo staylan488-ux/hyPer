@@ -1,10 +1,10 @@
 import { SymbolView, type SFSymbol } from 'expo-symbols';
-import { Pressable, useColorScheme, View, type GestureResponderEvent } from 'react-native';
+import { Pressable, View, type GestureResponderEvent } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { useReduceMotion } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
-import { useBlanc } from '~/theme/blanc';
+import { useBlancTheme } from '~/theme/blanc';
 
 import { BloomClip, useTapBloom } from './TapBloom';
 
@@ -25,8 +25,7 @@ const pressSpring = { damping: 20, stiffness: 420, mass: 0.6 };
  * sheet, that gives under the finger and lights up from it like the capsules.
  */
 export function GlassButton({ symbol, onPress, accessibilityLabel, size = 44, disabled }: GlassButtonProps) {
-  const c = useBlanc();
-  const dark = useColorScheme() === 'dark';
+  const { c, dark } = useBlancTheme();
   const reduceMotion = useReduceMotion();
   const bloom = useTapBloom({ tone: 'neutral', dark, reduceMotion });
   const scale = useSharedValue(1);

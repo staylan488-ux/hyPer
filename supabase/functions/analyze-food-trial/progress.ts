@@ -23,21 +23,6 @@ const MAX_NAME = 120;
 
 const clean = (value: string, max: number) => value.replace(/[\p{Cc}*_`#]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
 
-/**
- * The latest heading in a streamed thought summary. Gemini starts each summary
- * with a bold line ("**Estimating the portion**"); only that heading is shown.
- * Headings that look like a link, a number dump or a sentence fragment are
- * dropped.
- */
-export function thoughtHeading(summary: string): string | null {
-  const headings = [...summary.matchAll(/\*\*([^*\n]{3,120})\*\*/g)];
-  const last = headings.at(-1)?.[1];
-  if (!last) return null;
-  const text = clean(last, MAX_THOUGHT).replace(/[:.;,]+$/, '');
-  if (text.length < 3 || !/\p{L}{3}/u.test(text) || /https?:|www\.|@|\{|\}|<|>/i.test(text)) return null;
-  return text;
-}
-
 /** A product's public name for display: brand, product and variant. */
 export function productLabel(product: { brand: string; product: string; variant: string }): string {
   return clean([product.brand, product.product, product.variant].filter(part => part.trim()).join(' '), MAX_NAME);

@@ -1,5 +1,6 @@
 import { normalizeCoachInput, type CoachInput } from './coach.ts';
-import { normalizeServingInput, type ServingInput } from './serving.ts';
+import { FOOD_TRIAL_MODEL } from './model.ts';
+import { normalizeServingInput, resolveServingLocally, type ServingInput } from './serving.ts';
 import { sseEvent, type ProgressListener } from './progress.ts';
 import { NOT_APPROVED_MESSAGE } from '../_shared/approval.ts';
 
@@ -79,6 +80,18 @@ export interface TrialLedger {
   assertPrivate(): Promise<void>;
   insert(path: string, value: unknown): Promise<boolean>;
   read(path: string): Promise<unknown | null>;
+  listPrefix?(prefix: string): Promise<Array<{ path: string; value: unknown }>>;
+  /** True when `date` (YYYY-MM-DD UTC) may still have rows in a legacy store not covered by `listPrefix`. */
+  hasLegacyFallback?(date: string): boolean;
+}
+
+function scheduleEdgeWaitUntil(work: Promise<unknown>): boolean {
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void } }).EdgeRuntime;
+  if (typeof runtime !== 'undefined' && typeof runtime.waitUntil === 'function') {
+    runtime.waitUntil(work);
+    return true;
+  }
+  return false;
 }
 
 interface Dependencies {
@@ -119,7 +132,9 @@ export function validateConfig(config: TrialConfig): void {
 }
 
 class RequestError extends Error {
-  constructor(public status: number, public code: string, message: string) { super(message); }
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
 }
 
 async function boundedJson(request: Request): Promise<Record<string, unknown>> {
@@ -176,14 +191,15 @@ export function normalizeInput(body: Record<string, unknown>): MealInput {
       || imageBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(imageBase64)) {
       throw new RequestError(400, 'invalid_image', 'Use a valid JPEG, PNG or WebP photo.');
     }
-    // Check the actual file signature, not only the caller's MIME declaration.
-    let binary: string;
-    try { binary = atob(imageBase64); } catch { throw new RequestError(400, 'invalid_image', 'Invalid photo encoding.'); }
-    const valid = mimeType === 'image/jpeg' ? binary.startsWith('\xff\xd8\xff')
-      : mimeType === 'image/png' ? binary.startsWith('\x89PNG\r\n\x1a\n')
-      : binary.startsWith('RIFF') && binary.slice(8, 12) === 'WEBP';
+    // Check the actual file signature (first 12 bytes -> 16 base64 chars), not only
+    // the caller's MIME declaration, without decoding/re-encoding the full photo.
+    let header: string;
+    try { header = atob(imageBase64.slice(0, 16)); } catch { throw new RequestError(400, 'invalid_image', 'Invalid photo encoding.'); }
+    const valid = mimeType === 'image/jpeg' ? header.startsWith('\xff\xd8\xff')
+      : mimeType === 'image/png' ? header.startsWith('\x89PNG\r\n\x1a\n')
+      : header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP';
     if (!valid) throw new RequestError(400, 'invalid_image', 'Photo content does not match its file type.');
-    return { angle, imageBase64: btoa(binary), mimeType };
+    return { angle, imageBase64, mimeType };
   }).sort((a, b) => a.angle.localeCompare(b.angle) || a.imageBase64.localeCompare(b.imageBase64));
   if (!images.length && hint.length < 5) throw new RequestError(400, 'invalid_request', 'Add a photo or describe your meal.');
   return { images, hint, clarificationUsed: body.clarificationUsed === true || /(?:^|\n)Answer:/i.test(hint) };
@@ -198,6 +214,15 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
   validateConfig(deps.config);
   const { config, ledger } = deps;
   const now = deps.now ?? Date.now;
+  let privateVerified = false;
+  let privateCheck: Promise<void> | null = null;
+  const ensurePrivate = () => {
+    if (privateVerified) return Promise.resolve();
+    if (!privateCheck) {
+      privateCheck = ledger.assertPrivate().then(() => { privateVerified = true; }).finally(() => { privateCheck = null; });
+    }
+    return privateCheck;
+  };
   return async (request) => {
     const origin = request.headers.get('origin');
     const allowed = !origin || config.allowedOrigins.includes(origin);
@@ -230,7 +255,7 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
       // Identity comes only from getUser. Each UTC date gets its own fixed quota.
       const date = new Date(now()).toISOString().slice(0, 10);
       const base = `food-v1/${userId.toLowerCase()}/${date}`;
-      await ledger.assertPrivate();
+      await ensurePrivate();
       if (body.action === 'status') {
         if (body.requestId !== undefined) {
           if (typeof body.requestId !== 'string' || !HASH.test(body.requestId)) throw new RequestError(400, 'invalid_request', 'Invalid analysis ID.');
@@ -239,18 +264,44 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
           const claim = await ledger.read(`${base}/claims/${body.requestId}.json`);
           return claim ? pending(body.requestId) : respond(404, { code: 'analysis_not_found', error: 'Analysis not found.' });
         }
-        const slots = await Promise.all(Array.from({ length: dailyLimit }, (_, index) => ledger.read(`${base}/slots/${index}.json`)));
-        const attempts = await Promise.all(slots.filter(Boolean).map(async raw => {
-          const claim = raw as { requestId: string; createdAt: string; analysisVersion?: string };
-          const result = await ledger.read(`${base}/results/${claim.requestId}.json`) as SavedResponse | null;
-          return { ...claim, analysisVersion: result?.body.analysisVersion ?? claim.analysisVersion ?? 'legacy-google', status: result?.status ?? null, usage: result?.body.usage ?? null, code: result?.body.code ?? null };
-        }));
         // Free to ask; the everyone-limit and the switch are left out when they cannot be read.
-        let shared: { globalLimitReached: boolean; aiEnabled: boolean } | undefined;
-        try {
-          const today = await deps.budget.status(date);
-          shared = { aiEnabled: today.enabled, globalLimitReached: wouldPassBudget(today, RESERVE_USD['food-analysis']) };
-        } catch { /* unknown */ }
+        const sharedPromise = deps.budget.status(date)
+          .then(today => ({ aiEnabled: today.enabled, globalLimitReached: wouldPassBudget(today, RESERVE_USD['food-analysis']) }))
+          .catch(() => undefined);
+        let attempts: Array<Record<string, unknown>>;
+        if (ledger.listPrefix && !ledger.hasLegacyFallback?.(date)) {
+          const rows = await ledger.listPrefix(`${base}/`);
+          const slotPrefix = `${base}/slots/`;
+          const resultPrefix = `${base}/results/`;
+          const indexedSlots: Array<{ index: number; claim: { requestId: string; createdAt: string; analysisVersion?: string } }> = [];
+          const resultById = new Map<string, SavedResponse>();
+          for (const row of rows) {
+            if (row.path.startsWith(slotPrefix)) {
+              const match = /^(\d+)\.json$/.exec(row.path.slice(slotPrefix.length));
+              if (!match || !row.value) continue;
+              const index = Number(match[1]);
+              if (Number.isInteger(index) && index >= 0 && index < dailyLimit) {
+                indexedSlots.push({ index, claim: row.value as { requestId: string; createdAt: string; analysisVersion?: string } });
+              }
+            } else if (row.path.startsWith(resultPrefix)) {
+              const match = /^([0-9a-f]{64})\.json$/.exec(row.path.slice(resultPrefix.length));
+              if (match && row.value) resultById.set(match[1], row.value as SavedResponse);
+            }
+          }
+          indexedSlots.sort((a, b) => a.index - b.index);
+          attempts = indexedSlots.map(({ claim }) => {
+            const result = resultById.get(claim.requestId) ?? null;
+            return { ...claim, analysisVersion: result?.body.analysisVersion ?? claim.analysisVersion ?? 'legacy-google', status: result?.status ?? null, usage: result?.body.usage ?? null, code: result?.body.code ?? null };
+          });
+        } else {
+          const slots = await Promise.all(Array.from({ length: dailyLimit }, (_, index) => ledger.read(`${base}/slots/${index}.json`)));
+          attempts = await Promise.all(slots.filter(Boolean).map(async raw => {
+            const claim = raw as { requestId: string; createdAt: string; analysisVersion?: string };
+            const result = await ledger.read(`${base}/results/${claim.requestId}.json`) as SavedResponse | null;
+            return { ...claim, analysisVersion: result?.body.analysisVersion ?? claim.analysisVersion ?? 'legacy-google', status: result?.status ?? null, usage: result?.body.usage ?? null, code: result?.body.code ?? null };
+          }));
+        }
+        const shared = await sharedPromise;
         return respond(200, { date, maxAttempts: dailyLimit, attemptsUsed: attempts.length, attempts, ...shared });
       }
       let input: MealInput | ServingInput | CoachInput;
@@ -263,6 +314,20 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
       if (isServing) {
         try { input = normalizeServingInput(body); }
         catch { throw new RequestError(400, 'invalid_request', 'Describe an amount using a food with a valid serving definition.'); }
+        // Plain unit conversions need no Gemini call: return before claiming a
+        // daily quota slot or reserving spend budget.
+        const local = resolveServingLocally(input.food, input.text);
+        if (local) {
+          const requestId = await inputHash(input, analysisVersion);
+          return respond(200, {
+            provider: 'gemini',
+            model: FOOD_TRIAL_MODEL,
+            interpretation: local,
+            requestId,
+            analysisVersion,
+            limits: { date, maxAttempts: dailyLimit },
+          });
+        }
         if (!deps.interpretServing) throw new RequestError(503, 'serving_unavailable', 'Serving interpretation is unavailable. Enter the amount manually.');
       } else if (isCoach) {
         try { input = normalizeCoachInput(body); }
@@ -288,7 +353,17 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
         return result ? respond(result.status, { ...result.body, replayed: true }) : pending(requestId);
       }
       let reserved = false;
+      const usedSlots = new Set<number>();
+      if (ledger.listPrefix) {
+        const slotPrefix = `${base}/slots/`;
+        const existingSlots = await ledger.listPrefix(slotPrefix);
+        for (const row of existingSlots) {
+          const match = /^(\d+)\.json$/.exec(row.path.slice(slotPrefix.length));
+          if (match) usedSlots.add(Number(match[1]));
+        }
+      }
       for (let index = 0; index < dailyLimit; index++) {
+        if (usedSlots.has(index)) continue;
         if (await ledger.insert(`${base}/slots/${index}.json`, claim)) { reserved = true; break; }
       }
       // Runs the reserved request and saves its outcome, success or failure.
@@ -305,7 +380,7 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
           for (const field of ['provider', 'model', 'modelVersion', 'responseId', 'researchProvider', 'summary', 'clarification', 'items', 'sources', 'originalText', 'usage', ...(isServing ? ['interpretation'] : []), ...(isCoach ? ['recommendation'] : [])]) {
             if (field in result) normalized[field] = (result as Record<string, unknown>)[field];
           }
-          response = { status: 200, body: { ...normalized, searchSuggestionsHtml: null, requestId, analysisVersion, limits: { date, maxAttempts: dailyLimit } } };
+          response = { status: 200, body: { ...normalized, requestId, analysisVersion, limits: { date, maxAttempts: dailyLimit } } };
         } catch (error) {
           // Never leak upstream response text, credentials or prompts. Preserve structured usage on failures.
           const usage = error && typeof error === 'object' && 'usage' in error ? error.usage : undefined;
@@ -314,7 +389,10 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
         if (!await ledger.insert(resultPath, response)) throw new Error('Result already exists');
         // The reservation stands when the cost is unknown or cannot be recorded.
         const cost = recordedCostUsd(response.body.usage);
-        if (cost !== null) await deps.budget.settle(resultPath, cost).catch(() => {});
+        if (cost !== null) {
+          const settlement = deps.budget.settle(resultPath, cost).catch(() => {});
+          if (!scheduleEdgeWaitUntil(settlement)) await settlement;
+        }
         return response;
       };
       // Then this request's reservation of everyone's budget, claimed

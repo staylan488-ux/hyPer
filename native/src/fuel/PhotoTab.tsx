@@ -1,8 +1,7 @@
 import { Image } from 'expo-image';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Alert, Linking, Pressable, Image as RNImage, TextInput, View, type ActionSheetIOSOptions } from 'react-native';
+import { memo, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { ActionSheetIOS, ActivityIndicator, Alert, Linking, Pressable, Image as RNImage, TextInput, View } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
 import { ensureFoodRow } from '@/lib/foodPersistence';
@@ -17,9 +16,6 @@ import {
   groundPhotoItems,
   KEEP_ONE_FOOD,
   logPhotoItems,
-  MAX_ANALYSIS_DATA_URL_CHARS,
-  MAX_ANALYSIS_IMAGE_DIMENSION,
-  MIN_ANALYSIS_JPEG_QUALITY,
   photoItemsInvalid,
   photoItemStatus,
   photoItemTotals,
@@ -44,12 +40,12 @@ import { figureLayout, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { isPreviewActive } from '~/platform/previewFlag';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
-import { useLogger } from './context';
-import { CAMERA_OFF, choosePhotoFromLibrary, openFoodCamera, type PickedPhoto } from './foodCamera';
+import { useLoggerActions, useLoggerState } from './context';
+import { CAMERA_OFF, CAMERA_UNAVAILABLE, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices, type PickedPhoto } from './photoPicker';
 import { WhenBlock } from './WhenBlock';
 
-export { CAMERA_OFF, CAMERA_UNAVAILABLE } from './foodCamera';
-export type { PickedPhoto } from './foodCamera';
+export { CAMERA_OFF, CAMERA_UNAVAILABLE, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices };
+export type { PickedPhoto };
 
 export type PhotoDraft = {
   photos: Partial<Record<PhotoAnalysisAngle, PickedPhoto>>;
@@ -73,59 +69,8 @@ export const emptyPhoto = (): PhotoDraft => ({
   summary: '',
 });
 
-// One picker at a time: a second (Snap a meal while Add photo's camera is open) would stack on the first.
-let pickerUp = false;
-// A photo's own menu is up: a camera presented now would sit on it.
-let choosingPhoto = false;
-/** The camera screen (and the library it opens), the camera prompt or a photo's menu are on screen. */
-export const foodPickerUp = () => pickerUp || choosingPhoto;
-
-/** A photo's action sheet (Replace photo, Remove photo); the callback runs for every answer, Cancel included. */
-export function showPhotoChoices(options: ActionSheetIOSOptions, onChoice: (index: number) => void): void {
-  choosingPhoto = true;
-  ActionSheetIOS.showActionSheetWithOptions(options, (index) => {
-    choosingPhoto = false;
-    onChoice(index);
-  });
-}
-/** A tab closed under a photo's menu never hears back from it. */
-export const dropPhotoChoices = (): void => {
-  choosingPhoto = false;
-};
-
-/**
- * A photo from hyPer's camera screen, which opens at once with the photo
- * library a tap away (bottom left), or straight from the library. Null when
- * cancelled or a picker is already up; the camera screen closed while it could
- * not be used (access off, no camera) throws why.
- */
-export async function pickFoodPhoto(source: 'camera' | 'library'): Promise<PickedPhoto | null> {
-  if (pickerUp) return null;
-  pickerUp = true;
-  try {
-    return await (source === 'camera' ? openFoodCamera() : choosePhotoFromLibrary());
-  } finally {
-    pickerUp = false;
-  }
-}
-
 /** The Photo tab can take a photo now: no estimate yet and a view still empty (Snap a meal). */
 export const photoTakesPhoto = (draft: PhotoDraft) => draft.items.length === 0 && !(draft.photos.top && draft.photos.side);
-
-/** Re-encodes a photo as JPEG at most 2576 px on its long edge, within the worker's size budget. */
-export async function prepareImage(photo: PickedPhoto): Promise<{ imageBase64: string; mimeType: string }> {
-  const scale = Math.min(1, MAX_ANALYSIS_IMAGE_DIMENSION / Math.max(photo.width || 1, photo.height || 1));
-  const actions = scale < 1 ? [{ resize: { width: Math.max(1, Math.round(photo.width * scale)) } }] : [];
-  let quality = 0.82;
-  for (;;) {
-    const result = await manipulateAsync(photo.uri, actions, { compress: quality, format: SaveFormat.JPEG, base64: true });
-    const base64 = result.base64 ?? '';
-    if (!base64) throw new Error('Invalid image format');
-    if ('data:image/jpeg;base64,'.length + base64.length <= MAX_ANALYSIS_DATA_URL_CHARS) return { imageBase64: base64, mimeType: 'image/jpeg' };
-    if (quality <= MIN_ANALYSIS_JPEG_QUALITY) throw new Error('Image is too large for analysis. Try a closer crop.');
-    quality -= 0.08;
-  }
-}
 
 function readCombinePreference(): boolean {
   try {
@@ -136,23 +81,161 @@ function readCombinePreference(): boolean {
   }
 }
 
-/** Photo: one or two photos of the plate, analyzed by the food worker, then reviewed item by item. */
-export function PhotoTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0 }: {
+function writeCombinePreference(next: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(COMBINE_MEAL_KEY, next ? '1' : '0');
+  } catch {
+    // a preference that cannot be kept is still used for this plate
+  }
+}
+
+async function pickWorkerPhotoSafely(): Promise<{ photo: PickedPhoto | null; error?: string }> {
+  try {
+    return { photo: await pickFoodPhoto('camera') };
+  } catch (cause) {
+    return { photo: null, error: cause instanceof Error ? cause.message : 'Could not open the camera.' };
+  }
+}
+
+async function runPhotoAnalysis({
+  photos,
+  draft,
+  isCurrent,
+}: {
+  photos: PhotoDraft['photos'];
+  draft: PhotoDraft;
+  isCurrent: () => boolean;
+}): Promise<
+  | { status: 'stale' }
+  | { status: 'ok'; items: PhotoReviewItem[]; provider: PhotoAnalysisProvider; model: string; summary: string }
+  | { status: 'error'; message: string }
+> {
+  try {
+    const entries = (['top', 'side'] as const).flatMap((angle) => (photos[angle] ? [{ angle, photo: photos[angle]! }] : []));
+    // preview answers from a fixture and never reads the images
+    const images = isPreviewActive()
+      ? entries.map(({ angle }) => ({ angle, imageBase64: '', mimeType: 'image/jpeg' }))
+      : await Promise.all(entries.map(async ({ angle, photo }) => ({ angle, ...(await prepareImage(photo)) })));
+    if (!isCurrent()) return { status: 'stale' };
+    const settings = getPhotoWorkerSettings();
+    const accessToken = await workerAccessToken();
+    if (!isCurrent()) return { status: 'stale' };
+    const result = await analyzeFoodPhoto({
+      images,
+      hint: buildPhotoHint({ plateDiameter: draft.plate, ingredients: draft.oils, details: draft.details }),
+      accessToken,
+      settings,
+    });
+    if (!isCurrent()) return { status: 'stale' };
+    const items = await groundPhotoItems(result.items);
+    if (!isCurrent()) return { status: 'stale' };
+    return {
+      status: 'ok',
+      items,
+      provider: result.provider,
+      model: result.model,
+      summary: `${providerFallbackNote(settings.provider, result.provider, 'analyzed this photo')}${result.summary}`,
+    };
+  } catch (cause) {
+    if (!isCurrent()) return { status: 'stale' };
+    return { status: 'error', message: cause instanceof Error ? cause.message : 'Could not analyze photo.' };
+  }
+}
+
+function tryAddPhotoIngredients(
+  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
+  items: PhotoReviewItem[],
+): string | null {
+  try {
+    addIngredients(
+      items.map((item) =>
+        createMealIngredient(
+          item.groundedFood || {
+            id: `photo-${item.id}`,
+            user_id: null,
+            name: item.name.trim(),
+            ...photoItemTotals(item),
+            serving_size: item.amountGrams,
+            serving_unit: 'g',
+            source: 'manual_entry',
+            fdc_id: null,
+          },
+          item.groundedFood ? item.amountGrams / Math.max(1, item.groundedFood.serving_size || 100) : 1,
+        ),
+      ),
+    );
+    return null;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : 'Could not add ingredients.';
+  }
+}
+
+async function runPhotoSave({
+  items,
+  combine,
+  draft,
+  editingId,
+  destination,
+  pending,
+  onFoodPersisted,
+  onItemLogged,
+}: {
+  items: PhotoReviewItem[];
+  combine: boolean;
+  draft: PhotoDraft;
+  editingId?: string;
+  destination: { when: Parameters<typeof saveFoodEntry>[0]['when']; groups: Parameters<typeof saveFoodEntry>[0]['groups'] };
+  pending: ReturnType<typeof createPendingEntryId>;
+  onFoodPersisted: (itemId: string, foodId: string) => void;
+  onItemLogged: (itemId: string) => void;
+}): Promise<string | null> {
+  try {
+    await logPhotoItems({
+      items,
+      combine,
+      summary: draft.summary,
+      provider: draft.provider,
+      replacing: Boolean(editingId),
+      ensureFood: ensureFoodRow,
+      saveEntry: async (foodId, servings, source) => {
+        try {
+          await saveFoodEntry({ foodId, servings, source, when: destination.when, groups: destination.groups, editingId, pending });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      onFoodPersisted,
+      onItemLogged,
+    });
+    return null;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : 'Could not save the photo items.';
+  }
+}
+
+type PhotoTabProps = {
   draft: PhotoDraft;
   setDraft: (update: (draft: PhotoDraft) => PhotoDraft) => void;
   /** Snap a meal: each new value opens the camera, then analyzes the photo (log-food.tsx). */
   cameraRequest?: number;
   /** Log food's Photo button: each new value opens the camera for the next empty view, with nothing analyzed until Analyze. */
   addPhotoRequest?: number;
-}) {
-  const logger = useLogger();
+};
+
+/** Photo: one or two photos of the plate, analyzed by the food worker, then reviewed item by item. */
+export const PhotoTab = memo(function PhotoTab(props: PhotoTabProps) {
+  return <PhotoTabContent {...props} />;
+});
+
+function PhotoTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0 }: PhotoTabProps) {
+  const { beginBusy } = useLoggerActions();
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [analysisGate] = useState(createRequestGate);
   useEffect(() => () => analysisGate.invalidate(), [analysisGate]);
   // Closed under a photo's menu: it never answers, so Snap a meal stops waiting for it.
   useEffect(() => dropPhotoChoices, []);
-  const { beginBusy } = logger;
   // Claims the sheet only while this tab's own lookup runs.
   useEffect(() => {
     if (!analyzing) return;
@@ -161,14 +244,15 @@ export function PhotoTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest =
 
   const takePhoto = async (angle: PhotoAnalysisAngle) => {
     setError(null);
-    try {
-      const photo = await pickFoodPhoto('camera');
-      if (!photo) return;
-      haptics.select();
-      setDraft((current) => ({ ...current, photos: { ...current.photos, [angle]: photo } }));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not open the camera.');
+    const picked = await pickWorkerPhotoSafely();
+    if (picked.error) {
+      setError(picked.error);
+      return;
     }
+    const photo = picked.photo;
+    if (!photo) return;
+    haptics.select();
+    setDraft((current) => ({ ...current, photos: { ...current.photos, [angle]: photo } }));
   };
   // Log food's Photo button: the camera for the next empty view; the analysis waits for Analyze.
   const seenAddPhoto = useRef(addPhotoRequest);
@@ -207,47 +291,29 @@ export function PhotoTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest =
   };
 
   // Snap a meal passes the photos it just added; the Analyze button uses the draft's.
-  const analyze = async (photos: PhotoDraft['photos'] = draft.photos) => {
-    if ((!photos.top && !photos.side) || analyzing) return;
+  const analyze = async (photos?: PhotoDraft['photos']) => {
+    const selectedPhotos = photos ?? draft.photos;
+    if ((!selectedPhotos.top && !selectedPhotos.side) || analyzing) return;
     const isCurrent = analysisGate.begin();
     setAnalyzing(true);
     setError(null);
-    try {
-      const entries = (['top', 'side'] as const).flatMap((angle) => (photos[angle] ? [{ angle, photo: photos[angle]! }] : []));
-      // preview answers from a fixture and never reads the images
-      const images = isPreviewActive()
-        ? entries.map(({ angle }) => ({ angle, imageBase64: '', mimeType: 'image/jpeg' }))
-        : await Promise.all(entries.map(async ({ angle, photo }) => ({ angle, ...(await prepareImage(photo)) })));
-      if (!isCurrent()) return;
-      const settings = getPhotoWorkerSettings();
-      const accessToken = await workerAccessToken();
-      if (!isCurrent()) return;
-      const result = await analyzeFoodPhoto({
-        images,
-        hint: buildPhotoHint({ plateDiameter: draft.plate, ingredients: draft.oils, details: draft.details }),
-        accessToken,
-        settings,
-      });
-      if (!isCurrent()) return;
-      const items = await groundPhotoItems(result.items);
-      if (!isCurrent()) return;
+    const outcome = await runPhotoAnalysis({ photos: selectedPhotos, draft, isCurrent });
+    if (outcome.status === 'ok') {
       haptics.success();
       setDraft((current) => ({
         ...current,
-        items,
-        provider: result.provider,
-        model: result.model,
-        summary: `${providerFallbackNote(settings.provider, result.provider, 'analyzed this photo')}${result.summary}`,
+        items: outcome.items,
+        provider: outcome.provider,
+        model: outcome.model,
+        summary: outcome.summary,
       }));
       // The review replaces the button VoiceOver was on; its title, said.
-      if (items.length > 0) announce(`${items.length} food${items.length === 1 ? '' : 's'} found`);
-    } catch (cause) {
-      if (!isCurrent()) return;
+      if (outcome.items.length > 0) announce(`${outcome.items.length} food${outcome.items.length === 1 ? '' : 's'} found`);
+    } else if (outcome.status === 'error') {
       haptics.error();
-      setError(cause instanceof Error ? cause.message : 'Could not analyze photo.');
-    } finally {
-      if (isCurrent()) setAnalyzing(false);
+      setError(outcome.message);
     }
+    if (isCurrent()) setAnalyzing(false);
   };
 
   // Snap a meal: the camera at once, then the analysis without a tap.
@@ -256,16 +322,17 @@ export function PhotoTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest =
     const angle: PhotoAnalysisAngle | null = !draft.photos.top ? 'top' : !draft.photos.side ? 'side' : null;
     if (!angle || analyzing || foodPickerUp() || !photoTakesPhoto(draft)) return;
     setError(null);
-    try {
-      const photo = await pickFoodPhoto('camera');
-      if (!photo) return;
-      haptics.select();
-      setDraft((current) => ({ ...current, photos: { ...current.photos, [angle]: photo } }));
-      announce('Analyzing meal');
-      void analyze({ ...draft.photos, [angle]: photo });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not open the camera.');
+    const picked = await pickWorkerPhotoSafely();
+    if (picked.error) {
+      setError(picked.error);
+      return;
     }
+    const photo = picked.photo;
+    if (!photo) return;
+    haptics.select();
+    setDraft((current) => ({ ...current, photos: { ...current.photos, [angle]: photo } }));
+    announce('Analyzing meal');
+    void analyze({ ...draft.photos, [angle]: photo });
   });
   useEffect(() => {
     if (cameraRequest === seenCamera.current) return;
@@ -363,15 +430,16 @@ function PhotoSlot({ title, detail, photo, busy, onPress }: { title: string; det
 function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update: (draft: PhotoDraft) => PhotoDraft) => void }) {
   const c = useBlanc();
   const large = useLargeText();
-  const logger = useLogger();
+  const actions = useLoggerActions();
+  const { purpose, editing } = useLoggerState();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [combine, setCombine] = useState(readCombinePreference);
-  const pending = useRef(createPendingEntryId()).current;
+  const [pending] = useState(createPendingEntryId);
   const items = draft.items;
   const total = Math.round(items.reduce((sum, item) => sum + photoItemTotals(item).calories, 0));
   // An edited entry is replaced by one entry: several foods only as one meal.
-  const keepOne = logger.purpose === 'log' && Boolean(logger.editing) && !photoLogsOneEntry(items, combine);
+  const keepOne = purpose === 'log' && Boolean(editing) && !photoLogsOneEntry(items, combine);
 
   const updateItem = (id: string, patch: Partial<PhotoReviewItem>) =>
     setDraft((current) => ({ ...current, items: current.items.map((item) => (item.id === id ? { ...item, ...patch } : item)) }));
@@ -406,63 +474,37 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
       setError('Every photo item needs a name and an amount greater than zero.');
       return;
     }
-    if (logger.purpose === 'ingredients') {
-      try {
-        logger.addIngredients(
-          items.map((item) =>
-            createMealIngredient(
-              item.groundedFood || {
-                id: `photo-${item.id}`,
-                user_id: null,
-                name: item.name.trim(),
-                ...photoItemTotals(item),
-                serving_size: item.amountGrams,
-                serving_unit: 'g',
-                source: 'manual_entry',
-                fdc_id: null,
-              },
-              item.groundedFood ? item.amountGrams / Math.max(1, item.groundedFood.serving_size || 100) : 1,
-            ),
-          ),
-        );
-      } catch (cause) {
+    if (purpose === 'ingredients') {
+      const failure = tryAddPhotoIngredients(actions.addIngredients, items);
+      if (failure) {
         haptics.error();
-        setError(cause instanceof Error ? cause.message : 'Could not add ingredients.');
+        setError(failure);
       }
       return;
     }
     setSaving(true);
     setError(null);
-    const release = logger.beginSave();
-    try {
-      await logPhotoItems({
-        items,
-        combine,
-        summary: draft.summary,
-        provider: draft.provider,
-        replacing: Boolean(logger.editing),
-        ensureFood: ensureFoodRow,
-        saveEntry: async (foodId, servings, source) => {
-          try {
-            await saveFoodEntry({ foodId, servings, source, when: logger.when, groups: logger.groups, editingId: logger.editing?.id, pending });
-            return true;
-          } catch {
-            return false;
-          }
-        },
-        onFoodPersisted: (itemId, foodId) => updateItem(itemId, { persistedFoodId: foodId }),
-        onItemLogged: (itemId) => setDraft((current) => ({ ...current, items: current.items.filter((item) => item.id !== itemId) })),
-      });
+    const release = actions.beginSave();
+    const failure = await runPhotoSave({
+      items,
+      combine,
+      draft,
+      editingId: editing?.id,
+      destination: actions.getDestination(),
+      pending,
+      onFoodPersisted: (itemId, foodId) => updateItem(itemId, { persistedFoodId: foodId }),
+      onItemLogged: (itemId) => setDraft((current) => ({ ...current, items: current.items.filter((item) => item.id !== itemId) })),
+    });
+    if (failure) {
+      haptics.error();
+      setError(failure);
+    } else {
       haptics.success();
       setDraft(() => emptyPhoto());
-      logger.complete();
-    } catch (cause) {
-      haptics.error();
-      setError(cause instanceof Error ? cause.message : 'Could not save the photo items.');
-    } finally {
-      setSaving(false);
-      release();
+      actions.complete();
     }
+    setSaving(false);
+    release();
   };
 
   // Leaving the review (logged, or retaken) drops it at once; only a removed food slides away.
@@ -564,7 +606,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
 
         {/* Closes up under the foods as one is removed. */}
         <Animated.View layout={rowLayout}>
-          {logger.purpose === 'log' && items.length > 1 ? (
+          {purpose === 'log' && items.length > 1 ? (
             <View style={{ marginTop: 18 }}>
               <Label>
                 <ToggleRow
@@ -573,11 +615,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
                   value={combine}
                   onChange={(next) => {
                     setCombine(next);
-                    try {
-                      globalThis.localStorage?.setItem(COMBINE_MEAL_KEY, next ? '1' : '0');
-                    } catch {
-                      // a preference that cannot be kept is still used for this plate
-                    }
+                    writeCombinePreference(next);
                   }}
                 />
               </Label>
@@ -620,7 +658,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
             />
             <Capsule
               title={
-                logger.purpose === 'ingredients'
+                purpose === 'ingredients'
                   ? 'Add ingredients'
                   : combine && items.length > 1
                     ? 'Log 1 meal'

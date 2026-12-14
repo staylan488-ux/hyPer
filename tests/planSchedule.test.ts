@@ -29,6 +29,7 @@ import {
   buildPlanSchedule,
   loadPlanSchedule,
   loadWithBackgroundSync,
+  createScheduleResolver,
   plannedDayForDate,
   savePlanSchedule,
   defaultStartDate,
@@ -868,5 +869,24 @@ describe('exact weekdays plan the days picked and rest the others', () => {
       'Push', 'rest', 'Pull', 'rest', 'Legs', 'rest', 'rest',
       'Arms', 'rest', 'Push', 'rest', 'Pull', 'rest', 'rest',
     ]);
+  });
+
+  it('precomputes lookup maps in createScheduleResolver matching plannedDayForDate across fixed and flex history', () => {
+    const history = [
+      { id: 'w1', date: '2026-11-02', split_day_id: 'd0', completed: true, created_at: '2026-11-02T17:00:00.000Z' },
+      { id: 'w2', date: '2026-11-05', split_day_id: 'd1', completed: true, created_at: '2026-11-05T17:00:00.000Z' },
+    ];
+    const fixed = buildPlanSchedule({ id: 'split-1', days }, { startDate: '2026-11-02', mode: 'fixed', weekdays: [1, 3, 5], flexDayIndex: 0 });
+    const flex = buildPlanSchedule({ id: 'split-1', days }, { startDate: '2026-11-02', mode: 'flex', weekdays: [], flexDayIndex: 0 });
+
+    for (const schedule of [fixed, flex]) {
+      for (const adaptive of [true, false]) {
+        const resolve = createScheduleResolver(days, schedule, 0, history, adaptive);
+        for (let offset = -1; offset < 14; offset += 1) {
+          const date = new Date(2026, 10, 2 + offset);
+          expect(resolve(date)?.id ?? null).toBe(plannedDayForDate(date, days, schedule, 0, history, adaptive)?.id ?? null);
+        }
+      }
+    }
   });
 });

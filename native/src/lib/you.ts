@@ -55,7 +55,7 @@ export function usePullRefresh(load: () => Promise<unknown>) {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await load();
+      await (load === loadYou ? loadYou({ force: true }) : load());
     } catch {
       // Each loader keeps what is shown and says so itself.
     } finally {
@@ -66,20 +66,32 @@ export function usePullRefresh(load: () => Promise<unknown>) {
 }
 
 /**
- * Everything the You page shows: weight, targets, saved meals, connected agents
- * and WHOOP. Every weigh-in is read as well as the recent ones, so Body weight
- * opens with its whole history drawn, while the card still shows as soon as the
- * short read lands, however long the history.
+ * Everything the You page shows: body weight, targets (when not yet read for
+ * this account, or on refresh), connected agents, and WHOOP (when eligible or
+ * already connected). Saved meals load on their own screen; reading all
+ * weigh-ins once populates both the card and Body weight without a duplicate
+ * recent-window read.
  */
-export async function loadYou(): Promise<void> {
-  await Promise.allSettled([
-    loadWeights(),
+export async function loadYou({ force = false }: { force?: boolean } = {}): Promise<void> {
+  const auth = useAuthStore.getState();
+  const userId = auth.user?.id ?? null;
+  if (!userId) return;
+  const app = useAppStore.getState();
+  const targetsLoaded = app.macroTargetLoadedForUserId === userId && app.nutritionProfileLoadedForUserId === userId;
+  if (!force && targetsLoaded && useTargetsStore.getState().status === 'loading') {
+    useTargetsStore.setState({ status: 'ready' });
+  }
+  const tasks: Array<Promise<unknown>> = [
     loadWeights({ all: true }),
-    loadTargets(),
-    loadYouMeals(),
     loadAgentGrants(),
-    useAppStore.getState().fetchWhoopConnection(),
-  ]);
+  ];
+  if (force || !targetsLoaded) {
+    tasks.push(loadTargets());
+  }
+  if (auth.earlyAccess || Boolean(app.whoopConnection)) {
+    tasks.push(app.fetchWhoopConnection());
+  }
+  await Promise.allSettled(tasks);
 }
 
 // ── Body weight ──────────────────────────────────────────────────────────

@@ -109,6 +109,9 @@ const palette = { label: 'label', graphite: 'graphite', ink: 'ink', mark: 'mark'
 
 let pull: () => void;
 let nutritionLoading = false;
+let nutritionError: string | null = null;
+let nutritionMounts = 0;
+const nutritionRefetch = vi.fn<() => Promise<void>>(async () => {});
 const fetchTrainingHours = vi.fn();
 const calculateWeeklyVolume = vi.fn();
 // The store's never-read list; resetAppData puts this same array back.
@@ -155,7 +158,7 @@ let root: Root;
 let host: HTMLDivElement;
 const shown = () => host.textContent ?? '';
 
-async function open() {
+async function open(options: { compile?: boolean } = {}) {
   const { default: ProgressScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/today/progress.tsx', {
     'date-fns': dates,
     'expo-router': { router: { navigate: noop }, Stack: { Screen: Empty } },
@@ -180,9 +183,12 @@ async function open() {
     '@/hooks/useWeeklyNutrition': {
       averageLoggedDays,
       useWeeklyNutrition: (lastDay?: string, days?: number) => {
+        useEffect(() => {
+          nutritionMounts += 1;
+        }, []);
         askedFor.push(lastDay);
         askedDays.push(days);
-        return { weeklyNutrition: nutritionLoading ? [] : nutrition, loading: nutritionLoading, error: null };
+        return { weeklyNutrition: nutritionLoading ? [] : nutrition, loading: nutritionLoading, refreshing: false, error: nutritionError, refetch: nutritionRefetch };
       },
     },
     '@/lib/fuelSummary': fuelSummary,
@@ -231,7 +237,7 @@ async function open() {
     '~/theme/blanc': { space: { gutter: 20 }, useBlanc: () => palette },
     '~/lib/today': { useTodayPlan: () => plan },
     '~/components/Track': { Track: ({ progress, warnOver }: { progress: number; warnOver?: boolean }) => createElement('meter', { 'data-progress': String(progress), 'data-warn': String(warnOver ?? true) }) },
-  });
+  }, options);
   await act(async () => { root.render(createElement(ProgressScreen)); });
 }
 const refresh = () => act(async () => { pull(); });
@@ -239,6 +245,9 @@ const refresh = () => act(async () => { pull(); });
 beforeEach(() => {
   nutrition = [];
   nutritionLoading = false;
+  nutritionError = null;
+  nutritionMounts = 0;
+  nutritionRefetch.mockReset().mockResolvedValue(undefined);
   askedFor = [];
   askedDays = [];
   appStore.setState({ macroTarget: null, nutritionProfile: null });
@@ -865,5 +874,31 @@ describe("Progress's charts, one bar at a time", () => {
     // Weeks at 0 h are zero bars, which need no key; an unlogged day keeps its ring, keyed once.
     expect(hours.textContent).not.toContain('No entry');
     expect(shown().split('No entry').length - 1).toBe(1);
+  });
+});
+
+describe('Progress pull-to-refresh without nutrition remount', () => {
+  it('invokes nutrition refetch in place without unmounting NutritionSection or losing charts, and compiles under React Compiler', async () => {
+    accountDay.setState({ dayKey: '2026-11-05' });
+    nutrition = weekBefore({ 1: 2000, 3: 2400 });
+    await open({ compile: true });
+    expect(nutritionMounts).toBe(1);
+    expect(shown()).toContain('Avg 2200 kcal');
+
+    await refresh();
+    expect(nutritionRefetch).toHaveBeenCalledTimes(1);
+    // NutritionSection stayed mounted (no key-based unmount/flicker).
+    expect(nutritionMounts).toBe(1);
+    expect(shown()).toContain('Avg 2200 kcal');
+    expect(host.querySelector('progress[aria-label="Loading nutrition"]')).toBeNull();
+  });
+
+  it('keeps nutrition charts visible with a quiet refresh note when a refresh fails', async () => {
+    accountDay.setState({ dayKey: '2026-11-05' });
+    nutrition = weekBefore({ 1: 2000, 3: 2400 });
+    nutritionError = "Couldn't load nutrition totals.";
+    await open();
+    expect(shown()).toContain('Avg 2200 kcal');
+    expect(shown()).toContain('Couldn’t refresh. Pull down to try again.');
   });
 });

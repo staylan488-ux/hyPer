@@ -38,25 +38,40 @@ async function openMonthSheet(reads: Array<Promise<Read>>, selected = '2026-11-0
   const Box = ({ children }: { children?: ReactNode }) => createElement('div', null, children);
   const Press = ({ accessibilityLabel, onPress, children }: { accessibilityLabel?: string; onPress?: () => void; children?: ReactNode }) =>
     createElement('button', { 'aria-label': accessibilityLabel, onClick: onPress }, children);
+  const BlancText = ({ children }: { children?: ReactNode }) => createElement('span', null, children);
+  const GlassButton = ({ accessibilityLabel, onPress }: { accessibilityLabel: string; onPress: () => void }) =>
+    createElement('button', { 'aria-label': accessibilityLabel, onClick: onPress });
+  const haptics = { tap: vi.fn(), select: vi.fn() };
+  const { MonthCalendar } = loadNativeModule<{ MonthCalendar: ComponentType }>('components/MonthCalendar.tsx', {
+    'date-fns': dates,
+    'expo-symbols': { SymbolView: () => null },
+    'react-native': { Pressable: Press, ScrollView: Box, View: Box },
+    'react-native-gesture-handler': { Gesture: { Pan: () => pan }, GestureDetector: Box },
+    '@/lib/nutritionCalendar': calendar,
+    '~/lib/accessibility': silentAccessibility,
+    '~/lib/haptics': { haptics },
+    '~/theme/blanc': { useBlanc: () => ({}) },
+    './BlancText': { BlancText },
+    './GlassButton': { GlassButton },
+    './Label': { Label: Box },
+  });
   const Sheet = loadNativeModule<{ default: ComponentType }>('app/fuel-month.tsx', {
     'date-fns': dates,
     'expo-router': { router: { back } },
-    'react-native': { Pressable: Press, View: Box },
-    'react-native-gesture-handler': { Gesture: { Pan: () => pan }, GestureDetector: Box },
-    '@/lib/nutritionCalendar': calendar,
+    'react-native': { Pressable: Press, ScrollView: Box, View: Box },
     '@/lib/nutritionMacros': macros,
     '@/lib/sessionUser': { getSessionUserId: async () => 'user-a' },
     '@/lib/supabase': { supabase: { from: () => query } },
     '@/stores/appStore': { useAppStore: (select: (state: object) => unknown) => select({ macroTarget: null, nutritionProfile: null }) },
-    '~/components/BlancText': { BlancText: ({ children }: { children?: ReactNode }) => createElement('span', null, children) },
+    '~/components/BlancText': { BlancText },
     '~/components/Capsule': { Capsule: ({ title, onPress }: { title: string; onPress?: () => void }) => createElement('button', { onClick: onPress }, title) },
-    '~/components/GlassButton': { GlassButton: ({ accessibilityLabel, onPress }: { accessibilityLabel: string; onPress: () => void }) => createElement('button', { 'aria-label': accessibilityLabel, onClick: onPress }) },
+    '~/components/MonthCalendar': { MonthCalendar },
     '~/fuel/DayMark': { DayMark: () => null },
     '~/lib/accountData': { useCurrentDayKey: () => dates.format(new Date(), 'yyyy-MM-dd') },
     '~/lib/fuel': { dayKey: (date: Date) => dates.format(date, 'yyyy-MM-dd'), useFuelStore: { getState: () => fuel } },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/format': { formatWhole: String },
-    '~/lib/haptics': { haptics: { tap: vi.fn(), select: vi.fn() } },
+    '~/lib/haptics': { haptics },
     '~/theme/blanc': { useBlanc: () => ({}) },
   }).default;
   const container = document.createElement('div');

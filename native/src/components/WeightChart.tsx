@@ -1,5 +1,5 @@
 import { format, parseISO } from 'date-fns';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
@@ -11,7 +11,7 @@ import type { WeightTrendPoint } from '@/lib/weightTrend';
 import { speak, spokenUnit, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { sparklineDomain, weightScale } from '~/lib/weightChartScale';
-import { useBlanc } from '~/theme/blanc';
+import { useBlanc, type Palette } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
 
@@ -152,36 +152,59 @@ export function WeightChart({
     return shown;
   }, [geometry, fontScale, plotRight]);
 
+  const hasOutlier = useMemo(() => series.some((point) => point.isOutlier), [series]);
+
+  // A tap reads one day; holding then sliding reads day by day. Sliding
+  // straight away is left to the page (scrolling, or iOS's swipe back).
+  // Memoized on geometry/range inputs only so scrubbing never reconstructs gestures.
+  const gesture = useMemo(() => {
+    // The day under a finger, or the nearest one with the line: before its first day, after its last or in a break.
+    const indexAt = (x: number) => {
+      const slot = indexAtX(x - padX, plotWidth, slots, 'point');
+      if (slot === null || series.length === 0) return null;
+      return nearestSlot(series, slot);
+    };
+    const select = (x: number) => {
+      const index = indexAt(x);
+      if (index === null) return;
+      const date = series[index].date;
+      setReading((current) => {
+        const before = current?.view === view ? current.date : null;
+        if (before === date) return current;
+        haptics.select();
+        return { date, view };
+      });
+    };
+    // A tap on the day already read puts the summary back.
+    const tap = (x: number) => {
+      const index = indexAt(x);
+      if (index === null) return;
+      const date = series[index].date;
+      setReading((current) => {
+        const before = current?.view === view ? current.date : null;
+        haptics.select();
+        return before === date ? null : { date, view };
+      });
+    };
+    return Gesture.Exclusive(
+      Gesture.Pan()
+        .activateAfterLongPress(160)
+        .runOnJS(true)
+        .onStart((event) => select(event.x))
+        .onUpdate((event) => select(event.x))
+        // End, not finalize: finalize also runs when a plain tap fails the
+        // hold, and would clear the day the tap just chose.
+        .onEnd(() => setReading(null)),
+      Gesture.Tap()
+        .runOnJS(true)
+        .onEnd((event) => tap(event.x)),
+    );
+  }, [padX, plotWidth, slots, series, view]);
+
   // Without a calendar the chart needs two days; with one, an empty range still shows its days.
   if (series.length < (calendar && !compact ? 0 : 2)) return null;
 
   const indexOfActive = active === null ? -1 : series.findIndex((point) => point.date === active);
-  const choose = (index: number) =>
-    setActive((current) => {
-      const date = series[index].date;
-      if (current !== date) haptics.select();
-      return date;
-    });
-  // The day under a finger, or the nearest one with the line: before its first day, after its last or in a break.
-  const indexAt = (x: number) => {
-    const slot = indexAtX(x - padX, plotWidth, slots, 'point');
-    if (slot === null || series.length === 0) return null;
-    return nearestSlot(series, slot);
-  };
-  const select = (x: number) => {
-    const index = indexAt(x);
-    if (index !== null) choose(index);
-  };
-  // A tap on the day already read puts the summary back.
-  const tap = (x: number) => {
-    const index = indexAt(x);
-    if (index === null) return;
-    const date = series[index].date;
-    setActive((current) => {
-      haptics.select();
-      return current === date ? null : date;
-    });
-  };
   // VoiceOver: the first swipe reads the latest day, then one day at a time.
   const step = (direction: 1 | -1) => {
     if (series.length === 0) return;
@@ -190,21 +213,6 @@ export function WeightChart({
     if (next !== indexOfActive) haptics.select();
     setActive(series[next].date);
   };
-  // A tap reads one day; holding then sliding reads day by day. Sliding
-  // straight away is left to the page (scrolling, or iOS's swipe back).
-  const gesture = Gesture.Exclusive(
-    Gesture.Pan()
-      .activateAfterLongPress(160)
-      .runOnJS(true)
-      .onStart((event) => select(event.x))
-      .onUpdate((event) => select(event.x))
-      // End, not finalize: finalize also runs when a plain tap fails the
-      // hold, and would clear the day the tap just chose.
-      .onEnd(() => setActive(null)),
-    Gesture.Tap()
-      .runOnJS(true)
-      .onEnd((event) => tap(event.x)),
-  );
 
   const selected = indexOfActive >= 0 ? series[indexOfActive] : null;
   // A year or more back, the day names its year too.
@@ -244,35 +252,12 @@ export function WeightChart({
             },
           })}>
       {width > 0 ? (
-        <Svg width={width} height={height} style={{ overflow: 'visible' }}>
-          {/* The lowest scale line is the axis the dates hang from; a range with no weigh-ins keeps the axis alone. */}
-          {!compact && !geometry ? <Line x1={0} x2={plotRight} y1={height - 0.5} y2={height - 0.5} stroke={c.hairline} strokeWidth={1} /> : null}
-          {geometry?.grid.map((tick) => (
-            <Line key={tick.value} x1={0} x2={plotRight} y1={tick.y} y2={tick.y} stroke={c.hairline} strokeWidth={tick.axis ? 1 : 0.5} />
-          ))}
-          {geometry?.dots.map((dot) => (
-            <Circle
-              key={dot.index}
-              cx={dot.x}
-              cy={dot.y}
-              r={compact ? 1.25 : geometry.radius}
-              fill={dot.outlier ? 'none' : c.mark}
-              stroke={dot.outlier ? c.mark : 'none'}
-              strokeWidth={1}
-            />
-          ))}
-          {geometry && geometry.line.length > 1 ? (
-            <Path d={geometry.path} stroke={c.ink} strokeWidth={compact ? 1.5 : 2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-          ) : null}
-          {compact && geometry ? (
-            <Circle cx={geometry.line[geometry.line.length - 1].x} cy={geometry.line[geometry.line.length - 1].y} r={3} fill={c.ink} />
-          ) : null}
-          {activePoint ? (
-            <>
-              <Line x1={activePoint.x} x2={activePoint.x} y1={0} y2={height} stroke={c.hairline} strokeWidth={1} />
-              <Circle cx={activePoint.x} cy={activePoint.y} r={4.5} fill={c.ink} stroke={c.ground} strokeWidth={2} />
-            </>
-          ) : null}
+        <StaticWeightPlot width={width} height={height} plotRight={plotRight} compact={Boolean(compact)} geometry={geometry} c={c} />
+      ) : null}
+      {width > 0 && activePoint ? (
+        <Svg width={width} height={height} pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
+          <Line x1={activePoint.x} x2={activePoint.x} y1={0} y2={height} stroke={c.hairline} strokeWidth={1} />
+          <Circle cx={activePoint.x} cy={activePoint.y} r={4.5} fill={c.ink} stroke={c.ground} strokeWidth={2} />
         </Svg>
       ) : null}
       {/* The weight scale, for sight; VoiceOver reads each day's weight instead. */}
@@ -343,7 +328,7 @@ export function WeightChart({
               Weigh-ins
             </BlancText>
           </View>
-          {series.some((point) => point.isOutlier) ? (
+          {hasOutlier ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <View style={{ width: 2 * DOT_RADIUS + 1, height: 2 * DOT_RADIUS + 1, borderRadius: DOT_RADIUS + 0.5, borderWidth: 1, borderColor: c.mark }} />
               <BlancText variant="footnote" tone="graphite">
@@ -356,6 +341,59 @@ export function WeightChart({
     </View>
   );
 }
+
+type WeightGeometry = {
+  line: Array<{ x: number; y: number }>;
+  path: string;
+  dots: Array<{ index: number; x: number; y: number; outlier: boolean }>;
+  radius: number;
+  axis: Array<{ slot: number; label: string; x: number }>;
+  grid: Array<{ value: number; y: number; axis: boolean; label: string }>;
+};
+
+/** Static chart layer memoized on data, size, and theme so scrubbing only updates the 2-node overlay. */
+const StaticWeightPlot = memo(function StaticWeightPlot({
+  width,
+  height,
+  plotRight,
+  compact,
+  geometry,
+  c,
+}: {
+  width: number;
+  height: number;
+  plotRight: number;
+  compact: boolean;
+  geometry: WeightGeometry | null;
+  c: Palette;
+}) {
+  return (
+    <Svg width={width} height={height} style={{ overflow: 'visible' }}>
+      {/* The lowest scale line is the axis the dates hang from; a range with no weigh-ins keeps the axis alone. */}
+      {!compact && !geometry ? <Line x1={0} x2={plotRight} y1={height - 0.5} y2={height - 0.5} stroke={c.hairline} strokeWidth={1} /> : null}
+      {geometry?.grid.map((tick) => (
+        <Line key={tick.value} x1={0} x2={plotRight} y1={tick.y} y2={tick.y} stroke={c.hairline} strokeWidth={tick.axis ? 1 : 0.5} />
+      ))}
+      {geometry?.dots.map((dot) => (
+        <Circle
+          key={dot.index}
+          cx={dot.x}
+          cy={dot.y}
+          r={compact ? 1.25 : geometry.radius}
+          fill={dot.outlier ? 'none' : c.mark}
+          stroke={dot.outlier ? c.mark : 'none'}
+          strokeWidth={1}
+        />
+      ))}
+      {geometry && geometry.line.length > 1 ? (
+        <Path d={geometry.path} stroke={c.ink} strokeWidth={compact ? 1.5 : 2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      ) : null}
+      {compact && geometry ? (
+        <Circle cx={geometry.line[geometry.line.length - 1].x} cy={geometry.line[geometry.line.length - 1].y} r={3} fill={c.ink} />
+      ) : null}
+    </Svg>
+  );
+});
 
 /** The index of the day nearest `slot` (the earlier on a tie); `series` is sorted by slot. */
 function nearestSlot(series: WeightChartPoint[], slot: number): number {

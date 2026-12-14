@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ANALYSIS_VERSION, RESERVE_USD, createTrialHandler, normalizeInput, recordedCostUsd, validateConfig } from '../supabase/functions/analyze-food-trial/gateway';
 import type { AiAccess, MealInput, TrialConfig, TrialLedger } from '../supabase/functions/analyze-food-trial/gateway';
+import { FOOD_TRIAL_MODEL } from '../supabase/functions/analyze-food-trial/model';
 import { memoryBudget } from './helpers/memoryBudget';
 import { createStorageLedger } from '../supabase/functions/analyze-food-trial/storageLedger';
 import type { ProgressListener } from '../supabase/functions/analyze-food-trial/progress';
@@ -104,7 +105,7 @@ describe('a followed meal analysis', () => {
     const limited = await h.request({ hint: 'second meal', progress: true });
     expect(limited.status).toBe(429);
     expect(limited.headers.get('content-type')).toBe('application/json');
-    const serving = await h.request({ action: 'interpret-serving', progress: true, food: { name: 'Samosas', serving_size: 5, serving_unit: 'piece', calories: 300, protein: 10, carbs: 30, fat: 15 }, text: 'I ate 6 pieces' }, 'friend');
+    const serving = await h.request({ action: 'interpret-serving', progress: true, food: { name: 'Samosas', serving_size: 5, serving_unit: 'piece', calories: 300, protein: 10, carbs: 30, fat: 15 }, text: 'six of them, I think' }, 'friend');
     expect(serving.headers.get('content-type')).toBe('application/json');
     expect(h.analyze).toHaveBeenCalledOnce();
   });
@@ -153,6 +154,35 @@ describe('authenticated food analysis gateway', () => {
     }
     expect(normalizeInput({ images: [{ angle: 'top', mimeType: 'image/png', imageBase64: btoa('\x89PNG\r\n\x1a\n') }] }).images).toHaveLength(1);
     expect(normalizeInput({ images: [{ angle: 'side', mimeType: 'image/webp', imageBase64: btoa('RIFF1234WEBP') }] }).images).toHaveLength(1);
+  });
+
+  it('validates image signatures from only the first 16 base64 chars without full atob/btoa roundtrip', () => {
+    const jpegBase64 = btoa(`\xff\xd8\xff${'A'.repeat(3000)}`);
+    const pngBase64 = btoa(`\x89PNG\r\n\x1a\n${'B'.repeat(3000)}`);
+    const webpBase64 = btoa(`RIFF1234WEBP${'C'.repeat(3000)}`);
+    const atobSpy = vi.spyOn(globalThis, 'atob');
+    const btoaSpy = vi.spyOn(globalThis, 'btoa');
+    try {
+      const normalized = normalizeInput({
+        images: [
+          { angle: 'top', mimeType: 'image/jpeg', imageBase64: jpegBase64 },
+          { angle: 'side', mimeType: 'image/webp', imageBase64: webpBase64 },
+        ],
+      });
+      expect(normalized.images).toEqual([
+        { angle: 'side', mimeType: 'image/webp', imageBase64: webpBase64 },
+        { angle: 'top', mimeType: 'image/jpeg', imageBase64: jpegBase64 },
+      ]);
+      expect(normalizeInput({ images: [{ angle: 'top', mimeType: 'image/png', imageBase64: pngBase64 }] }).images[0].imageBase64).toBe(pngBase64);
+      expect(atobSpy).toHaveBeenCalledTimes(3);
+      for (const [slice] of atobSpy.mock.calls) {
+        expect(slice.length).toBeLessThanOrEqual(16);
+      }
+      expect(btoaSpy).not.toHaveBeenCalled();
+    } finally {
+      atobSpy.mockRestore();
+      btoaSpy.mockRestore();
+    }
   });
 
   it('normalizes the clarification budget and rejects non-boolean values', () => {
@@ -352,8 +382,11 @@ describe('Supabase storage ledger adapter', () => {
     }
   });
 
-  it('requires an existing private bucket and distinguishes missing objects from storage failure', async () => {
-    await expect(ledger(json({ id: 'food-trial', public: false })).api.assertPrivate()).resolves.toBeUndefined();
+  it('requires an existing private bucket, caches verification per instance, and distinguishes missing objects from storage failure', async () => {
+    const ok = ledger(json({ id: 'food-trial', public: false }));
+    await expect(ok.api.assertPrivate()).resolves.toBeUndefined();
+    await expect(ok.api.assertPrivate()).resolves.toBeUndefined();
+    expect(ok.send).toHaveBeenCalledTimes(1);
     await expect(ledger(json({ id: 'food-trial', public: true })).api.assertPrivate()).rejects.toThrow();
     await expect(ledger(json({ code: 'NoSuchBucket' }, 404)).api.read('claim')).rejects.toThrow();
     expect(await ledger(json({ code: 'NoSuchKey' }, 404)).api.read('claim')).toBeNull();
@@ -364,7 +397,8 @@ describe('Supabase storage ledger adapter', () => {
 
 describe('serving interpretation through the shared gateway', () => {
   const food = { name: 'Samosas', serving_size: 5, serving_unit: 'pieces' };
-  const input = { action: 'interpret-serving', text: 'I ate 6 pieces', food };
+  const input = { action: 'interpret-serving', text: 'six of them, I think', food };
+  const localInput = { action: 'interpret-serving', text: 'I ate 6 pieces', food };
   it('authenticates, dispatches without meal research, and replays identical requests', async () => {
     const h = harness();
     expect((await h.request(input, 'bad')).status).toBe(401);
@@ -387,10 +421,37 @@ describe('serving interpretation through the shared gateway', () => {
     expect((await h.request({ hint: 'rice and chicken' })).status).toBe(429);
     expect(h.analyze).not.toHaveBeenCalled();
   });
+  it('resolves plain amounts locally without claiming quota, leaking budget or calling Gemini', async () => {
+    const h = harness({ maxAttempts: 1 }, 0.01);
+    h.budget.setEnabled(false);
+    const response = await h.request(localInput);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      provider: 'gemini',
+      model: FOOD_TRIAL_MODEL,
+      analysisVersion: 'gemini-serving-v1',
+      interpretation: { status: 'resolved', quantity: 6, optionId: 'defined', servings: 1.2, unit: 'piece', basisQuantity: 5 },
+    });
+    expect(h.interpretServing).not.toHaveBeenCalled();
+    expect(h.ledger.insert).not.toHaveBeenCalled();
+    expect(h.budget.claim).not.toHaveBeenCalled();
+    expect(h.budget.committedUsd('2026-09-05')).toBe(0);
+    expect(await (await h.request({ action: 'status' })).json()).toMatchObject({ attemptsUsed: 0 });
+    // Even with zero daily allowance, plain unit conversions stay free for approved accounts.
+    h.access.mockResolvedValue({ approved: true, dailyLimit: 0 });
+    const juice = { name: 'Pulp Free Orange Juice', serving_size: 1, serving_unit: 'serving', serving_label: '1 cup' };
+    const converted = await (await h.request({ action: 'interpret-serving', text: '272 ML', food: juice })).json();
+    expect(converted.interpretation.status).toBe('resolved');
+    expect(converted.interpretation.servings).toBeCloseTo(1.1497, 3);
+    expect(h.budget.claim).not.toHaveBeenCalled();
+    // Unapproved callers are still rejected before local resolution.
+    h.access.mockResolvedValue({ approved: false, dailyLimit: 0 });
+    expect((await h.request(localInput)).status).toBe(403);
+  });
 });
 
 describe('approval, each account’s limit, the daily budget and the off-switch', () => {
-  const serving = { action: 'interpret-serving', text: 'I ate 6 pieces', food: { name: 'Samosas', serving_size: 5, serving_unit: 'pieces' } };
+  const serving = { action: 'interpret-serving', text: 'six of them, I think', food: { name: 'Samosas', serving_size: 5, serving_unit: 'pieces' } };
   const slots = (h: ReturnType<typeof harness>, user = USER) => [...h.objects.keys()].filter(path => path.startsWith(`food-v1/${user}/2026-09-05/slots/`));
 
   it('refuses an account that is not approved before reading, claiming or paying for anything', async () => {
@@ -583,5 +644,104 @@ describe('recorded cost of a request', () => {
     expect(recordedCostUsd({ estimatedTokenUsd: 0.02, webResearch: {} })).toBeNull();
     expect(recordedCostUsd({ estimatedTokenUsd: -1 })).toBeNull();
     expect(recordedCostUsd(undefined)).toBeNull();
+  });
+});
+
+describe('gateway P1 optimizations (prefix listing, assertPrivate cache, EdgeRuntime settlement)', () => {
+  it('caches assertPrivate across subsequent requests and status polls', async () => {
+    const h = harness();
+    expect((await h.request({ action: 'status' })).status).toBe(200);
+    expect((await h.request({ hint: 'six samosas' })).status).toBe(200);
+    expect((await h.request({ action: 'status' })).status).toBe(200);
+    expect(h.ledger.assertPrivate).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses listPrefix to jump directly to the next unused slot, retries on race collision, and reads status in one query', async () => {
+    const h = harness({ maxAttempts: 40 });
+    h.ledger.listPrefix = vi.fn(async (prefix: string) =>
+      [...h.objects.entries()]
+        .filter(([path]) => path.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([path, value]) => ({ path, value: structuredClone(value) })),
+    );
+    const base = `food-v1/${USER}/2026-09-05`;
+    // Pre-populate 12 slots (0..11) to verify numeric ordering (10, 11 after 2..9) and skip probing.
+    for (let i = 0; i < 12; i++) {
+      const reqId = i.toString(16).padStart(64, '0');
+      h.objects.set(`${base}/slots/${i}.json`, { requestId: reqId, createdAt: new Date(NOW + i * 1000).toISOString(), analysisVersion: ANALYSIS_VERSION });
+      h.objects.set(`${base}/results/${reqId}.json`, { status: 200, body: { requestId: reqId, analysisVersion: ANALYSIS_VERSION, usage: { thinkingTokens: i } } });
+    }
+
+    // Status uses a single prefix query and zero individual reads, sorted numerically 0..11.
+    const statusRes = await h.request({ action: 'status' });
+    expect(statusRes.status).toBe(200);
+    const status = await statusRes.json();
+    expect(status.attemptsUsed).toBe(12);
+    expect(status.attempts.map((a: { usage: { thinkingTokens: number } }) => a.usage.thinkingTokens)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(h.ledger.listPrefix).toHaveBeenCalledTimes(1);
+    expect(h.ledger.listPrefix).toHaveBeenCalledWith(`${base}/`);
+    expect(h.ledger.read).not.toHaveBeenCalled();
+
+    // New meal jumps straight to slot 12 (never probing 0..11). Simulate a race collision on slot 12 -> lands on slot 13.
+    const origInsert = h.ledger.insert;
+    const slotInserts: string[] = [];
+    h.ledger.insert = vi.fn(async (path, value) => {
+      if (path.includes('/slots/')) slotInserts.push(path);
+      if (path === `${base}/slots/12.json`) return false;
+      return origInsert(path, value);
+    });
+    const res = await h.request({ hint: 'thirteenth meal' });
+    expect(res.status).toBe(200);
+    expect(slotInserts).toEqual([`${base}/slots/12.json`, `${base}/slots/13.json`]);
+  });
+
+  it('falls back to per-slot read on status when hasLegacyFallback(date) is true, and uses listPrefix once past cutover', async () => {
+    const h = harness({ maxAttempts: 2 });
+    const listPrefix = vi.fn(async () => []);
+    let legacyActive = true;
+    h.ledger.listPrefix = listPrefix;
+    h.ledger.hasLegacyFallback = () => legacyActive;
+    const base = `food-v1/${USER}/2026-09-05`;
+    const reqId = 'a'.repeat(64);
+    h.objects.set(`${base}/slots/0.json`, { requestId: reqId, createdAt: new Date(NOW).toISOString(), analysisVersion: ANALYSIS_VERSION });
+    h.objects.set(`${base}/results/${reqId}.json`, { status: 200, body: { requestId: reqId, analysisVersion: ANALYSIS_VERSION } });
+
+    // Pre-cutover / unset cutover: must use ledger.read so legacy Storage slots are counted.
+    const pre = await (await h.request({ action: 'status' })).json();
+    expect(pre.attemptsUsed).toBe(1);
+    expect(listPrefix).not.toHaveBeenCalled();
+
+    // Post-cutover: switches to single listPrefix query.
+    legacyActive = false;
+    vi.mocked(h.ledger.read).mockClear();
+    await h.request({ action: 'status' });
+    expect(listPrefix).toHaveBeenCalledTimes(1);
+    expect(h.ledger.read).not.toHaveBeenCalled();
+  });
+
+  it('offloads budget.settle onto EdgeRuntime.waitUntil so SSE results are not blocked on settlement', async () => {
+    const h = harness();
+    let finishSettle!: () => void;
+    let settled = false;
+    h.budget.settle = vi.fn(() => new Promise<void>(resolve => {
+      finishSettle = () => { settled = true; resolve(); };
+    }));
+    h.analyze.mockResolvedValueOnce({ items: [{ name: 'Samosas' }], usage: { estimatedTokenUsd: 0.02 } });
+
+    const bgWork: Promise<unknown>[] = [];
+    vi.stubGlobal('EdgeRuntime', { waitUntil: (promise: Promise<unknown>) => { bgWork.push(promise); } });
+    try {
+      const response = await h.request({ hint: 'six samosas', progress: true });
+      const events = await streamed(response);
+      expect(events.at(-1)).toMatchObject({ type: 'result', status: 200 });
+      // Final SSE event arrived BEFORE budget.settle resolved!
+      expect(settled).toBe(false);
+      expect(bgWork).toHaveLength(1);
+      finishSettle();
+      await Promise.all(bgWork);
+      expect(settled).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

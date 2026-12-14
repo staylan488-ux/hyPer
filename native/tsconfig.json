@@ -10,7 +10,6 @@
       "@/lib/nativeAuth": ["./src/platform/nativeAuth.ts"],
       "@/preview/flag": ["./src/platform/previewFlag.ts"],
       "@/lib/appVisibility": ["./src/platform/appVisibility.ts"],
-      "@/lib/haptics": ["./src/platform/haptics.ts"],
       "@/lib/keepAwake": ["./src/platform/keepAwake.ts"],
       "@/lib/restNotifications": ["./src/platform/restNotifications.ts"],
       "@/lib/liveActivity": ["./src/platform/liveActivity.ts"],

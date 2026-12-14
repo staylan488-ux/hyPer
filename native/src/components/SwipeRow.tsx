@@ -1,12 +1,11 @@
-import { useFocusEffect } from 'expo-router';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
-import { useIncreaseContrast } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
-import { palettes, useBlanc } from '~/theme/blanc';
+import { palettes, useBlancTheme } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
 
@@ -100,6 +99,11 @@ export function SwipeRow({ actions, name, children }: { actions: SwipeAction[]; 
   const [self] = useState<OpenRow>(() => ({ close: () => swipeable.current?.close() }));
   const armed = useRef(false);
   const mounted = useRef(true);
+  const fullTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const clearFullTimers = () => {
+    for (const timer of fullTimers.current) clearTimeout(timer);
+    fullTimers.current = [];
+  };
   // A swipe by the finger, as against a close from code (a tap, a scroll).
   const dragging = useRef(false);
   const startDrag = () => {
@@ -122,19 +126,10 @@ export function SwipeRow({ actions, name, children }: { actions: SwipeAction[]; 
   useEffect(
     () => () => {
       mounted.current = false;
+      clearFullTimers();
       if (openRow === self) openRow = null;
     },
     [self],
-  );
-  // A row left open on a screen that goes out of sight closes, so it can't
-  // take the first tap on the next screen.
-  useFocusEffect(
-    useCallback(
-      () => () => {
-        if (openRow === self) dismissOpenSwipeRow();
-      },
-      [self],
-    ),
   );
 
   const run = (action: SwipeAction) => {
@@ -146,15 +141,21 @@ export function SwipeRow({ actions, name, children }: { actions: SwipeAction[]; 
   // the row (it slides away); one that asks first (or fails) comes back.
   const runFull = (action: SwipeAction) => {
     if (openRow === self) openRow = null;
+    clearFullTimers();
     committed.set(withTiming(1, { duration: FILL_MS }));
-    setTimeout(() => {
-      action.onPress();
+    fullTimers.current.push(
       setTimeout(() => {
         if (!mounted.current) return;
-        committed.set(withTiming(0, { duration: FILL_MS }));
-        swipeable.current?.close();
-      }, 450);
-    }, FILL_MS);
+        action.onPress();
+        fullTimers.current.push(
+          setTimeout(() => {
+            if (!mounted.current) return;
+            committed.set(withTiming(0, { duration: FILL_MS }));
+            swipeable.current?.close();
+          }, 450),
+        );
+      }, FILL_MS),
+    );
   };
   // One firm tick as the red takes over, none as it lets go. Made once, so
   // the actions' reaction to the swipe keeps running across renders.
@@ -165,12 +166,6 @@ export function SwipeRow({ actions, name, children }: { actions: SwipeAction[]; 
 
   return (
     <View
-      accessible={false}
-      accessibilityActions={actions.map((action) => ({ name: action.label, label: action.label }))}
-      onAccessibilityAction={(event) => {
-        const action = actions.find((candidate) => candidate.label === event.nativeEvent.actionName);
-        if (action) run(action);
-      }}
       onLayout={(event) => {
         rowWidth.set(event.nativeEvent.layout.width);
         fullSwipe.set(Math.max(FULL_SWIPE_MIN, event.nativeEvent.layout.width * FULL_SWIPE_SHARE));
@@ -236,16 +231,16 @@ function Actions({ actions, name, translation, fullSwipe, rowWidth, committed, o
   onArm: (armed: boolean) => void;
   onRun: (action: SwipeAction) => void;
 }) {
-  const c = useBlanc();
+  const { c, contrast } = useBlancTheme();
   // White on the red needs the deeper red in dark mode with Increase Contrast.
-  const destructiveFill = useIncreaseContrast() ? palettes.lightContrast.live : c.live;
+  const destructiveFill = contrast ? palettes.lightContrast.live : c.live;
   // A label grown with the text size shrinks to fit its fixed column.
   const fits = useWindowDimensions().fontScale > 1;
   const hasDestructive = actions.some((action) => action.destructive);
   useAnimatedReaction(
     () => hasDestructive && translation.get() < -fullSwipe.get(),
     (now, before) => {
-      if (now !== before) runOnJS(onArm)(now);
+      if (now !== before) scheduleOnRN(onArm, now);
     },
   );
   // On a long swipe the red action grows to fill the row, like iOS, and takes

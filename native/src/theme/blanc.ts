@@ -8,7 +8,8 @@
 // (true black in dark), black ink; no cards and no accent colour: hierarchy
 // comes from type, space and hairlines on the 16 pt gutter. Red is reserved
 // for "live", "over the limit" and the P.
-import { DynamicColorIOS, Platform, useColorScheme, type TextStyle } from 'react-native';
+import { createContext, createElement, useContext, type ReactNode } from 'react';
+import { Appearance, DynamicColorIOS, Platform, useColorScheme, type TextStyle } from 'react-native';
 
 import { useIncreaseContrast } from '~/lib/accessibility';
 
@@ -130,15 +131,50 @@ export const palettes = {
 
 export type Palette = { [K in keyof typeof palettes.light]: string };
 
+export type BlancTheme = { readonly c: Palette; readonly dark: boolean; readonly contrast: boolean };
+
+const THEMES = {
+  light: { c: palettes.light, dark: false, contrast: false },
+  dark: { c: palettes.dark, dark: true, contrast: false },
+  lightContrast: { c: palettes.lightContrast, dark: false, contrast: true },
+  darkContrast: { c: palettes.darkContrast, dark: true, contrast: true },
+} as const satisfies Record<string, BlancTheme>;
+
 /** The palette for an appearance, with or without Increase Contrast. */
 export function paletteFor(dark: boolean, contrast: boolean): Palette {
   if (contrast) return dark ? palettes.darkContrast : palettes.lightContrast;
   return dark ? palettes.dark : palettes.light;
 }
 
+/** The palette and appearance flags as one stable object. */
+export function themeFor(dark: boolean, contrast: boolean): BlancTheme {
+  if (contrast) return dark ? THEMES.darkContrast : THEMES.lightContrast;
+  return dark ? THEMES.dark : THEMES.light;
+}
+
+const BlancThemeContext = createContext<BlancTheme | null>(null);
+
+/**
+ * Provides Blanc's palette, dark-mode flag and Increase Contrast flag from a
+ * single root subscription so leaves don't each attach Appearance and
+ * AccessibilityInfo listeners.
+ */
+export function BlancThemeProvider({ children }: { children: ReactNode }) {
+  const dark = useColorScheme() === 'dark';
+  const contrast = useIncreaseContrast();
+  return createElement(BlancThemeContext, { value: themeFor(dark, contrast) }, children);
+}
+
+/** Blanc's palette and appearance flags from the root provider (falls back gracefully outside it). */
+export function useBlancTheme(): BlancTheme {
+  const provided = useContext(BlancThemeContext);
+  if (provided) return provided;
+  return themeFor(Appearance?.getColorScheme?.() === 'dark', false);
+}
+
 /** Blanc's colours for the system appearance, following Increase Contrast. */
 export function useBlanc(): Palette {
-  return paletteFor(useColorScheme() === 'dark', useIncreaseContrast());
+  return useBlancTheme().c;
 }
 
 /** Ink that follows the system appearance and Increase Contrast, for native chrome (tab bar, headers). */

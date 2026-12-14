@@ -73,7 +73,12 @@ export function Chip({ label, selected, onPress, onLongPress, tabular, haptic = 
         },
         style,
       ]}>
-      <BlancText variant="footnote" weight={selected ? '700' : '600'} tone="ink" style={tabular ? { fontVariant: ['tabular-nums'] } : undefined}>
+      <BlancText
+        variant="footnote"
+        weight={selected ? '700' : '600'}
+        tone="ink"
+        spoken={accessibilityLabel === undefined}
+        style={tabular ? { fontVariant: ['tabular-nums'] } : undefined}>
         {label}
       </BlancText>
     </Pressable>

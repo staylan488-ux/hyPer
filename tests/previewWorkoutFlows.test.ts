@@ -10,6 +10,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: {
 vi.mock('@/preview/flag', () => ({ isPreviewActive: () => true }));
 
 import { useAppStore } from '@/stores/appStore';
+import { fetchHistoryMonth } from '@/lib/historyMonth';
 import { useSplitEditStore } from '@/stores/splitEditStore';
 import { maybeSeedPreview } from '@/preview/previewSeed';
 import { serializeSetRangeNotes } from '@/lib/setRangeNotes';
@@ -40,7 +41,8 @@ describe('preview uses real program and workout store paths', () => {
   it('refetches renamed programs, child edits and created programs through nested joins', async () => {
     await useAppStore.getState().fetchSplits();
     expect(useAppStore.getState().activeSplit?.days[0].exercises[0].exercise?.name).toBeTruthy();
-    await useAppStore.getState().updateSplit('split1', { name: 'Studio test plan' });
+    await client.from('splits').update({ name: 'Studio test plan' }).eq('id', 'split1');
+    await useAppStore.getState().fetchSplits({ force: true });
     expect(useAppStore.getState().activeSplit?.name).toBe('Studio test plan');
     await client.from('split_days').update({ day_name: 'Upper revised' }).eq('id', 'd1');
     await useAppStore.getState().fetchSplits();
@@ -409,21 +411,6 @@ describe('preview uses real program and workout store paths', () => {
     expect(sets).toHaveLength(workout.sets.length - 1);
   });
 
-  it('drops the sets a lower set count removed from the live workout', async () => {
-    await useAppStore.getState().fetchCurrentWorkout();
-    const workout = useAppStore.getState().currentWorkout!;
-    // A movement with nothing logged yet, so every set past the first can go.
-    const untouched = (id: string) => workout.sets.every((set) => set.exercise_id !== id || !set.completed);
-    const exerciseId = workout.sets.find((set) => untouched(set.exercise_id))!.exercise_id;
-
-    await useAppStore.getState().updateWorkoutExerciseTargetSets(workout.id, exerciseId, 1);
-
-    const left = (rows: Array<{ workout_id?: unknown; exercise_id?: unknown }>) =>
-      rows.filter((set) => set.workout_id === workout.id && set.exercise_id === exerciseId).length;
-    expect(left(previewTables.sets)).toBe(1);
-    expect(left(useAppStore.getState().currentWorkout!.sets)).toBe(1);
-  });
-
   it('gives back the WHOOP activity when a workout with its stats is deleted', async () => {
     const activity = (await client.from('activity_sessions').select('*').eq('id', 'act_intervals').single()).data;
     const workout = (await useAppStore.getState().fetchWorkoutById('wh1'))!;
@@ -456,5 +443,20 @@ describe('preview uses real program and workout store paths', () => {
     expect(previewTables.split_exercises).toHaveLength(0);
     expect(previewTables.workouts.length).toBeGreaterThan(0);
     expect(previewTables.workouts.every((workout) => workout.split_day_id === null)).toBe(true);
+  });
+
+  it('loads a history month with embedded program day and flexible plan labels in one workouts query', async () => {
+    const sample = previewTables.workouts.find((w) => w.split_day_id != null)!;
+    const month = new Date(`${String(sample.date)}T12:00:00`);
+    const fromSpy = vi.spyOn(client, 'from');
+
+    const { workouts } = await fetchHistoryMonth(month);
+
+    const tablesQueried = fromSpy.mock.calls.map(([table]) => table);
+    expect(tablesQueried).not.toContain('split_days');
+    expect(tablesQueried).not.toContain('workout_day_plans');
+    const found = workouts.find((w) => w.id === sample.id);
+    expect(found?.split_day?.day_name).toBeTruthy();
+    expect(found?.split_day?.day_name).not.toBe('Unknown');
   });
 });

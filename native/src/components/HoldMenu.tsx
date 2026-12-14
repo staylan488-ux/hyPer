@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ActionSheetIOS, View, type ColorValue, type StyleProp, type ViewStyle } from 'react-native';
+import { ActionSheetIOS, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { HyperMenuView, hasHyperMenu } from '../../modules/hyper-menu';
 import { menuItems, sheetChoices, type MenuAction } from '~/lib/menu';
@@ -22,25 +22,18 @@ export const hasHoldMenu = hasHyperMenu;
  * older build) it is a plain view, and the row offers `showActionSheet`
  * on its long press instead.
  */
-export function HoldMenu({ actions, enabled = true, backdrop, style, children }: {
+export function HoldMenu({ actions, enabled = true, style, children }: {
   actions: MenuAction[];
   enabled?: boolean;
-  /**
-   * Kept for callers that once painted the row's colour behind a lifted row
-   * (a swipe row's buttons sat under it). Rows now sit on the page and a
-   * swipe row's buttons wait off its end, so nothing is painted: the gap a
-   * lifted row leaves shows the page, as iOS leaves it.
-   */
-  backdrop?: ColorValue;
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
   const c = useBlanc();
   if (!HyperMenuView || actions.length === 0) return <View style={style}>{children}</View>;
   const { items, runs } = menuItems(actions);
-  const menu = (
+  return (
     <HyperMenuView
-      style={backdrop ? undefined : style}
+      style={style}
       actions={items}
       enabled={enabled}
       // The lifted preview is a card of its own, on the lifted surface colour.
@@ -53,7 +46,6 @@ export function HoldMenu({ actions, enabled = true, backdrop, style, children }:
       {children}
     </HyperMenuView>
   );
-  return backdrop ? <View style={style}>{menu}</View> : menu;
 }
 
 /**

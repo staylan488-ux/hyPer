@@ -18,8 +18,23 @@ import { Redirect } from 'expo-router';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { Settings, StyleSheet, View } from 'react-native';
 
-import { glassNative } from '../../modules/hyper-glass-field';
-import { GlassField, glassStir, glassTouchHandlers, glassWave } from '~/components/GlassField';
+// Lazy-loaded in __DEV__ only so Release bundles omit the debug glass test harness.
+type GlassFieldModule = typeof import('~/components/GlassField');
+type GlassNativeModule = typeof import('../../modules/hyper-glass-field');
+let devGlass: (Pick<GlassFieldModule, 'GlassField' | 'glassStir' | 'glassTouchHandlers' | 'glassWave'> & Pick<GlassNativeModule, 'glassNative'>) | null = null;
+if (__DEV__) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const field = require('~/components/GlassField') as GlassFieldModule;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const native = require('../../modules/hyper-glass-field') as GlassNativeModule;
+  devGlass = {
+    GlassField: field.GlassField,
+    glassStir: field.glassStir,
+    glassTouchHandlers: field.glassTouchHandlers,
+    glassWave: field.glassWave,
+    glassNative: native.glassNative,
+  };
+}
 
 /** The reference frames compared side by side: t = 0.99, 3.50, 6.40 and 8.50 s at 16 ms per frame. */
 const SNAP_FRAMES = '62,219,400,531';
@@ -39,6 +54,8 @@ export default function GlassTest() {
 }
 
 function DemoTest() {
+  if (!devGlass) return null;
+  const { GlassField } = devGlass;
   const size = arg('hyperGlassSize') === 'full' ? 'full' : 'small';
   const look = arg('hyperGlassLook') === 'light' ? 'light' : 'dark';
   const snapArg = arg('hyperGlassSnap');
@@ -86,6 +103,8 @@ function LiveTest() {
   const [dot, setDot] = useState<{ x: number; y: number; press: boolean } | null>(null);
 
   useEffect(() => {
+    if (!devGlass) return;
+    const { glassNative, glassStir, glassWave } = devGlass;
     let frame = 0;
     let origin = { x: 0, y: 0, w: 270, h: 587 };
     let start = 0;
@@ -124,6 +143,8 @@ function LiveTest() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  if (!devGlass) return null;
+  const { GlassField, glassTouchHandlers } = devGlass;
   const light = look === 'light';
   const dotView = dot ? (
     <View

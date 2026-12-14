@@ -1,43 +1,32 @@
-import { createContext, useContext, type Dispatch, type SetStateAction } from 'react';
+import { createContext, createElement, useContext, type ReactNode } from 'react';
 
-import type { PendingEntryId } from '@/lib/pendingEntryId';
-import type { BarcodeProvider } from '@/lib/saveNutritionEntry';
 import type { MealIngredient } from '@/lib/mealComposition';
+import type { BarcodeProvider } from '@/lib/saveNutritionEntry';
 import type { Food, NutritionGroup } from '@/types';
-import type { FoodLog } from '~/lib/fuel';
 import type { When } from '~/lib/foodLogger';
+import type { FoodLog } from '~/lib/fuel';
+
+import type { AddedQuickAdd, PendingQuickAdd, QuickAddDestination, QuickAddState } from './quickAddStore';
+
+export type { AddedQuickAdd, PendingQuickAdd, QuickAddDestination, QuickAddState };
 
 /** Where a chosen food came from, for its review line and log source. */
 export type ChosenMeta = { source: 'barcode'; barcode: string; provider: BarcodeProvider } | null;
 
-export type QuickAddState = 'saving' | 'done' | 'error';
-
 /**
- * A quick add not confirmed yet: its retry-safe id, and the time, meal and
- * day groups it was first sent with, so a retry writes that same entry.
+ * Stable Log food actions: never change reference across quick-adds,
+ * destination edits, or saved-meal reloads.
  */
-export type PendingQuickAdd = { pending: PendingEntryId; when: When; groups: NutritionGroup[]; inFlight: boolean };
-
-/** A confirmed quick add: the entry it wrote, for its tick to take back out, and whether that removal is running. */
-export type AddedQuickAdd = { id: string; name: string; removing: boolean };
-
-export type QuickAddDestination = { when: When; groups: NutritionGroup[] };
-
-export type LoggerContextValue = {
-  /** Logging entries, or adding ingredients to a meal being built. */
-  purpose: 'log' | 'ingredients';
-  editing: FoodLog | null;
+export type LoggerActionsValue = {
   selectedKey: string;
-  /** The page day's meal groups. */
-  groups: NutritionGroup[];
-  when: When;
   setWhen: (when: When, options?: { keepAutoGroup?: boolean }) => void;
+  /** Imperative snapshot of current `{ when, groups }` for save handlers so hidden tabs never subscribe to them. */
+  getDestination: () => QuickAddDestination;
   /**
    * Resolves the current quick-add destination, waiting for the day's meal
    * groups if they are still loading and the meal was not manually chosen.
    */
   resolveQuickAddDestination?: () => QuickAddDestination | Promise<QuickAddDestination>;
-  savedMeals: Food[] | null;
   reloadSavedMeals: () => Promise<void>;
   /** Opens the review for a food from a list, a search or a scan (at `servings`, else one serving). */
   chooseFood: (food: Food, meta?: ChosenMeta, servings?: number) => void;
@@ -55,24 +44,92 @@ export type LoggerContextValue = {
   beginRead: () => () => void;
   /** Holds the sheet open while a save runs; the returned cleanup releases only that claim, once. */
   beginSave: () => () => void;
-  /**
-   * List saves survive switching tabs or opening a food review. Each is kept
-   * by its destination (day and meal) and food, so a food added to Breakfast
-   * can still be added to Lunch.
-   */
-  quickAddStates: Record<string, QuickAddState>;
-  setQuickAddStates: Dispatch<SetStateAction<Record<string, QuickAddState>>>;
-  pendingQuickAdds: Map<string, PendingQuickAdd>;
-  /** Confirmed quick adds by the same key, until their tick takes them back out. */
-  addedQuickAdds: Map<string, AddedQuickAdd>;
 };
 
-export const LoggerContext = createContext<LoggerContextValue | null>(null);
+/** Lightweight structural session state (purpose and active edit target). */
+export type LoggerStateValue = {
+  /** Logging entries, or adding ingredients to a meal being built. */
+  purpose: 'log' | 'ingredients';
+  editing: FoodLog | null;
+  selectedKey: string;
+};
+
+/** Destination state (selected date/time/meal and the page day's meal groups). */
+export type LoggerDestinationValue = {
+  selectedKey: string;
+  /** The page day's meal groups. */
+  groups: NutritionGroup[];
+  when: When;
+};
+
+export type LoggerContextValue = LoggerActionsValue & LoggerStateValue & LoggerDestinationValue & {
+  savedMeals: Food[] | null;
+};
+
+export const LoggerActionsContext = createContext<LoggerActionsValue | null>(null);
+export const LoggerStateContext = createContext<LoggerStateValue | null>(null);
+export const LoggerDestinationContext = createContext<LoggerDestinationValue | null>(null);
+export const LoggerSavedMealsContext = createContext<Food[] | null | undefined>(undefined);
+
+/** Provides split logger contexts so tabs only subscribe to the slices they actually render. */
+export function LoggerProvider({
+  actions,
+  state,
+  destination,
+  savedMeals,
+  children,
+}: {
+  actions: LoggerActionsValue;
+  state: LoggerStateValue;
+  destination: LoggerDestinationValue;
+  savedMeals: Food[] | null;
+  children: ReactNode;
+}) {
+  return createElement(
+    LoggerActionsContext.Provider,
+    { value: actions },
+    createElement(
+      LoggerStateContext.Provider,
+      { value: state },
+      createElement(
+        LoggerDestinationContext.Provider,
+        { value: destination },
+        createElement(LoggerSavedMealsContext.Provider, { value: savedMeals }, children),
+      ),
+    ),
+  );
+}
+
+export function useLoggerActions(): LoggerActionsValue {
+  const value = useContext(LoggerActionsContext);
+  if (!value) throw new Error('useLoggerActions outside the Log food sheet');
+  return value;
+}
+
+export function useLoggerState(): LoggerStateValue {
+  const value = useContext(LoggerStateContext);
+  if (!value) throw new Error('useLoggerState outside the Log food sheet');
+  return value;
+}
+
+export function useLoggerDestination(): LoggerDestinationValue {
+  const value = useContext(LoggerDestinationContext);
+  if (!value) throw new Error('useLoggerDestination outside the Log food sheet');
+  return value;
+}
+
+export function useLoggerSavedMeals(): Food[] | null {
+  const value = useContext(LoggerSavedMealsContext);
+  if (value === undefined) throw new Error('useLoggerSavedMeals outside the Log food sheet');
+  return value;
+}
 
 export function useLogger(): LoggerContextValue {
-  const value = useContext(LoggerContext);
-  if (!value) throw new Error('useLogger outside the Log food sheet');
-  return value;
+  const actions = useLoggerActions();
+  const state = useLoggerState();
+  const destination = useLoggerDestination();
+  const savedMeals = useLoggerSavedMeals();
+  return { ...actions, ...state, ...destination, savedMeals };
 }
 
 /**

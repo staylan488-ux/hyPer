@@ -28,7 +28,7 @@ import { SAVE_FAILED, saveFoodEntry, workerAccessToken } from '~/lib/foodLogger'
 import { haptics } from '~/lib/haptics';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
-import { useLogger } from './context';
+import { useLoggerActions, useLoggerSavedMeals, useLoggerState, type QuickAddDestination } from './context';
 import { spokenMacros } from './FoodLists';
 import { WhenBlock } from './WhenBlock';
 
@@ -83,6 +83,123 @@ export function manualHasChanges(draft: ManualDraft, base: ManualDraft, savedMea
   return !(saved && sameServings && foodValuesMatch(saved, valuesOf(draft.fields)));
 }
 
+function tryAddManualIngredient(
+  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
+  values: ReturnType<typeof valuesOf>,
+  servingsValue: number,
+): string | null {
+  try {
+    addIngredients([
+      createMealIngredient(
+        { id: crypto.randomUUID(), user_id: null, ...values, serving_size: 1, serving_unit: 'serving', source: 'manual_entry', fdc_id: null },
+        servingsValue,
+      ),
+    ]);
+    return null;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : 'Could not add ingredient.';
+  }
+}
+
+async function runDescribeFood(description: string): Promise<
+  | { ok: true; result: FoodDescriptionResult; note: string }
+  | { ok: false; message: string }
+> {
+  try {
+    const settings = getPhotoWorkerSettings();
+    const result = await describeFoodWithAi({ description, accessToken: await workerAccessToken(), settings });
+    return { ok: true, result, note: providerFallbackNote(settings.provider, result.provider, 'answered') };
+  } catch (cause) {
+    return { ok: false, message: cause instanceof Error ? cause.message : 'Could not research this food.' };
+  }
+}
+
+async function runUpdateSavedMeal(
+  updating: string,
+  values: ReturnType<typeof valuesOf>,
+): Promise<
+  | { status: 'signed_out' }
+  | { status: 'failed' }
+  | { status: 'ok'; id: string; retireFailed: boolean }
+> {
+  try {
+    const userId = await getSessionUserId();
+    if (!userId) return { status: 'signed_out' };
+    const { id, retireFailed } = await replaceSavedMeal(userId, updating, values);
+    if (!id) return { status: 'failed' };
+    return { status: 'ok', id, retireFailed };
+  } catch {
+    return { status: 'failed' };
+  }
+}
+
+async function runManualSubmit({
+  values,
+  selectedSavedMeal,
+  draft,
+  savedMeals,
+  editing,
+  destination,
+  servingsValue,
+  pending,
+  cachedOneOff,
+  onOneOff,
+  onCreatedSavedMeal,
+  onBarcodeBound,
+}: {
+  values: ReturnType<typeof valuesOf>;
+  selectedSavedMeal: Food | null;
+  draft: ManualDraft;
+  savedMeals: Food[];
+  editing: ReturnType<typeof useLoggerState>['editing'];
+  destination: QuickAddDestination;
+  servingsValue: number;
+  pending: ReturnType<typeof createPendingEntryId>;
+  cachedOneOff: OneOffFood | null;
+  onOneOff: (next: OneOffFood | null) => void;
+  onCreatedSavedMeal: (foodId: string) => void;
+  onBarcodeBound: () => void;
+}): Promise<{ ok: true } | { ok: false; mealMessage?: string; error?: string; hapticsError: boolean }> {
+  try {
+    const userId = await getSessionUserId();
+    if (!userId) {
+      return { ok: false, error: 'Please sign in again to log food. Your changes are still here.', hapticsError: false };
+    }
+    const choice = await resolveManualFood({
+      userId,
+      values,
+      selectedSavedMeal,
+      saveAsReusable: draft.saveAsReusable,
+      savedMeals,
+      originalEntry: editing?.food ? { food_id: editing.food_id, food: editing.food } : null,
+      cachedOneOff,
+    });
+    if (choice.foodId === null) {
+      return choice.error === 'saved_meal'
+        ? { ok: false, mealMessage: 'Could not save reusable meal. Please try again.', hapticsError: true }
+        : { ok: false, error: SAVE_FAILED, hapticsError: true };
+    }
+    if (choice.oneOff) onOneOff(choice.oneOff);
+    if (choice.createdSavedMeal) onCreatedSavedMeal(choice.foodId);
+    const binding = draft.barcodeBinding;
+    // the next scan of this code then resolves from the saved catalog
+    if (binding && (await bindFoodToBarcode(userId, choice.foodId, binding))) onBarcodeBound();
+    await saveFoodEntry({
+      foodId: choice.foodId,
+      servings: servingsValue,
+      source: binding ? 'barcode_saved' : editing?.source || 'manual',
+      when: destination.when,
+      groups: destination.groups,
+      editingId: editing?.id,
+      pending,
+    });
+    onOneOff(null);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: SAVE_FAILED, hapticsError: true };
+  }
+}
+
 /** Manual entry: the name and macros per serving (on the worker, also an AI estimate into them). */
 export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: {
   draft: ManualDraft;
@@ -98,13 +215,15 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   const c = useBlanc();
   const large = useLargeText();
   const screenReader = useScreenReader();
-  const logger = useLogger();
+  const actions = useLoggerActions();
+  const { purpose, editing } = useLoggerState();
+  const savedMeals = useLoggerSavedMeals() ?? [];
   const [nameFocused, setNameFocused] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mealMessage, setMealMessage] = useState<{ text: string; alert?: boolean } | null>(null);
   const [updatingMeal, setUpdatingMeal] = useState(false);
-  const pending = useRef(createPendingEntryId()).current;
+  const [pending] = useState(createPendingEntryId);
   const oneOff = useRef<OneOffFood | null>(null);
 
   // Describe with AI
@@ -116,9 +235,11 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   const [pendingFill, setPendingFill] = useState(false);
   const [describeGate] = useState(createRequestGate);
   const target = useRef({ manualFood: draft.fields, selectedSavedMealId: draft.selectedSavedMealId });
-  target.current = { manualFood: draft.fields, selectedSavedMealId: draft.selectedSavedMealId };
+  useEffect(() => {
+    target.current = { manualFood: draft.fields, selectedSavedMealId: draft.selectedSavedMealId };
+  }, [draft.fields, draft.selectedSavedMealId]);
   useEffect(() => () => describeGate.invalidate(), [describeGate]);
-  const { beginBusy } = logger;
+  const { beginBusy } = actions;
   // Claims the sheet only while this tab's own lookup runs.
   useEffect(() => {
     if (!describing) return;
@@ -131,7 +252,6 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
     return () => onDescribeText(false);
   }, [describeTyped, onDescribeText]);
 
-  const savedMeals = logger.savedMeals ?? [];
   const selectedSavedMeal = draft.selectedSavedMealId ? savedMeals.find((meal) => meal.id === draft.selectedSavedMealId) ?? null : null;
   const values = valuesOf(draft.fields);
   // Next on the keyboard walks Name and the macros in order.
@@ -167,28 +287,25 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   const describe = async () => {
     if (describing) return;
     const isCurrent = describeGate.begin();
-    const before = target.current;
+    const before = { manualFood: draft.fields, selectedSavedMealId: draft.selectedSavedMealId };
     setDescribing(true);
     setDescribeError(null);
     setPendingFill(false);
-    try {
-      const settings = getPhotoWorkerSettings();
-      const result = await describeFoodWithAi({ description, accessToken: await workerAccessToken(), settings });
-      if (!isCurrent()) return;
-      const note = providerFallbackNote(settings.provider, result.provider, 'answered');
-      setEstimate(note ? { ...result, notes: `${note}${result.notes || ''}`.trim() } : result);
-      // fields changed meanwhile wait for "Fill fields" instead of being replaced
-      if (describeTargetUnchanged(before, target.current)) applyEstimate(result);
-      else setPendingFill(true);
-      haptics.success();
-    } catch (cause) {
-      if (isCurrent()) {
+    const outcome = await runDescribeFood(description);
+    if (isCurrent()) {
+      if (outcome.ok) {
+        const { result, note } = outcome;
+        setEstimate(note ? { ...result, notes: `${note}${result.notes || ''}`.trim() } : result);
+        // fields changed meanwhile wait for "Fill fields" instead of being replaced
+        if (describeTargetUnchanged(before, target.current)) applyEstimate(result);
+        else setPendingFill(true);
+        haptics.success();
+      } else {
         haptics.error();
-        setDescribeError(cause instanceof Error ? cause.message : 'Could not research this food.');
+        setDescribeError(outcome.message);
       }
-    } finally {
-      setDescribing(false);
     }
+    setDescribing(false);
   };
 
   const pickSuggestion = (meal: Food) => {
@@ -209,109 +326,76 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
     }
     setUpdatingMeal(true);
     setMealMessage(null);
-    try {
-      const userId = await getSessionUserId();
-      if (!userId) {
-        haptics.error();
-        setMealMessage({ text: 'Please sign in again to update saved meals.', alert: true });
-        return;
-      }
-      const { id, retireFailed } = await replaceSavedMeal(userId, updating, values);
-      if (!id) {
-        haptics.error();
-        setMealMessage({ text: 'Could not update saved meal. Please try again.', alert: true });
-        return;
-      }
-      if (retireFailed) haptics.error();
-      else haptics.success();
-      // The meal takes its new identity only while it is still the one picked:
-      // another meal picked meanwhile stays picked, with its own numbers.
-      setDraft((current) => (current.selectedSavedMealId === updating ? { ...current, selectedSavedMealId: id, saveAsReusable: false } : current));
-      setMealMessage(
-        retireFailed
-          ? { text: 'Your edited meal was saved, but the original is still in saved meals. Remove the original when your connection is restored. Past logs are unchanged.', alert: true }
-          : { text: 'Saved meal updated for future logs.' },
-      );
-      await logger.reloadSavedMeals();
-    } catch {
+    const outcome = await runUpdateSavedMeal(updating, values);
+    if (outcome.status === 'signed_out') {
+      haptics.error();
+      setMealMessage({ text: 'Please sign in again to update saved meals.', alert: true });
+      setUpdatingMeal(false);
+      return;
+    }
+    if (outcome.status === 'failed') {
       haptics.error();
       setMealMessage({ text: 'Could not update saved meal. Please try again.', alert: true });
-    } finally {
       setUpdatingMeal(false);
+      return;
     }
+    if (outcome.retireFailed) haptics.error();
+    else haptics.success();
+    // The meal takes its new identity only while it is still the one picked:
+    // another meal picked meanwhile stays picked, with its own numbers.
+    setDraft((current) => (current.selectedSavedMealId === updating ? { ...current, selectedSavedMealId: outcome.id, saveAsReusable: false } : current));
+    setMealMessage(
+      outcome.retireFailed
+        ? { text: 'Your edited meal was saved, but the original is still in saved meals. Remove the original when your connection is restored. Past logs are unchanged.', alert: true }
+        : { text: 'Saved meal updated for future logs.' },
+    );
+    await actions.reloadSavedMeals().catch(() => {});
+    setUpdatingMeal(false);
   };
 
   const submit = async () => {
     if (!values.name || saving) return;
-    if (logger.purpose === 'ingredients') {
-      try {
-        logger.addIngredients([
-          createMealIngredient(
-            { id: crypto.randomUUID(), user_id: null, ...values, serving_size: 1, serving_unit: 'serving', source: 'manual_entry', fdc_id: null },
-            servingsValue,
-          ),
-        ]);
-      } catch (cause) {
+    if (purpose === 'ingredients') {
+      const failure = tryAddManualIngredient(actions.addIngredients, values, servingsValue);
+      if (failure) {
         haptics.error();
-        setError(cause instanceof Error ? cause.message : 'Could not add ingredient.');
+        setError(failure);
       }
       return;
     }
     setSaving(true);
     setError(null);
     setMealMessage(null);
-    const release = logger.beginSave();
-    try {
-      const userId = await getSessionUserId();
-      if (!userId) {
-        setError('Please sign in again to log food. Your changes are still here.');
-        return;
-      }
-      const editing = logger.editing;
-      const choice = await resolveManualFood({
-        userId,
-        values,
-        selectedSavedMeal,
-        saveAsReusable: draft.saveAsReusable,
-        savedMeals,
-        originalEntry: editing?.food ? { food_id: editing.food_id, food: editing.food } : null,
-        cachedOneOff: oneOff.current,
-      });
-      if (choice.foodId === null) {
-        if (choice.error === 'saved_meal') setMealMessage({ text: 'Could not save reusable meal. Please try again.', alert: true });
-        else setError(SAVE_FAILED);
-        haptics.error();
-        return;
-      }
-      if (choice.oneOff) oneOff.current = choice.oneOff;
-      if (choice.createdSavedMeal) {
-        setDraft((current) => ({ ...current, selectedSavedMealId: choice.foodId }));
-        void logger.reloadSavedMeals();
-      }
-      const binding = draft.barcodeBinding;
-      // the next scan of this code then resolves from the saved catalog
-      if (binding && (await bindFoodToBarcode(userId, choice.foodId, binding))) {
-        setDraft((current) => ({ ...current, barcodeBinding: null }));
-      }
-      await saveFoodEntry({
-        foodId: choice.foodId,
-        servings: servingsValue,
-        source: binding ? 'barcode_saved' : editing?.source || 'manual',
-        when: logger.when,
-        groups: logger.groups,
-        editingId: editing?.id,
-        pending,
-      });
-      oneOff.current = null;
+    const release = actions.beginSave();
+    const outcome = await runManualSubmit({
+      values,
+      selectedSavedMeal,
+      draft,
+      savedMeals,
+      editing,
+      destination: actions.getDestination(),
+      servingsValue,
+      pending,
+      cachedOneOff: oneOff.current,
+      onOneOff: (next) => {
+        oneOff.current = next;
+      },
+      onCreatedSavedMeal: (foodId) => {
+        setDraft((current) => ({ ...current, selectedSavedMealId: foodId }));
+        void actions.reloadSavedMeals();
+      },
+      onBarcodeBound: () => setDraft((current) => ({ ...current, barcodeBinding: null })),
+    });
+    if (outcome.ok) {
       haptics.success();
-      logger.complete();
-    } catch {
-      haptics.error();
-      setError(SAVE_FAILED);
-    } finally {
-      setSaving(false);
-      release();
+      actions.complete();
+    } else {
+      if (outcome.mealMessage) setMealMessage({ text: outcome.mealMessage, alert: true });
+      if (outcome.error) setError(outcome.error);
+      if (outcome.hapticsError) haptics.error();
     }
+    setSaving(false);
+    release();
   };
 
   // The Stepper plays each step's tick.
@@ -493,7 +577,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
         {selectedSavedMeal ? <FormNote>{usingSavedValues ? 'Using saved meal values' : 'Editing saved meal values'}</FormNote> : null}
       </Section>
 
-      {logger.purpose === 'log' ? (
+      {purpose === 'log' ? (
         <View style={{ marginTop: 18 }}>
           {selectedSavedMeal && !usingSavedValues && !builtMeal ? (
             <View style={{ paddingHorizontal: space.gutter }}>
@@ -518,7 +602,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
       {error ? <FormNote alert>{error}</FormNote> : null}
       <View style={{ paddingHorizontal: space.inset, marginTop: 20 }}>
         <Capsule
-          title={logger.purpose === 'ingredients' ? 'Add ingredient' : logger.editing ? 'Save changes' : 'Log entry'}
+          title={purpose === 'ingredients' ? 'Add ingredient' : editing ? 'Save changes' : 'Log entry'}
           size="large"
           fill
           busy={saving}

@@ -24,9 +24,10 @@ const KEY_PREFIX = 'hyper:device-food:';
 /** FatSecret's food and serving IDs, as mapFatSecretFood writes them. */
 const FATSECRET_ID = /^\d{1,20}:\d{1,20}$/;
 
-// What this session has read or written. Tests run without a phone's storage;
-// the same rules then hold for as long as the process lives.
-const memory = new Map<string, string>();
+// Parsed device-food cache for this session. Only this module writes these
+// keys, so repeated reads return a shallow copy without hitting localStorage
+// or re-running JSON.parse. Tests also rely on this when storage is absent.
+const parsedCache = new Map<string, DeviceFoodDetails>();
 
 function storage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   try {
@@ -36,24 +37,18 @@ function storage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   }
 }
 
-// Lists read the same food many times over; only this module writes these
-// keys, so what it has already read or written is current.
-function read(key: string): string | null {
-  const known = memory.get(key);
-  if (known) return known;
+function readRaw(key: string): string | null {
   try {
-    const kept = storage()?.getItem(key) ?? null;
-    if (kept) memory.set(key, kept);
-    return kept;
+    return storage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
 }
 
-function write(key: string, value: string): void {
-  memory.set(key, value);
+function writeDetails(key: string, details: DeviceFoodDetails): void {
+  parsedCache.set(key, details);
   try {
-    storage()?.setItem(key, value);
+    storage()?.setItem(key, JSON.stringify(details));
   } catch { /* this session still has it */ }
 }
 
@@ -78,23 +73,27 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 /** A database row can carry its numbers as text ("72.5"). */
 const asNumber = (value: unknown): unknown => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value);
 
+function validateDetails(value: Record<string, unknown> | null): DeviceFoodDetails | null {
+  if (!value || typeof value.name !== 'string' || !value.name.trim() || value.name === DEVICE_ONLY_FOOD_NAME) return null;
+  if (!finite(value.calories) || !finite(value.protein) || !finite(value.carbs) || !finite(value.fat)) return null;
+  if (!finite(value.serving_size) || value.serving_size <= 0 || typeof value.serving_unit !== 'string' || !value.serving_unit) return null;
+  return {
+    name: value.name,
+    calories: value.calories,
+    protein: value.protein,
+    carbs: value.carbs,
+    fat: value.fat,
+    serving_size: value.serving_size,
+    serving_unit: value.serving_unit,
+    ...(typeof value.serving_label === 'string' && value.serving_label ? { serving_label: value.serving_label } : {}),
+  };
+}
+
 function parseDetails(raw: string | null): DeviceFoodDetails | null {
   if (!raw) return null;
   try {
-    const value = JSON.parse(raw) as Partial<DeviceFoodDetails> | null;
-    if (!value || typeof value.name !== 'string' || !value.name.trim() || value.name === DEVICE_ONLY_FOOD_NAME) return null;
-    if (!finite(value.calories) || !finite(value.protein) || !finite(value.carbs) || !finite(value.fat)) return null;
-    if (!finite(value.serving_size) || value.serving_size <= 0 || typeof value.serving_unit !== 'string' || !value.serving_unit) return null;
-    return {
-      name: value.name,
-      calories: value.calories,
-      protein: value.protein,
-      carbs: value.carbs,
-      fat: value.fat,
-      serving_size: value.serving_size,
-      serving_unit: value.serving_unit,
-      ...(typeof value.serving_label === 'string' && value.serving_label ? { serving_label: value.serving_label } : {}),
-    };
+    const value = JSON.parse(raw) as Record<string, unknown> | null;
+    return validateDetails(value);
   } catch {
     return null;
   }
@@ -102,7 +101,12 @@ function parseDetails(raw: string | null): DeviceFoodDetails | null {
 
 /** What this phone knows about a device-only food, or null. */
 export function readDeviceFood(key: string): DeviceFoodDetails | null {
-  return parseDetails(read(KEY_PREFIX + key));
+  const storageKey = KEY_PREFIX + key;
+  const cached = parsedCache.get(storageKey);
+  if (cached) return { ...cached };
+  const details = parseDetails(readRaw(storageKey));
+  if (details) parsedCache.set(storageKey, details);
+  return details ? { ...details } : null;
 }
 
 /**
@@ -121,7 +125,7 @@ export function isDeviceFoodStub(food: Identified & { name?: string | null }): b
 export function keepDeviceFood(food: Identified & Partial<DeviceFoodDetails>): boolean {
   const key = deviceFoodKey(food);
   if (!key || isDeviceFoodStub(food)) return false;
-  const details = parseDetails(JSON.stringify({
+  const details = validateDetails({
     name: food.name,
     calories: asNumber(food.calories),
     protein: asNumber(food.protein),
@@ -130,9 +134,9 @@ export function keepDeviceFood(food: Identified & Partial<DeviceFoodDetails>): b
     serving_size: asNumber(food.serving_size),
     serving_unit: food.serving_unit,
     serving_label: food.serving_label,
-  }));
+  });
   if (!details) return false;
-  write(KEY_PREFIX + key, JSON.stringify(details));
+  writeDetails(KEY_PREFIX + key, details);
   return true;
 }
 
@@ -171,5 +175,5 @@ export function withDeviceFood<F extends Identified & { name?: string | null }>(
 
 /** Test seam: forget what this session kept outside the phone's storage. */
 export function forgetDeviceFoodsForTest(): void {
-  memory.clear();
+  parsedCache.clear();
 }

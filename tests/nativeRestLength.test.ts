@@ -49,8 +49,10 @@ const { Chip: RealChip } = loadNativeModule<{ Chip: (props: Props) => ReactNode 
   '~/theme/blanc': { useBlanc: () => ({}) },
   './BlancText': { BlancText: Text },
 });
-const Chip = ({ label, selected, onPress, accessibilityLabel, accessibilityHint }: Props) =>
-  createElement(
+let chipRenders = 0;
+const Chip = ({ label, selected, onPress, accessibilityLabel, accessibilityHint }: Props) => {
+  chipRenders += 1;
+  return createElement(
     'button',
     {
       'data-chip': 'true',
@@ -61,6 +63,7 @@ const Chip = ({ label, selected, onPress, accessibilityLabel, accessibilityHint 
     },
     label as string,
   );
+};
 const Capsule = ({ title, onPress }: Props) => createElement('button', { onClick: onPress }, title as string);
 
 const prompt = vi.fn();
@@ -85,8 +88,8 @@ async function open({ realChip = false } = {}) {
       '~/components/BlancText': { BlancText: Text },
       '~/components/Capsule': { Capsule },
       '~/components/Chip': { Chip: realChip ? RealChip : Chip },
-      '~/components/GlassButton': { GlassButton: () => null },
       '~/components/RollingText': { RollingText },
+      '~/components/SheetHeader': { SheetHeader: () => null },
       '~/lib/accessibility': silentAccessibility,
       '~/lib/format': format,
       '~/lib/haptics': { haptics: { error: vi.fn(), select: vi.fn(), tap: vi.fn() } },
@@ -101,7 +104,7 @@ async function open({ realChip = false } = {}) {
         stopRest: vi.fn(),
         useRestStore: create(() => ({ session: rest, prefs: {}, chosen: null })),
       },
-      '~/lib/session': { useNow: () => 0, useSessionModel: () => null },
+      '~/lib/session': { useSessionModel: () => null },
       '~/theme/blanc': { figureLead, restingFigure: { fontVariant: [] }, space: { inset: 16 }, useBlanc: () => ({}) },
     },
     { compile: true },
@@ -117,6 +120,7 @@ const chosen = () => chips().filter((chip) => chip.dataset.selected === 'true').
 beforeEach(() => {
   prompt.mockReset();
   setRestLength.mockReset();
+  chipRenders = 0;
   length = 90;
   rest = null;
   left = null;
@@ -129,6 +133,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 
 describe('the rest sheet\'s length', () => {
@@ -227,5 +232,42 @@ describe('the rest sheet\'s length track', () => {
     expect(box.marginTop + (fill.top as number)).toBe(22);
     expect(box.marginBottom + (fill.bottom as number)).toBe(0);
     expect(box).not.toHaveProperty('backgroundColor');
+  });
+});
+
+describe('the rest sheet\'s timer', () => {
+  it('runs no interval when idle or paused', async () => {
+    const spy = vi.spyOn(globalThis, 'setInterval');
+    try {
+      await open();
+      expect(spy).not.toHaveBeenCalled();
+
+      rest = { status: 'paused', exerciseId: null };
+      left = 75;
+      await open();
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('ticks only the countdown leaf while running without re-rendering the preset track', async () => {
+    vi.useFakeTimers();
+    rest = { status: 'running', exerciseId: null };
+    left = 75;
+    await open();
+
+    const figure = () => host.querySelector<HTMLElement>('[data-figure]')!;
+    const initialChipRenders = chipRenders;
+    expect(figure().textContent).toBe('1:15');
+
+    await act(async () => { vi.advanceTimersByTime(250); });
+    expect(figure().textContent).toBe('1:15');
+    expect(chipRenders).toBe(initialChipRenders);
+
+    left = 74;
+    await act(async () => { vi.advanceTimersByTime(250); });
+    expect(figure().textContent).toBe('1:14');
+    expect(chipRenders).toBe(initialChipRenders);
   });
 });

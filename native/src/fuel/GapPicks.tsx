@@ -11,7 +11,6 @@ import type { GapPick, GapPlan } from '@/lib/gapPicks';
 import type { NutritionGoal } from '@/lib/nutritionCalculator';
 import { servingLabel } from '@/lib/nutritionLedger';
 import { sumMacros, type MacroTotals } from '@/lib/nutritionMacros';
-import { createPendingEntryId, type PendingEntryId } from '@/lib/pendingEntryId';
 import { recentFoodKey } from '@/lib/recentFoods';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -27,16 +26,17 @@ import { SwipeRow } from '~/components/SwipeRow';
 import { announce, speak, useLargeText } from '~/lib/accessibility';
 import { gapEveningStart, gapFigure, gapLogAllTitle, gapPickAmount, gapPlanFor, gapRowLine, gapWithWords } from '~/lib/closeGap';
 import { formatWhole } from '~/lib/format';
-import { loadDayGroups, suggestedGroup, useFuelDay, useFuelStore, useTodayKey, type FoodLog } from '~/lib/fuel';
+import { loadDayGroups, suggestedGroup, useFuelDay, useTodayKey, type FoodLog } from '~/lib/fuel';
 import { useFuelReminderStore } from '~/lib/fuelReminder';
 import { takeGapSheetAsk, useGapSheetAsk } from '~/lib/gapSheetAsk';
 import { haptics } from '~/lib/haptics';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { figureLead, restingFigure, space, useBlanc } from '~/theme/blanc';
 
-import { offerReview, type QuickAddState } from './context';
+import { offerReview, type AddedQuickAdd, type PendingQuickAdd, type QuickAddState } from './context';
 import { FoodRow, foodLine, quickAddMenu, saveQuickAdd } from './FoodLists';
 import { hideRecentFood, loadRecentCache, readHidden, readRecentCache, subscribeRecentCache } from './recent';
+import { useQuickAddMachine, type QuickAddStorage } from './useQuickAdd';
 
 /** Recent's logs for the picks, read again at most this often while they show. */
 const LOGS_MAX_AGE_MS = 10 * 60_000;
@@ -137,9 +137,6 @@ function GapRowForDay(input: GapInput) {
   );
 }
 
-/** A pick's add not confirmed yet: its retry-safe id and where it first went, so a retry writes that same entry. */
-type PendingAdd = { pending: PendingEntryId; date: Date; time: string; groups: NutritionGroup[]; groupId: string | null; inFlight: boolean };
-type AddedEntry = { id: string; name: string; removing: boolean };
 /** What the sheet has shown and done for one account's day. `eaten` is the day's food when the picks were first touched. */
 type GapSession = { held: { plan: GapPlan; eaten: Pick<MacroTotals, 'calories' | 'protein'> } | null; states: Record<string, QuickAddState> };
 const NO_SESSION: GapSession = { held: null, states: {} };
@@ -148,7 +145,7 @@ const NO_SESSION: GapSession = { held: null, states: {} };
 // forgets an add that was not confirmed: opened again, its row is still
 // there and its retry writes the same entry.
 const useGapSessions = create<Record<string, GapSession>>(() => ({}));
-const gapWrites = new Map<string, { pending: Map<string, PendingAdd>; added: Map<string, AddedEntry> }>();
+const gapWrites = new Map<string, { pending: Map<string, PendingQuickAdd>; added: Map<string, AddedQuickAdd> }>();
 
 function writesFor(key: string) {
   let writes = gapWrites.get(key);
@@ -173,6 +170,28 @@ function setPickState(key: string, pick: string, state: QuickAddState | null) {
     else delete states[pick];
     return { ...session, states };
   });
+}
+
+function gapQuickAddStorage(key: string): QuickAddStorage {
+  const { pending, added } = writesFor(key);
+  return {
+    getPending: (pickKey) => pending.get(pickKey),
+    setPending: (pickKey, attempt) => {
+      pending.set(pickKey, attempt);
+    },
+    deletePending: (pickKey) => {
+      pending.delete(pickKey);
+    },
+    getAdded: (pickKey) => added.get(pickKey),
+    setAdded: (pickKey, entry) => {
+      added.set(pickKey, entry);
+    },
+    deleteAdded: (pickKey) => {
+      added.delete(pickKey);
+    },
+    setState: (pickKey, state) => setPickState(key, pickKey, state),
+    saveFood: saveQuickAdd,
+  };
 }
 
 /** Tests start from nothing kept. */
@@ -234,10 +253,10 @@ function GapSheetForDay({ userId, day }: { userId: string; day: string }) {
   const states = session.states;
   const shown = session.held?.plan ?? plan;
   const [loggingAll, setLoggingAll] = useState(false);
-  const hold = () => {
+  const hold = useCallback(() => {
     if (!shown) return;
     patchSession(key, (current) => (current.held ? current : { ...current, held: { plan: shown, eaten: { calories: totals.calories, protein: totals.protein } } }));
-  };
+  }, [key, shown, totals.calories, totals.protein]);
   useFocusEffect(
     useCallback(() => {
       releaseConfirmed(key);
@@ -245,73 +264,29 @@ function GapSheetForDay({ userId, day }: { userId: string; day: string }) {
     }, [key]),
   );
 
+  const getStorage = useCallback(() => gapQuickAddStorage(key), [key]);
+  const resolveInitial = useCallback(async () => {
+    const now = new Date();
+    // Into the meal that fits the time (Dinner in the evening), as Log food would put it.
+    const groups = await loadDayGroups(day).catch(() => [] as NutritionGroup[]);
+    return {
+      when: { date: now, time: format(now, 'HH:mm'), groupId: suggestedGroup(groups, now)?.id ?? null },
+      groups,
+    };
+  }, [day]);
+
+  const { add: quickAdd, takeOut: quickTakeOut } = useQuickAddMachine({
+    getStorage,
+    resolveInitial,
+    onBeforeAdd: hold,
+  });
+
   /** Logs a pick at its usual amount. `quiet`: one of several, so the caller speaks for them all. */
-  const add = async (pick: GapPick, quiet = false): Promise<boolean> => {
-    hold();
-    const { pending, added } = writesFor(key);
-    const waiting = pending.get(pick.key);
-    // One write at a time for a pick; a confirmed one is not logged again until taken out.
-    if (waiting?.inFlight) return false;
-    if (added.has(pick.key)) return true;
-    setPickState(key, pick.key, 'saving');
-    let attempt = waiting;
-    if (!attempt) {
-      const now = new Date();
-      // Held before the meals are read, so a second tap meanwhile waits for this one.
-      attempt = { pending: createPendingEntryId(), date: now, time: format(now, 'HH:mm'), groups: [], groupId: null, inFlight: true };
-      pending.set(pick.key, attempt);
-      // Into the meal that fits the time (Dinner in the evening), as Log food would put it.
-      const groups = await loadDayGroups(day).catch(() => [] as NutritionGroup[]);
-      attempt.groups = groups;
-      attempt.groupId = suggestedGroup(groups, now)?.id ?? null;
-    }
-    attempt.inFlight = true;
-    const entryId = attempt.pending.take();
-    const saved = await saveQuickAdd(pick.food, {
-      servings: pick.servings,
-      source: pick.source,
-      when: { date: attempt.date, time: attempt.time, groupId: attempt.groupId },
-      groups: attempt.groups,
-      pending: attempt.pending,
-    });
-    attempt.inFlight = false;
-    if (!saved) {
-      if (!quiet) haptics.error();
-      setPickState(key, pick.key, 'error');
-      announce(`Couldn't confirm ${pick.food.name}`);
-      return false;
-    }
-    pending.delete(pick.key);
-    added.set(pick.key, { id: entryId, name: pick.food.name, removing: false });
-    if (!quiet) {
-      haptics.success();
-      announce(`${pick.food.name} added`);
-    }
-    setPickState(key, pick.key, 'done');
-    void useFuelStore.getState().refreshAfterWrite();
-    return true;
-  };
+  const add = (pick: GapPick, quiet = false): Promise<boolean> =>
+    quickAdd(pick.key, pick.food, { servings: pick.servings, source: pick.source, quiet });
 
   // A mis-tapped +: the tick takes the entry back out, and the + comes back.
-  const takeOut = async (pick: GapPick) => {
-    const logged = writesFor(key).added.get(pick.key);
-    if (!logged || logged.removing) return;
-    logged.removing = true;
-    setPickState(key, pick.key, 'saving');
-    const removed = await useFuelStore.getState().deleteEntry(logged.id).catch(() => false);
-    logged.removing = false;
-    if (!removed) {
-      haptics.error();
-      setPickState(key, pick.key, 'done');
-      announce(`Couldn't take out ${logged.name}`);
-      return;
-    }
-    writesFor(key).added.delete(pick.key);
-    haptics.success();
-    setPickState(key, pick.key, null);
-    announce(`${logged.name} taken out`);
-    void useFuelStore.getState().refreshAfterWrite();
-  };
+  const takeOut = (pick: GapPick) => quickTakeOut(pick.key);
 
   const review = (pick: GapPick) => {
     hold();

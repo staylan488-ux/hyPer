@@ -61,6 +61,8 @@ struct HyperLaunchMailbox {
   let directory: URL
   let key: String
 
+  private var plistURL: URL { directory.appendingPathComponent("\(key).plist") }
+
   func post(_ press: [String: Any]) {
     withLock {
       let data = try PropertyListSerialization.data(fromPropertyList: press, format: .binary, options: 0)
@@ -70,7 +72,11 @@ struct HyperLaunchMailbox {
   }
 
   func take() -> [String: Any] {
-    withLock {
+    let plist = plistURL
+    // Fast-exit when no press is waiting: avoids opening and locking `.lock`
+    // on empty cold starts and foreground returns.
+    guard Darwin.access(plist.path, F_OK) == 0 else { return [:] }
+    return withLock(plist: plist) {
       let data = try Data(contentsOf: $0)
       let press = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] ?? [:]
       try FileManager.default.removeItem(at: $0)
@@ -79,14 +85,14 @@ struct HyperLaunchMailbox {
   }
 
   @discardableResult
-  private func withLock(_ body: (URL) throws -> [String: Any]) -> [String: Any] {
+  private func withLock(plist: URL? = nil, _ body: (URL) throws -> [String: Any]) -> [String: Any] {
     let lock = directory.appendingPathComponent("\(key).lock")
     let descriptor = open(lock.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
     guard descriptor >= 0 else { return [:] }
     defer { close(descriptor) }
     guard flock(descriptor, LOCK_EX) == 0 else { return [:] }
     defer { flock(descriptor, LOCK_UN) }
-    return (try? body(directory.appendingPathComponent("\(key).plist"))) ?? [:]
+    return (try? body(plist ?? plistURL)) ?? [:]
   }
 }
 

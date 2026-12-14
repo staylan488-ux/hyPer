@@ -6,10 +6,11 @@ import UIKit
 
 // The recorder behind HyperRunModule, ported line for line from the Capacitor
 // app's HyperRun plugin (same UserDefaults keys and trace folder, so a run
-// recorded before cutover can still be recovered after it). Everything here
-// runs on the main queue: the location delegate is delivered there, and the
-// module hops there before every call, so `sequence`, `recording` and
-// `currentRunID` are never touched from two threads.
+// recorded before cutover can still be recovered after it). CoreLocation,
+// CoreMotion, and lifecycle state (`recording`, `currentRunID`, `sequence`,
+// controls) stay on the main queue. Durable JSONL file I/O (kept-open
+// FileHandle, appends, fsyncs, resets, and sample drains) runs on a dedicated
+// serial background queue (`ioQueue`) so main-thread UI never blocks on disk.
 
 private struct PersistedRunSample: Codable {
   let sequence: Int
@@ -75,12 +76,24 @@ final class RunRecorder: NSObject {
   private let motionManager = CMMotionActivityManager()
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
+  // Dedicated serial queue for all durable JSONL file I/O (appends, fsync,
+  // drains, resets, and handle lifecycle) so disk writes never block main.
+  private let ioQueue = DispatchQueue(label: "app.hyper.run-recorder.io", qos: .utility)
+  private let ioEncoder = JSONEncoder()
+  private let ioDecoder = JSONDecoder()
   private var loaded = false
   private var currentRunID: String?
   private var sequence = 0
   private var recording = false
   private var motion = "unknown"
   private var pendingPermission: Promise?
+  // Monotonic main-queue generation so an async start/stop completion cannot
+  // overwrite a newer lifecycle transition.
+  private var lifecycleGeneration: UInt64 = 0
+  // State below is accessed exclusively on `ioQueue`:
+  private var openHandle: FileHandle?
+  private var openHandleURL: URL?
+  private var ioRunID: String?
   // Where the last drainSamples scan ended in the trace file, so the next
   // drain reads only what was appended since instead of re-decoding the
   // whole run. Cleared whenever the file is reset, discarded or resumed.
@@ -110,6 +123,10 @@ final class RunRecorder: NSObject {
     let defaults = UserDefaults.standard
     currentRunID = defaults.string(forKey: DefaultsKey.runID)
     sequence = defaults.integer(forKey: DefaultsKey.sequence)
+    let restoredRunID = currentRunID
+    ioQueue.async { [weak self] in
+      self?.ioRunID = restoredRunID
+    }
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(handleRunControl(_:)),
@@ -154,36 +171,92 @@ final class RunRecorder: NSObject {
       return
     }
     let resume = options["resume"] as? Bool ?? false
-    do {
-      if !resume || currentRunID != runID {
-        try resetPersistence(for: runID)
-      } else {
-        currentRunID = runID
-        sequence = UserDefaults.standard.integer(forKey: DefaultsKey.sequence)
-        drainResumePoint = nil
+    let shouldReset = !resume || currentRunID != runID
+    let previousRunID = currentRunID
+    lifecycleGeneration &+= 1
+    let generation = lifecycleGeneration
+
+    ioQueue.async { [weak self] in
+      guard let self else {
+        DispatchQueue.main.async {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+        }
+        return
       }
-      beginPlatformRecording()
-      promise.resolve(["recording": recording, "lastSequence": sequence])
-    } catch {
-      promise.reject("PERSISTENCE_FAILED", "Unable to prepare durable run storage.")
+      do {
+        let persistedSequence: Int
+        if shouldReset {
+          try self.resetPersistenceOnIOQueue(for: runID, replacing: previousRunID)
+          persistedSequence = 0
+        } else {
+          self.ioRunID = runID
+          self.drainResumePoint = nil
+          if let expectedURL = self.traceFileURL(for: runID), self.openHandleURL != expectedURL {
+            self.closeHandleOnIOQueue(sync: true)
+          }
+          persistedSequence = UserDefaults.standard.integer(forKey: DefaultsKey.sequence)
+        }
+        DispatchQueue.main.async { [weak self] in
+          guard let self else {
+            promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+            return
+          }
+          guard self.lifecycleGeneration == generation else {
+            promise.resolve(["recording": self.recording, "lastSequence": self.sequence])
+            return
+          }
+          self.currentRunID = runID
+          self.sequence = shouldReset
+            ? 0
+            : (self.recording ? max(self.sequence, persistedSequence) : persistedSequence)
+          self.beginPlatformRecording()
+          promise.resolve(["recording": self.recording, "lastSequence": self.sequence])
+        }
+      } catch {
+        DispatchQueue.main.async {
+          promise.reject("PERSISTENCE_FAILED", "Unable to prepare durable run storage.")
+        }
+      }
     }
   }
 
   func stopRecording(discard: Bool, _ promise: Promise) {
+    lifecycleGeneration &+= 1
+    let generation = lifecycleGeneration
+    let runIDToClean = currentRunID
     stopPlatformRecording()
     if #available(iOS 16.2, *) {
       Task { await RunLiveActivityCoordinator.shared.end() }
     }
     UserDefaults.standard.set(false, forKey: DefaultsKey.recording)
-    if discard {
-      do {
-        try discardPersistence()
-      } catch {
-        promise.reject("PERSISTENCE_FAILED", "Unable to discard the native run trace.")
+
+    ioQueue.async { [weak self] in
+      guard let self else {
+        DispatchQueue.main.async { promise.resolve(nil) }
         return
       }
+      if discard {
+        do {
+          try self.discardPersistenceOnIOQueue(runID: runIDToClean)
+          DispatchQueue.main.async { [weak self] in
+            if let self, self.lifecycleGeneration == generation {
+              self.currentRunID = nil
+              self.sequence = 0
+            }
+            promise.resolve(nil)
+          }
+        } catch {
+          DispatchQueue.main.async {
+            promise.reject("PERSISTENCE_FAILED", "Unable to discard the native run trace.")
+          }
+        }
+      } else {
+        self.closeHandleOnIOQueue(sync: true)
+        DispatchQueue.main.async {
+          promise.resolve(nil)
+        }
+      }
     }
-    promise.resolve(nil)
   }
 
   var status: [String: Any] {
@@ -197,74 +270,93 @@ final class RunRecorder: NSObject {
   }
 
   func drainSamples(after afterSequence: Int, _ promise: Promise) {
-    guard
-      let runID = currentRunID,
-      let fileURL = traceFileURL,
-      FileManager.default.fileExists(atPath: fileURL.path)
-    else {
+    guard let runID = currentRunID else {
       promise.resolve(["samples": [], "lastSequence": afterSequence, "hasMore": false])
       return
     }
 
-    do {
-      // Continue from the previous page when the caller wants nothing at or
-      // before it. The first drain after a launch or resume, or an older
-      // cursor, reads the whole file.
-      var baseOffset: UInt64 = 0
-      var scannedSequence = 0
-      let data: Data
-      if let point = drainResumePoint, point.runID == runID, afterSequence >= point.sequence {
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: point.offset)
-        data = try handle.readToEnd() ?? Data()
-        baseOffset = point.offset
-        scannedSequence = point.sequence
-      } else {
-        data = try Data(contentsOf: fileURL)
+    ioQueue.async { [weak self] in
+      guard let self else {
+        DispatchQueue.main.async {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+        }
+        return
+      }
+      guard
+        let fileURL = self.traceFileURL(for: runID),
+        FileManager.default.fileExists(atPath: fileURL.path)
+      else {
+        DispatchQueue.main.async {
+          promise.resolve(["samples": [], "lastSequence": afterSequence, "hasMore": false])
+        }
+        return
       }
 
-      var samples: [PersistedRunSample] = []
-      // Every line before `scannedOffset` has a sequence at or below
-      // `scannedSequence`, including lines skipped as already delivered or
-      // corrupt, so the point also moves when this page comes back empty.
-      var scannedOffset: UInt64?
-      var lineStart = data.startIndex
-      while lineStart < data.endIndex, samples.count < 1_000 {
-        let newline = data[lineStart...].firstIndex(of: 0x0A)
-        let lineEnd = newline ?? data.endIndex
-        let nextStart = newline.map { data.index(after: $0) } ?? data.endIndex
-        defer { lineStart = nextStart }
-        // append() writes each line with its newline in one write, so only
-        // resume past lines that are complete.
-        if newline != nil {
-          scannedOffset = baseOffset + UInt64(data.distance(from: data.startIndex, to: nextStart))
+      do {
+        // Continue from the previous page when the caller wants nothing at or
+        // before it. The first drain after a launch or resume, or an older
+        // cursor, reads the whole file.
+        var baseOffset: UInt64 = 0
+        var scannedSequence = 0
+        let data: Data
+        if let point = self.drainResumePoint, point.runID == runID, afterSequence >= point.sequence {
+          let handle = try FileHandle(forReadingFrom: fileURL)
+          defer { try? handle.close() }
+          try handle.seek(toOffset: point.offset)
+          data = try handle.readToEnd() ?? Data()
+          baseOffset = point.offset
+          scannedSequence = point.sequence
+        } else {
+          data = try Data(contentsOf: fileURL)
         }
-        // Skip a truncated or corrupt line (app killed mid-append) instead of
-        // failing the whole recovery.
-        guard
-          lineEnd > lineStart,
-          let sample = try? decoder.decode(PersistedRunSample.self, from: Data(data[lineStart..<lineEnd]))
-        else { continue }
-        if newline != nil {
-          scannedSequence = max(scannedSequence, sample.sequence)
+
+        var samples: [PersistedRunSample] = []
+        // Every line before `scannedOffset` has a sequence at or below
+        // `scannedSequence`, including lines skipped as already delivered or
+        // corrupt, so the point also moves when this page comes back empty.
+        var scannedOffset: UInt64?
+        var lineStart = data.startIndex
+        while lineStart < data.endIndex, samples.count < 1_000 {
+          let newline = data[lineStart...].firstIndex(of: 0x0A)
+          let lineEnd = newline ?? data.endIndex
+          let nextStart = newline.map { data.index(after: $0) } ?? data.endIndex
+          defer { lineStart = nextStart }
+          // appendOnIOQueue() writes each line with its newline, so only
+          // resume past lines that are complete.
+          if newline != nil {
+            scannedOffset = baseOffset + UInt64(data.distance(from: data.startIndex, to: nextStart))
+          }
+          // Skip a truncated or corrupt line (app killed mid-append) instead of
+          // failing the whole recovery.
+          guard
+            lineEnd > lineStart,
+            let sample = try? self.ioDecoder.decode(PersistedRunSample.self, from: Data(data[lineStart..<lineEnd]))
+          else { continue }
+          if newline != nil {
+            scannedSequence = max(scannedSequence, sample.sequence)
+          }
+          guard sample.sequence > afterSequence else { continue }
+          samples.append(sample)
         }
-        guard sample.sequence > afterSequence else { continue }
-        samples.append(sample)
+        if let scannedOffset {
+          self.drainResumePoint = (runID, scannedSequence, scannedOffset)
+        }
+        let payload: [String: Any] = [
+          "samples": samples.map(\.bridgeValue),
+          "lastSequence": samples.last?.sequence ?? afterSequence,
+          // Only a full page can have more. Comparing with the in-memory
+          // `sequence` would report more forever once a failed append left a
+          // sequence that was never written.
+          "hasMore": samples.count == 1_000,
+        ]
+        DispatchQueue.main.async {
+          promise.resolve(payload)
+        }
+      } catch {
+        DispatchQueue.main.async {
+          promise.reject("PERSISTENCE_FAILED", "Unable to recover native run samples.")
+        }
       }
-      if let scannedOffset {
-        drainResumePoint = (runID, scannedSequence, scannedOffset)
-      }
-      promise.resolve([
-        "samples": samples.map(\.bridgeValue),
-        "lastSequence": samples.last?.sequence ?? afterSequence,
-        // Only a full page can have more. Comparing with the in-memory
-        // `sequence` would report more forever once a failed append left a
-        // sequence that was never written.
-        "hasMore": samples.count == 1_000,
-      ])
-    } catch {
-      promise.reject("PERSISTENCE_FAILED", "Unable to recover native run samples.")
     }
   }
 
@@ -401,7 +493,7 @@ final class RunRecorder: NSObject {
     }
   }
 
-  // MARK: - Durable storage
+  // MARK: - Durable storage (ioQueue)
 
   private var persistenceDirectory: URL? {
     try? FileManager.default
@@ -409,13 +501,39 @@ final class RunRecorder: NSObject {
       .appendingPathComponent("HyperRunRecorder", isDirectory: true)
   }
 
-  private var traceFileURL: URL? {
-    guard let currentRunID, let directory = persistenceDirectory else { return nil }
-    return directory.appendingPathComponent("\(currentRunID).jsonl", isDirectory: false)
+  private func traceFileURL(for runID: String) -> URL? {
+    guard let directory = persistenceDirectory else { return nil }
+    return directory.appendingPathComponent("\(runID).jsonl", isDirectory: false)
   }
 
-  private func resetPersistence(for runID: String) throws {
-    if let oldFileURL = traceFileURL, FileManager.default.fileExists(atPath: oldFileURL.path) {
+  private func ensureHandleOnIOQueue(for fileURL: URL) throws -> FileHandle {
+    if let handle = openHandle, openHandleURL == fileURL {
+      return handle
+    }
+    closeHandleOnIOQueue(sync: true)
+    let handle = try FileHandle(forWritingTo: fileURL)
+    try handle.seekToEnd()
+    openHandle = handle
+    openHandleURL = fileURL
+    return handle
+  }
+
+  private func closeHandleOnIOQueue(sync: Bool) {
+    guard let handle = openHandle else {
+      openHandleURL = nil
+      return
+    }
+    if sync {
+      try? handle.synchronize()
+    }
+    try? handle.close()
+    openHandle = nil
+    openHandleURL = nil
+  }
+
+  private func resetPersistenceOnIOQueue(for runID: String, replacing previousRunID: String?) throws {
+    closeHandleOnIOQueue(sync: false)
+    if let previousRunID, let oldFileURL = traceFileURL(for: previousRunID), FileManager.default.fileExists(atPath: oldFileURL.path) {
       try FileManager.default.removeItem(at: oldFileURL)
     }
     guard let directory = persistenceDirectory else { throw CocoaError(.fileNoSuchFile) }
@@ -424,15 +542,14 @@ final class RunRecorder: NSObject {
       withIntermediateDirectories: true,
       attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
     )
-    currentRunID = runID
-    sequence = 0
+    ioRunID = runID
     drainResumePoint = nil
     let defaults = UserDefaults.standard
     defaults.set(runID, forKey: DefaultsKey.runID)
-    defaults.set(sequence, forKey: DefaultsKey.sequence)
+    defaults.set(0, forKey: DefaultsKey.sequence)
     defaults.set(0, forKey: DefaultsKey.controlSequence)
     defaults.removeObject(forKey: DefaultsKey.controls)
-    guard let fileURL = traceFileURL else { throw CocoaError(.fileNoSuchFile) }
+    guard let fileURL = traceFileURL(for: runID) else { throw CocoaError(.fileNoSuchFile) }
     FileManager.default.createFile(
       atPath: fileURL.path,
       contents: nil,
@@ -440,12 +557,12 @@ final class RunRecorder: NSObject {
     )
   }
 
-  private func discardPersistence() throws {
-    if let fileURL = traceFileURL, FileManager.default.fileExists(atPath: fileURL.path) {
+  private func discardPersistenceOnIOQueue(runID: String?) throws {
+    closeHandleOnIOQueue(sync: false)
+    if let runID, let fileURL = traceFileURL(for: runID), FileManager.default.fileExists(atPath: fileURL.path) {
       try FileManager.default.removeItem(at: fileURL)
     }
-    currentRunID = nil
-    sequence = 0
+    ioRunID = nil
     drainResumePoint = nil
     let defaults = UserDefaults.standard
     defaults.removeObject(forKey: DefaultsKey.runID)
@@ -455,18 +572,22 @@ final class RunRecorder: NSObject {
     defaults.set(false, forKey: DefaultsKey.recording)
   }
 
-  private func append(_ samples: [PersistedRunSample]) throws {
-    guard !samples.isEmpty, let fileURL = traceFileURL else { return }
-    let handle = try FileHandle(forWritingTo: fileURL)
-    defer { try? handle.close() }
-    try handle.seekToEnd()
+  private func appendOnIOQueue(_ samples: [PersistedRunSample], runID: String, lastSequence: Int) throws {
+    guard !samples.isEmpty, ioRunID == runID, let fileURL = traceFileURL(for: runID) else { return }
+    var buffer = Data()
     for sample in samples {
-      var data = try encoder.encode(sample)
-      data.append(0x0A)
-      try handle.write(contentsOf: data)
+      buffer.append(try ioEncoder.encode(sample))
+      buffer.append(0x0A)
     }
-    try handle.synchronize()
-    UserDefaults.standard.set(sequence, forKey: DefaultsKey.sequence)
+    do {
+      let handle = try ensureHandleOnIOQueue(for: fileURL)
+      try handle.write(contentsOf: buffer)
+      try handle.synchronize()
+      UserDefaults.standard.set(lastSequence, forKey: DefaultsKey.sequence)
+    } catch {
+      closeHandleOnIOQueue(sync: false)
+      throw error
+    }
   }
 
   private var persistedControls: [PersistedRunControl] {
@@ -511,8 +632,12 @@ final class RunRecorder: NSObject {
     emit?("runControl", control.bridgeValue)
 
     if action == RunControlAction.finish.rawValue {
+      lifecycleGeneration &+= 1
       stopPlatformRecording()
       defaults.set(false, forKey: DefaultsKey.recording)
+      ioQueue.async { [weak self] in
+        self?.closeHandleOnIOQueue(sync: true)
+      }
     }
   }
 }
@@ -559,10 +684,17 @@ extension RunRecorder: CLLocationManagerDelegate {
       emit?("locationSample", sample.bridgeValue)
     }
 
-    do {
-      try append(persisted)
-    } catch {
-      emit?("locationError", ["code": "PERSISTENCE_FAILED", "message": "Run recovery storage failed."])
+    guard !persisted.isEmpty, let runID = currentRunID else { return }
+    let lastSequence = sequence
+    ioQueue.async { [weak self] in
+      guard let self else { return }
+      do {
+        try self.appendOnIOQueue(persisted, runID: runID, lastSequence: lastSequence)
+      } catch {
+        DispatchQueue.main.async { [weak self] in
+          self?.emit?("locationError", ["code": "PERSISTENCE_FAILED", "message": "Run recovery storage failed."])
+        }
+      }
     }
   }
 

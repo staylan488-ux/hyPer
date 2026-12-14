@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
@@ -16,9 +16,11 @@ import { today } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 
-import { useLogger } from './context';
-import { Empty, FoodRow, foodLine, quickAddMenu, useQuickAdd, type AddState } from './FoodLists';
+import { useLoggerActions, useLoggerState } from './context';
+import { Empty, FoodRow, foodLine, quickAddMenu } from './FoodLists';
+import { useQuickAddRowState } from './quickAddStore';
 import { useHiddenRecentFoods, useRecentLogs } from './recent';
+import { useQuickAdd } from './useQuickAdd';
 
 /** "150 g · 31 g protein": what + logs (its kcal sits on the right). */
 function usualLine(recent: RecentFood, amount: string): string {
@@ -31,33 +33,45 @@ function usualLine(recent: RecentFood, amount: string): string {
  * swipe or hold hides one until it is logged again.
  */
 export function RecentTab({ userId }: { userId: string }) {
-  const logger = useLogger();
-  // Rows get `add` on its own: it stays the same function while `added` changes.
-  const { added, add: quickAdd, takeOut: quickTakeOut, enabled } = useQuickAdd();
+  const { chooseFood, composeMeal } = useLoggerActions();
+  const { purpose } = useLoggerState();
+  // Rows subscribe to their own quick-add state directly; RecentTab never re-renders on +.
+  const { add: quickAdd, takeOut: quickTakeOut, destinationPrefix, enabled } = useQuickAdd();
   const { logs, failed, version, settle, retry } = useRecentLogs(userId);
   const { hidden, hide } = useHiddenRecentFoods(userId);
   const foods = useMemo(() => (logs ? rankRecentFoods(logs, today(), { hidden }) : null), [logs, hidden]);
   useAnnounce(!foods && failed ? 'Recent foods could not load.' : null);
 
-  const composed = (recent: RecentFood) => Boolean(decodeMealComposition(recent.food.description));
-  const add = (recent: RecentFood) => {
-    settle();
-    void quickAdd(recent.key, recent.food, { servings: recent.servings, source: recent.source });
-  };
-  const takeOut = (recent: RecentFood) => {
-    settle();
-    void quickTakeOut(recent.key);
-  };
-  const open = (recent: RecentFood) => {
-    settle();
-    if (logger.purpose === 'log' && composed(recent)) logger.composeMeal(recent.food, false, recent.servings);
-    else logger.chooseFood(recent.food, null, recent.servings);
-  };
-  const hideFood = (recent: RecentFood) => {
-    settle();
-    haptics.success();
-    hide(recent.key);
-  };
+  const add = useCallback(
+    (recent: RecentFood) => {
+      settle();
+      void quickAdd(recent.key, recent.food, { servings: recent.servings, source: recent.source });
+    },
+    [settle, quickAdd],
+  );
+  const takeOut = useCallback(
+    (recent: RecentFood) => {
+      settle();
+      void quickTakeOut(recent.key);
+    },
+    [settle, quickTakeOut],
+  );
+  const open = useCallback(
+    (recent: RecentFood) => {
+      settle();
+      if (purpose === 'log' && Boolean(decodeMealComposition(recent.food.description))) composeMeal(recent.food, false, recent.servings);
+      else chooseFood(recent.food, null, recent.servings);
+    },
+    [settle, purpose, composeMeal, chooseFood],
+  );
+  const hideFood = useCallback(
+    (recent: RecentFood) => {
+      settle();
+      haptics.success();
+      hide(recent.key);
+    },
+    [settle, hide],
+  );
 
   if (!foods) {
     return failed ? (
@@ -84,8 +98,8 @@ export function RecentTab({ userId }: { userId: string }) {
                 key={recent.key}
                 recent={recent}
                 divided={index > 0}
-                state={added[recent.key]}
-                purpose={logger.purpose}
+                destinationPrefix={destinationPrefix}
+                purpose={purpose}
                 quickAdd={enabled}
                 onAdd={add}
                 onTakeOut={takeOut}
@@ -101,7 +115,7 @@ export function RecentTab({ userId }: { userId: string }) {
               text={
                 logs && logs.length > 0
                   ? 'Hidden foods come back when you log them again.'
-                  : logger.purpose === 'ingredients'
+                  : purpose === 'ingredients'
                     ? 'Search above or scan a barcode. Foods you log show up here.'
                     : 'Search above, scan a barcode or snap a meal. Foods you log show up here.'
               }
@@ -113,11 +127,11 @@ export function RecentTab({ userId }: { userId: string }) {
   );
 }
 
-/** One recent food; drawn again only when its own food or state, or the sheet's purpose, changes. */
-function RecentRow({ recent, divided, state, purpose, quickAdd, onAdd, onTakeOut, onOpen, onHide }: {
+/** One recent food; drawn again only when its own food or quick-add state, or the sheet's purpose, changes. */
+const RecentRow = memo(function RecentRow({ recent, divided, destinationPrefix, purpose, quickAdd, onAdd, onTakeOut, onOpen, onHide }: {
   recent: RecentFood;
   divided: boolean;
-  state?: AddState;
+  destinationPrefix: string;
   purpose: 'log' | 'ingredients';
   quickAdd: boolean;
   onAdd: (recent: RecentFood) => void;
@@ -125,6 +139,7 @@ function RecentRow({ recent, divided, state, purpose, quickAdd, onAdd, onTakeOut
   onOpen: (recent: RecentFood) => void;
   onHide: (recent: RecentFood) => void;
 }) {
+  const state = useQuickAddRowState(purpose, destinationPrefix, recent.key);
   // A built meal logs again whole; as an ingredient it goes through the review, as on Saved.
   const canQuickAdd = quickAdd && (purpose === 'log' || !decodeMealComposition(recent.food.description));
   // A hold offers the usual amount at once (or, once added, taking it back out), the review, and hiding the food.
@@ -162,4 +177,4 @@ function RecentRow({ recent, divided, state, purpose, quickAdd, onAdd, onTakeOut
       )}
     </Animated.View>
   );
-}
+});

@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from 'react';
+import { memo, useEffect, useEffectEvent, useRef, useState, type ComponentRef } from 'react';
 import { Alert, Keyboard, Linking, Pressable, TextInput, View } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
@@ -54,8 +54,8 @@ import { isPreviewActive } from '~/platform/previewFlag';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 import { AnalysisProgress } from './AnalysisProgress';
-import { useLogger } from './context';
-import { CAMERA_OFF, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices, type PickedPhoto } from './PhotoTab';
+import { useLoggerActions, useLoggerState } from './context';
+import { CAMERA_OFF, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices, type PickedPhoto } from './photoPicker';
 import { WhenBlock } from './WhenBlock';
 
 /** A food from the estimate, with a key that stays with it while foods are removed. */
@@ -102,12 +102,123 @@ function limitWords(kind: AiLimit): { title: string; line: string } {
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
-/**
- * AI (Gemini, the hosted mode): describe the meal, add up to two photos (a
- * plate or a nutrition label), answer one follow-up question if asked, then
- * review each food and log it.
- */
-export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0, focusRequest = 0 }: {
+async function pickCameraPhotoSafely(): Promise<{ photo: PickedPhoto | null; error?: string }> {
+  try {
+    return { photo: await pickFoodPhoto('camera') };
+  } catch (cause) {
+    return { photo: null, error: cause instanceof Error ? cause.message : 'Could not open the camera.' };
+  }
+}
+
+function tryAddAiIngredients(
+  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
+  items: AiItem[],
+): string | null {
+  try {
+    addIngredients(items.map((item) => createMealIngredient(trialIngredientFood(item), 1)));
+    return null;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : 'Could not add ingredients.';
+  }
+}
+
+async function requestAiAnalysis({
+  clarify,
+  photos,
+  draft,
+  result,
+  controller,
+  isCancelled,
+  bgTask,
+  onProgress,
+  onClarifyStarted,
+}: {
+  clarify: boolean;
+  photos: PickedPhoto[];
+  draft: AiDraft;
+  result: FoodTrialResult | null;
+  controller: AbortController;
+  isCancelled: () => boolean;
+  bgTask: ReturnType<typeof startFoodAnalysisBackgroundTask>;
+  onProgress: (step: Parameters<typeof advanceTrail>[1]) => void;
+  onClarifyStarted: () => void;
+}): Promise<{ ok: true; response: FoodTrialResult } | { ok: false; cause: unknown }> {
+  try {
+    const hint = clarify ? buildClarifiedMealHint(draft.hint, result?.clarification || result?.summary || '', draft.answer) : draft.hint;
+    if (clarify) onClarifyStarted();
+    const images = isPreviewActive()
+      ? []
+      : await Promise.all(photos.map(async (photo, index) => ({ ...(await prepareImage(photo)), angle: index === 0 ? ('top' as const) : ('side' as const) })));
+    if (isCancelled()) return { ok: false, cause: null };
+    const response = await analyzeFoodTrial({
+      images,
+      hint: isPreviewActive() && hint.trim().length < 5 ? 'Preview meal' : hint,
+      accessToken: await workerAccessToken(),
+      ...(clarify ? { clarificationUsed: true } : {}),
+      signal: controller.signal,
+      onProgress,
+      recover: {
+        getAccessToken: workerAccessToken,
+        isBackgroundSuspended: () => !isAppVisible() && bgTask.isExpired(),
+        waitForForeground: waitForAppForeground,
+        wasBackgrounded: () => bgTask.wasBackgrounded(),
+      },
+    });
+    return { ok: true, response };
+  } catch (cause) {
+    return { ok: false, cause };
+  }
+}
+
+async function persistAiItems({
+  items,
+  saveAsReusable,
+  destination,
+  editingId,
+  pending,
+  entryIds,
+  foodIds,
+  onItemSaved,
+}: {
+  items: AiItem[];
+  saveAsReusable: boolean;
+  destination: { when: Parameters<typeof saveFoodEntry>[0]['when']; groups: Parameters<typeof saveFoodEntry>[0]['groups'] };
+  editingId?: string;
+  pending: ReturnType<typeof createPendingEntryId>;
+  entryIds: Map<string, string>;
+  foodIds: Map<string, string>;
+  onItemSaved: (itemKey: string) => void;
+}): Promise<string | null> {
+  try {
+    for (const item of items) {
+      const entryId = entryIds.get(item.key) ?? crypto.randomUUID();
+      entryIds.set(item.key, entryId);
+      const foodId = foodIds.get(item.key) ?? (await ensureFoodRow(trialItemFood(item, saveAsReusable)));
+      if (!foodId) return `Could not save ${item.name}. Saved foods are removed; retry the remaining foods.`;
+      foodIds.set(item.key, foodId);
+      try {
+        await saveFoodEntry({
+          foodId,
+          servings: 1,
+          source: trialLogSource(item),
+          when: destination.when,
+          groups: destination.groups,
+          editingId,
+          pending,
+          retryId: entryId,
+        });
+      } catch {
+        return `Could not log ${item.name}. Saved foods are removed; retry the remaining foods.`;
+      }
+      onItemSaved(item.key);
+    }
+    return null;
+  } catch (cause) {
+    return `${cause instanceof Error ? cause.message : 'Could not save the meal.'} Saved foods are removed; retry the remaining foods.`;
+  }
+}
+
+type AiTabProps = {
   draft: AiDraft;
   setDraft: (update: (draft: AiDraft) => AiDraft) => void;
   /** Snap a meal: each new value opens the camera, then analyzes the photo (log-food.tsx). */
@@ -116,10 +227,22 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   addPhotoRequest?: number;
   /** Log food's Describe button: each new value puts the cursor in Your meal. */
   focusRequest?: number;
-}) {
+};
+
+/**
+ * AI (Gemini, the hosted mode): describe the meal, add up to two photos (a
+ * plate or a nutrition label), answer one follow-up question if asked, then
+ * review each food and log it.
+ */
+export const AiTab = memo(function AiTab(props: AiTabProps) {
+  return <AiTabContent {...props} />;
+});
+
+function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0, focusRequest = 0 }: AiTabProps) {
   const c = useBlanc();
   const large = useLargeText();
-  const logger = useLogger();
+  const actions = useLoggerActions();
+  const { purpose, editing: editingEntry } = useLoggerState();
   const [busy, setBusyState] = useState<'analysis' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The AI said no for today (this account's limit, everyone's, or switched off).
@@ -133,8 +256,8 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   // retry-safe ids per food (by its key) until its save is confirmed
   const entryIds = useRef(new Map<string, string>());
   const foodIds = useRef(new Map<string, string>());
-  const pending = useRef(createPendingEntryId()).current;
-  const { beginBusy } = logger;
+  const [pending] = useState(createPendingEntryId);
+  const { beginBusy } = actions;
   // Claims the sheet only while this tab's own lookup runs.
   useEffect(() => {
     if (busy !== 'analysis') return;
@@ -167,7 +290,7 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   }, []);
 
   const { result, items } = draft;
-  const editing = Boolean(logger.editing);
+  const editing = Boolean(editingEntry);
   const valid = Boolean(result) && !result?.clarification && isValidTrialReview(items, editing);
   const frozen = busy !== null || draft.saveStarted;
 
@@ -175,18 +298,22 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   const addPhoto = async () => {
     if (draft.photos.length >= MAX_PHOTOS) return;
     setError(null);
-    try {
-      const photo = await pickFoodPhoto('camera');
-      if (!photo || !live.current) return;
-      haptics.select();
-      setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
-    } catch (cause) {
-      if (live.current) setError(cause instanceof Error ? cause.message : 'Could not open the camera.');
+    const picked = await pickCameraPhotoSafely();
+    if (!live.current) return;
+    if (picked.error) {
+      setError(picked.error);
+      return;
     }
+    const photo = picked.photo;
+    if (!photo) return;
+    haptics.select();
+    setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
   };
 
   // Snap a meal passes the photos it just added; every other call uses the draft's.
-  const analyze = async ({ clarify = false, photos = draft.photos }: { clarify?: boolean; photos?: PickedPhoto[] } = {}) => {
+  const analyze = async (options?: { clarify?: boolean; photos?: PickedPhoto[] }) => {
+    const clarify = options?.clarify ?? false;
+    const photos = options?.photos ?? draft.photos;
     if (busy || (!clarify && !draft.hint.trim() && photos.length === 0)) return;
     // Nothing leaves the phone before the person allows it, once.
     if (!(await askAiConsent()) || !live.current) return;
@@ -207,82 +334,73 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     // Started while the app is in front so iOS moves it cleanly into the Dynamic
     // Island the moment the person switches to another app.
     syncFoodAnalysisActivity(foodAnalysisRunningPayload(latestTrail, startedAt, mealLabel));
-    try {
-      const hint = clarify ? buildClarifiedMealHint(draft.hint, result?.clarification || result?.summary || '', draft.answer) : draft.hint;
-      if (clarify) setDraft((current) => ({ ...current, clarificationUsed: true }));
-      const images = isPreviewActive()
-        ? []
-        : await Promise.all(photos.map(async (photo, index) => ({ ...(await prepareImage(photo)), angle: index === 0 ? ('top' as const) : ('side' as const) })));
-      if (!live.current || controller.signal.aborted) return;
-      const response = await analyzeFoodTrial({
-        images,
-        hint: isPreviewActive() && hint.trim().length < 5 ? 'Preview meal' : hint,
-        accessToken: await workerAccessToken(),
-        ...(clarify ? { clarificationUsed: true } : {}),
-        signal: controller.signal,
-        onProgress: (step) => {
-          if (!live.current || controller.signal.aborted) return;
-          latestTrail = advanceTrail(latestTrail, step, meal);
-          setTrail({ steps: latestTrail, startedAt });
-          syncFoodAnalysisActivity(foodAnalysisRunningPayload(latestTrail, startedAt, mealLabel));
-        },
-        recover: {
-          getAccessToken: workerAccessToken,
-          isBackgroundSuspended: () => !isAppVisible() && bgTask.isExpired(),
-          waitForForeground: waitForAppForeground,
-          wasBackgrounded: () => bgTask.wasBackgrounded(),
-        },
-      });
-      if (!live.current || controller.signal.aborted) return;
-      setOpen(null);
-      setDraft((current) => ({ ...current, answer: '', result: response, items: response.items.map((item) => ({ ...item, key: crypto.randomUUID() })) }));
-      const needsClarification = Boolean(response.clarification || response.items.length === 0);
-      const clarifyText = clarify ? 'We couldn’t estimate this meal yet.' : response.clarification || 'What is the main food in this meal?';
-      const kcal = response.items.reduce((sum, item) => sum + trialFoodTotals(item).calories, 0);
-      if (!isAppVisible()) {
-        // Finished while the person is in another app: expand the Dynamic Island
-        // with the outcome and keep the compact ready pill until they return.
-        backgroundCardUp.current = true;
-        syncFoodAnalysisActivity(
-          needsClarification
-            ? foodAnalysisClarifyPayload(clarifyText, startedAt, true)
-            : foodAnalysisReadyPayload(response, startedAt, true),
-        );
+    const outcome = await requestAiAnalysis({
+      clarify,
+      photos,
+      draft,
+      result,
+      controller,
+      isCancelled: () => !live.current || controller.signal.aborted,
+      bgTask,
+      onClarifyStarted: () => setDraft((current) => ({ ...current, clarificationUsed: true })),
+      onProgress: (step) => {
+        if (!live.current || controller.signal.aborted) return;
+        latestTrail = advanceTrail(latestTrail, step, meal);
+        setTrail({ steps: latestTrail, startedAt });
+        syncFoodAnalysisActivity(foodAnalysisRunningPayload(latestTrail, startedAt, mealLabel));
+      },
+    });
+    if (live.current && !controller.signal.aborted) {
+      if (outcome.ok) {
+        const { response } = outcome;
+        setOpen(null);
+        setDraft((current) => ({ ...current, answer: '', result: response, items: response.items.map((item) => ({ ...item, key: crypto.randomUUID() })) }));
+        const needsClarification = Boolean(response.clarification || response.items.length === 0);
+        const clarifyText = clarify ? 'We couldn’t estimate this meal yet.' : response.clarification || 'What is the main food in this meal?';
+        const kcal = response.items.reduce((sum, item) => sum + trialFoodTotals(item).calories, 0);
+        if (!isAppVisible()) {
+          // Finished while the person is in another app: expand the Dynamic Island
+          // with the outcome and keep the compact ready pill until they return.
+          backgroundCardUp.current = true;
+          syncFoodAnalysisActivity(
+            needsClarification
+              ? foodAnalysisClarifyPayload(clarifyText, startedAt, true)
+              : foodAnalysisReadyPayload(response, startedAt, true),
+          );
+        } else {
+          endFoodAnalysisActivity();
+          haptics.success();
+          // The answer replaces the button VoiceOver was on: say what came back,
+          // the follow-up question or the estimate (as the screen titles it).
+          announce(
+            needsClarification
+              ? clarifyText
+              : `Estimate ready · ${response.items.length} food${response.items.length === 1 ? '' : 's'} · ${formatWhole(kcal)} kcal`,
+          );
+        }
       } else {
-        endFoodAnalysisActivity();
-        haptics.success();
-        // The answer replaces the button VoiceOver was on: say what came back,
-        // the follow-up question or the estimate (as the screen titles it).
-        announce(
-          needsClarification
-            ? clarifyText
-            : `Estimate ready · ${response.items.length} food${response.items.length === 1 ? '' : 's'} · ${formatWhole(kcal)} kcal`,
-        );
+        const kind = aiLimitOf(outcome.cause);
+        if (kind) setLimit(kind);
+        else setError(outcome.cause instanceof Error ? outcome.cause.message : 'Could not analyze the meal.');
+        if (!isAppVisible()) {
+          backgroundCardUp.current = true;
+          syncFoodAnalysisActivity(
+            kind
+              ? foodAnalysisFailedPayload(limitWords(kind).title, limitWords(kind).line, startedAt, true)
+              : foodAnalysisFailedPayload('Analysis didn’t finish', 'Tap to return to hyPer.', startedAt, true),
+          );
+        } else {
+          endFoodAnalysisActivity();
+          haptics.error();
+          if (kind) announce(limitWords(kind).title);
+        }
       }
-    } catch (cause) {
-      if (!live.current || controller.signal.aborted) return;
-      const kind = aiLimitOf(cause);
-      if (kind) setLimit(kind);
-      else setError(cause instanceof Error ? cause.message : 'Could not analyze the meal.');
-      if (!isAppVisible()) {
-        backgroundCardUp.current = true;
-        syncFoodAnalysisActivity(
-          kind
-            ? foodAnalysisFailedPayload(limitWords(kind).title, limitWords(kind).line, startedAt, true)
-            : foodAnalysisFailedPayload('Analysis didn’t finish', 'Tap to return to hyPer.', startedAt, true),
-        );
-      } else {
-        endFoodAnalysisActivity();
-        haptics.error();
-        if (kind) announce(limitWords(kind).title);
-      }
-    } finally {
-      bgTask.end();
-      if (abortRef.current === controller) abortRef.current = null;
-      if (!backgroundCardUp.current && (!live.current || controller.signal.aborted)) endFoodAnalysisActivity();
-      setBusyState(null);
-      setTrail(null);
     }
+    bgTask.end();
+    if (abortRef.current === controller) abortRef.current = null;
+    if (!backgroundCardUp.current && (!live.current || controller.signal.aborted)) endFoodAnalysisActivity();
+    setBusyState(null);
+    setTrail(null);
   };
 
   // Snap a meal (log-food.tsx asks once the sheet is up): the camera at once,
@@ -292,17 +410,18 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     // No estimate can be made today: the tab says so instead of opening the camera.
     if (busy !== null || foodPickerUp() || !aiTakesPhoto(draft) || limit !== null || paused) return;
     setError(null);
-    try {
-      const photo = await pickFoodPhoto('camera');
-      if (!photo || !live.current) return;
-      haptics.select();
-      const photos = [...draft.photos, photo];
-      setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
-      announce('Analyzing meal');
-      void analyze({ photos });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not open the camera.');
+    const picked = await pickCameraPhotoSafely();
+    if (picked.error) {
+      setError(picked.error);
+      return;
     }
+    const photo = picked.photo;
+    if (!photo || !live.current) return;
+    haptics.select();
+    const photos = [...draft.photos, photo];
+    setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
+    announce('Analyzing meal');
+    void analyze({ photos });
   });
   useEffect(() => {
     if (cameraRequest === seenCamera.current) return;
@@ -386,53 +505,39 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
 
   const save = async () => {
     if (busy || !valid) return;
-    if (logger.purpose === 'ingredients') {
-      try {
-        logger.addIngredients(items.map((item) => createMealIngredient(trialIngredientFood(item), 1)));
-      } catch (cause) {
+    if (purpose === 'ingredients') {
+      const failure = tryAddAiIngredients(actions.addIngredients, items);
+      if (failure) {
         haptics.error();
-        setError(cause instanceof Error ? cause.message : 'Could not add ingredients.');
+        setError(failure);
       }
       return;
     }
     setBusyState('save');
     setError(null);
     setDraft((current) => ({ ...current, saveStarted: true }));
-    const release = logger.beginSave();
-    try {
-      for (const item of items) {
-        const entryId = entryIds.current.get(item.key) ?? crypto.randomUUID();
-        entryIds.current.set(item.key, entryId);
-        const foodId = foodIds.current.get(item.key) ?? (await ensureFoodRow(trialItemFood(item, draft.saveAsReusable)));
-        if (!foodId) throw new Error(`Could not save ${item.name}.`);
-        foodIds.current.set(item.key, foodId);
-        try {
-          await saveFoodEntry({
-            foodId,
-            servings: 1,
-            source: trialLogSource(item),
-            when: logger.when,
-            groups: logger.groups,
-            editingId: logger.editing?.id,
-            pending,
-            retryId: entryId,
-          });
-        } catch {
-          throw new Error(`Could not log ${item.name}.`);
-        }
-        setDraft((current) => ({ ...current, items: current.items.filter((candidate) => candidate.key !== item.key) }));
-      }
-      haptics.success();
-      if (draft.saveAsReusable) void logger.reloadSavedMeals();
-      setDraft(() => emptyAi());
-      logger.complete();
-    } catch (cause) {
+    const release = actions.beginSave();
+    const failure = await persistAiItems({
+      items,
+      saveAsReusable: draft.saveAsReusable,
+      destination: actions.getDestination(),
+      editingId: editingEntry?.id,
+      pending,
+      entryIds: entryIds.current,
+      foodIds: foodIds.current,
+      onItemSaved: (key) => setDraft((current) => ({ ...current, items: current.items.filter((candidate) => candidate.key !== key) })),
+    });
+    if (failure) {
       haptics.error();
-      setError(`${cause instanceof Error ? cause.message : 'Could not save the meal.'} Saved foods are removed; retry the remaining foods.`);
-    } finally {
-      setBusyState(null);
-      release();
+      setError(failure);
+    } else {
+      haptics.success();
+      if (draft.saveAsReusable) void actions.reloadSavedMeals();
+      setDraft(() => emptyAi());
+      actions.complete();
     }
+    setBusyState(null);
+    release();
   };
 
   const photoControls = (
@@ -532,14 +637,14 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
           {limitWords(limitKind).line}
         </BlancText>
       </View>
-      {logger.enterManually ? (
+      {actions.enterManually ? (
         <View style={{ paddingHorizontal: space.inset, marginTop: 14 }}>
           <Capsule
             title="Enter it yourself"
             variant="quiet"
             size="large"
             fill
-            onPress={() => logger.enterManually?.(draft.hint.trim().split('\n')[0] ?? '')}
+            onPress={() => actions.enterManually?.(draft.hint.trim().split('\n')[0] ?? '')}
           />
         </View>
       ) : null}
@@ -749,7 +854,7 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
                     face
                   ) : (
                     <SwipeRow name={item.name} actions={[{ label: 'Remove', destructive: true, onPress: () => removeItem(item.key) }]}>
-                      <HoldMenu actions={itemMenu(item)} backdrop={c.label}>
+                      <HoldMenu actions={itemMenu(item)}>
                         {face}
                       </HoldMenu>
                     </SwipeRow>
@@ -828,7 +933,7 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
 
           <WhenBlock disabled={frozen} />
 
-          {logger.purpose === 'log' ? (
+          {purpose === 'log' ? (
             <View style={{ marginTop: 18 }}>
               <Label>
                 <ToggleRow
@@ -846,7 +951,7 @@ export function AiTab({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
           <View style={{ flexDirection: large ? 'column' : 'row', gap: 10, paddingHorizontal: space.inset, marginTop: 20 }}>
             <Capsule title="Change meal" variant="quiet" size="large" disabled={frozen} onPress={changeMeal} style={large ? { alignSelf: 'stretch' } : undefined} />
             <Capsule
-              title={logger.purpose === 'ingredients' ? 'Add ingredients' : editing ? 'Save changes' : 'Log meal'}
+              title={purpose === 'ingredients' ? 'Add ingredients' : editing ? 'Save changes' : 'Log meal'}
               size="large"
               busy={busy === 'save'}
               disabled={!valid || busy !== null}

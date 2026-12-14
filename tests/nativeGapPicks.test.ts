@@ -98,6 +98,20 @@ const comeBack = () => act(async () => {
 const gapSheetAsk = loadNativeModule<typeof GapSheetAsk>('lib/gapSheetAsk.ts', { zustand });
 const tones: Record<string, string> = { ink: 'ink', mark: 'mark', track: 'track', ground: 'ground' };
 
+const quickAddStore = loadNativeModule<Record<string, unknown>>('fuel/quickAddStore.ts', { zustand });
+const useQuickAddModule = loadNativeModule<Record<string, unknown>>('fuel/useQuickAdd.ts', {
+  '@/lib/foodPersistence': { ensureFoodRow: vi.fn() },
+  '@/lib/mealComposition': { createMealIngredient: noop },
+  '@/lib/pendingEntryId': pendingIds,
+  '@/lib/saveNutritionEntry': { chosenFoodLogSource: () => 'manual' },
+  '~/lib/accessibility': { announce: noop, speak: (text: string) => text, useLargeText: () => false },
+  '~/lib/foodLogger': { saveFoodEntry: vi.fn() },
+  '~/lib/fuel': { useFuelStore: { getState: () => ({ refreshAfterWrite, deleteEntry }) } },
+  '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
+  './context': { offerReview },
+  './quickAddStore': quickAddStore,
+}, { compile: true });
+
 const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
   GapRow: ComponentType<Record<string, unknown>>;
   GapSheet: ComponentType;
@@ -129,7 +143,6 @@ const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
   '@/lib/fuelSummary': fuelSummary,
   '@/lib/nutritionLedger': ledger,
   '@/lib/nutritionMacros': macros,
-  '@/lib/pendingEntryId': pendingIds,
   '@/lib/recentFoods': recentFoods,
   '@/stores/appStore': { useAppStore: app },
   '@/stores/authStore': { useAuthStore: auth },
@@ -163,7 +176,6 @@ const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
       const meal = mealForTime(at);
       return meal ? groups.find((group) => group.label === meal) ?? null : null;
     },
-    useFuelStore: { getState: () => ({ refreshAfterWrite, deleteEntry }) },
     useFuelDay: () => {
       const { selected, loaded, logs } = fuelDay();
       return { selected, loaded, logs };
@@ -202,6 +214,7 @@ const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
     },
     subscribeRecentCache: () => noop,
   },
+  './useQuickAdd': useQuickAddModule,
 }, { compile: true });
 
 const target = { calories: 2800, protein: 160 };

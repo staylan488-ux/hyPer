@@ -1,11 +1,10 @@
-import { addDays, format, parseISO, startOfWeek } from 'date-fns';
+import { trainingWeekRange as trainingWeekBounds } from '@/lib/dates';
 import { supabase } from '@/lib/supabase';
-import { TRAINING_WEEK } from '@/lib/workoutSessions';
 
 /** The Monday–Sunday training week containing `dayKey` (yyyy-MM-dd). */
 export function trainingWeekRange(dayKey: string): { from: string; to: string } {
-  const start = startOfWeek(parseISO(dayKey), TRAINING_WEEK);
-  return { from: format(start, 'yyyy-MM-dd'), to: format(addDays(start, 6), 'yyyy-MM-dd') };
+  const { start, end } = trainingWeekBounds(dayKey);
+  return { from: start, to: end };
 }
 
 /**

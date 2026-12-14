@@ -12,11 +12,14 @@
 // sign-in still works so a failure can be retried without orphaning the
 // saved analyses.
 
-export const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+import {
+  POST_CORS_HEADERS,
+  extractBearerToken,
+  jsonResponse,
+  optionsResponse,
+} from '../_shared/http.ts';
+
+export const corsHeaders = POST_CORS_HEADERS;
 
 export interface DeleteAccountServices {
   /** The user id the bearer token belongs to, or null for a bad or expired token. */
@@ -37,25 +40,16 @@ export interface DeleteAccountServices {
 }
 
 function json(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
-}
-
-function bearer(request: Request): string | null {
-  const header = request.headers.get('Authorization') ?? '';
-  const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
-  return match ? match[1] : null;
+  return jsonResponse(body, status, { cors: corsHeaders, noStore: true });
 }
 
 export function createDeleteAccountHandler(services: DeleteAccountServices) {
   const log = services.log ?? (() => {});
   return async (request: Request): Promise<Response> => {
-    if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+    if (request.method === 'OPTIONS') return optionsResponse(corsHeaders);
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-    const token = bearer(request);
+    const token = extractBearerToken(request);
     let userId: string | null = null;
     try {
       userId = token ? await services.authenticate(token) : null;
@@ -65,22 +59,34 @@ export function createDeleteAccountHandler(services: DeleteAccountServices) {
     }
     if (!userId) return json({ error: 'Unauthorized' }, 401);
 
-    let whoopAccess: string | null = null;
-    try {
-      whoopAccess = await services.whoopAccess(userId);
-    } catch (error) {
-      log('delete-account: WHOOP token not read (continuing)', error);
-    }
-    let appleToken: string | null = null;
-    try {
-      appleToken = await services.appleRefreshToken?.(userId) ?? null;
-    } catch (error) {
-      log('delete-account: Apple token not read (continuing)', error);
-    }
-    try {
-      await services.removeFoodRecords(userId);
-    } catch (error) {
-      log('delete-account: food analysis records not removed', error);
+    const [whoopAccess, appleToken, foodCleanup] = await Promise.all([
+      (async () => {
+        try {
+          return await services.whoopAccess(userId);
+        } catch (error) {
+          log('delete-account: WHOOP token not read (continuing)', error);
+          return null;
+        }
+      })(),
+      (async () => {
+        try {
+          return await services.appleRefreshToken?.(userId) ?? null;
+        } catch (error) {
+          log('delete-account: Apple token not read (continuing)', error);
+          return null;
+        }
+      })(),
+      (async (): Promise<{ ok: true } | { ok: false; error: unknown }> => {
+        try {
+          await services.removeFoodRecords(userId);
+          return { ok: true };
+        } catch (error) {
+          return { ok: false, error };
+        }
+      })(),
+    ]);
+    if (!foodCleanup.ok) {
+      log('delete-account: food analysis records not removed', foodCleanup.error);
       return json({ error: 'Could not remove saved food analyses. Try again.' }, 503);
     }
 
@@ -90,20 +96,28 @@ export function createDeleteAccountHandler(services: DeleteAccountServices) {
       log('delete-account: account not deleted', error);
       return json({ error: 'Could not delete the account. Try again.' }, 500);
     }
+
+    const revocations: Promise<void>[] = [];
     if (whoopAccess) {
-      try {
-        await services.revokeWhoop(whoopAccess);
-      } catch (error) {
-        log('delete-account: WHOOP revoke failed (the account is deleted)', error);
-      }
+      revocations.push((async () => {
+        try {
+          await services.revokeWhoop(whoopAccess);
+        } catch (error) {
+          log('delete-account: WHOOP revoke failed (the account is deleted)', error);
+        }
+      })());
     }
     if (appleToken && services.revokeApple) {
-      try {
-        await services.revokeApple(appleToken);
-      } catch (error) {
-        log('delete-account: Apple revoke failed (the account is deleted)', error);
-      }
+      const revokeApple = services.revokeApple;
+      revocations.push((async () => {
+        try {
+          await revokeApple(appleToken);
+        } catch (error) {
+          log('delete-account: Apple revoke failed (the account is deleted)', error);
+        }
+      })());
     }
+    if (revocations.length > 0) await Promise.all(revocations);
     return json({ ok: true }, 200);
   };
 }

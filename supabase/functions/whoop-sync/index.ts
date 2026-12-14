@@ -3,9 +3,9 @@
 // ROTATED pair before any workout fetch), and returns one raw page of v2
 // workout records. All normalization/grouping happens client-side so the
 // sandbox and production share one pipeline.
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { WHOOP_API_BASE, corsHeaders, jsonResponse, refreshAccessToken } from '../_shared/whoop.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
+import { jsonResponse, optionsResponse, requireRequestUser } from '../_shared/http.ts';
+import { WHOOP_API_BASE, WHOOP_FETCH_TIMEOUT_MS, refreshAccessToken } from '../_shared/whoop.ts';
 import { approvalRefusal } from '../_shared/approval.ts';
 
 interface SyncRequest {
@@ -21,9 +21,9 @@ interface WhoopWorkoutPage {
 
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return optionsResponse();
   }
   if (req.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405);
@@ -38,25 +38,29 @@ serve(async (req) => {
     return jsonResponse({ error: 'whoop-sync is not configured' }, 500);
   }
 
-  const authHeader = req.headers.get('Authorization');
-  if (!authHeader) return jsonResponse({ error: 'Unauthorized' }, 401);
-
-  const authed = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data: authData, error: authError } = await authed.auth.getUser();
-  if (authError || !authData.user) return jsonResponse({ error: 'Unauthorized' }, 401);
-  const userId = authData.user.id;
+  const userId = await requireRequestUser(req, (authHeader) =>
+    createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
+    }),
+  );
+  if (!userId) return jsonResponse({ error: 'Unauthorized' }, 401);
 
   const service = createClient(supabaseUrl, serviceRoleKey);
   // Private beta: the service role skips RLS, so check approval here.
-  const refusal = await approvalRefusal(service, userId, 'WHOOP sync is temporarily unavailable.');
+  // Overlap approval and token reads, still gating on approval first.
+  const [refusal, { data: tokenRow, error: tokenError }] = await Promise.all([
+    approvalRefusal(service, userId, 'WHOOP sync is temporarily unavailable.'),
+    service
+      .from('whoop_tokens')
+      .select('access_token, refresh_token, expires_at')
+      .eq('user_id', userId)
+      .maybeSingle(),
+  ]);
   if (refusal) return jsonResponse(refusal.body, refusal.status);
-  const { data: tokenRow } = await service
-    .from('whoop_tokens')
-    .select('access_token, refresh_token, expires_at')
-    .eq('user_id', userId)
-    .maybeSingle();
+  if (tokenError) {
+    console.error('whoop token load failed:', tokenError);
+    return jsonResponse({ error: 'WHOOP sync is temporarily unavailable.' }, 503);
+  }
   if (!tokenRow) return jsonResponse({ error: 'not_connected' }, 400);
 
   let accessToken = tokenRow.access_token as string;
@@ -116,14 +120,23 @@ serve(async (req) => {
   if (body.nextToken) workoutsUrl.searchParams.set('nextToken', body.nextToken);
 
   const fetchPage = () =>
-    fetch(workoutsUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+    fetch(workoutsUrl, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(WHOOP_FETCH_TIMEOUT_MS),
+    });
 
-  let response = await fetchPage();
-  if (response.status === 401) {
-    // stale access token despite the margin — refresh once and retry
-    const ok = await refresh();
-    if (!ok) return jsonResponse({ error: 'reauth_required' }, 401);
+  let response: Response;
+  try {
     response = await fetchPage();
+    if (response.status === 401) {
+      // stale access token despite the margin — refresh once and retry
+      const ok = await refresh();
+      if (!ok) return jsonResponse({ error: 'reauth_required' }, 401);
+      response = await fetchPage();
+    }
+  } catch (error) {
+    console.error('whoop workouts fetch failed:', error);
+    return jsonResponse({ error: 'whoop_error' }, 502);
   }
 
   if (response.status === 429) {

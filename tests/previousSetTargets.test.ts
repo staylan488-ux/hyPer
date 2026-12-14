@@ -26,6 +26,7 @@ const database = vi.hoisted(() => {
     order(...args: unknown[]) { return this.record('order', ...args); }
     limit(...args: unknown[]) { return this.record('limit', ...args); }
     gt(...args: unknown[]) { return this.record('gt', ...args); }
+    not(...args: unknown[]) { return this.record('not', ...args); }
     then<TResult1 = Result, TResult2 = never>(
       onfulfilled?: ((value: Result) => TResult1 | PromiseLike<TResult1>) | null,
       onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
@@ -69,8 +70,10 @@ import {
   buildMovementHistory,
   buildPreviousSetTargets,
   exerciseIdsFromKey,
+  fetchPreviousMovementNotes,
   fetchPreviousSetTargets,
   fetchPreviousTraining,
+  invalidatePreviousMovementNotesCache,
   previousTargetExerciseKey,
   previousTargetRetrySignal,
 } from '@/lib/previousSetTargets';
@@ -446,5 +449,47 @@ describe('fetchPreviousTraining', () => {
     database.state.results.workouts = { data: null, error: { message: 'offline' } };
     await expect(fetchPreviousTraining({ userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: ['bench'] })).resolves.toBeNull();
     consoleError.mockRestore();
+  });
+
+  it('skips querying when exerciseIds is empty', async () => {
+    await expect(fetchPreviousTraining({ userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: [] })).resolves.toEqual({ targets: {}, history: {} });
+    expect(database.state.calls).toEqual([]);
+  });
+});
+
+describe('fetchPreviousMovementNotes', () => {
+  beforeEach(() => {
+    invalidatePreviousMovementNotesCache();
+    database.state.results = {};
+    database.state.rows = null;
+    database.state.calls = [];
+  });
+
+  it('skips querying when exerciseIds is empty and caches earlier notes across exercise changes on the same workout', async () => {
+    expect(await fetchPreviousMovementNotes({ userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: [] })).toEqual({});
+    expect(database.state.calls).toEqual([]);
+
+    database.state.results.workouts = {
+      data: [
+        { id: 'w2', date: '2026-09-20', notes: JSON.stringify({ movementNotes: { bench: 'Pause at chest', row: 'Pull to ribs' } }) },
+      ],
+      error: null,
+    };
+
+    const first = await fetchPreviousMovementNotes({ userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: ['bench'] });
+    expect(first).toEqual({ bench: { note: 'Pause at chest', date: '2026-09-20', workoutId: 'w2' } });
+    expect(database.state.calls).toHaveLength(1);
+
+    // Adding row mid-workout reuses the cached 30 earlier workouts without re-querying.
+    const second = await fetchPreviousMovementNotes({ userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: ['bench', 'row'] });
+    expect(second).toEqual({
+      bench: { note: 'Pause at chest', date: '2026-09-20', workoutId: 'w2' },
+      row: { note: 'Pull to ribs', date: '2026-09-20', workoutId: 'w2' },
+    });
+    expect(database.state.calls).toHaveLength(1);
+
+    invalidatePreviousMovementNotesCache();
+    await fetchPreviousMovementNotes({ userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: ['bench'] });
+    expect(database.state.calls).toHaveLength(2);
   });
 });

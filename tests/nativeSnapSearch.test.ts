@@ -2,6 +2,7 @@
 import { act, createElement, Fragment, type ComponentType, type PropsWithChildren } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as zustand from 'zustand';
 
 import type { Food } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
@@ -46,11 +47,31 @@ const beginBusy = vi.fn(() => release);
 const chooseFood = vi.fn();
 const composeMeal = vi.fn();
 const logger: Record<string, unknown> = {
-  purpose: 'log', editing: null, beginBusy, beginRead, beginSave: () => noop, chooseFood, composeMeal, addIngredients: noop, groups: [],
+  purpose: 'log', editing: null, selectedKey: '2026-11-03', beginBusy, beginRead, beginSave: () => noop, chooseFood, composeMeal, addIngredients: noop, groups: [],
   when: { date: new Date('2026-11-03T10:00:00'), time: '10:00', groupId: null }, savedMeals: [] as Food[],
-  // Quick adds live on the sheet (#179), so a list keeps them across tabs.
-  quickAddStates: {}, setQuickAddStates: noop, pendingQuickAdds: new Map(),
+  getDestination: () => ({ when: logger.when, groups: logger.groups }),
+  resolveQuickAddDestination: () => ({ when: logger.when, groups: logger.groups }),
 };
+
+const quickAddStore = loadNativeModule<Record<string, unknown> & { beginLoggerSession: () => number }>('fuel/quickAddStore.ts', { zustand });
+const contextStub = {
+  useLoggerActions: () => logger,
+  useLoggerState: () => logger,
+  useLoggerDestination: () => logger,
+  useLoggerSavedMeals: () => logger.savedMeals,
+};
+const useQuickAddModule = loadNativeModule<Record<string, unknown>>('fuel/useQuickAdd.ts', {
+  '@/lib/foodPersistence': { ensureFoodRow: vi.fn() },
+  '@/lib/mealComposition': { createMealIngredient: noop },
+  '@/lib/pendingEntryId': { createPendingEntryId: noop },
+  '@/lib/saveNutritionEntry': { chosenFoodLogSource: noop },
+  '~/lib/accessibility': silentAccessibility,
+  '~/lib/foodLogger': { saveFoodEntry: vi.fn() },
+  '~/lib/fuel': { useFuelStore: { getState: () => ({ refreshAfterWrite: noop, deleteEntry: async () => true }) } },
+  '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
+  './context': contextStub,
+  './quickAddStore': quickAddStore,
+}, { compile: true });
 
 const { SearchTab } = loadNativeModule<{ SearchTab: ComponentType<{ query: string }> }>('fuel/FoodLists.tsx', {
   'expo-symbols': { SymbolView: Empty },
@@ -68,13 +89,10 @@ const { SearchTab } = loadNativeModule<{ SearchTab: ComponentType<{ query: strin
     View: Wrap,
   },
   'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
-  '@/lib/foodPersistence': { ensureFoodRow: vi.fn() },
   '@/lib/foodUnits': { foodMacroLine: () => '', formatMeasurementAmount: String },
   '@/lib/genericFoods': { prepareGenericFoods: () => {}, searchGenericFoods: (query: string) => listed(query) },
-  '@/lib/mealComposition': { createMealIngredient: noop, decodeMealComposition: () => null },
+  '@/lib/mealComposition': { decodeMealComposition: () => null },
   '@/lib/nutritionLedger': { servingLabel: () => '' },
-  '@/lib/pendingEntryId': { createPendingEntryId: noop },
-  '@/lib/saveNutritionEntry': { chosenFoodLogSource: noop },
   '@/lib/savedMeals': {
     filterSavedMeals: (meals: Food[], filter: string) => meals.filter((meal) => meal.name.toLowerCase().includes(filter.trim().toLowerCase())),
     retireSavedMeal: vi.fn(),
@@ -99,18 +117,19 @@ const { SearchTab } = loadNativeModule<{ SearchTab: ComponentType<{ query: strin
   '~/components/Row': { Hairline: Empty },
   '~/components/SwipeRow': { closeOpenSwipeRow: () => false, SwipeRow: Wrap, useSwipeActions: () => null },
   '~/lib/accessibility': silentAccessibility,
-  '~/lib/foodLogger': { saveFoodEntry: vi.fn() },
   '~/lib/format': { formatWhole: (value: number) => String(Math.round(value)) },
-  '~/lib/fuel': { useFuelStore: { getState: () => ({ refresh: noop }) } },
   '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
   '~/lib/motion': { blockExit: {}, rowEnter: {}, rowExit: {}, rowLayout: {} },
   '~/theme/blanc': { type: { field: {} }, useBlanc: () => ({}) },
-  './context': { useLogger: () => logger },
-});
+  './context': contextStub,
+  './quickAddStore': quickAddStore,
+  './useQuickAdd': useQuickAddModule,
+}, { compile: true });
 
 let root: Root;
 beforeEach(() => {
   vi.useFakeTimers();
+  quickAddStore.beginLoggerSession();
   serial += 1;
   milk = {
     id: `usda-${serial}`, user_id: null, name: `Milk ${serial}`, calories: 120, protein: 8, carbs: 12, fat: 5,

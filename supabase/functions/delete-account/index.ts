@@ -3,7 +3,8 @@
 // with getUser, which works with Supabase's current signing keys, as in
 // analyze-food-trial. The service role never reaches the app.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
-import { WHOOP_API_BASE } from '../_shared/whoop.ts';
+import { jsonResponse } from '../_shared/http.ts';
+import { WHOOP_API_BASE, WHOOP_FETCH_TIMEOUT_MS } from '../_shared/whoop.ts';
 import { appleConfigFrom, revokeAppleRefreshToken } from '../_shared/apple.ts';
 import { createDeleteAccountHandler, removeFilesUnder } from './handler.ts';
 
@@ -15,9 +16,7 @@ Deno.serve(async (request: Request) => {
   // quiesced; see docs/food-analysis-ledger.md. A deploy alone is not a drain.
   const ledgerReady = Deno.env.get('FOOD_ANALYSIS_DATABASE_LEDGER_READY') === 'true';
   if (!url || !serviceKey || !foodBucket || !ledgerReady) {
-    return new Response(JSON.stringify({ error: 'Account deletion is not configured.' }), {
-      status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-    });
+    return jsonResponse({ error: 'Account deletion is not configured.' }, 503, { cors: false, noStore: true });
   }
   // Optional: without these secrets an Apple account is still deleted, and
   // only the revoke is skipped (logged).
@@ -41,7 +40,7 @@ Deno.serve(async (request: Request) => {
       await fetch(`${WHOOP_API_BASE}/v2/user/access`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(WHOOP_FETCH_TIMEOUT_MS),
       });
     },
     async appleRefreshToken(userId) {

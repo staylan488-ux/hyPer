@@ -168,3 +168,189 @@ describe("Body weight's date axis", () => {
     expect(labels()).toEqual(['Sep', 'Oct']);
   });
 });
+
+describe('Chart scrub isolation', () => {
+  it('keeps WeightChart static circles and gesture instance untouched while scrubbing', async () => {
+    const c = palette('light');
+    let panStart: ((event: { x: number }) => void) | undefined;
+    let panUpdate: ((event: { x: number }) => void) | undefined;
+    let panEnd: (() => void) | undefined;
+    let exclusiveCalls = 0;
+    let circleRenders = 0;
+
+    const CountedCircle = (props: { fill?: string; stroke?: string; opacity?: number }) => {
+      circleRenders += 1;
+      return Circle(props);
+    };
+    const makePan = () => {
+      const chain: Record<string, (arg?: unknown) => typeof chain> = {
+        activateAfterLongPress: () => chain,
+        runOnJS: () => chain,
+        onStart: (fn) => {
+          panStart = fn as (event: { x: number }) => void;
+          return chain;
+        },
+        onUpdate: (fn) => {
+          panUpdate = fn as (event: { x: number }) => void;
+          return chain;
+        },
+        onEnd: (fn) => {
+          panEnd = fn as () => void;
+          return chain;
+        },
+      };
+      return chain;
+    };
+
+    const { WeightChart } = loadNativeModule<{ WeightChart: (props: Record<string, unknown>) => ReactNode }>(
+      'components/WeightChart.tsx',
+      {
+        'date-fns': dates,
+        'react-native': { View, useWindowDimensions: () => ({ fontScale: 1 }) },
+        'react-native-gesture-handler': {
+          Gesture: {
+            Exclusive: () => {
+              exclusiveCalls += 1;
+              return {};
+            },
+            Pan: makePan,
+            Tap: gesture,
+          },
+          GestureDetector: Wrap,
+        },
+        'react-native-svg': { default: Wrap, Circle: CountedCircle, Line: () => null, Path: () => null },
+        '@/lib/chartGeometry': chartGeometry,
+        '@/lib/weightDisplayCore': weightDisplayCore,
+        '@/lib/weightHistory': weightHistory,
+        '~/lib/accessibility': { ...silentAccessibility, useIncreaseContrast: () => false },
+        '~/lib/haptics': { haptics: { select: () => {} } },
+        '~/lib/weightChartScale': weightChartScale,
+        '~/theme/blanc': { useBlanc: () => c },
+        './BlancText': { BlancText: Text },
+      },
+      { compile: true },
+    );
+
+    const year: WeightTrendPoint[] = Array.from({ length: 90 }, (_, index) => ({
+      date: dates.format(dates.addDays(new Date(2026, 0, 1), index), 'yyyy-MM-dd'),
+      dayIndex: index,
+      ewmaKg: 80 + index * 0.02,
+      observedKg: 80 + (index % 3) * 0.2,
+      isOutlier: false,
+    }));
+
+    await act(async () => {
+      root.render(createElement(WeightChart, { points: year, unit: 'kg', height: 160, summary: 'Up 1.8 kg' }));
+    });
+    expect(circleRenders).toBe(90);
+
+    // Scrubbing across 4 distinct x positions renders only the 1 overlay dot per step, never the 90 static dots.
+    exclusiveCalls = 0;
+    circleRenders = 0;
+    await act(async () => {
+      panStart?.({ x: 40 });
+    });
+    await act(async () => {
+      panUpdate?.({ x: 100 });
+    });
+    await act(async () => {
+      panUpdate?.({ x: 160 });
+    });
+    await act(async () => {
+      panUpdate?.({ x: 220 });
+    });
+    await act(async () => {
+      panEnd?.();
+    });
+    expect(exclusiveCalls).toBe(0);
+    expect(circleRenders).toBe(4);
+  });
+
+  it('keeps TrendChart static circles and gesture instance untouched while scrubbing', async () => {
+    const c = palette('light');
+    let panStart: ((event: { x: number }) => void) | undefined;
+    let panUpdate: ((event: { x: number }) => void) | undefined;
+    let panEnd: (() => void) | undefined;
+    let exclusiveCalls = 0;
+    let circleRenders = 0;
+
+    const CountedCircle = (props: { fill?: string; stroke?: string; opacity?: number }) => {
+      circleRenders += 1;
+      return Circle(props);
+    };
+    const makePan = () => {
+      const chain: Record<string, (arg?: unknown) => typeof chain> = {
+        activateAfterLongPress: () => chain,
+        runOnJS: () => chain,
+        onStart: (fn) => {
+          panStart = fn as (event: { x: number }) => void;
+          return chain;
+        },
+        onUpdate: (fn) => {
+          panUpdate = fn as (event: { x: number }) => void;
+          return chain;
+        },
+        onEnd: (fn) => {
+          panEnd = fn as () => void;
+          return chain;
+        },
+      };
+      return chain;
+    };
+
+    const { TrendChart } = loadNativeModule<{ TrendChart: (props: Record<string, unknown>) => ReactNode }>(
+      'components/TrendChart.tsx',
+      {
+        'date-fns': dates,
+        'react-native': { View, useWindowDimensions: () => ({ fontScale: 1 }) },
+        'react-native-gesture-handler': {
+          Gesture: {
+            Exclusive: () => {
+              exclusiveCalls += 1;
+              return {};
+            },
+            Pan: makePan,
+            Tap: gesture,
+          },
+          GestureDetector: Wrap,
+        },
+        'react-native-svg': { default: Wrap, Circle: CountedCircle, Line: () => null, Path: () => null },
+        '@/lib/chartGeometry': chartGeometry,
+        '~/lib/accessibility': silentAccessibility,
+        '~/lib/haptics': { haptics: { select: () => {} } },
+        '~/lib/weightChartScale': weightChartScale,
+        '~/theme/blanc': { useBlanc: () => c },
+        './BlancText': { BlancText: Text },
+      },
+      { compile: true },
+    );
+
+    const sessions = Array.from({ length: 50 }, (_, index) => ({
+      day: dates.format(dates.addDays(new Date(2026, 0, 1), index * 3), 'yyyy-MM-dd'),
+      value: 100 + index,
+      label: `${100 + index} kg × 5`,
+    }));
+
+    await act(async () => {
+      root.render(createElement(TrendChart, { points: sessions, height: 160, summary: 'Up 49 kg', name: 'Bench press', minSpan: 5 }));
+    });
+    expect(circleRenders).toBe(50);
+
+    exclusiveCalls = 0;
+    circleRenders = 0;
+    await act(async () => {
+      panStart?.({ x: 30 });
+    });
+    await act(async () => {
+      panUpdate?.({ x: 110 });
+    });
+    await act(async () => {
+      panUpdate?.({ x: 190 });
+    });
+    await act(async () => {
+      panEnd?.();
+    });
+    expect(exclusiveCalls).toBe(0);
+    expect(circleRenders).toBe(3);
+  });
+});

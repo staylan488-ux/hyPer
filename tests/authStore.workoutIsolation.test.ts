@@ -41,8 +41,10 @@ import { useAppStore } from '@/stores/appStore';
 afterEach(() => vi.unstubAllGlobals());
 
 it('saves sets while a preference lookup triggered by session refresh is still pending', async () => {
-  // No saved photo-worker settings: the real auth callback will hydrate them.
-  const preferences = new Map<string, string>();
+  // Early-access account with no saved photo-worker settings: the real auth callback will hydrate them.
+  const preferences = new Map<string, string>([
+    ['hyper.early-access', JSON.stringify([backend.user.id])],
+  ]);
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => preferences.get(key) ?? null,
     setItem: (key: string, value: string) => preferences.set(key, value),

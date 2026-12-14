@@ -53,6 +53,44 @@ let host: HTMLDivElement;
 const onPick = vi.fn();
 
 type PressableProps = { accessibilityLabel?: string; onPress?: () => void; children?: ReactNode | ((state: { pressed: boolean }) => ReactNode) };
+type MockSection<T = unknown> = { key?: string; data: readonly T[] };
+type SectionListProps<T = unknown, S extends MockSection<T> = MockSection<T>> = {
+  sections: readonly S[];
+  keyExtractor?: (item: T, index: number) => string;
+  renderItem: (info: { item: T; index: number; section: S }) => ReactNode;
+  renderSectionHeader?: (info: { section: S }) => ReactNode;
+  renderSectionFooter?: (info: { section: S }) => ReactNode;
+  ListHeaderComponent?: ReactNode | (() => ReactNode);
+  ListFooterComponent?: ReactNode | (() => ReactNode);
+};
+
+function MockSectionList<T, S extends MockSection<T>>({
+  sections,
+  keyExtractor,
+  renderItem,
+  renderSectionHeader,
+  renderSectionFooter,
+  ListHeaderComponent,
+  ListFooterComponent,
+}: SectionListProps<T, S>) {
+  const header = typeof ListHeaderComponent === 'function' ? ListHeaderComponent() : ListHeaderComponent;
+  const footer = typeof ListFooterComponent === 'function' ? ListFooterComponent() : ListFooterComponent;
+  return createElement(
+    Fragment,
+    null,
+    header,
+    sections.map((section, sectionIndex) =>
+      createElement(
+        Fragment,
+        { key: section.key ?? sectionIndex },
+        renderSectionHeader?.({ section }),
+        section.data.map((item, index) => createElement(Fragment, { key: keyExtractor?.(item, index) ?? index }, renderItem({ item, index, section }))),
+        renderSectionFooter?.({ section }),
+      ),
+    ),
+    footer,
+  );
+}
 
 function loadPicker() {
   return loadNativeModule<{ ExercisePicker: (props: PickerProps) => ReactNode }>(
@@ -66,6 +104,7 @@ function loadPicker() {
         Pressable: ({ accessibilityLabel, onPress, children }: PressableProps) =>
           createElement('div', { 'data-row': accessibilityLabel, onClick: onPress }, typeof children === 'function' ? children({ pressed: false }) : children),
         ScrollView: Wrap,
+        SectionList: MockSectionList,
         TextInput: ({ onChangeText }: { onChangeText: (text: string) => void }) => {
           typeSearch = onChangeText;
           return null;

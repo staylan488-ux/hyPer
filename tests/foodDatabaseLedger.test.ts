@@ -6,10 +6,16 @@ const USER = '11111111-1111-4111-8111-111111111111';
 const PATH = `food-v1/${USER}/2026-11-08/slots/0.json`;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-function harness() {
+function harness(options: { legacyCutoverDate?: string } = {}) {
   const legacy = { assertPrivate: vi.fn(async () => {}), read: vi.fn<() => Promise<unknown | null>>(async () => null) };
   const send = vi.fn<typeof fetch>(async () => new Response(null, { status: 201 }));
-  const ledger = createDatabaseLedger({ url: 'https://project.supabase.co/', serviceRoleKey: 'test-only', legacy, fetch: send });
+  const ledger = createDatabaseLedger({
+    url: 'https://project.supabase.co/',
+    serviceRoleKey: 'test-only',
+    legacy,
+    legacyCutoverDate: options.legacyCutoverDate,
+    fetch: send,
+  });
   return { legacy, send, ledger };
 }
 
@@ -93,5 +99,73 @@ describe('database food ledger', () => {
     }
     expect(h.send).not.toHaveBeenCalled();
     expect(h.legacy.read).not.toHaveBeenCalled();
+  });
+
+  it('caches assertPrivate once verified and deduplicates concurrent checks without caching failures', async () => {
+    const h = harness();
+    let release!: () => void;
+    h.send.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(json([])); }));
+    const first = h.ledger.assertPrivate();
+    const second = h.ledger.assertPrivate();
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+    release();
+    await Promise.all([first, second]);
+    await h.ledger.assertPrivate();
+    expect(h.legacy.assertPrivate).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips legacy Storage fallback reads for dates strictly after legacyCutoverDate', async () => {
+    const h = harness({ legacyCutoverDate: '2026-11-08' });
+    const postCutover = `food-v1/${USER}/2026-11-09/slots/0.json`;
+    const onCutover = `food-v1/${USER}/2026-11-08/slots/0.json`;
+    const preCutover = `food-v1/${USER}/2026-11-07/slots/0.json`;
+
+    // Post-cutover insert & read miss skip legacy Storage completely.
+    expect(h.ledger.hasLegacyFallback?.('2026-11-09')).toBe(false);
+    expect(h.ledger.hasLegacyFallback?.('2026-11-08')).toBe(true);
+    expect(h.ledger.hasLegacyFallback?.('2026-11-07')).toBe(true);
+    expect(await h.ledger.insert(postCutover, { requestId: 'after' })).toBe(true);
+    h.send.mockResolvedValueOnce(json([]));
+    expect(await h.ledger.read(postCutover)).toBeNull();
+    expect(h.legacy.read).not.toHaveBeenCalled();
+
+    // On and before cutover still check legacy Storage.
+    h.send.mockResolvedValueOnce(json([]));
+    h.legacy.read.mockResolvedValueOnce({ requestId: 'legacy-hit' });
+    expect(await h.ledger.read(onCutover)).toEqual({ requestId: 'legacy-hit' });
+    expect(h.legacy.read).toHaveBeenCalledWith(onCutover);
+
+    h.legacy.read.mockResolvedValueOnce({ requestId: 'legacy-slot' });
+    expect(await h.ledger.insert(preCutover, { requestId: 'new' })).toBe(false);
+    expect(h.legacy.read).toHaveBeenCalledWith(preCutover);
+  });
+
+  it('lists entries by prefix using a single PostgREST like query with owner filter', async () => {
+    const h = harness();
+    const prefix = `food-v1/${USER}/2026-11-09/slots/`;
+    h.send.mockResolvedValueOnce(json([
+      { path: `${prefix}0.json`, value: { requestId: 'r0' } },
+      { path: `${prefix}1.json`, value: { requestId: 'r1' } },
+    ]));
+    const rows = await h.ledger.listPrefix!(prefix);
+    expect(rows).toEqual([
+      { path: `${prefix}0.json`, value: { requestId: 'r0' } },
+      { path: `${prefix}1.json`, value: { requestId: 'r1' } },
+    ]);
+    const url = new URL(String(h.send.mock.calls[0][0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      path: `like.${prefix}*`,
+      user_id: `eq.${USER}`,
+      select: 'path,value',
+      order: 'path.asc',
+    });
+
+    // Rejects invalid prefixes and malformed/out-of-prefix rows.
+    for (const badPrefix of ['food-v1/not-a-user/2026-11-09/slots/', `food-v1/${USER}/2026-11-09/other/`, `food-v1/${USER}/2026-11-09/slots/0.json`]) {
+      await expect(h.ledger.listPrefix!(badPrefix)).rejects.toThrow('Invalid ledger path');
+    }
+    h.send.mockResolvedValueOnce(json([{ path: `food-v1/${USER}/2026-11-09/results/abc.json`, value: {} }]));
+    await expect(h.ledger.listPrefix!(prefix)).rejects.toThrow('Invalid ledger record');
   });
 });

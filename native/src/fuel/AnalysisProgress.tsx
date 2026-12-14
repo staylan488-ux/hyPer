@@ -22,7 +22,6 @@ import { useBlanc } from '~/theme/blanc';
 export function AnalysisProgress({ trail, startedAt }: { trail: AnalysisTrail; startedAt: number }) {
   const c = useBlanc();
   const large = useLargeText();
-  const seconds = useElapsedSeconds(startedAt);
   // Each new step is said once; the ticking time and Gemini's headings are not.
   useAnnounce(trailAnnouncement(trail));
   const current = trail.lines.at(-1);
@@ -42,12 +41,10 @@ export function AnalysisProgress({ trail, startedAt }: { trail: AnalysisTrail; s
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: large ? 'column' : 'row', alignItems: large ? 'flex-start' : 'baseline', gap: large ? 2 : 12 }}>
-                <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} style={large ? undefined : { flex: 1 }}>
+                <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} spoken={false} style={large ? undefined : { flex: 1 }}>
                   {current.now}
                 </BlancText>
-                <BlancText variant="secondary" tone="graphite" style={{ fontVariant: ['tabular-nums'] }}>
-                  {formatClock(seconds)}
-                </BlancText>
+                <ElapsedClock startedAt={startedAt} />
               </View>
               {current.detail ? <Detail text={current.detail} large={large} /> : null}
             </View>
@@ -68,7 +65,7 @@ function DoneLine({ line, large }: { line: TrailLine; large: boolean }) {
       <Animated.View entering={tickEnter} style={styles.marker}>
         <SymbolView name="checkmark" size={13} weight="semibold" tintColor={c.ink} />
       </Animated.View>
-      <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} style={{ flex: 1 }}>
+      <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} spoken={false} style={{ flex: 1 }}>
         {line.done}
       </BlancText>
     </Animated.View>
@@ -83,11 +80,11 @@ function DoneLine({ line, large }: { line: TrailLine; large: boolean }) {
 function Detail({ text, large }: { text: string; large: boolean }) {
   return (
     <View style={{ marginTop: 2 }}>
-      <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} style={{ opacity: 0 }} accessible={false}>
+      <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} spoken={false} style={{ opacity: 0 }} accessible={false}>
         {text}
       </BlancText>
       <Animated.View key={text} entering={detailIn} exiting={detailOut} style={StyleSheet.absoluteFill}>
-        <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} accessible={false}>
+        <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} spoken={false} accessible={false}>
           {text}
         </BlancText>
       </Animated.View>
@@ -120,14 +117,24 @@ const detailOut = () => {
   };
 };
 
-/** Whole seconds since `startedAt`, ticking while shown. */
-function useElapsedSeconds(startedAt: number): number {
-  const [now, setNow] = useState(startedAt);
+function elapsedSince(startedAt: number): number {
+  return Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+}
+
+/** Whole seconds since `startedAt`, ticking in a leaf so the trail stays still and sub-second ticks bail out. */
+function ElapsedClock({ startedAt }: { startedAt: number }) {
+  const [seconds, setSeconds] = useState(() => elapsedSince(startedAt));
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 250);
+    const sync = () => setSeconds(elapsedSince(startedAt));
+    sync();
+    const timer = setInterval(sync, 250);
     return () => clearInterval(timer);
   }, [startedAt]);
-  return Math.max(0, Math.floor((now - startedAt) / 1000));
+  return (
+    <BlancText variant="secondary" tone="graphite" spoken={false} style={{ fontVariant: ['tabular-nums'] }}>
+      {formatClock(seconds)}
+    </BlancText>
+  );
 }
 
 const styles = StyleSheet.create({

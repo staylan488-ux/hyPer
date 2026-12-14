@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from 'zustand';
 import type { FoodLog } from '../native/src/lib/fuel';
+import { loadNativeModule } from './helpers/loadNativeModule';
 import { nativeFuelStore } from './helpers/nativeFuelStore';
 
 const DAY = '2026-11-04';
@@ -58,5 +60,54 @@ describe('reconciling nutrition writes', () => {
     await real.useFuelStore.getState().refreshAfterWrite();
     real.resetFuel();
     expect(real.useFuelStore.getState().totalsNeedRefresh).toBe(false);
+    expect(real.useFuelStore.getState().writeRevision).toBe(0);
+  });
+
+  it('refreshes the recent-foods cache on nutrition writeRevision bumps only, never on pure reads or resets', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date(2026, 10, 4, 13));
+
+    const real = nativeFuelStore('user-1');
+    const auth = create(() => ({ user: { id: 'user-1' } as { id: string } | null }));
+    const loadRecentLogs = vi.fn(async () => ({ logs: [log], error: null }));
+    const recent = loadNativeModule<{ loadRecentCache: (userId: string) => Promise<void> }>('fuel/recent.ts', {
+      '@/lib/recentFoods': { loadRecentLogs, pruneHiddenRecentFoods: (x: unknown) => x },
+      '@/stores/authStore': { useAuthStore: auth },
+      '~/lib/fuel': { useFuelStore: real.useFuelStore },
+    });
+
+    // Seed the recent cache once.
+    await recent.loadRecentCache('user-1');
+    expect(loadRecentLogs).toHaveBeenCalledTimes(1);
+
+    // Pure reads (loadToday, month switch, pull-to-refresh) change logs array identity
+    // but must NOT increment writeRevision or re-trigger recent-foods refresh.
+    real.read.mockResolvedValue({ data: [log], error: null });
+    await real.useFuelStore.getState().loadToday(DAY);
+    real.useFuelStore.getState().select('2026-10-15');
+    await real.useFuelStore.getState().refresh();
+    expect(real.useFuelStore.getState().writeRevision).toBe(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(loadRecentLogs).toHaveBeenCalledTimes(1);
+
+    // A confirmed write increments writeRevision and schedules one debounced refresh.
+    await real.useFuelStore.getState().refreshAfterWrite();
+    expect(real.useFuelStore.getState().writeRevision).toBe(1);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(loadRecentLogs).toHaveBeenCalledTimes(2);
+
+    // Consecutive writes debounce cleanly into a single recent-cache refresh.
+    real.useFuelStore.getState().invalidateTotals();
+    real.useFuelStore.getState().invalidateTotals();
+    expect(real.useFuelStore.getState().writeRevision).toBe(3);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(loadRecentLogs).toHaveBeenCalledTimes(3);
+
+    // resetFuel resets writeRevision to 0 without triggering a background read.
+    real.resetFuel();
+    expect(real.useFuelStore.getState().writeRevision).toBe(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(loadRecentLogs).toHaveBeenCalledTimes(3);
   });
 });

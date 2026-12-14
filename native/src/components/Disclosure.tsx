@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useBlanc } from '~/theme/blanc';
@@ -13,7 +13,10 @@ export function Disclosure({ open }: { open: boolean }) {
   const c = useBlanc();
   // The turn follows `open` through a shared value: on native, Reanimated ignores a dependency list.
   const angle = useSharedValue(open ? 180 : 0);
+  const shown = useRef(open);
   useEffect(() => {
+    if (shown.current === open) return;
+    shown.current = open;
     angle.value = withTiming(open ? 180 : 0, { duration: 200 });
   }, [open, angle]);
   const turn = useAnimatedStyle(() => ({ transform: [{ rotate: `${angle.value}deg` }] }));

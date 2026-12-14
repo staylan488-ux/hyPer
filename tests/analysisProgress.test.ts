@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { advanceTrail, sentenceCase, startTrail, trailAnnouncement, type AnalysisTrail } from '@/lib/analysisProgress';
 import type { AnalysisProgress } from '@/lib/foodTrial';
-import { createSseReader, parseProgress, productLabel, siteLabel, sseEvent, thoughtHeading } from '../supabase/functions/analyze-food-trial/progress';
+import { createSseReader, parseProgress, productLabel, siteLabel, sseEvent } from '../supabase/functions/analyze-food-trial/progress';
 
 const words = { photos: 0, hint: "six Trader Joe's chicken tikka samosas" };
 const run = (meal: { photos: number; hint: string }, steps: AnalysisProgress[]): AnalysisTrail =>
@@ -67,13 +67,6 @@ describe('analysis trail', () => {
 });
 
 describe('analysis steps on the wire', () => {
-  it('takes only the bold heading of a thought summary', () => {
-    expect(thoughtHeading('**Analyzing the Meal**\n\nI am looking at the plate.\n\n**Estimating Portions**\n\nThe rice')).toBe('Estimating Portions');
-    expect(thoughtHeading('No heading yet')).toBeNull();
-    expect(thoughtHeading('**See https://example.com**')).toBeNull();
-    expect(thoughtHeading('**12 34**')).toBeNull();
-  });
-
   it('names products and sites as people say them', () => {
     expect(productLabel({ brand: "Trader Joe's", product: 'Chicken Tikka Samosas', variant: '' })).toBe("Trader Joe's Chicken Tikka Samosas");
     expect(siteLabel('https://www.traderjoes.com/home/products/pdp/123')).toBe('traderjoes.com');
