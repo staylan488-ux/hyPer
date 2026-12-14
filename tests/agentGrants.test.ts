@@ -10,6 +10,7 @@ import {
   listAgentGrants,
   normalizeAgentGrant,
   revokeAgentGrant,
+  setAgentAccess,
   sortAgentGrants,
   type AgentGrant,
 } from '@/lib/agentGrants';
@@ -164,4 +165,15 @@ describe('listAgentGrants and revokeAgentGrant', () => {
     const after = await listAgentGrants(mock as unknown as Parameters<typeof listAgentGrants>[0]);
     expect(after).toEqual([]);
   });
+});
+
+it('saves permissions on the same preview grant and drops access on disconnect', async () => {
+  const mock = createMockClient() as unknown as Parameters<typeof listAgentGrants>[0];
+  const [grant] = await listAgentGrants(mock);
+  expect(grant.access).toEqual({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' });
+  const next = { nutrition: 'off', weight: 'recent', workouts: 'read' } as const;
+  await setAgentAccess('preview', grant, next, mock);
+  expect((await listAgentGrants(mock))[0].access).toEqual(next);
+  await revokeAgentGrant(grant.clientId, mock);
+  await expect(setAgentAccess('preview', grant, next, mock)).rejects.toBeDefined();
 });

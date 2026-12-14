@@ -86,11 +86,40 @@
           <p class="t-meta quiet" id="consent-origin" hidden></p>
         </header>
 
-        <p class="t-secondary quiet lead" id="consent-lead">It will be able to</p>
+        <p class="t-secondary quiet lead" id="consent-lead">Choose access</p>
         <ul class="rows" role="list" aria-labelledby="consent-lead">
-          <li>Read your food diary, daily targets and recent weigh-ins</li>
-          <li>Search, save and edit your foods and meals</li>
-          <li>Log food and weigh-ins, and edit or delete food entries</li>
+          <li>
+            <label>Food
+              <select id="access-nutrition">
+                <option value="off">Off</option>
+                <option value="read" selected>Read only</option>
+                <option value="edit">Read and edit</option>
+              </select>
+            </label>
+            <p class="t-footnote quiet">Includes your diary, meals, targets and daily summaries. Editors can save foods and meals, and log, edit or delete entries.</p>
+          </li>
+          <li>
+            <label>Body weight
+              <select id="access-weight">
+                <option value="off">Off</option>
+                <option value="recent" selected>Last 7 readings</option>
+                <option value="recent_log">Last 7 and log</option>
+                <option value="read">Full history</option>
+                <option value="edit">Full history and log</option>
+              </select>
+            </label>
+            <p class="t-footnote quiet">Choose a logging option to let your assistant add weigh-ins.</p>
+          </li>
+          <li>
+            <label>Workouts
+              <select id="access-workouts">
+                <option value="off" selected>Off</option>
+                <option value="read">Read only</option>
+                <option value="edit">Read and edit</option>
+              </select>
+            </label>
+            <p class="t-footnote quiet">Completed lifting sets only. Editors can correct weight, reps and effort.</p>
+          </li>
           <li id="consent-identity" hidden></li>
         </ul>
         <p class="t-meta quiet scopes" id="consent-scopes" hidden></p>
@@ -113,7 +142,7 @@
           </button>
         </div>
 
-        <p class="t-footnote quiet center afterword">You can disconnect anytime from hyPer.</p>
+        <p class="t-footnote quiet center afterword">Change access or disconnect anytime in hyPer under You → Connections.</p>
       </section>
 
       <!-- No request: opened directly, or the request ran out. -->

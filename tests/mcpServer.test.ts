@@ -27,6 +27,14 @@ import {
   normalizeGroupOrder as mcpNormalizeGroupOrder,
 } from '../supabase/functions/mcp/tools';
 import {
+  FATSECRET_ATTRIBUTION,
+  createFatSecretFoodResolver,
+  fatSecretConfigFrom,
+  mapFatSecretFoodServing,
+  parseFatSecretExternalId,
+  type FatSecretFoodPayload,
+} from '../supabase/functions/_shared/fatsecret';
+import {
   DEFAULT_MACRO_TARGETS,
   DEVICE_ONLY_FOOD_NAME,
   LATEST_PROTOCOL_VERSION,
@@ -39,6 +47,7 @@ import {
   isValidIanaTimezone,
   kgToLb,
   lbToKg,
+  type AgentAccess,
   type AgentActionRow,
   type BodyWeightRow,
   type FoodPatch,
@@ -59,6 +68,7 @@ import {
   type NutritionProfileRow,
 } from '../supabase/functions/mcp/handler';
 
+const allAccess = async (): Promise<AgentAccess> => ({ nutrition: 'edit', weight: 'edit', workouts: 'edit' });
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
 const RESOURCE_URL = 'https://project.supabase.co/functions/v1/mcp';
@@ -205,11 +215,17 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         db.logs.splice(index, 1);
         return true;
       },
-      async getRecentBodyWeights(userId: string, limit: number) {
+      async getNutritionDays() { return []; },
+      async getWorkoutSets() { return []; },
+      async editWorkoutSet() { return null; },
+      async getWeightHistory(start, end, timezone, offset) {
         return db.weights
-          .filter((w) => w.user_id === callerUserId && w.user_id === userId)
+          .filter((w) => {
+            const date = dateInTimezone(new Date(w.measured_at), timezone);
+            return w.user_id === callerUserId && (!start || date >= start) && (!end || date <= end);
+          })
           .sort((a, b) => b.measured_at.localeCompare(a.measured_at) || a.id.localeCompare(b.id))
-          .slice(0, limit);
+          .slice(offset, offset + (start ? 101 : 7));
       },
       async insertBodyWeight(row: NewBodyWeightInsert) {
         const inserted: BodyWeightRow = {
@@ -251,10 +267,11 @@ function makeHarness(
     resourceUrl: RESOURCE_URL,
     authIssuer: AUTH_ISSUER,
     authenticate: vi.fn(async (token: string) => {
-      if (token === 'valid-token') return USER_ID;
-      if (token === 'other-token') return OTHER_USER_ID;
+      if (token === 'valid-token') return { userId: USER_ID, clientId: 'test' };
+      if (token === 'other-token') return { userId: OTHER_USER_ID, clientId: 'test' };
       return null;
     }),
+    getAccess: allAccess,
     checkApproval: vi.fn(async () => null),
     repositoryFor: vi.fn((userId: string) => repositoryFor(userId)),
     now: () => FIXED_NOW,
@@ -481,7 +498,7 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
     expect(await response.json()).toEqual({ jsonrpc: '2.0', id: 'p-1', result: {} });
   });
 
-  it('lists all 8 MCP tools with expected MCP annotations', async () => {
+  it('lists all permitted MCP tools with expected MCP annotations', async () => {
     const { handler } = makeHarness();
     const response = await handler(mcpPost({ jsonrpc: '2.0', id: 3, method: 'tools/list' }));
     expect(response.status).toBe(200);
@@ -496,6 +513,7 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
       'update_food_log',
       'delete_food_log',
       'log_body_weight',
+      'get_nutrition_summary', 'get_weight_history', 'get_workout_history', 'update_workout_set',
     ]);
 
     const byName = new Map(tools.map((t) => [t.name, t]));
@@ -952,7 +970,8 @@ describe('Tool 3: log_food', () => {
     const handler = createMcpHandler({
       resourceUrl: RESOURCE_URL,
       authIssuer: AUTH_ISSUER,
-      authenticate: async () => USER_ID,
+      authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
+      getAccess: allAccess,
       checkApproval: async () => null,
       repositoryFor: () => racingRepo,
       now: () => FIXED_NOW,
@@ -1331,6 +1350,7 @@ describe('Agent action audit log (before/after undo snapshots)', () => {
       resourceUrl: RESOURCE_URL,
       authIssuer: AUTH_ISSUER,
       authenticate: async () => ({ userId: USER_ID, clientId: 'oauth-claude' }),
+      getAccess: allAccess,
       checkApproval: async () => null,
       repositoryFor: (userId) => ({
         ...repositoryFor(userId),
@@ -1804,12 +1824,456 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
     }
     expect(schema).not.toContain("('foods', 'description', 4000)");
   });
+
+  it('hydrates FatSecret device-only stubs live in get_day_summary without persisting FatSecret data', async () => {
+    const stubFoodId = 'f8888888-8888-4888-8888-888888888881';
+    const regularFoodId = 'f8888888-8888-4888-8888-888888888882';
+    const resolver = vi.fn(async (foodIds: readonly string[]): Promise<Record<string, FatSecretFoodPayload>> => {
+      expect(foodIds).toEqual(['4411']);
+      return {
+        '4411': {
+          food_id: '4411',
+          food_name: 'Greek Yogurt',
+          brand_name: 'Chobani',
+          food_type: 'Brand',
+          servings: {
+            serving: [
+              {
+                serving_id: '991',
+                serving_description: '1 container',
+                metric_serving_amount: '150',
+                metric_serving_unit: 'g',
+                is_default: '1',
+                calories: '180',
+                protein: '15',
+                carbohydrate: '14',
+                fat: '7',
+              },
+            ],
+          },
+        },
+      };
+    });
+
+    const { db, handler } = makeHarness({
+      macroTargets: new Map([[USER_ID, { user_id: USER_ID, calories: 2800, protein: 190, carbs: 300, fat: 80, source: 'adaptive' }]]),
+      foods: [
+        {
+          id: regularFoodId,
+          user_id: USER_ID,
+          name: 'Chicken Breast',
+          calories: 500,
+          protein: 90,
+          carbs: 0,
+          fat: 12,
+          serving_size: 300,
+          serving_unit: 'g',
+          source: 'manual_entry',
+          fdc_id: null,
+          description: null,
+          created_at: '2026-11-22T12:00:00Z',
+        },
+        {
+          id: stubFoodId,
+          user_id: USER_ID,
+          name: DEVICE_ONLY_FOOD_NAME,
+          calories: 0,
+          protein: 0,
+          carbs: 0,
+          fat: 0,
+          serving_size: 1,
+          serving_unit: 'serving',
+          source: 'fatsecret',
+          external_source: 'fatsecret',
+          external_id: '4411:991',
+          fdc_id: null,
+          description: null,
+          created_at: '2026-11-22T15:29:00Z',
+        },
+      ],
+      logs: [
+        {
+          id: 'c8888888-8888-4888-8888-888888888881',
+          user_id: USER_ID,
+          date: '2026-11-22',
+          logged_at: '2026-11-22T12:00:00Z',
+          food_id: regularFoodId,
+          servings: 1,
+          meal_type: 'lunch',
+          group_id: null,
+          sort_order: 0,
+          source: 'manual',
+        },
+        {
+          id: 'c8888888-8888-4888-8888-888888888882',
+          user_id: USER_ID,
+          date: '2026-11-22',
+          logged_at: '2026-11-22T15:29:00Z',
+          food_id: stubFoodId,
+          servings: 2.55,
+          meal_type: 'lunch',
+          group_id: null,
+          sort_order: 1,
+          source: 'barcode_fatsecret',
+        },
+      ],
+    }, { resolveFatSecretFoods: resolver });
+
+    const res = await callTool(handler, 'get_day_summary', { date: '2026-11-22' });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    expect(resolver).toHaveBeenCalledTimes(1);
+
+    const sc = res.rpc.result?.structuredContent as Record<string, unknown>;
+    expect(sc.incomplete).toBeUndefined();
+    expect(sc.food_data_attribution).toBe(FATSECRET_ATTRIBUTION);
+    expect(sc.totals).toEqual({
+      calories: 959, // 500 + 2.55 * 180 = 959
+      protein: 128.3, // 90 + 2.55 * 15 = 128.25 -> 128.3
+      carbs: 35.7, // 2.55 * 14 = 35.7
+      fat: 29.9, // 12 + 2.55 * 7 = 29.85 -> 29.9
+    });
+    expect(sc.remaining).toEqual({
+      calories: 1841,
+      protein: 61.7,
+      carbs: 264.3,
+      fat: 50.1,
+    });
+    const entries = sc.entries as Array<Record<string, unknown>>;
+    expect(entries[1]).toMatchObject({
+      food_id: stubFoodId,
+      food_name: 'Greek Yogurt · Chobani',
+      servings: 2.55,
+      serving_size: 150,
+      serving_unit: 'g',
+      calories: 459,
+      protein: 38.3,
+      carbs: 35.7,
+      fat: 17.8,
+    });
+    expect(entries[1].device_only_stub).toBeUndefined();
+    // Underlying Postgres stub row stays untouched (zero FatSecret server persistence).
+    expect(db.foods.find((f) => f.id === stubFoodId)?.name).toBe(DEVICE_ONLY_FOOD_NAME);
+    expect(db.foods.find((f) => f.id === stubFoodId)?.calories).toBe(0);
+  });
+
+  it('hydrates FatSecret stubs in day_totals and entry responses on log/update/delete while keeping agent_actions free of FatSecret data', async () => {
+    const stubFoodId = 'f8888888-8888-4888-8888-888888888883';
+    const resolver = vi.fn(async (): Promise<Record<string, FatSecretFoodPayload>> => ({
+      '7711': {
+        food_id: '7711',
+        food_name: 'Protein Bar',
+        brand_name: 'Quest',
+        food_type: 'Brand',
+        servings: {
+          serving: [{
+            serving_id: '551',
+            serving_description: '1 bar',
+            metric_serving_amount: '60',
+            metric_serving_unit: 'g',
+            calories: '200',
+            protein: '21',
+            carbohydrate: '22',
+            fat: '8',
+          }],
+        },
+      },
+    }));
+
+    const { db, handler } = makeHarness({
+      macroTargets: new Map([[USER_ID, { user_id: USER_ID, calories: 2500, protein: 180, carbs: 260, fat: 80, source: 'adaptive' }]]),
+      foods: [{
+        id: stubFoodId,
+        user_id: USER_ID,
+        name: DEVICE_ONLY_FOOD_NAME,
+        calories: 0,
+        protein: 0,
+        carbs: 0,
+        fat: 0,
+        serving_size: 1,
+        serving_unit: 'serving',
+        source: 'fatsecret',
+        external_source: 'fatsecret',
+        external_id: '7711:551',
+        fdc_id: null,
+        description: null,
+        created_at: '2026-11-22T12:00:00Z',
+      }],
+    }, { resolveFatSecretFoods: resolver });
+
+    // 1. Logging an existing hydrated FatSecret stub succeeds, returns hydrated macros,
+    //    and writes only "Brand food" / 0 kcal to public.agent_actions.
+    const logged = await callTool(handler, 'log_food', {
+      date: '2026-11-22',
+      meal: 'snack',
+      food_id: stubFoodId,
+      servings: 1,
+    });
+    expect(logged.rpc.result?.isError).toBeUndefined();
+    expect(logged.rpc.result?.structuredContent).toMatchObject({
+      logged_totals: { calories: 200, protein: 21, carbs: 22, fat: 8 },
+      day_totals: { calories: 200, protein: 21, carbs: 22, fat: 8 },
+      day_remaining: { calories: 2300, protein: 159, carbs: 238, fat: 72 },
+      food_data_attribution: FATSECRET_ATTRIBUTION,
+    });
+    expect(logged.rpc.result?.structuredContent?.day_incomplete).toBeUndefined();
+    expect(db.agentActions[0].summary).toBe('Logged Brand food');
+    expect(db.agentActions[0].undo_payload).toMatchObject({
+      kind: 'log_food',
+      first_food_name: DEVICE_ONLY_FOOD_NAME,
+      total_calories: 0,
+    });
+
+    const logId = (logged.rpc.result?.structuredContent?.entries as Array<{ id: string }>)[0].id;
+
+    // 2. Updating servings returns hydrated entry & day_totals, keeps agent_actions free of brand name.
+    const updated = await callTool(handler, 'update_food_log', { log_id: logId, servings: 2 });
+    expect(updated.rpc.result?.structuredContent).toMatchObject({
+      entry: { food_name: 'Protein Bar · Quest', calories: 400, servings: 2 },
+      day_totals: { calories: 400, protein: 42, carbs: 44, fat: 16 },
+    });
+    expect(db.agentActions[1].summary).toBe('Updated Brand food');
+    expect(db.agentActions[1].undo_payload).toMatchObject({
+      kind: 'update_food_log',
+      food_name: DEVICE_ONLY_FOOD_NAME,
+    });
+
+    // 3. Deleting returns hydrated entry & 0 remaining day_totals, keeps agent_actions free of FatSecret data.
+    const deleted = await callTool(handler, 'delete_food_log', { log_id: logId });
+    expect(deleted.rpc.result?.structuredContent).toMatchObject({
+      entry: { food_name: 'Protein Bar · Quest', calories: 400 },
+      day_totals: { calories: 0, protein: 0, carbs: 0, fat: 0 },
+    });
+    expect(db.agentActions[2].summary).toBe('Removed Brand food');
+    expect(db.agentActions[2].undo_payload).toMatchObject({
+      kind: 'delete_food_log',
+      food_name: DEVICE_ONLY_FOOD_NAME,
+      calories: 0,
+    });
+  });
+
+  it('degrades gracefully to incomplete/device_only_stub when FatSecret lookup throws or misses a serving', async () => {
+    const stubFoodId = 'f8888888-8888-4888-8888-888888888884';
+    const throwingResolver = vi.fn(async () => {
+      throw new Error('FatSecret timeout');
+    });
+
+    const { handler, services } = makeHarness({
+      foods: [{
+        id: stubFoodId,
+        user_id: USER_ID,
+        name: DEVICE_ONLY_FOOD_NAME,
+        calories: 0,
+        protein: 0,
+        carbs: 0,
+        fat: 0,
+        serving_size: 1,
+        serving_unit: 'serving',
+        source: 'fatsecret',
+        external_source: 'fatsecret',
+        external_id: '9999:111',
+        fdc_id: null,
+        description: null,
+        created_at: '2026-11-22T12:00:00Z',
+      }],
+      logs: [{
+        id: 'c8888888-8888-4888-8888-888888888884',
+        user_id: USER_ID,
+        date: '2026-11-22',
+        logged_at: '2026-11-22T12:00:00Z',
+        food_id: stubFoodId,
+        servings: 1,
+        meal_type: 'lunch',
+        group_id: null,
+        sort_order: 0,
+        source: 'barcode_fatsecret',
+      }],
+    }, { resolveFatSecretFoods: throwingResolver });
+
+    const res = await callTool(handler, 'get_day_summary', { date: '2026-11-22' });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    expect(res.rpc.result?.structuredContent?.incomplete).toBe(true);
+    expect((res.rpc.result?.structuredContent?.entries as Array<{ device_only_stub?: boolean }>)[0]?.device_only_stub).toBe(true);
+    expect(services.log).toHaveBeenCalled();
+  });
+
+  it('hydrates embedded FatSecret stub ingredients inside composed meals returned by search_foods', async () => {
+    const composedId = 'f8888888-8888-4888-8888-888888888885';
+    const encoded = `${MEAL_COMPOSITION_PREFIX}${JSON.stringify({
+      version: 1,
+      ingredients: [
+        {
+          id: 'ing-1',
+          servings: 1,
+          food: {
+            id: 'fs-stub-1',
+            user_id: USER_ID,
+            name: DEVICE_ONLY_FOOD_NAME,
+            calories: 0,
+            protein: 0,
+            carbs: 0,
+            fat: 0,
+            serving_size: 1,
+            serving_unit: 'serving',
+            source: 'fatsecret',
+            fdc_id: null,
+            external_source: 'fatsecret',
+            external_id: '4411:991',
+          },
+        },
+      ],
+    })}`;
+
+    const resolver = vi.fn(async (): Promise<Record<string, FatSecretFoodPayload>> => ({
+      '4411': {
+        food_id: '4411',
+        food_name: 'Greek Yogurt',
+        brand_name: 'Chobani',
+        food_type: 'Brand',
+        servings: {
+          serving: [{
+            serving_id: '991',
+            metric_serving_amount: '150',
+            metric_serving_unit: 'g',
+            calories: '120',
+            protein: '16',
+            carbohydrate: '6',
+            fat: '3',
+          }],
+        },
+      },
+    }));
+
+    const { handler } = makeHarness({
+      foods: [{
+        id: composedId,
+        user_id: USER_ID,
+        name: 'Morning Bowl',
+        calories: 320,
+        protein: 24,
+        carbs: 40,
+        fat: 8,
+        serving_size: 1,
+        serving_unit: 'meal',
+        source: 'saved_meal',
+        fdc_id: null,
+        description: encoded,
+        created_at: '2026-11-22T08:00:00Z',
+      }],
+    }, { resolveFatSecretFoods: resolver });
+
+    const res = await callTool(handler, 'search_foods', { query: 'Morning' });
+    expect(res.rpc.result?.isError).toBeUndefined();
+    const foods = res.rpc.result?.structuredContent?.foods as Array<{ ingredients?: Array<Record<string, unknown>> }>;
+    expect(foods[0].ingredients?.[0]).toMatchObject({
+      name: 'Greek Yogurt · Chobani',
+      calories: 120,
+      protein: 16,
+      carbs: 6,
+      fat: 3,
+      serving_size: 150,
+      serving_unit: 'g',
+    });
+    expect(foods[0].ingredients?.[0].device_only_stub).toBeUndefined();
+    expect(res.rpc.result?.structuredContent?.food_data_attribution).toBe(FATSECRET_ATTRIBUTION);
+  });
+});
+
+describe('shared FatSecret live resolver helpers', () => {
+  it('parses external IDs and maps exact serving details matching src/lib/fatSecret.ts', () => {
+    expect(parseFatSecretExternalId('4411:991')).toEqual({ foodId: '4411', servingId: '991' });
+    expect(parseFatSecretExternalId('invalid')).toBeNull();
+    expect(parseFatSecretExternalId(null)).toBeNull();
+
+    const mapped = mapFatSecretFoodServing({
+      food_id: '4411',
+      food_name: 'Nonfat Greek Yogurt',
+      brand_name: 'Chobani',
+      servings: {
+        serving: [
+          { serving_id: '100', calories: '59', protein: '10', carbohydrate: '3.6', fat: '0.4', metric_serving_amount: '100', metric_serving_unit: 'g' },
+          { serving_id: '991', calories: '120', protein: '16.24', carbohydrate: '6', fat: '3.06', metric_serving_amount: '150', metric_serving_unit: 'g' },
+        ],
+      },
+    }, '991');
+    expect(mapped).toEqual({
+      name: 'Nonfat Greek Yogurt · Chobani',
+      calories: 120,
+      protein: 16.2,
+      carbs: 6,
+      fat: 3.1,
+      serving_size: 150,
+      serving_unit: 'g',
+    });
+    expect(mapFatSecretFoodServing({ food_id: '4411', food_name: 'Chobani Yogurt', brand_name: 'Chobani', servings: { serving: [{ serving_id: '1', calories: '90', protein: '12', carbohydrate: '8', fat: '0' }] } }, '1')).toEqual({
+      name: 'Chobani Yogurt',
+      calories: 90,
+      protein: 12,
+      carbs: 8,
+      fat: 0,
+      serving_size: 1,
+      serving_unit: 'serving',
+    });
+  });
+
+  it('reuses only the OAuth token across calls, refreshes on 401, and never caches food payloads', async () => {
+    let tokenCalls = 0;
+    let foodCalls = 0;
+    const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('oauth.fatsecret.com')) {
+        tokenCalls += 1;
+        return new Response(JSON.stringify({ access_token: `tok-${tokenCalls}`, expires_in: 3600 }), { status: 200 });
+      }
+      foodCalls += 1;
+      const auth = (init?.headers as Record<string, string>)?.Authorization;
+      if (foodCalls === 2 && auth === 'Bearer tok-1') {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      return new Response(JSON.stringify({
+        food: {
+          food_id: '4411',
+          food_name: 'Greek Yogurt',
+          brand_name: 'Chobani',
+          servings: { serving: [{ serving_id: '991', calories: String(100 + foodCalls), protein: '15', carbohydrate: '6', fat: '2' }] },
+        },
+      }), { status: 200 });
+    });
+
+    const resolve = createFatSecretFoodResolver({
+      getConfig: () => fatSecretConfigFrom((k) => ({
+        FATSECRET_ENABLED: '1',
+        FATSECRET_CLIENT_ID: 'cid',
+        FATSECRET_CLIENT_SECRET: 'csec',
+      })[k]),
+      send: send as unknown as typeof fetch,
+      now: () => 1_000_000,
+    });
+
+    const first = await resolve(['4411', '4411']);
+    expect(first['4411']?.food_name).toBe('Greek Yogurt');
+    expect(tokenCalls).toBe(1);
+    expect(foodCalls).toBe(1);
+
+    // Second call fetches fresh from FatSecret (never cached), hits 401 on tok-1, refreshes to tok-2 and succeeds.
+    const second = await resolve(['4411']);
+    expect(second['4411']?.food_name).toBe('Greek Yogurt');
+    expect(tokenCalls).toBe(2);
+    expect(foodCalls).toBe(3);
+
+    // Disabled config returns empty without touching the network.
+    const disabled = createFatSecretFoodResolver({
+      getConfig: () => fatSecretConfigFrom(() => undefined),
+      send: send as unknown as typeof fetch,
+    });
+    expect(await disabled(['4411'])).toEqual({});
+    expect(tokenCalls).toBe(2);
+  });
 });
 
 describe('MCP Edge Function module boundaries & security wiring', () => {
-  it('keeps handler/tools/types free of Deno globals and esm.sh imports', () => {
-    for (const file of ['handler.ts', 'tools.ts', 'types.ts']) {
-      const source = readFileSync(new URL(`../supabase/functions/mcp/${file}`, import.meta.url), 'utf8');
+  it('keeps handler/tools/types and _shared/fatsecret free of Deno globals and esm.sh imports', () => {
+    for (const rel of ['mcp/handler.ts', 'mcp/tools.ts', 'mcp/types.ts', '_shared/fatsecret.ts']) {
+      const source = readFileSync(new URL(`../supabase/functions/${rel}`, import.meta.url), 'utf8');
       expect(source).not.toMatch(/\bDeno\./);
       expect(source).not.toContain('https://esm.sh/');
     }
@@ -1849,8 +2313,9 @@ describe('MCP P1 batching & PostgREST embed optimizations', () => {
     const handler = createMcpHandler({
       resourceUrl: RESOURCE_URL,
       authIssuer: AUTH_ISSUER,
-      authenticate: async () => USER_ID,
+      authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
       checkApproval: async () => null,
+      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' }),
       repositoryFor: () => ({ ...baseRepo, ...spies }),
       now: () => FIXED_NOW,
       generateId: nextId,
@@ -1953,8 +2418,9 @@ describe('MCP P1 batching & PostgREST embed optimizations', () => {
     const handler = createMcpHandler({
       resourceUrl: RESOURCE_URL,
       authIssuer: AUTH_ISSUER,
-      authenticate: async () => USER_ID,
+      authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
       checkApproval: async () => null,
+      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' }),
       repositoryFor: () => ({ ...baseRepo, ...spies }),
       now: () => FIXED_NOW,
       generateId: nextId,
@@ -2171,14 +2637,109 @@ describe('Scale migration (RLS InitPlan + composite indexes) and schema.sql sync
     }
   });
 
-  it('removes unused v_kept_exercise_ids from save_split_snapshot while preserving search_path and approval guard', () => {
-    for (const sql of [migration, schema]) {
-      const match = sql.match(/CREATE OR REPLACE FUNCTION public\.save_split_snapshot\([\s\S]*?\$\$;/);
-      expect(match).not.toBeNull();
-      const fnBody = match![0];
-      expect(fnBody).toContain('SECURITY DEFINER\nSET search_path = public, pg_temp');
-      expect(fnBody).toContain('IF NOT public.is_approved_user() THEN');
-      expect(fnBody).not.toContain('v_kept_exercise_ids');
+  it('keeps save_split_snapshot untouched by the scale migration so 20261212040000 OAuth guard stays intact', () => {
+    expect(migration).not.toContain('CREATE OR REPLACE FUNCTION public.save_split_snapshot');
+  });
+});
+
+describe('MCP grant permissions and history', () => {
+  const range = { start_date: '2026-11-01', end_date: '2026-11-30' };
+  const tools = async (handler: ReturnType<typeof createMcpHandler>) => {
+    const response = await handler(mcpPost({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+    return (await response.json()).result.tools.map((tool: McpToolDefinition) => tool.name);
+  };
+
+  it('checks the grant on every request, including cached calls and batches, without hidden weight reads or timezone writes', async () => {
+    let access: AgentAccess = { nutrition: 'read', weight: 'off', workouts: 'off' };
+    const getAccess = vi.fn(async () => access);
+    const { handler, db } = makeHarness({}, { getAccess });
+    expect(await tools(handler)).toEqual(['get_day_summary', 'search_foods', 'get_nutrition_summary']);
+    expect(getAccess).toHaveBeenCalledWith('valid-token', 'test');
+    const summary = await callTool(handler, 'get_day_summary', { timezone: 'Europe/Paris' });
+    expect(summary.rpc.result?.structuredContent?.timezone).toBe('Europe/Paris');
+    expect(summary.rpc.result?.structuredContent).not.toHaveProperty('recent_weigh_ins');
+    expect(db.timezones.size).toBe(0);
+    const forbidden = ['create_food', 'log_food', 'delete_food_log', 'update_food', 'update_food_log',
+      'log_body_weight', 'get_weight_history', 'get_workout_history', 'update_workout_set'];
+    const batch = await handler(mcpPost(forbidden.map((name, id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } }))));
+    expect((await batch.json()).map((item: { error: { code: number } }) => item.error.code)).toEqual(forbidden.map(() => -32003));
+    access = { nutrition: 'off', weight: 'recent', workouts: 'read' };
+    expect(await tools(handler)).toEqual(['get_weight_history', 'get_workout_history']);
+    expect((await callTool(handler, 'get_day_summary')).rpc.error?.code).toBe(-32003);
+    expect((await callTool(handler, 'get_weight_history', range)).rpc.result?.isError).toBe(true);
+    expect((await callTool(handler, 'get_weight_history')).rpc.result?.structuredContent?.weigh_ins).toEqual([]);
+    expect((await callTool(handler, 'update_workout_set')).rpc.error?.code).toBe(-32003);
+    expect(db.agentActions).toEqual([]);
+  });
+
+  it('fails closed for revoked grants, unidentified clients and permission service failures', async () => {
+    for (const [overrides, status] of [
+      [{ getAccess: async () => null }, 401],
+      [{ authenticate: async () => USER_ID }, 401],
+      [{ getAccess: async () => { throw new Error('offline'); } }, 503],
+    ] as const) {
+      const { handler, services } = makeHarness({}, overrides);
+      expect((await callTool(handler, 'log_body_weight', { weight: 73, unit: 'kg' })).status).toBe(status);
+      expect(services.repositoryFor).not.toHaveBeenCalled();
     }
+  });
+
+  it('averages complete logged days and distinguishes missing, incomplete and zero days', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    repo.getNutritionDays = vi.fn(async () => [
+      { date: '2026-11-01', entries: 2, calories: 2000, protein: 112, carbs: 202, fat: 45, incomplete: false },
+      { date: '2026-11-02', entries: 1, calories: 0, protein: 0, carbs: 0, fat: 0, incomplete: false },
+      { date: '2026-11-03', entries: 2, calories: 500, protein: 12, carbs: 20, fat: 15, incomplete: true },
+    ]);
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    const summary = await callTool(handler, 'get_nutrition_summary', range);
+    expect(summary.rpc.result?.structuredContent).toMatchObject({
+      logged_days: 3, missing_days: 27, incomplete_days: 1, averages: { calories: 1000, protein: 56, fat: 22.5 },
+    });
+    expect(repo.getNutritionDays).toHaveBeenCalledWith(range.start_date, range.end_date);
+    for (const start_date of ['2026-11-31', '2026-12-01', '2025-11-01', undefined]) {
+      expect((await callTool(handler, 'get_nutrition_summary', { ...range, start_date })).rpc.result?.isError).toBe(true);
+    }
+    expect(repo.getNutritionDays).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns local dates, both weight units and paginated history beyond seven readings', async () => {
+    const weights: BodyWeightRow[] = Array.from({ length: 102 }, (_, i) => ({
+      id: makeUuid(i), user_id: i === 0 ? OTHER_USER_ID : USER_ID, source: 'manual', external_id: String(i),
+      measured_at: '2026-12-01T02:00:00Z', kilograms: 80, source_name: 'Agent', source_bundle: 'agent',
+    }));
+    const { handler } = makeHarness({ weights });
+    const args = { ...range, timezone: 'America/Los_Angeles' };
+    const result = (await callTool(handler, 'get_weight_history', args)).rpc.result?.structuredContent;
+    expect(result?.weigh_ins).toHaveLength(100);
+    expect(result?.next_offset).toBe(100);
+    const page = await callTool(handler, 'get_weight_history', { ...args, offset: 100 });
+    expect(page.rpc.result?.structuredContent).toMatchObject({
+      next_offset: null, weigh_ins: [{ date: '2026-11-30', kilograms: 80, pounds: kgToLb(80), id: makeUuid(101) }],
+    });
+    expect((await callTool(handler, 'get_weight_history', range)).rpc.result?.structuredContent?.weigh_ins).toEqual([]);
+    expect((await callTool(handler, 'get_weight_history', { offset: 7 })).rpc.result?.isError).toBe(true);
+  });
+
+  it('requires the exact version and only allows explicit changes to weight, reps or RPE', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    const ids = { set_id: makeUuid(1), workout_id: makeUuid(2), version: 'a'.repeat(32) };
+    repo.getWorkoutSets = vi.fn(async () => Array.from({ length: 101 }, () => ids));
+    const edit = vi.fn<McpRepository['editWorkoutSet']>().mockResolvedValueOnce({ changed: true, reps: 0 }).mockResolvedValue(null);
+    repo.editWorkoutSet = edit;
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    const history = (await callTool(handler, 'get_workout_history', range)).rpc.result?.structuredContent;
+    expect(history?.sets).toHaveLength(100);
+    expect(history?.next_offset).toBe(100);
+    for (const invalid of [{}, { reps: 1.1 }, { reps: -1 }, { reps: 9, completed: true }, { rpe: 11 }, { weight_lb: -1 }, { weight_lb: 1.012 }, { version: '', reps: 9 }]) {
+      expect((await callTool(handler, 'update_workout_set', { ...ids, ...invalid })).rpc.result?.isError).toBe(true);
+    }
+    expect(edit).not.toHaveBeenCalled();
+    const patch = { reps: 0, weight_lb: 0, rpe: null };
+    const corrected = await callTool(handler, 'update_workout_set', { ...ids, ...patch });
+    expect(corrected.rpc.result?.structuredContent).toMatchObject({ changed: true, reps: 0 });
+    expect(edit).toHaveBeenCalledWith(ids.workout_id, ids.set_id, ids.version, patch);
+    const stale = await callTool(handler, 'update_workout_set', { ...ids, ...patch });
+    expect(stale.rpc.result?.isError).toBe(true);
   });
 });

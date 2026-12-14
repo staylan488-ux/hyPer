@@ -92,6 +92,11 @@ const consentIdentity = el('consent-identity');
 const consentScopes = el('consent-scopes');
 const consentAccount = el('consent-account');
 const consentError = el('consent-error');
+const access = {
+  nutrition: el('access-nutrition'),
+  weight: el('access-weight'),
+  workouts: el('access-workouts'),
+};
 const switchButton = el('switch-account');
 const allowButton = el('allow');
 const cancelButton = el('cancel');
@@ -114,6 +119,7 @@ const state = {
   storage: createMemoryStorage(),
   authorizationId: null,
   clientName: null,
+  request: null,
   /** A button is working; every other press waits. */
   busy: false,
   /** The answer is given and the browser is on its way out. */
@@ -169,6 +175,7 @@ function setBusy(button) {
     else control.removeAttribute('aria-disabled');
   }
   if (button) button.setAttribute('aria-busy', 'true');
+  for (const field of Object.values(access)) field.disabled = state.busy;
   emailField.readOnly = state.busy;
   passwordField.readOnly = state.busy;
   if (!state.busy) syncSignInReady();
@@ -210,9 +217,14 @@ function showConsent(details) {
   setBusy(null);
   const name = formatClientName(details.client?.name);
   state.clientName = name;
+  state.request = details;
+  // Do not carry a previous account's choices across Switch account.
+  for (const field of Object.values(access)) {
+    field.selectedIndex = Array.from(field.options).findIndex((option) => option.defaultSelected);
+  }
   const title = name ? `Connect ${name}` : 'Connect an app';
   consentTitle.textContent = title;
-  consentLead.textContent = name ? `${name} will be able to` : 'It will be able to';
+  consentLead.textContent = name ? `Choose what ${name} can do` : 'Choose access';
 
   const origin = formatClientOrigin(details);
   consentOrigin.textContent = origin ?? '';
@@ -456,6 +468,11 @@ async function submitPassword() {
 async function decide(action) {
   if (state.busy || state.leaving) return;
   setError(consentError, null);
+  const choices = Object.fromEntries(Object.entries(access).map(([key, field]) => [key, field.value]));
+  if (action === 'approve' && Object.values(choices).every((value) => value === 'off')) {
+    setError(consentError, 'Choose at least one category or cancel.');
+    return;
+  }
   setBusy(action === 'approve' ? allowButton : cancelButton);
   if (state.preview) {
     pretend(() => {
@@ -488,8 +505,25 @@ async function decide(action) {
     return;
   }
   const outcome = classifyAuthorizationResponse(answer.data);
-  if (outcome.kind === 'redirect') leave(outcome.redirectUrl);
-  else sayHere(ERROR_WORDS.server);
+  if (outcome.kind !== 'redirect') return sayHere(ERROR_WORDS.server);
+  if (action === 'approve') {
+    // Do not hand the agent its code until this exact grant has the chosen access.
+    // A failed save leaves new grants with no tools.
+    try {
+      const clientId = state.request.client.id;
+      const grant = await withTimeout(state.client.rpc('agent_access').eq('client_id', clientId).single());
+      if (grant.error || !grant.data) throw new Error('Grant unavailable');
+      const result = await withTimeout(state.client.rpc('set_agent_access', {
+        p_user_id: state.request.user.id, p_client_id: clientId, p_granted_at: grant.data.granted_at,
+        p_nutrition: choices.nutrition, p_weight: choices.weight, p_workouts: choices.workouts,
+      }));
+      if (result.error) throw result.error;
+    } catch {
+      showProblem('Couldn’t confirm access', 'Open You → Connections in hyPer to check this assistant’s access, then connect again.', null);
+      return;
+    }
+  }
+  leave(outcome.redirectUrl);
 }
 
 /** Signs out of this page and keeps the request, to sign in as someone else. */

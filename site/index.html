@@ -622,21 +622,47 @@
         <p class="pillar__lead" data-reveal data-i="1">hyPer is a remote MCP server as well as an app. Add one address to Claude, ChatGPT or any OAuth 2.1 MCP client, sign in, and your agent can read your day and keep the log with you.</p>
         <p class="pillar__quiet" data-reveal data-i="2">Whatever it writes shows in hyPer under its name, with Undo beside it.</p>
 
-        <div class="address" data-reveal data-i="3">
-          <div class="address__text">
-            <p class="address__label">Server address</p>
-            <code class="address__url" id="mcp-url">https://mcp.thehyper.app</code>
-          </div>
-          <button type="button" class="capsule capsule--quiet capsule--small" data-copy aria-label="Copy the server address">
-            <span class="capsule__label">Copy</span>
-          </button>
-        </div>
+        <details class="connection" data-reveal data-i="3">
+          <summary>Connect an assistant</summary>
+          <p class="pillar__quiet">Paste the setup prompt into Claude Code, Codex or Antigravity. Your agent can set up the connection, then you sign in to approve access.</p>
+          <div class="setup">
+            <button type="button" class="capsule" data-copy="prompt">
+              <span class="capsule__label">Copy prompt</span>
+            </button>
+            <details class="setup-preview">
+              <summary>View prompt</summary>
+              <p id="mcp-prompt">Connect this assistant to hyPer at https://mcp.thehyper.app using remote MCP (Streamable HTTP) and OAuth 2.1 with dynamic client registration.
 
-        <dl class="scope" data-reveal data-i="4">
-          <div><dt>Reads</dt><dd>Your food diary, daily targets and recent weigh-ins.</dd></div>
-          <div><dt>Writes</dt><dd>Food and weigh-ins. It can save or edit meals, and edit or delete food entries.</dd></div>
-          <div><dt>Control</dt><dd>You approve each agent by signing in, and can disconnect it anytime from hyPer.</dd></div>
-        </dl>
+Check for this URL first, including inherited connectors. Reuse an existing connection. If missing, add it to your own user settings only. Leave project files, other servers and approval settings alone. Never overwrite an existing entry.
+
+Use your built-in setup or the matching command for this client only.
+Claude Code — claude mcp add --transport http --scope user hyper https://mcp.thehyper.app
+Codex — codex mcp add hyper --url https://mcp.thehyper.app
+Antigravity — agy mcp add --type http hyper https://mcp.thehyper.app
+
+Start OAuth if needed and let me sign in and approve access in the browser. Never ask for passwords, tokens or codes in chat.
+
+Verify the authenticated hyPer tool list without reading or changing my data. Look for any enabled tool such as get_day_summary, get_weight_history or get_workout_history. Only report success after verification. If you need a restart or cannot configure yourself, tell me the shortest next step for this app.</p>
+            </details>
+          </div>
+
+          <p class="pillar__quiet">For manual setup, add this address in your assistant’s MCP settings.</p>
+          <div class="address">
+            <div class="address__text">
+              <p class="address__label">Server address</p>
+              <code class="address__url" id="mcp-url">https://mcp.thehyper.app</code>
+            </div>
+            <button type="button" class="capsule capsule--quiet capsule--small" data-copy aria-label="Copy the server address">
+              <span class="capsule__label">Copy</span>
+            </button>
+          </div>
+
+          <dl class="scope">
+            <div><dt>Reads</dt><dd>Your food diary, daily targets, weigh-ins and completed lifting sets, depending on the access you choose.</dd></div>
+            <div><dt>Writes</dt><dd>With permission, your assistant can save meals, log weigh-ins, edit or delete food entries and correct logged sets.</dd></div>
+            <div><dt>Control</dt><dd>Choose access when you sign in. Change it or disconnect your assistant in hyPer under You → Connections.</dd></div>
+          </dl>
+        </details>
       </div>
 
       <div class="pillar__stage" data-reveal data-i="1">
@@ -678,6 +704,10 @@
             <li data-tool="update_food_log">update_food_log</li>
             <li data-tool="delete_food_log">delete_food_log</li>
             <li data-tool="log_body_weight">log_body_weight</li>
+            <li data-tool="get_nutrition_summary">get_nutrition_summary</li>
+            <li data-tool="get_weight_history">get_weight_history</li>
+            <li data-tool="get_workout_history">get_workout_history</li>
+            <li data-tool="update_workout_set">update_workout_set</li>
           </ul>
           <p class="artifact__foot">Sample data</p>
         </div>

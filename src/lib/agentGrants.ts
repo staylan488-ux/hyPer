@@ -2,17 +2,35 @@
 // Pure formatting and Supabase Auth OAuth grant helpers shared across native and tests.
 import { format } from 'date-fns';
 
+import type { AgentAccess } from '../../supabase/functions/mcp/types';
 import { supabase } from '@/lib/supabase';
+
+export type { AgentAccess };
 
 /** The remote MCP endpoint users paste into Claude, ChatGPT or another MCP app. */
 export const MCP_SERVER_URL = 'https://mcp.thehyper.app';
 export const MCP_SERVER_HOST = 'mcp.thehyper.app';
+
+/** Public instructions only. The static page's selectable copy is checked against this in tests. */
+export const MCP_SETUP_PROMPT = `Connect this assistant to hyPer at ${MCP_SERVER_URL} using remote MCP (Streamable HTTP) and OAuth 2.1 with dynamic client registration.
+
+Check for this URL first, including inherited connectors. Reuse an existing connection. If missing, add it to your own user settings only. Leave project files, other servers and approval settings alone. Never overwrite an existing entry.
+
+Use your built-in setup or the matching command for this client only.
+Claude Code — claude mcp add --transport http --scope user hyper ${MCP_SERVER_URL}
+Codex — codex mcp add hyper --url ${MCP_SERVER_URL}
+Antigravity — agy mcp add --type http hyper ${MCP_SERVER_URL}
+
+Start OAuth if needed and let me sign in and approve access in the browser. Never ask for passwords, tokens or codes in chat.
+
+Verify the authenticated hyPer tool list without reading or changing my data. Look for any enabled tool such as get_day_summary, get_weight_history or get_workout_history. Only report success after verification. If you need a restart or cannot configure yourself, tell me the shortest next step for this app.`;
 
 export interface AgentGrant {
   clientId: string;
   name: string;
   host: string | null;
   grantedAt: string;
+  access?: AgentAccess;
 }
 
 export interface OAuthGrantLike {
@@ -25,6 +43,7 @@ export interface OAuthGrantLike {
 }
 
 type OAuthClientLike = {
+  rpc?: (name: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
   auth?: {
     oauth?: {
       listGrants?: () => Promise<{ data: OAuthGrantLike[] | null; error: unknown }>;
@@ -131,7 +150,32 @@ export async function listAgentGrants(
   const normalized = (data ?? [])
     .map((grant) => normalizeAgentGrant(grant))
     .filter((grant): grant is AgentGrant => grant !== null);
-  return sortAgentGrants(normalized);
+  const grants = sortAgentGrants(normalized);
+  if (!grants.length || !client.rpc) return grants;
+  // Keep disconnect available even if the permissions service is offline.
+  try {
+    const { data, error } = await client.rpc('agent_access');
+    if (error || !Array.isArray(data)) return grants;
+    return grants.map((grant) => {
+      const row = data.find((item) => item.client_id === grant.clientId);
+      if (!row) return grant;
+      const { nutrition, weight, workouts } = row;
+      return { ...grant, grantedAt: row.granted_at, access: { nutrition, weight, workouts } };
+    });
+  } catch {
+    return grants;
+  }
+}
+
+export async function setAgentAccess(userId: string, grant: AgentGrant, access: AgentAccess,
+  client: OAuthClientLike = supabase as unknown as OAuthClientLike,
+): Promise<void> {
+  if (!client.rpc || !grant.access) throw new Error('Refresh Connections first.');
+  const { error } = await client.rpc('set_agent_access', {
+    p_user_id: userId, p_client_id: grant.clientId, p_granted_at: grant.grantedAt,
+    p_nutrition: access.nutrition, p_weight: access.weight, p_workouts: access.workouts,
+  });
+  if (error) throw error;
 }
 
 /** Revokes a connected OAuth agent's grant and active sessions. */
