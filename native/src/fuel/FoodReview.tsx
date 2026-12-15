@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActionSheetIOS, Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -15,6 +15,7 @@ import {
   foodMacroLine,
   getCompatibleMeasurementUnits,
   servingsForAmount,
+  servingsToLog,
   type MeasurementUnit,
 } from '@/lib/foodUnits';
 import { createMealIngredient } from '@/lib/mealComposition';
@@ -25,7 +26,7 @@ import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FigureInput } from '~/components/FigureInput';
-import { FieldRow, FormNote } from '~/components/Form';
+import { FieldRow, FormNote, type TextField } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { RollingText } from '~/components/RollingText';
 import { Hairline, Row } from '~/components/Row';
@@ -116,6 +117,8 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
   const [amountBlurred, setAmountBlurred] = useState(false);
   const [editingCalories, setEditingCalories] = useState(false);
   const [calorieDraft, setCalorieDraft] = useState('');
+  const calorieField = useRef<TextField>(null);
+  const amountBeforeCalories = useRef(initial.amount);
   const [error, setError] = useState<string | null>(null);
   // one retry-safe id until this entry's save is confirmed
   const [pending] = useState(createPendingEntryId);
@@ -123,11 +126,12 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
   const canTargetCalories = Number.isFinite(food.calories) && food.calories > 0;
   const calorieDraftInvalid = editingCalories && amountForCalories(food, calorieDraft, unit) === null;
   const servings = servingsForAmount(food, amount, unit);
-  const invalid = amountError(food, amount, unit);
+  const portion = servings === null || purpose === 'ingredients' ? servings : servingsToLog(servings);
+  const invalid = portion === 0 ? 'This amount is too small to log. Enter at least 0.01 servings.' : amountError(food, amount, unit);
   const shownInvalid = invalid && (amount.trim() !== '' || amountBlurred) ? invalid : null;
-  const kcal = servings === null ? 0 : Math.round(food.calories * servings);
-  const protein = servings === null ? 0 : Math.round(food.protein * servings);
-  const weightEquivalent = servings !== 1 ? equivalentWeightLabel(food, servings, unit) : null;
+  const kcal = portion === null ? 0 : Math.round(food.calories * portion);
+  const protein = portion === null ? 0 : Math.round(food.protein * portion);
+  const weightEquivalent = portion !== 1 ? equivalentWeightLabel(food, portion, unit) : null;
   // With one unit there is no choice to offer: the amount says what it counts,
   // in the food's own word when one serving is one of it ("1 scoop").
   const ownUnit = food.serving_unit?.trim();
@@ -136,7 +140,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
       ? undefined
       : ownUnit && ownUnit.toLowerCase() !== 'serving' && Number(food.serving_size) === 1
         ? ownUnit
-        : parseFloat(amount) === 1
+        : servings === 1
           ? 'serving'
           : 'servings';
   const basis = foodBasisLabel(food);
@@ -163,21 +167,28 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
     haptics.tap();
     setHelperOpen(false);
     setAmountBlurred(false);
+    amountBeforeCalories.current = amount;
     setCalorieDraft(kcal > 0 ? String(kcal) : '');
     setEditingCalories(true);
   };
 
   const updateCalorieTarget = (value: string) => {
     setCalorieDraft(value);
-    const nextAmount = amountForCalories(food, value, unit);
-    if (nextAmount === null) return;
+    // An invalid draft must never leave the last *prefix* ready to log.
+    // Keep the original amount until the whole number can be converted.
+    const nextAmount = amountForCalories(food, value, unit) ?? amountBeforeCalories.current;
     setAmountBlurred(false);
     setAmount(nextAmount);
     onAmountChange?.(servingsForAmount(food, nextAmount, unit));
   };
 
+  const finishCalorieTarget = () => {
+    // Clearing cancels the edit. Keep other invalid drafts visible for correction.
+    if (!calorieDraftInvalid || !calorieDraft.trim()) setEditingCalories(false);
+  };
+
   const save = async () => {
-    if (servings === null || calorieDraftInvalid || saving) return;
+    if (servings === null || invalid || helperOpen || calorieDraftInvalid || saving) return;
     if (purpose === 'ingredients') {
       const failure = tryAddReviewIngredient(actions.addIngredients, food, servings);
       if (failure) {
@@ -284,16 +295,15 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
               onAmountChange?.(servingsForAmount(food, converted, unit));
             } else {
               setUnit('serving');
-              setAmount(String(next));
-              onAmountChange?.(next);
+              const count = servingsToLog(next);
+              setAmount(String(count));
+              onAmountChange?.(count);
             }
           }}
         />
       </View>
 
-      <WhenBlock disabled={saving} />
-
-      {/* One fact for VoiceOver: what this entry adds (tappable to work backwards from calories). */}
+      {/* The amount and its result stay together above the number pad. */}
       {editingCalories ? (
         <View style={{ paddingHorizontal: space.gutter, marginTop: 28 }}>
           <BlancText variant="secondary" tone="graphite">
@@ -301,17 +311,20 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
           </BlancText>
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 2, ...(large ? { flexWrap: 'wrap' } : null) }}>
             <FigureInput
+              ref={calorieField}
               value={calorieDraft}
               fontSize={56}
               autoFocus
               selectTextOnFocus
+              // On iOS a newly mounted field can get focus before it can select.
+              onFocus={() => requestAnimationFrame(() => calorieField.current?.setSelection(0, calorieDraft.length))}
               keyboardType="decimal-pad"
               maxLength={6}
               placeholder={kcal > 0 ? String(kcal) : '–'}
               accessibilityLabel="Target calories"
               onChangeText={updateCalorieTarget}
-              onBlur={() => setEditingCalories(false)}
-              onSubmitEditing={() => setEditingCalories(false)}
+              onBlur={finishCalorieTarget}
+              onSubmitEditing={finishCalorieTarget}
             />
             <View style={large ? { flexShrink: 1 } : undefined}>
               <BlancText variant="secondary" tone="graphite">
@@ -383,6 +396,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
       {calorieDraftInvalid && calorieDraft.trim() !== '' ? (
         <FormNote alert>Enter a valid calorie target greater than zero.</FormNote>
       ) : null}
+      <WhenBlock disabled={saving} />
       {error ? <FormNote alert>{error}</FormNote> : null}
       {!error && helperOpen ? <FormNote>Convert and apply the amount typed above, or clear it to log.</FormNote> : null}
 
@@ -393,7 +407,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
           fill
           onPress={() => void save()}
           busy={saving}
-          disabled={servings === null || calorieDraftInvalid || helperOpen}
+          disabled={Boolean(invalid) || calorieDraftInvalid || helperOpen}
         />
       </View>
     </View>

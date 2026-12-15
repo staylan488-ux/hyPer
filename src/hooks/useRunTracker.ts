@@ -485,7 +485,9 @@ export function useRunTracker(): UseRunTracker {
   return {
     state,
     finishedRun,
-    nowMs,
+    // A fix can land just before the next UI tick. Never divide its new
+    // distance by an older elapsed time, especially just after a split.
+    nowMs: Math.max(nowMs, state?.lastSampleMs ?? 0, state?.lastAcceptedMs ?? 0, state?.lapStartMs ?? 0),
     gpsError,
     resumable,
     paused: state != null && isPaused(state),

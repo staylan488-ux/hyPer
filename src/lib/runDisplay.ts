@@ -52,7 +52,7 @@ export const CUSTOM_AUTO_LAP_MAX_M = 100_000;
 export function isAutoLapValid(choice: AutoLapChoice, customMetres: string): boolean {
   if (choice !== 'custom') return true;
   const metres = Number(customMetres);
-  return Number.isFinite(metres) && metres >= CUSTOM_AUTO_LAP_MIN_M && metres <= CUSTOM_AUTO_LAP_MAX_M;
+  return /^\d+$/.test(customMetres.trim()) && metres >= CUSTOM_AUTO_LAP_MIN_M && metres <= CUSTOM_AUTO_LAP_MAX_M;
 }
 
 /** The split distance a run starts with: null for manual splits only. */
@@ -99,11 +99,21 @@ export function isRunResting(state: TrackerState): boolean {
 /**
  * The pace a live run shows: the current split's average, else the whole
  * run's average. Instantaneous pace jitters by a minute a mile between
- * samples and is the reading GPS bias distorts most. Null while resting.
+ * samples and is the reading GPS bias distorts most. No live reading while
+ * resting or without a recent fix.
  */
 export function livePaceSecPerMile(state: TrackerState, nowMs: number): number | null {
-  if (isRunResting(state)) return null;
+  if (isRunResting(state) || isGpsWeak(state, nowMs)) return null;
   return currentLapAveragePaceSecPerMile(state, nowMs) ?? averagePaceSecPerMile(state, nowMs);
+}
+
+/** A steady pace can look unchanged after Split. Show the same lap as the
+ * running screen, advancing only when the tracker accepts the split. */
+export function runActivityPace(state: TrackerState, nowMs: number): string {
+  const pace = formatRunPace(livePaceSecPerMile(state, nowMs));
+  if (state.config.mode !== 'intervals' || isRunResting(state)) return pace ?? '—';
+  const reading = pace ?? RUN_STATUS_LABELS[runStatus(state, nowMs)];
+  return `Lap ${state.laps.length + 1} · ${reading}`;
 }
 
 /**
@@ -173,12 +183,14 @@ export function isRestSegment(segment: { raw: Record<string, unknown> | null }):
 
 /** A split's pace, or null for a rest or a split too short to pace. */
 export function splitPaceSecPerMile(split: RunSplitRow): number | null {
-  return split.isRest ? null : paceSecondsPerMile(split.distanceM, split.durationS);
+  // History stores whole metres and seconds. On short splits even half a
+  // metre can make the summary and the saved pace look quite different.
+  return split.isRest ? null : paceSecondsPerMile(Math.round(split.distanceM), Math.round(split.durationS));
 }
 
 /** The finished run's average pace. */
 export function finishedRunPace(run: FinishedRun): string | null {
-  return formatRunPace(paceSecondsPerMile(run.totalDistanceM, run.elapsedS));
+  return formatRunPace(paceSecondsPerMile(Math.round(run.totalDistanceM), run.elapsedS));
 }
 
 /** "12:04" for a duration, or a dash. */

@@ -31,29 +31,42 @@ const Box = ({ children }: PropsWithChildren) => createElement('div', null, chil
 const Capsule = ({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) =>
   createElement('button', { onClick: onPress, disabled }, title);
 const getSession = vi.fn();
+const suggest = vi.fn();
+const app = create(() => ({ nutritionProfile: { goal: 'maintain' } as { goal: string } | null, macroTarget: null }));
 
 const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnType<typeof createElement> }>('app/targets-coach.tsx', {
   'expo-router': { router: { back: () => {}, replace: () => {} } },
   'react-native': { Keyboard: { dismiss: () => {} }, ScrollView: Box, TextInput: () => null, View: Box },
   '@/lib/healthWeights': { getBodyWeightHistorySince: async () => [] },
-  '@/lib/nutritionCoach': { buildCoachContext: () => ({}), coachSource: () => 'gemini', coachTrendKgPerWeek: () => null, requestTargetSuggestion: vi.fn() },
+  '@/lib/nutritionCoach': { buildCoachContext: () => ({}), coachSource: () => 'gemini', coachTrendKgPerWeek: () => null, requestTargetSuggestion: suggest },
   '@/lib/photoAnalysis': { COACH_GOALS_KEY: 'coach-goals' },
   '@/lib/supabase': { supabase: { auth: { getSession } } },
   '@/lib/weightTrend': { buildWeightTrend: () => null },
-  '@/stores/appStore': { useAppStore: create(() => ({ nutritionProfile: { goal: 'maintain' }, macroTarget: null })) },
+  '@/stores/appStore': { useAppStore: app },
   '~/components/BlancText': { BlancText: Box },
   '~/components/Capsule': { Capsule },
   '~/components/Form': { FieldArea: Box, FormNote, ToggleRow: () => null },
   '~/components/GlassButton': { GlassButton: () => null },
   '~/components/Label': { Label: Box },
-  '~/components/Row': { Row: () => null },
+  '~/components/Row': { Row: Capsule },
   '~/lib/accessibility': { ...silentAccessibility, announce, useAnnounce },
   // Allowed before: the request goes straight out.
   '~/lib/aiConsent': { askAiConsent: async () => true },
   '~/lib/haptics': { haptics: { error: () => {}, success: () => {} } },
   '~/lib/leaveGuard': { useLeaveGuard: () => {} },
   '~/platform/previewFlag': { isPreviewActive: () => false },
-  '~/lib/you': { stageTargets: () => {}, useWeightStore: create(() => ({ history: [] })) },
+  '~/lib/you': { useWeightStore: create(() => ({ history: [] })) },
+  '~/components/TargetsEditor': {
+    TargetsEditor: ({ review }: { review: { draft: { calories: number }; coach: { rationale: string } } }) =>
+      createElement('p', null, review.draft.calories, ' ', review.coach.rationale),
+  },
+  './targets-calculate': {
+    default: ({ onProfileSaved }: { onProfileSaved: (failed: boolean) => void }) =>
+      createElement('button', { onClick: () => {
+        app.setState({ nutritionProfile: { goal: 'maintain' } });
+        onProfileSaved(true);
+      } }, 'Finish setup'),
+  },
   '~/theme/blanc': { space: { gutter: 16 }, type: { fieldLines: {} }, useBlanc: () => ({ ink: '#000', upcoming: '#777', ground: '#fff' }) },
 });
 
@@ -62,6 +75,8 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   announce.mockClear();
+  suggest.mockClear();
+  app.setState({ nutritionProfile: { goal: 'maintain' } });
   // Own storage, as the other suites do: from Node 25, Node's built-in
   // localStorage (undefined without --localstorage-file) hides happy-dom's.
   const data = new Map<string, string>([['coach-goals', 'Keep my weight while getting stronger']]);
@@ -81,7 +96,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Suggest targets after a failed request', () => {
+describe('Suggest targets', () => {
+  it('returns to the goal after profile setup and waits for an explicit request', async () => {
+    app.setState({ nutritionProfile: null });
+    await act(async () => { root.render(createElement(TargetsCoachSheet)); });
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('Finish setup');
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('weigh-in failed');
+    expect(host.querySelector('button')!.disabled).toBe(false);
+    expect(suggest).not.toHaveBeenCalled();
+  });
+
+  it('reviews the proposed calories and explanation in the open sheet', async () => {
+    getSession.mockResolvedValue({ data: { session: { access_token: 'test', user: { id: 'sample' } } } });
+    suggest.mockResolvedValue({ calories: 2160, protein: 150, carbs: 255, fat: 60, rationale: 'Sample rationale' });
+    await act(async () => { root.render(createElement(TargetsCoachSheet)); });
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toBe('2160 Sample rationale');
+  });
+
   it('shows the error and announces it to VoiceOver once', async () => {
     getSession.mockResolvedValue({ data: { session: null } });
     await act(async () => {

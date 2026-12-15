@@ -268,11 +268,11 @@ export function useTodayPlan(): TodayPlan {
   const aheadLoading = scheduleLoading || scheduleWorkoutsLoading;
   const aheadKnown = Boolean(userId) && !aheadLoading && !scheduleError;
   const nextDay =
-    userId && !fromSeed && (hero.kind === 'rest' || hero.kind === 'done') && aheadKnown
+    userId && workoutMode !== 'flexible' && !fromSeed && (hero.kind === 'rest' || hero.kind === 'done') && aheadKnown
       ? nextPlannedDay({ activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey })
       : null;
   // A plan shown from the phone's copy shows the next session that copy kept.
-  const next = userId ? (fromSeed ? launchSeed?.next ?? null : nextDay?.label ?? null) : null;
+  const next = userId && workoutMode !== 'flexible' ? (fromSeed ? launchSeed?.next ?? null : nextDay?.label ?? null) : null;
   // The session up next: today's, or after a rest day or a day trained, the
   // next planned one. undefined while unknown (loading, a plan shown from the
   // phone's copy, or the completions failed to load); null when there is none
@@ -334,6 +334,11 @@ export function useTodayPlan(): TodayPlan {
       }
       return;
     }
+    // The live card replaces both finished records. On a second finish
+    // today their account, date and refresh time can all be unchanged.
+    // Forget the earlier read while the live card is up so both records
+    // share one fresh read when they return.
+    if (driverPlan.hero.kind === 'resume') finishedRead = null;
     if (state.userId !== currentUserId || !sameTodayPlan(state.plan, driverPlan)) {
       useTodayPlanStore.setState({ userId: currentUserId, plan: driverPlan });
     }
@@ -431,14 +436,13 @@ export function useFinishedToday(done: boolean): FinishedToday | null | undefine
   const userId = useAuthStore((state) => state.user?.id);
   const dayKey = useAccountDay((state) => state.dayKey);
   const refreshedAt = useAccountDay((state) => state.refreshedAt);
-  const currentWorkout = useAppStore((state) => state.currentWorkout);
+  const workoutsRevision = useWorkoutsRevision((state) => state.revision);
   const month = useHistoryStore((state) => state.month);
   const workouts = useHistoryStore((state) => state.workouts);
   const plans = useHistoryStore((state) => state.plans);
   // Only this month's History holds today; never move History off the month it shows.
   const thisMonth = format(month, 'yyyy-MM') === dayKey.slice(0, 7);
-  // As useTodayPlan: a refresh, or starting or finishing a session, reads again.
-  const key = `${userId}:${dayKey}:${refreshedAt}:${currentWorkout?.id ?? ''}:${currentWorkout?.completed ?? ''}:${thisMonth ? 'history' : 'own'}`;
+  const key = `${userId}:${dayKey}:${refreshedAt}:${workoutsRevision}:${thisMonth ? 'history' : 'own'}`;
   const ownRead = useTodayMonth((state) => (state.key === key ? state.workouts : null));
   const [settled, setSettled] = useState<string | null>(null);
 

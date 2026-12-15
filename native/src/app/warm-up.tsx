@@ -76,9 +76,9 @@ export default function WarmUpSheet() {
       <SheetHeader title={title} subtitle={movement?.name} />
 
       {steps.length > 0 ? (
-        <Section title="Warm-up sets" style={{ marginTop: 18 }}>
+        <Section title="Warm-up sets" note="lb × reps" style={{ marginTop: 18 }}>
           <Label>{steps.map(stepRow)}</Label>
-          <FormNote>Tick them off as you go. They aren’t logged, so they stay out of your volume and last time.</FormNote>
+          <FormNote>Check off each warm-up as you go. Only working sets count toward your volume and appear in your history.</FormNote>
         </Section>
       ) : null}
 

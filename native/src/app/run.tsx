@@ -28,6 +28,7 @@ import {
   gpsDiagnosticsExport,
   isAutoLapValid,
   livePaceSecPerMile,
+  runActivityPace,
   runLocationBlock,
   runSaveErrorMessage,
   runStatus,
@@ -41,6 +42,7 @@ import {
   currentLapDistanceM,
   currentLapSeconds,
   elapsedSeconds,
+  lapActiveSeconds,
   type FinishedRun,
   type RunMode,
   type TrackerState,
@@ -104,8 +106,8 @@ export default function RunScreen() {
 
   // The lock screen and Dynamic Island follow every tick (the module sends at
   // most one update every 3 seconds; iOS ticks the clock in between). The
-  // widget reads "—" as no pace yet, so these keep the em dash.
-  const paceLabel = running ? (formatRunPace(livePaceSecPerMile(state, tracker.nowMs)) ?? '—') : null;
+  // widget reads "—" as no pace yet. The splits readout includes the lap.
+  const paceLabel = running ? runActivityPace(state, tracker.nowMs) : null;
   const averageLabel = running ? (formatRunPace(averagePaceSecPerMile(state, tracker.nowMs)) ?? '—') : null;
   const elapsedS = running ? elapsedSeconds(state, tracker.nowMs) : 0;
   useEffect(() => {
@@ -284,7 +286,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
                       label="Distance"
                       unit="m"
                       value={customMetres}
-                      onChangeText={(text) => setCustomMetres(text.replace(/[^0-9]/g, ''))}
+                      onChangeText={setCustomMetres}
                       keyboardType="number-pad"
                       invalid={!valid}
                       accessibilityLabel="Custom split distance in metres"
@@ -293,7 +295,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
                 ) : null}
               </Label>
               <FormNote alert={!valid}>
-                {valid ? 'Tap Split anytime, or let distance split for you, hands free.' : 'Enter 10–100,000 m.'}
+                {valid ? 'Tap Split anytime, or let distance split for you, hands free.' : 'Enter a whole number from 10 to 100,000 m.'}
               </FormNote>
             </Section>
           ) : null}
@@ -345,11 +347,12 @@ function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
   const status = runStatus(state, now);
   // Only weak GPS is a warning; resting and finding GPS are not.
   const alert = status === 'weak';
-  // A rest lap has no pace; its clock is the figure worth reading.
-  const restHero = tracker.resting && intervals;
+  // A pause freezes the run clock. Show how long the break has lasted
+  // without adding it to the active time below.
+  const restSeconds = state.pausedAtMs == null ? currentLapSeconds(state, now) : Math.max(0, now - state.pausedAtMs) / 1000;
   const pace = formatRunPace(livePaceSecPerMile(state, now)) ?? '–';
-  const [figure, unit] = restHero ? [formatRunClock(currentLapSeconds(state, now)), ''] : splitFigure(pace);
-  const caption = restHero ? 'Rest' : tracker.resting ? 'Paused' : intervals ? 'Lap pace' : 'Pace';
+  const [figure, unit] = tracker.resting ? [formatRunClock(restSeconds), ''] : splitFigure(pace);
+  const caption = tracker.resting ? (intervals ? 'Rest' : 'Paused for') : intervals ? 'Lap pace' : 'Pace';
   const lastLap = state.laps.length > 0 ? state.laps[state.laps.length - 1] : null;
 
   // VoiceOver hears the GPS line change: on the way in, at the lock (the
@@ -372,7 +375,7 @@ function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
     const lap = count > lapsHeard.current ? state.laps[count - 1] : null;
     lapsHeard.current = count;
     if (!lap || lap.kind !== 'work') return;
-    announce(`Split ${lap.index}, ${spokenRun(`${formatRunClock((lap.endedAtMs - lap.startedAtMs) / 1000)} · ${formatRunDistance(lap.distanceM)}`)}`);
+    announce(`Split ${lap.index}, ${spokenRun(`${formatRunClock(lapActiveSeconds(lap))} · ${formatRunDistance(lap.distanceM)}`)}`);
   }, [state.laps]);
 
   const body = (
@@ -405,7 +408,7 @@ function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
       {/* At the accessibility text sizes this scrolls, so it grows from its content. */}
       <View style={{ ...(large ? { flexGrow: 1, paddingVertical: 16 } : { flex: 1 }), justifyContent: 'center', paddingHorizontal: space.gutter }}>
         {/* One fact for VoiceOver: "Lap pace, 7 minutes 59 seconds per mile". */}
-        <View accessible accessibilityLabel={tracker.resting && !restHero ? caption : `${caption}, ${spokenRun(restHero ? figure : pace)}`}>
+        <View accessible accessibilityLabel={`${caption}, ${spokenRun(tracker.resting ? figure : pace)}`}>
           <BlancText variant="secondary" tone="graphite">
             {caption}
           </BlancText>
@@ -439,8 +442,8 @@ function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
               {/* Shown once there is a split to show. */}
               {lastLap ? (
                 <Detail
-                  label="Last split"
-                  value={`${formatRunClock((lastLap.endedAtMs - lastLap.startedAtMs) / 1000)} · ${formatRunDistance(lastLap.distanceM)}`}
+                  label={lastLap.kind === 'rest' ? 'Last rest' : 'Last split'}
+                  value={`${formatRunClock(lapActiveSeconds(lastLap))} · ${formatRunDistance(lastLap.distanceM)}`}
                 />
               ) : null}
             </View>

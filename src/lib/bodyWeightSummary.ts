@@ -2,7 +2,7 @@
 // at two decimals, the latest weigh-in and the Log weight sheet's draft.
 import { format } from 'date-fns';
 
-import { normalizeDecimalText, parseDecimal } from '@/lib/decimalText';
+import { parseDecimalField } from '@/lib/decimalText';
 import { lbsToKg } from '@/lib/nutritionCalculator';
 import { kgToUnit, type WeightUnit } from '@/lib/weightDisplayCore';
 
@@ -40,14 +40,15 @@ export function lastWeighInLabel(
 
 /** A typed weigh-in in kilograms, or a message saying what to fix. */
 export function parseWeighIn(draft: string, unit: WeightUnit): { kilograms: number } | { error: string } {
-  const entered = parseDecimal(draft);
+  const entered = parseDecimalField(draft);
+  if (/[.,].*[.,]/.test(draft)) return { error: 'Use just one decimal point or comma.' };
   if (!Number.isFinite(entered) || entered <= 0) return { error: 'Enter a weight first.' };
   return { kilograms: unit === 'lb' ? lbsToKg(entered) : entered };
 }
 
 /** A typed weigh-in carried across a unit switch, to one decimal. */
 export function convertWeighInDraft(draft: string, from: WeightUnit, to: WeightUnit): string {
-  const entered = Number(normalizeDecimalText(draft));
+  const entered = parseDecimalField(draft);
   if (from === to || !draft.trim() || !Number.isFinite(entered)) return draft;
   const kilograms = from === 'lb' ? lbsToKg(entered) : entered;
   return String(Math.round(kgToUnit(kilograms, to) * 10) / 10);

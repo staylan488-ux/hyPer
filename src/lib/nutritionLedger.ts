@@ -1,5 +1,5 @@
 // How the day's food entries read.
-import { roundestAmount } from '@/lib/foodUnits';
+import { portionUnit, roundestAmount } from '@/lib/foodUnits';
 import { getLogTimestamp } from '@/lib/nutritionLogUtils';
 
 export function sourceLabel(source?: string): string {
@@ -27,7 +27,7 @@ export function servingLabel(log: ServingLike): string {
   if (unit?.toLowerCase() === 'meal' && servingSize === 1) return `${log.servings} meal${Number(log.servings) !== 1 ? 's' : ''}`;
   if (unit && unit.toLowerCase() !== 'serving') {
     const amount = roundestAmount(servingSize * log.servings, log.servings, (value) => value / servingSize);
-    return `${amount} ${unit}`;
+    return `${amount} ${portionUnit(unit, amount)}`;
   }
   return `${log.servings} serving${log.servings !== 1 ? 's' : ''}`;
 }

@@ -1,5 +1,5 @@
 // Amounts and units on the food review.
-import { parseDecimal } from '@/lib/decimalText';
+import { parseDecimalField } from '@/lib/decimalText';
 import {
   computeAmountFromServings,
   computeServingsFromAmount,
@@ -20,7 +20,7 @@ export function formatMacroInput(value: number): string {
 /** An amount for an input field: up to two decimals, trailing zeros dropped. */
 export function formatMeasurementAmount(value: number): string {
   if (!Number.isFinite(value)) return '';
-  const rounded = Math.round(value * 100) / 100;
+  const rounded = savedHundredths(value) / 100;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
 }
 
@@ -33,6 +33,11 @@ function savedHundredths(servings: number): number {
   return Math.round(servings * 100 + 1e-7);
 }
 
+/** The portion a diary entry can hold. Ingredients retain full precision. */
+export function servingsToLog(servings: number): number {
+  return savedHundredths(servings) / 100;
+}
+
 /**
  * A logged amount for display: the roundest of whole, one decimal or two that
  * saves as the same servings. Servings are saved with two decimals, so 150 g
@@ -41,7 +46,7 @@ function savedHundredths(servings: number): number {
 export function roundestAmount(amount: number, servings: number, servingsFor: (amount: number) => number | null): number {
   const saved = savedHundredths(servings);
   for (const scale of [1, 10]) {
-    const candidate = Math.round(amount * scale) / scale;
+    const candidate = Math.round(amount * scale + 1e-7) / scale;
     const back = candidate > 0 ? servingsFor(candidate) : null;
     if (back !== null && savedHundredths(back) === saved) return candidate;
   }
@@ -60,7 +65,7 @@ export function servingsForCalories(food: Pick<Food, 'calories'>, caloriesText: 
   if (!Number.isFinite(food.calories) || food.calories <= 0) return null;
   const trimmed = caloriesText.trim();
   const normalized = GROUPED_THOUSANDS_PATTERN.test(trimmed) ? trimmed.replace(/,/g, '') : trimmed;
-  const calories = parseDecimal(normalized);
+  const calories = parseDecimalField(normalized);
   if (!Number.isFinite(calories) || calories <= 0) return null;
   const servings = calories / food.calories;
   if (!Number.isFinite(servings) || servings <= 0 || servings > MAX_CALORIE_TARGET_SERVINGS) return null;
@@ -98,7 +103,7 @@ export function amountForServings(food: Basis, servings: number, unit: Measureme
   const saved = savedHundredths(servings);
   for (const decimals of [0, 1, 2, 3, 4]) {
     const scale = 10 ** decimals;
-    const candidate = Math.round(raw * scale) / scale;
+    const candidate = Math.round(raw * scale + 1e-7) / scale;
     if (candidate <= 0) continue;
     const back = computeServingsFromAmount({
       amount: candidate,
@@ -131,7 +136,7 @@ export function equivalentWeightLabel(food: Basis, servings: number | null, unit
 
 /** Servings of the food for an amount in a unit; null when it cannot convert or is not above zero. */
 export function servingsForAmount(food: Basis, amountText: string, unit: MeasurementUnit): number | null {
-  const amount = parseDecimal(amountText);
+  const amount = parseDecimalField(amountText);
   if (unit === 'serving') return Number.isFinite(amount) && amount > 0 ? amount : null;
   return computeServingsFromAmount({
     amount,
@@ -143,7 +148,7 @@ export function servingsForAmount(food: Basis, amountText: string, unit: Measure
 
 /** The error under the amount, or null. */
 export function amountError(food: Basis, amountText: string, unit: MeasurementUnit): string | null {
-  const amount = parseDecimal(amountText);
+  const amount = parseDecimalField(amountText);
   if (!Number.isFinite(amount) || amount <= 0) return 'Enter a valid amount greater than zero.';
   if (servingsForAmount(food, amountText, unit) === null) {
     return `Can't convert ${unit} to ${food.serving_unit || 'serving'} for this food.`;
@@ -168,11 +173,18 @@ export function amountForUnit(food: Basis, amountText: string, from: Measurement
   return next === null ? amountText : formatMeasurementAmount(next);
 }
 
+/** Countable portions only. Preserve measurement symbols and package labels as supplied. */
+export function portionUnit(unit: string, amount: number): string {
+  const match = /^(piece|slice|scoop|packet|bowl|cup|bar|egg|serving|portion|bottle|can|container|stick|bag|pouch|sachet)s?$/i.exec(unit);
+  return match ? match[1] + (amount > 1 ? 's' : '') : unit;
+}
+
 /** "per 1 cup (240 g)" or "per 100 g". */
 export function foodBasisLabel(food: Pick<Food, 'serving_size' | 'serving_unit' | 'serving_label'>): string {
-  return food.serving_label
-    ? `per ${food.serving_label} (${formatMeasurementAmount(food.serving_size || 1)} ${food.serving_unit || 'g'})`
-    : `per ${formatMeasurementAmount(food.serving_size || 1)} ${food.serving_unit || 'serving'}`;
+  const size = food.serving_size || 1;
+  const unit = food.serving_unit || (food.serving_label ? 'g' : 'serving');
+  const amount = `${formatMeasurementAmount(size)} ${portionUnit(unit, size)}`;
+  return food.serving_label ? `per ${food.serving_label} (${amount})` : `per ${amount}`;
 }
 
 /** "250 kcal · P 20 · C 30 · F 8". */

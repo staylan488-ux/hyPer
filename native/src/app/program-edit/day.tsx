@@ -1,7 +1,7 @@
 import { router, Stack, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useMemo, type ComponentProps } from 'react';
-import { Alert, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { isPendingExerciseId } from '@/lib/customExercises';
@@ -17,7 +17,7 @@ import { UndoBar } from '~/components/UndoBar';
 import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { rowEnter, rowExit, rowLayout } from '~/lib/motion';
-import { targetsLine } from '~/lib/program';
+import { promptDayName, targetsLine } from '~/lib/program';
 import { space, useBlanc } from '~/theme/blanc';
 
 /** "3 × 8–12" or "3–4 sets × 8–12" as VoiceOver should say it: "3 sets of 8 to 12 reps" (Row speaks the range). */
@@ -37,23 +37,7 @@ export default function ProgramDayScreen() {
   const blocks = useMemo(() => (day ? exerciseBlocks(day.exercises) : []), [day]);
   const label = day ? dayLabel(day, index) : '';
 
-  const rename = () =>
-    Alert.prompt(
-      'Day name',
-      undefined,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Save',
-          onPress: (text?: string) => {
-            haptics.select();
-            useSplitEditStore.getState().renameDay(id, (text ?? '').slice(0, 40));
-          },
-        },
-      ],
-      'plain-text',
-      day?.day_name ?? '',
-    );
+  const name = day?.day_name;
 
   // A plain object: the React Compiler keeps it until the day's title or name
   // changes, so editing exercises doesn't send iOS new header items.
@@ -66,7 +50,7 @@ export default function ProgramDayScreen() {
         icon: { type: 'sfSymbol', name: 'pencil' },
         onPress: () => {
           haptics.tap();
-          rename();
+          if (name != null) promptDayName(id, name, index);
         },
       },
     ],

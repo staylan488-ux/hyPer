@@ -30,7 +30,10 @@ export default function LogWeightSheet() {
   const unit = useWeightStore((state) => state.unit);
   // A sheet left open past midnight stops calling yesterday "today".
   const todayKey = useCurrentDayKey();
-  const [draft, setDraft] = useState('');
+  // Convert for display only. A round trip through the rounded kg readout
+  // would otherwise turn a typed 173.4 lb into 173.5 lb.
+  const [entry, setEntry] = useState({ text: '', unit });
+  const draft = convertWeighInDraft(entry.text, entry.unit, unit);
   // The day picked for a missed weigh-in; null logs it now.
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   const shownDay = pickedDay && pickedDay < todayKey ? pickedDay : todayKey;
@@ -48,13 +51,12 @@ export default function LogWeightSheet() {
   const switchUnit = (next: WeightUnit) => {
     if (next === unit) return;
     haptics.select();
-    setDraft((current) => convertWeighInDraft(current, unit, next));
     setWeightUnit(next);
   };
 
   const save = async () => {
     if (saving) return;
-    const parsed = parseWeighIn(draft, unit);
+    const parsed = parseWeighIn(entry.text, entry.unit);
     if ('error' in parsed) {
       haptics.error();
       setError(parsed.error);
@@ -89,9 +91,10 @@ export default function LogWeightSheet() {
             onChangeText={(text) => {
               setError(null);
               setSaveFailed(false);
-              setDraft(text);
+              setEntry({ text, unit });
             }}
             keyboardType="decimal-pad"
+            editable={!saving}
             maxLength={6}
             placeholder={latest ? formatWeight(Number(latest.kilograms), unit) : unit === 'lb' ? '180.5' : '82.0'}
             accessibilityLabel={`Weight in ${unit === 'lb' ? 'pounds' : 'kilograms'}`}

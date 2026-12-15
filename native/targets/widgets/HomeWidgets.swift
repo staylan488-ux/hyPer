@@ -255,7 +255,9 @@ private struct FuelView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     .widgetGround(blanc.ground)
     // With no calorie target yet, the tap goes where one is set.
-    .widgetURL(appURL(entry.snapshot != nil && entry.fuel == nil ? "you/targets" : "fuel"))
+    // Fuel keeps a past day selected between tab visits. The widget always
+    // describes today, even if the diary was left open on another date.
+    .widgetURL(appURL(entry.snapshot != nil && entry.fuel == nil ? "you/targets" : "fuel?from=widget"))
   }
 
   private func figure(_ left: Double, gaining: Bool, blanc: Blanc, size: CGFloat) -> some View {

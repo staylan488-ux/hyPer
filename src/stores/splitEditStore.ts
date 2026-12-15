@@ -12,6 +12,7 @@ import {
   moveExerciseBlock,
   newDraftDay,
   newDraftExercise,
+  splitDraftError,
   splitToDraft,
   type DraftExercise,
   type DraftSplit,
@@ -173,12 +174,6 @@ function forgetStoredDraft(state: Pick<SplitEditState, 'draft' | 'storageScope'>
   if (state.draft && state.storageScope) clearSplitDraft(state.storageScope, splitDraftId(state.draft));
 }
 
-function validationError(draft: DraftSplit): string | null {
-  if (!draft.name.trim()) return 'Give the program a name.';
-  if (draft.days.length === 0) return 'Add at least one training day.';
-  return null;
-}
-
 /** Days and exercises in save order; saved rows keep their ids so the snapshot updates them. */
 function snapshotDays(draft: DraftSplit) {
   return draft.days.map((day, dayIndex) => ({
@@ -276,7 +271,7 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
     const { draft } = get();
     if (!draft) return null;
 
-    const invalid = validationError(draft);
+    const invalid = splitDraftError(draft);
     if (invalid) {
       set({ error: invalid });
       return null;

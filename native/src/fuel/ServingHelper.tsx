@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, TextInput, View } from 'react-native';
 
 import { interpretFoodServing, servingNeedsAi } from '@/lib/foodTrial';
-import { equivalentWeightLabel } from '@/lib/foodUnits';
+import { equivalentWeightLabel, servingsToLog } from '@/lib/foodUnits';
 import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
@@ -46,7 +46,7 @@ export function ServingHelper({ food, disabled, open, onApply, onOpenChange }: {
   const [result, setResult] = useState<Interpretation | null>(null);
   const request = useRef(0);
   // match nutrition_logs.servings DECIMAL(10,2)
-  const logServings = result?.status === 'resolved' ? Math.round(result.servings * 100) / 100 : 0;
+  const logServings = result?.status === 'resolved' ? servingsToLog(result.servings) : 0;
   const weightEquivalent = result?.status === 'resolved' && result.optionId === 'calories' ? equivalentWeightLabel(food, logServings, 'serving') : null;
   // The answer lands after return (a moment later from Gemini): VoiceOver hears it (errors announce themselves).
   useAnnounce(
@@ -189,7 +189,8 @@ export function ServingHelper({ food, disabled, open, onApply, onOpenChange }: {
                   title="Use this amount"
                   disabled={disabled || logServings <= 0}
                   onPress={() => {
-                    onApply(logServings);
+                    // Convert the original quantity to the chosen unit first.
+                    onApply(result.servings);
                     onOpenChange(false);
                   }}
                 />

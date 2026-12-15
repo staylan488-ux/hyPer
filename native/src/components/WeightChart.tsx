@@ -1,7 +1,7 @@
 import { format, parseISO } from 'date-fns';
 import { memo, useMemo, useState } from 'react';
 import { useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 
 import { indexAtX, linearScale, monotonePath, xAtIndex } from '@/lib/chartGeometry';
@@ -9,6 +9,7 @@ import { kgToUnit, type WeightUnit } from '@/lib/weightDisplayCore';
 import { weightChartTicks, type WeightChartPoint, type WeightChartWindow } from '@/lib/weightHistory';
 import type { WeightTrendPoint } from '@/lib/weightTrend';
 import { speak, spokenUnit, useLargeText } from '~/lib/accessibility';
+import { chartGesture } from '~/lib/gestures';
 import { haptics } from '~/lib/haptics';
 import { sparklineDomain, weightScale } from '~/lib/weightChartScale';
 import { useBlanc, type Palette } from '~/theme/blanc';
@@ -186,19 +187,7 @@ export function WeightChart({
         return before === date ? null : { date, view };
       });
     };
-    return Gesture.Exclusive(
-      Gesture.Pan()
-        .activateAfterLongPress(160)
-        .runOnJS(true)
-        .onStart((event) => select(event.x))
-        .onUpdate((event) => select(event.x))
-        // End, not finalize: finalize also runs when a plain tap fails the
-        // hold, and would clear the day the tap just chose.
-        .onEnd(() => setReading(null)),
-      Gesture.Tap()
-        .runOnJS(true)
-        .onEnd((event) => tap(event.x)),
-    );
+    return chartGesture(select, tap, () => setReading(null));
   }, [padX, plotWidth, slots, series, view]);
 
   // Without a calendar the chart needs two days; with one, an empty range still shows its days.

@@ -14,6 +14,7 @@ import Animated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { useReduceMotion } from '~/lib/accessibility';
+import { HOLD_PAN_DISTANCE } from '~/lib/gestures';
 import { haptics } from '~/lib/haptics';
 import { liftShadow } from '~/lib/liftShadow';
 import { blockExit, rowEnter } from '~/lib/motion';
@@ -196,11 +197,13 @@ export function DragList({ items, enabled, onMove, onHold, onDragging, revision 
       height.set(height.get() === null ? next : withTiming(next, SETTLE));
     },
   );
-  const box = useAnimatedStyle(() => ({ height: height.get() ?? totalOf(order.get(), heights.get(), gap) }));
+  const box = useAnimatedStyle(() => ({
+    height: cards && !glass ? 'auto' as const : height.get() ?? totalOf(order.get(), heights.get(), gap),
+  }));
 
   const RowComponent = cards ? CardDragRow : ListDragRow;
   return (
-    <Animated.View style={box}>
+    <Animated.View style={cards ? [{ gap }, box] : box}>
       {items.map((item) => (
         <RowComponent
           key={item.key}
@@ -265,6 +268,7 @@ function useDragRow({ id, shared, enabled, onMove, onHold, onDragging }: Omit<Dr
 
     return Gesture.Pan()
       .enabled(enabled)
+      .minDistance(HOLD_PAN_DISTANCE)
       .activateAfterLongPress(LIFT_MS)
       .onStart(() => {
         active.set(id);
@@ -350,15 +354,19 @@ function useDragRow({ id, shared, enabled, onMove, onHold, onDragging }: Omit<Dr
 /** A page group row (`cards` mode): only registers the 2 animated styles used by glass cards. */
 function CardDragRow({ id, shared, enabled, onMove, onHold, onDragging, children }: DragRowProps) {
   const { c, dark } = useBlancTheme();
-  const { active, startTop, dragY, lift, shown, shrink } = shared;
+  const { active, startTop, dragY, lift, shown, shrink, glass } = shared;
   const { top, pan, measure } = useDragRow({ id, shared, enabled, onMove, onHold, onDragging });
 
   const place = useAnimatedStyle(() => {
+    // At rest use native layout. A section can grow by a full row in one
+    // render (Start → Resume), before its new height reaches this worklet.
+    // Switch position and translation together on the UI thread.
+    if (!glass) return { position: 'relative' as const, transform: [{ translateY: 0 }, { scale: 1 }], zIndex: 0 };
     const isActive = active.get() === id;
     const y = isActive ? startTop.get() + dragY.get() : (top.get() ?? 0);
     const raised = isActive ? lift.get() : 0;
     // A group draws in a little as its card arrives; the held one stays nearer its own size, above the rest.
-    return { transform: [{ translateY: y }, { scale: 1 - shrink * shown.get() + 0.02 * raised }], zIndex: isActive ? 10 : 0 };
+    return { position: 'absolute' as const, transform: [{ translateY: y }, { scale: 1 - shrink * shown.get() + 0.02 * raised }], zIndex: isActive ? 10 : 0 };
   });
   // A group's card: its edge and (before Liquid Glass) its fill fade with the cards; the held one casts the lift's shadow.
   const card = useAnimatedStyle(() => ({
@@ -373,7 +381,7 @@ function CardDragRow({ id, shared, enabled, onMove, onHold, onDragging, children
         entering={rowEnter}
         exiting={blockExit}
         onLayout={(event) => measure(event.nativeEvent.layout.height)}
-        style={[{ position: 'absolute', left: 0, right: 0, top: 0 }, place]}>
+        style={[{ left: 0, right: 0, top: 0 }, place]}>
         {/* The card fades with `shown`; its glass is only there while the cards are, so the bare page draws no glass at all. */}
         <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: -CARD_PAD, bottom: -CARD_PAD }, corners, card]}>
           {glassAvailable ? (

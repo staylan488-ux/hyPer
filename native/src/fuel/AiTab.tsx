@@ -26,11 +26,12 @@ import {
   type TrialFoodItem,
 } from '@/lib/foodTrial';
 import { usageResetLabel } from '@/lib/foodTrialUsage';
+import { portionUnit } from '@/lib/foodUnits';
 import { createMealIngredient } from '@/lib/mealComposition';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { FieldArea, FieldRow, FormNote, NumberFieldRow, ToggleRow } from '~/components/Form';
+import { FieldArea, FieldRow, FormNote, NumberFieldRow, ToggleRow, type TextField } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { HoldMenu, hasHoldMenu, showActionSheet, type MenuAction } from '~/components/HoldMenu';
 import { RollingText } from '~/components/RollingText';
@@ -253,6 +254,8 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   const [trail, setTrail] = useState<{ steps: AnalysisTrail; startedAt: number } | null>(null);
   // the food opened for adjusting, by its key
   const [open, setOpen] = useState<string | null>(null);
+  // Only the expanded food has nutrition inputs, in the same order as Manual.
+  const macroFields = useRef<(TextField | null)[]>([]);
   // retry-safe ids per food (by its key) until its save is confirmed
   const entryIds = useRef(new Map<string, string>());
   const foodIds = useRef(new Map<string, string>());
@@ -800,7 +803,7 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
               const expanded = open === item.key;
               // "6 samosas · 24 g protein · Estimate": no protein that rounds to none.
               const line = [
-                `${item.quantity} ${item.unit}`.trim(),
+                `${item.quantity} ${portionUnit(item.unit, item.quantity)}`.trim(),
                 Math.round(each.protein) > 0 ? `${formatWhole(each.protein)} g protein` : null,
                 item.evidence === 'label' ? 'From label' : 'Estimate',
               ]
@@ -862,7 +865,7 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
                   {expanded ? (
                     <Animated.View entering={rowEnter} style={{ paddingBottom: 12 }}>
                       <Hairline />
-                      <FieldRow label="Food name" wide value={item.name} editable={!frozen} onChangeText={(name) => update(item.key, { name })} />
+                      <FieldRow label="Food name" wide grows autoCorrect={false} value={item.name} editable={!frozen} onChangeText={(name) => update(item.key, { name })} />
                       <Hairline />
                       <NumberFieldRow
                         label="Amount eaten"
@@ -875,25 +878,32 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
                       <Hairline />
                       <NumberFieldRow
                         label="Nutrition per"
-                        unit={item.unit || 'units'}
+                        unit={portionUnit(item.unit || 'units', item.basisQuantity)}
                         value={item.basisQuantity}
                         editable={!frozen}
+                        returnKeyType="next"
+                        submitBehavior="submit"
+                        onSubmitEditing={() => macroFields.current[0]?.focus()}
                         onChangeValue={(basisQuantity) => update(item.key, { basisQuantity })}
                       />
-                      {(['calories', 'protein', 'carbs', 'fat'] as const).map((key) => (
+                      {(['calories', 'protein', 'carbs', 'fat'] as const).map((key, position) => (
                         <View key={key}>
                           <Hairline />
                           <NumberFieldRow
+                            ref={(field) => { macroFields.current[position] = field; }}
                             label={key[0].toUpperCase() + key.slice(1)}
                             unit={key === 'calories' ? 'kcal' : 'g'}
                             value={item[key]}
                             editable={!frozen}
+                            returnKeyType={key === 'fat' ? 'done' : 'next'}
+                            submitBehavior={key === 'fat' ? 'blurAndSubmit' : 'submit'}
+                            onSubmitEditing={key === 'fat' ? undefined : () => macroFields.current[position + 1]?.focus()}
                             onChangeValue={(amount) => update(item.key, { [key]: amount })}
                           />
                         </View>
                       ))}
                       <BlancText variant="footnote" tone="graphite" style={{ marginHorizontal: 18, marginTop: 8 }}>
-                        Nutrition is per {item.basisQuantity} {item.unit}; the total scales with the amount eaten.{item.notes ? ` ${item.notes}` : ''}
+                        Nutrition is per {item.basisQuantity} {portionUnit(item.unit, item.basisQuantity)}. The total scales with the amount eaten.{item.notes ? ` ${item.notes}` : ''}
                       </BlancText>
                       <View style={{ paddingHorizontal: 18, marginTop: 10 }}>
                         <Capsule title="Remove food" variant="quiet" disabled={frozen} onPress={() => removeItem(item.key)} />

@@ -31,15 +31,13 @@ export const useAccountDay = create<{ dayKey: string; refreshedAt: number; loadi
   loading: true,
 }));
 
-/**
- * Today's key by the clock, read on every render (a hook by name, so the React
- * Compiler never keeps an earlier answer), and rendering the caller again when
- * the account's day moves on at midnight, so a screen or sheet left open
- * overnight follows without being touched.
- */
+// Read the clock in the store selector. The React Compiler memoizes a bare
+// todayKey(new Date()) inside the hook for the entire life of the screen.
+const localDay = () => todayKey(new Date());
+
+/** The clock's day, refreshed by the account's midnight and foreground reads. */
 export function useCurrentDayKey(): string {
-  useAccountDay((state) => state.dayKey);
-  return todayKey(new Date());
+  return useAccountDay(localDay);
 }
 
 /**

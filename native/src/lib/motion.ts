@@ -32,6 +32,8 @@ export const rowExit = (values: ExitAnimationsValues) => {
 };
 /** A removed row that was never swiped (a group, a section) fades, with Reduce Motion too. */
 export const blockExit = FadeOut.duration(180).reduceMotion(ReduceMotion.Never);
+/** When meals swap, dissolve the old text promptly as the new text appears. */
+export const mealExit = FadeOut.duration(70).reduceMotion(ReduceMotion.Never);
 /** Rows, cards and sections below a change slide into place (at once under Reduce Motion). */
 export const rowLayout = LinearTransition.duration(220);
 /**

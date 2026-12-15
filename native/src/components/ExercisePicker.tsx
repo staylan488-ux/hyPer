@@ -105,7 +105,7 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   const [query, setQuery] = useState('');
   const search = useDeferredValue(query);
   const searchField = useRef<TextField>(null);
-  const [muscle, setMuscle] = useState<MuscleGroup | 'all'>(initialMuscle ?? 'all');
+  const [chosenMuscle, setMuscle] = useState<MuscleGroup | 'all' | null>(null);
   const [showSkills, setShowSkills] = useState(false);
 
   useEffect(() => {
@@ -124,6 +124,9 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   }, [attempt]);
 
   const searching = search.trim().length > 0;
+  // A suggested starting muscle helps browsing. A typed name can be for
+  // any muscle, especially the other half of a superset. Keep explicit taps.
+  const muscle = chosenMuscle ?? (searching ? 'all' : initialMuscle ?? 'all');
   // A swap's closest matches come from the whole library, whatever muscle is chosen.
   const swap = useMemo(
     () => (replacing ? suggestSwaps(replacing, [...extras, ...(library ?? [])].filter((exercise) => !exclude.has(exercise.id))) : null),
@@ -198,7 +201,7 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
     [allowCustom, extras, library],
   );
   const typed = query.trim().replace(/\s+/g, ' ');
-  const canCreate = allowCustom && typed.length > 0 && takenNames !== null && !takenNames.has(normalizeExerciseName(typed));
+  const canCreate = allowCustom && query === search && typed.length > 0 && takenNames !== null && !takenNames.has(normalizeExerciseName(typed));
   const empty = library !== null && matches.length === 0 && rest.length === 0 && skills.length === 0 && !canCreate;
   const emptyLine = searching ? 'Nothing matches.' : 'No other movements for this muscle.';
   // Silent while a pick saves or the sheet closes: the picked exercise leaves
@@ -232,9 +235,8 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
         data: matches.map((match) => ({ kind: 'match', key: `match:${match.exercise.id}`, match })),
       });
     }
-    if (canCreate || rest.length > 0 || (skills.length > 0 && !skillsOpen)) {
+    if (rest.length > 0 || (skills.length > 0 && !skillsOpen)) {
       const mainItems: PickerItem[] = [];
-      if (canCreate) mainItems.push({ kind: 'create', key: 'create', typed });
       for (const exercise of rest) mainItems.push({ kind: 'exercise', key: `rest:${exercise.id}`, exercise });
       if (skills.length > 0 && !skillsOpen) mainItems.push({ kind: 'show-skills', key: 'show-skills' });
       next.push({
@@ -254,6 +256,9 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
         data: skills.map((exercise) => ({ kind: 'exercise', key: `skill:${exercise.id}`, exercise })),
       });
     }
+    // A partial name such as "curl" should lead with the exercises it
+    // matches. Creating one stays first when there are no matches.
+    if (canCreate) next.push({ key: 'create', topGap: 4, data: [{ kind: 'create', key: 'create', typed }] });
     return next;
   }, [matches, leadTitle, swapFooter, canCreate, typed, rest, skills, skillsOpen]);
 
@@ -487,6 +492,7 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
         <ScrollView
           showsVerticalScrollIndicator={false}
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
           style={{ marginTop: 12 }}>

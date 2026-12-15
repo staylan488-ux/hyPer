@@ -45,6 +45,9 @@ describe('calorie target helpers', () => {
     expect(servingsForCalories(trailMix, '0')).toBeNull();
     expect(servingsForCalories(trailMix, '-100')).toBeNull();
     expect(servingsForCalories(trailMix, 'abc')).toBeNull();
+    expect(servingsForCalories(trailMix, '450..5')).toBeNull();
+    expect(servingsForCalories(trailMix, '45.0,5')).toBeNull();
+    expect(servingsForAmount(trailMix, '3..5', 'g')).toBeNull();
     expect(servingsForCalories(trailMix, '200000')).toBeNull();
   });
 

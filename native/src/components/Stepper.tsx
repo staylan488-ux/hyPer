@@ -1,6 +1,7 @@
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Pressable } from 'react-native-gesture-handler';
 
 import { haptics } from '~/lib/haptics';
 import { useBlanc } from '~/theme/blanc';
@@ -62,6 +63,8 @@ export function Stepper({ onMinus, onPlus, canMinus = true, canPlus = true, busy
         repeat
           ? () => {
               stop();
+              // A hold consumes the tap, even if released before the first repeat.
+              if (!step(side)) return;
               timer.current = setInterval(() => {
                 if (!step(side)) stop();
               }, 110);

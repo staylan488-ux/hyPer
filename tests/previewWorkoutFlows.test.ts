@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockClient } from '@/preview/mockSupabase';
-import { previewTables } from '@/preview/previewData';
+import { previewExercises, previewTables } from '@/preview/previewData';
 
 vi.mock('@/lib/supabase', () => ({ supabase: {
   auth: { getUser: () => client.auth.getUser(), getSession: () => client.auth.getSession() },
@@ -15,6 +15,7 @@ import { useSplitEditStore } from '@/stores/splitEditStore';
 import { maybeSeedPreview } from '@/preview/previewSeed';
 import { serializeSetRangeNotes } from '@/lib/setRangeNotes';
 import { blankSplitDraft } from '@/lib/splitDraftSeed';
+import { guidedDraft } from '@/lib/programQuestions';
 import { buildSessionModel } from '../native/src/lib/sessionModel';
 
 let client = createMockClient();
@@ -30,6 +31,18 @@ beforeEach(() => {
 });
 
 describe('preview uses real program and workout store paths', () => {
+  it('can build the guided dumbbell plan with the sample library', () => {
+    const { draft, notice } = guidedDraft({
+      daysPerWeek: 3, focus: 'upper_focus', equipment: 'dumbbell_only', experience: 'beginner', sessionLength: 'short',
+    }, previewExercises);
+    expect(notice).toBeNull();
+    expect(draft.days).toHaveLength(3);
+    for (const day of draft.days) {
+      expect(day.exercises.some(({ exercise }) => exercise.equipment?.toLowerCase().startsWith('dumbbell'))).toBe(true);
+      expect(day.exercises.some(({ exercise }) => exercise.category === 'calisthenics')).toBe(false);
+    }
+  });
+
   it('keeps the real mutable-flow actions when seeding the visual preview', () => {
     maybeSeedPreview();
     expect(useAppStore.getState().fetchSplits).toBe(initialStore.fetchSplits);

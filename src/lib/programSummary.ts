@@ -2,6 +2,7 @@
  * How Program describes programs and quick starts.
  */
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
+import { supersetFlows } from '@/lib/sessionPlan';
 import type { FlexDayTemplate, FlexiblePlanItem, Split, SplitExercise } from '@/types';
 
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -26,6 +27,20 @@ export function setRepLabel(exercise: Pick<SplitExercise, 'notes' | 'target_sets
 /** A quick start's movements, without the ones a session hid. */
 export function visibleTemplateItems(template: Pick<FlexDayTemplate, 'items'>): FlexiblePlanItem[] {
   return template.items.filter((item) => !item.hidden);
+}
+
+/** A quick start's size before starting it. Only promise counts the template contains. */
+export function quickStartLine(template: Pick<FlexDayTemplate, 'items'>): string {
+  const items = visibleTemplateItems(template);
+  if (!items.length) return 'No movements';
+  const counts = [plural(items.length, 'movement')];
+  if (items.every(({ target_sets: count }) => count && Number.isInteger(count) && count > 0 && count <= 12)) {
+    counts.push(plural(items.reduce((sum, item) => sum + (item.target_sets ?? 0), 0), 'set'));
+  }
+  const groups = new Map(items.flatMap((item) => item.superset_group_id ? [[item.exercise_id, item.superset_group_id] as const] : []));
+  const pairs = supersetFlows(items.map((item) => item.exercise_id), groups).size / 2;
+  if (pairs) counts.push(plural(pairs, 'superset'));
+  return counts.join(' · ');
 }
 
 /** "3×8–12" for a quick-start movement, with "—" for a missing number. */

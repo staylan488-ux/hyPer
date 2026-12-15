@@ -16,7 +16,7 @@ import { Label } from '~/components/Label';
 import { LiveClock } from '~/components/LiveClock';
 import { PlanCard, SessionCard } from '~/components/PlanCard';
 import { RollingText } from '~/components/RollingText';
-import { Row } from '~/components/Row';
+import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { closeOpenSwipeRow } from '~/components/SwipeRow';
 import { scrolledFromRest, TabScroll } from '~/components/TabScroll';
@@ -60,6 +60,7 @@ export default function TodayScreen() {
   // Yesterday's totals never show as today's after a failed new-day read.
   const totals = useFuelStore(todayTotalsShown);
   const kcalLeft = target ? target.calories - totals.calories : null;
+  const setTarget = <Row title="Set a calorie target" chevron onPress={() => router.push('/you/targets')} />;
   // Bulking, calories past target read as extra, never red.
   const goal = useAppStore((state) => state.nutritionProfile?.goal);
   const over = overTargetWord(goal);
@@ -107,26 +108,32 @@ export default function TodayScreen() {
     training: session ? (
       <SessionLabel session={session} actions={moves('training')} />
     ) : (
-      <PlanCard hero={plan.hero} next={plan.next} place="today" seeded={plan.seeded} top={0} actions={moves('training')} />
+      <PlanCard hero={plan.hero} next={plan.next} fixedDays={plan.schedule?.mode === 'fixed'} place="today" seeded={plan.seeded} top={0} actions={moves('training')} />
     ),
     fuel: (
       <>
       {/* The day's food under its heading; the block opens Fuel, its chevron says so. */}
       <Section page title="Fuel" style={FLUSH} actions={moves('fuel')} action={{ title: 'Log food', symbol: 'plus', onPress: () => router.push({ pathname: '/log-food', params: { day: today() } }) }}>
-        {target && kcalLeft !== null ? (
+        {target || (targetRead && (totals.calories > 0 || totals.protein > 0)) ? (
           <Label style={{ overflow: 'hidden' }}>
             {/* The day's figures open Fuel, where they come from. */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={speak(
-                `${formatWhole(totals.calories)} / ${formatWhole(target.calories)} kcal eaten, ${formatWhole(Math.abs(kcalLeft))} kcal ${kcalLeft >= 0 ? 'left' : over}. Protein ${formatWhole(totals.protein)} / ${formatWhole(target.protein)} g`,
+              accessibilityLabel={speak(target && kcalLeft !== null
+                ? `${formatWhole(totals.calories)} / ${formatWhole(target.calories)} kcal eaten, ${formatWhole(Math.abs(kcalLeft))} kcal ${kcalLeft >= 0 ? 'left' : over}. Protein ${formatWhole(totals.protein)} / ${formatWhole(target.protein)} g`
+                : `${formatWhole(totals.calories)} kcal eaten, ${formatWhole(totals.protein)} g protein`,
               )}
               accessibilityHint="Opens Fuel"
               onPress={() => {
                 // The touch that lifted the group is not a tap on it.
                 if (closeOpenSwipeRow()) return;
                 haptics.tap();
-                router.navigate('/fuel');
+                // The figures are for today even if Fuel was left on a past day
+                // or its History page. Return to the diary those figures describe.
+                const diary = useFuelStore.getState();
+                const day = today();
+                if (diary.selected !== day) diary.select(day);
+                router.navigate('/fuel', { __internal__popToNavigator: true } as Parameters<typeof router.navigate>[1]);
               }}
               // Text on the gutter; the right edge is the gutter too, as a row's chevron and a rule's end.
               // The figure's line box carries its own room above the digits, so the top is small.
@@ -138,22 +145,27 @@ export default function TodayScreen() {
                   <RollingText variant="figure" size={56} spoken={false} style={{ ...restingFigure, letterSpacing: -1.25, marginLeft: figureLead(formatWhole(totals.calories), 56, { tabular: false }) }}>
                     {formatWhole(totals.calories)}
                   </RollingText>
-                  <Animated.View layout={figureLayout}>
+                  <Animated.View layout={figureLayout} style={{ flexShrink: 1 }}>
                     <BlancText variant="secondary" tone="graphite" spoken={false}>
-                      of {formatWhole(target.calories)} kcal
+                      {target ? `of ${formatWhole(target.calories)} kcal` : `kcal · ${formatWhole(totals.protein)} g protein`}
                     </BlancText>
                   </Animated.View>
                 </View>
                 <SymbolView name="chevron.right" size={13} weight="semibold" tintColor={c.upcoming} />
               </View>
               {/* The day's food as Fuel shows it: the figure eaten, the line filling toward the target. */}
-              <View style={{ marginTop: 8 }}>
-                <Track progress={totals.calories / target.calories} warnOver={warnsOverTarget('calories', goal)} />
-              </View>
-              <View style={{ marginTop: 16 }}>
-                <Meter label="Protein" value={formatWhole(totals.protein)} of={`${formatWhole(target.protein)} g`} progress={totals.protein / target.protein} warnOver={warnsOverTarget('protein', goal)} />
-              </View>
+              {target ? (
+                <>
+                  <View style={{ marginTop: 8 }}>
+                    <Track progress={totals.calories / target.calories} warnOver={warnsOverTarget('calories', goal)} />
+                  </View>
+                  <View style={{ marginTop: 16 }}>
+                    <Meter label="Protein" value={formatWhole(totals.protein)} of={`${formatWhole(target.protein)} g`} progress={totals.protein / target.protein} warnOver={warnsOverTarget('protein', goal)} />
+                  </View>
+                </>
+              ) : null}
             </Pressable>
+            {!target ? <><Hairline />{setTarget}</> : null}
           </Label>
         ) : !targetRead ? (
           targetFailed ? (
@@ -177,10 +189,7 @@ export default function TodayScreen() {
             <Label style={{ height: FUEL_BLOCK_HEIGHT }} />
           )
         ) : (
-          // No target yet: one row that asks for one. Row plays the tap's haptic itself.
-          <Label>
-            <Row title="Set a calorie target" chevron onPress={() => router.push('/you/targets')} />
-          </Label>
+          <Label>{setTarget}</Label>
         )}
       </Section>
       </>

@@ -8,7 +8,7 @@ import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { scrollRoomExtra } from '~/lib/scrollRoom';
-import { useWorkoutBarShown } from '~/lib/workoutBar';
+import { useTabBarExpand, useWorkoutBarShown } from '~/lib/workoutBar';
 
 import { DemoScrollTarget, glassDemoOn } from './GlassDemo';
 import { glassStir } from './GlassField';
@@ -41,6 +41,8 @@ const trace = __DEV__ && Settings.get('hyperTrace') === '1';
 type TabScrollProps = Omit<ScrollViewProps, 'contentContainerStyle' | 'onScroll'> & {
   ref?: Ref<ComponentRef<typeof ScrollView>>;
   onScrollY?: (y: number) => void;
+  /** A short page underneath may have no room to scroll the tabs back out. */
+  restoreTabsOnExit?: boolean;
   children: ReactNode;
 };
 
@@ -76,7 +78,12 @@ function DemoTabScroll({ ref, ...props }: TabScrollProps) {
   );
 }
 
-function TabScrollBase({ children, onLayout, onScrollY, ref, ...props }: TabScrollProps) {
+function TabScrollBase({ children, onLayout, onScrollY, restoreTabsOnExit, ref, ...props }: TabScrollProps) {
+  const dragged = useRef(false);
+  useEffect(() => () => {
+    if (restoreTabsOnExit && dragged.current) useTabBarExpand.getState().expand();
+  }, [restoreTabsOnExit]);
+
   // Scrolling stirs the glass behind the page a little (one tracker per scroll view).
   const lastOffset = useSharedValue<{ x: number; y: number } | null>(null);
   const scrollHandler = useAnimatedScrollHandler({
@@ -130,6 +137,7 @@ function TabScrollBase({ children, onLayout, onScrollY, ref, ...props }: TabScro
       onScroll={scrollHandler}
       // Scrolling closes a row left swiped open, as iOS lists do.
       onScrollBeginDrag={(event) => {
+        dragged.current = true;
         dismissOpenSwipeRow();
         props.onScrollBeginDrag?.(event);
       }}

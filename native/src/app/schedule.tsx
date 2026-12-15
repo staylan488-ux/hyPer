@@ -1,16 +1,16 @@
-import { DatePicker, Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
-import { datePickerStyle, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
+import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
+import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { addDays, format, parseISO } from 'date-fns';
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
-import { buildFixedWeekdays, buildPlanSchedule, orderTrainingWeekdays, savePlanSchedule, type PlanMode, type PlanSchedule } from '@/lib/planSchedule';
+import { buildFixedWeekdays, buildPlanSchedule, createScheduleResolver, orderTrainingWeekdays, savePlanSchedule, type PlanMode, type PlanSchedule } from '@/lib/planSchedule';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
-import type { Split, SplitDay } from '@/types';
+import type { Split } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { ChoiceRow, FormNote } from '~/components/Form';
+import { ChoiceRow, FormNote, PickerRow } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
@@ -18,7 +18,7 @@ import { SheetHeader } from '~/components/SheetHeader';
 import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
-import { useScheduleRevision, useTodayPlan } from '~/lib/today';
+import { useScheduleRevision, useTodayPlan, type TodayPlan } from '~/lib/today';
 import { space, useBlanc } from '~/theme/blanc';
 
 type StartChoice = 'today' | 'tomorrow' | 'pick';
@@ -42,16 +42,17 @@ export default function ScheduleSheet() {
   const split = useAppStore((state) => state.activeSplit);
   const plan = useTodayPlan();
   if (!split) return null;
-  // A plan shown from the phone's copy (launchCache) never picks what Save
-  // writes: the session up next stays unknown, so Save waits for the reads.
-  return <ScheduleEditor split={split} saved={plan.schedule} upNext={plan.seeded ? undefined : plan.upNext} />;
+  return <ScheduleEditor split={split} plan={plan} />;
 }
 
-function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSchedule | null; upNext: SplitDay | null | undefined }) {
+function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
   const c = useBlanc();
   const userId = useAuthStore((state) => state.user?.id);
   const bump = useScheduleRevision((state) => state.bump);
   const dayCount = split.days.length;
+  const saved = plan.schedule;
+  // A plan shown from the phone's copy never picks what Save writes.
+  const upNext = plan.seeded ? undefined : plan.upNext;
 
   // An existing schedule opens as saved; a new one starts today on the
   // usual days for the program's length (Mon, Wed, Fri for three).
@@ -88,15 +89,28 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
   const submitted = useRef(false);
   const leave = useLeaveGuard(changed, { title: 'Discard schedule changes?' });
 
+  const scheduleFor = (date: string) => buildPlanSchedule(split, {
+    startDate: date, mode, weekdays, firstWeekday: savedWeekdays?.[0], flexDayIndex,
+  });
+  // Re-saving identical weekdays would move the edit timestamp past the
+  // workouts that currently determine where the rotation picks up.
+  const unchangedWeek = (draft: PlanSchedule) =>
+    draft.mode === 'fixed' && saved?.mode === 'fixed' && saved.startDate === draft.startDate && saved.weekdays.join() === draft.weekdays.join();
+  const preview = mode === 'fixed' && !noTrainingDays && !plan.seeded && plan.hero.kind !== 'loading'
+    ? scheduleFor(startDate)
+    : null;
+  const upcoming = preview ? previewSessions(split, preview, plan, unchangedWeek(preview)) : [];
+
   const save = () => {
     if (!userId || submitted.current || flexWaiting || noTrainingDays) return;
     submitted.current = true;
     // Read again here: the one above is kept with the choice, so a sheet left
     // open past midnight would start the plan on yesterday.
-    savePlanSchedule(userId, buildPlanSchedule(split, {
-      startDate: startDateFor(choice, picked), mode, weekdays, firstWeekday: savedWeekdays?.[0], flexDayIndex,
-    }));
-    bump();
+    const next = scheduleFor(startDateFor(choice, picked));
+    if (!unchangedWeek(next)) {
+      savePlanSchedule(userId, next);
+      bump();
+    }
     haptics.success();
     announce('Schedule saved');
     leave();
@@ -119,7 +133,7 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
     <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 40 }}>
       <SheetHeader title="Schedule" subtitle={split.name} />
 
-      <Section title="Day 1" style={{ marginTop: 18 }}>
+      <Section title="Start date" style={{ marginTop: 18 }}>
         <Host ignoreSafeArea="all" matchContents={{ vertical: true }} style={{ marginHorizontal: space.inset }}>
           <Picker selection={choice} onSelectionChange={select(setChoice)} modifiers={[pickerStyle('segmented')]}>
             <SwiftText modifiers={[tag('today')]}>Today</SwiftText>
@@ -128,16 +142,8 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
           </Picker>
         </Host>
         {choice === 'pick' ? (
-          <Label style={{ marginTop: 10, paddingLeft: 18, paddingRight: 16, paddingVertical: 10 }}>
-            <Host ignoreSafeArea="all" matchContents={{ vertical: true }}>
-              <DatePicker
-                title="Starts"
-                selection={picked}
-                displayedComponents={['date']}
-                onDateChange={select(setPicked)}
-                modifiers={[datePickerStyle('compact')]}
-              />
-            </Host>
+          <Label style={{ marginTop: 10 }}>
+            <PickerRow label="Starts" mode="date" value={picked} onChange={setPicked} />
           </Label>
         ) : null}
       </Section>
@@ -199,16 +205,50 @@ function ScheduleEditor({ split, saved, upNext }: { split: Split; saved: PlanSch
         )}
       </Section>
 
+      {upcoming.length > 0 ? (
+        <Section title="Next sessions">
+          <View style={{ paddingHorizontal: space.gutter }}>
+            {upcoming.map(({ date, name }) => (
+              <View key={date} style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, paddingVertical: 7 }}>
+                <BlancText variant="body" style={{ flex: 1 }}>{name}</BlancText>
+                <BlancText variant="secondary" tone="graphite">{date}</BlancText>
+              </View>
+            ))}
+          </View>
+        </Section>
+      ) : null}
+
       <Capsule title="Save" size="large" fill disabled={flexWaiting || noTrainingDays} onPress={save} style={{ marginHorizontal: space.inset, marginTop: space.section }} />
     </ScrollView>
   );
 }
 
+/** One rotation, using Today's rules. An explicit change starts a fresh rotation. */
+function previewSessions(split: Split, draft: PlanSchedule, plan: TodayPlan, unchanged: boolean) {
+  if (unchanged && !plan.aheadKnown) return [];
+  const resolve = createScheduleResolver(
+    split.days, unchanged && plan.schedule ? plan.schedule : draft, 0,
+    unchanged ? plan.scheduleWorkouts : [], plan.adaptiveSchedulingEnabled,
+  );
+  const earliest = addDays(new Date(), plan.hero.kind === 'done' || plan.hero.kind === 'resume' ? 1 : 0);
+  const first = ymd(earliest) < draft.startDate ? parseISO(draft.startDate) : earliest;
+  const sessions = [];
+  // Even a single training day a week gives one session every seven days.
+  const count = Math.min(split.days.length, 7);
+  for (let offset = 0; offset < count * 7 && sessions.length < count; offset++) {
+    const date = addDays(first, offset);
+    const day = resolve(date);
+    if (day) sessions.push({ name: day.day_name, date: format(date, 'EEE, MMM d') });
+  }
+  return sessions;
+}
+
 /** Under the week: what a tap does, and how the program's days fit the days picked. */
 function weekdaysNote(trainingDays: number, programDays: number): string {
   if (trainingDays === 0) return 'Pick at least one training day to save.';
-  const tap = 'Tap a day to make it a training or rest day.';
+  const tap = 'Tap to choose training days.';
   if (programDays === 0 || trainingDays === programDays) return `${tap} Program days follow in order, the same each week.`;
+  if (programDays === 1) return `${tap} The same workout repeats on each day you pick.`;
   const sessions = `${trainingDays} ${trainingDays === 1 ? 'session' : 'sessions'}`;
-  return `${tap} ${programDays} program days at ${sessions} a week: each week picks up where the last left off.`;
+  return `${tap} Your ${programDays} workouts rotate through ${sessions} a week.`;
 }

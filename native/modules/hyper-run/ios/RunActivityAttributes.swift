@@ -15,7 +15,7 @@ struct RunActivityAttributes: ActivityAttributes {
     /// Active seconds at `updatedAt`; iOS ticks the clock on from there.
     var elapsedS: Int
     var updatedAt: Date
-    /// "7:59 /mi" or "—": the current split's average, else the run's.
+    /// Ready to display, e.g. "Lap 2 · 7:59 /mi", "7:59 /mi" or "—".
     var livePace: String
     var averagePace: String
     var isResting: Bool

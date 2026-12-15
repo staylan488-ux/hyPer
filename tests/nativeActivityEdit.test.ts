@@ -20,11 +20,11 @@ const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, 
 const Empty = () => null;
 const noop = () => {};
 
-type FieldProps = { value: string; onChangeText: (text: string) => void };
+type FieldProps = { value: string; onChangeText: (text: string) => void; selectTextOnFocus?: boolean; invalid?: boolean };
 type PickerProps = { value: Date; max?: Date; onChange: (value: Date) => void };
 let fields: Record<string, FieldProps>;
 let pickers: Record<string, PickerProps>;
-let saveButton: { onPress: () => void };
+let saveButton: { onPress: () => void; disabled?: boolean };
 let params: { id?: string; day?: string };
 const saveActivity = vi.fn<(editing: ActivitySession | null, input: ActivitySessionInput) => Promise<boolean>>(async () => true);
 
@@ -126,10 +126,23 @@ describe('editing an activity', () => {
 
   it('keeps the start’s seconds when only the duration changes, and ends the run from there', async () => {
     await open();
+    expect(fields.Duration.selectTextOnFocus).toBe(true);
     await act(async () => { fields.Duration.onChangeText('30'); });
 
     const input = await save();
     expect(input).toMatchObject({ started_at: run.started_at, duration_seconds: 1800, ended_at: '2026-11-02T14:35:17.400Z' });
+  });
+
+  it.each(['0', '4535', '35.5', '1:30', '-20'])('catches %s before it becomes a different duration and allows clearing it', async (value) => {
+    await open();
+    await act(async () => { fields.Duration.onChangeText(value); });
+    expect(fields.Duration.invalid).toBe(true);
+    expect(saveButton.disabled).toBe(true);
+    await act(async () => { saveButton.onPress(); });
+    expect(saveActivity).not.toHaveBeenCalled();
+    await act(async () => { fields.Duration.onChangeText(''); });
+    expect(saveButton.disabled).toBe(false);
+    expect((await save()).duration_seconds).toBeNull();
   });
 
   it('keeps the duration to the second when the run moves to another day', async () => {

@@ -95,6 +95,7 @@ export default function TargetsScreen() {
         if (!readThisLaunch()) throw new Error('Targets not loaded');
       }
       const store = useAppStore.getState();
+      if (!store.macroTarget) return;
       const current = baseTargets(store.macroTarget);
       // The read says they are no longer set by hand: nothing to resume.
       if (current.source !== 'manual') return;
@@ -238,7 +239,7 @@ export default function TargetsScreen() {
                 onPress={() => router.push('/you/adaptation')}
               />
             </Label>
-            {base.source === 'manual' ? (
+            {target && base.source === 'manual' ? (
               <View style={{ marginHorizontal: space.inset, marginTop: 14 }}>
                 <Capsule title="Resume adaptive targets" variant="quiet" fill busy={resuming} onPress={() => void resume()} />
               </View>

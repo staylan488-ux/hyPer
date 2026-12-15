@@ -142,7 +142,9 @@ function RootShell() {
             <Stack.Screen name="log-food" options={sheet([1])} />
             <Stack.Screen name="close-gap" options={sheet('fitToContents')} />
             <Stack.Screen name="fuel-month" options={sheet('fitToContents')} />
-            <Stack.Screen name="movement" options={sheet([0.72, 1])} />
+            {/* Expanding a partial sheet as the keyboard scrolls an edited set
+                moved the set twice, under its own header. */}
+            <Stack.Screen name="movement" options={sheet([1])} />
             <Stack.Screen name="rest" options={sheet('fitToContents')} />
             <Stack.Screen name="warm-up" options={sheet('fitToContents')} />
             <Stack.Screen name="schedule" options={sheet([1])} />

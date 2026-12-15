@@ -1,10 +1,8 @@
-import { HStack, Host, Image, Menu, Text as SwiftText, Toggle } from '@expo/ui/swift-ui';
-import { accessibilityHidden, accessibilityLabel, accessibilityValue, font, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import { format } from 'date-fns';
 import { router, Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo } from 'react';
-import { Pressable, RefreshControl, useWindowDimensions, View } from 'react-native';
+import { Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { connectionsSummaryLabel } from '@/lib/agentGrants';
@@ -13,6 +11,7 @@ import { DEFAULT_WEIGHT_RANGE, weightLatestRunDays, weightRange } from '@/lib/we
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
+import { MenuRow } from '~/components/Form';
 import { FuelReminderSetting } from '~/components/FuelReminderSetting';
 import { Label } from '~/components/Label';
 import { RollingText } from '~/components/RollingText';
@@ -22,11 +21,12 @@ import { TabScroll } from '~/components/TabScroll';
 import { WeightChart } from '~/components/WeightChart';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
+import { useAiConsentStore } from '~/lib/aiConsent';
 import { formatWhole } from '~/lib/format';
 import { dayKey } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { useEarlyAccess } from '~/lib/earlyAccess';
-import { chooseEffortScale, EFFORT_SCALE_LABELS, useEffortScaleStore, type EffortScale } from '~/lib/setEntry';
+import { chooseEffortScale, EFFORT_SCALE_LABELS, useEffortScaleStore } from '~/lib/setEntry';
 import { figureLayout, rowLayout } from '~/lib/motion';
 import {
   APPEARANCE_LABELS,
@@ -40,7 +40,6 @@ import {
   useAllWeighIns,
   useTargetsStore,
   useWeightStore,
-  type AppearanceChoice,
 } from '~/lib/you';
 import { bodyWeightLine, weightRangeSummary } from '~/lib/weightRate';
 import { figureLead, restingFigure, useBlanc } from '~/theme/blanc';
@@ -61,6 +60,7 @@ export default function YouScreen() {
   const health = useHealthStore((state) => state.enabled);
   const agents = useAgentGrantsStore((state) => state.grants);
   const analysis = useAnalysisModeStore((state) => state.mode);
+  const allowed = useAiConsentStore((state) => state.granted);
   const early = useEarlyAccess();
   const { refreshing, refresh } = usePullRefresh(loadYou);
 
@@ -118,7 +118,7 @@ export default function YouScreen() {
                   <Hairline />
                   <Row
                     title="Food analysis"
-                    value={early && analysis === 'worker' ? 'Your Mac' : 'Gemini'}
+                    value={early && analysis === 'worker' ? 'Your Mac' : allowed ? 'Gemini' : 'Ask first'}
                     chevron
                     onPress={() => router.push('/you/analysis')}
                   />
@@ -265,72 +265,17 @@ function WeightCard() {
   );
 }
 
-const APPEARANCE_CHOICES: AppearanceChoice[] = ['system', 'light', 'dark'];
-const EFFORT_SCALES: EffortScale[] = ['rir', 'rpe'];
+const APPEARANCE_CHOICES = (['system', 'light', 'dark'] as const).map((value) => ({ value, label: APPEARANCE_LABELS[value] }));
+const EFFORT_SCALES = (['rir', 'rpe'] as const).map((value) => ({ value, label: EFFORT_SCALE_LABELS[value] }));
 
 /** Automatic, Light or Dark. */
 function AppearanceRow() {
   const choice = useAppearanceStore((state) => state.choice);
-  return <MenuRow title="Appearance" choice={choice} options={APPEARANCE_CHOICES} labels={APPEARANCE_LABELS} onChoose={chooseAppearance} />;
+  return <MenuRow settings label="Appearance" value={choice} options={APPEARANCE_CHOICES} onChange={chooseAppearance} />;
 }
 
 /** How a set is rated: reps in reserve (the default) or RPE. */
 function EffortRow() {
   const scale = useEffortScaleStore((state) => state.scale);
-  return <MenuRow title="Rate sets by" choice={scale} options={EFFORT_SCALES} labels={EFFORT_SCALE_LABELS} onChoose={chooseEffortScale} />;
-}
-
-/**
- * A choice in iOS's own menu. A menu picker draws its value at body size, so
- * the menu has its own label: the value as the other rows' values and the ⌃⌄
- * on their chevrons' column.
- */
-function MenuRow<T extends string>({ title, choice, options, labels, onChoose }: {
-  title: string;
-  choice: T;
-  options: T[];
-  labels: Record<T, string>;
-  onChoose: (option: T) => void;
-}) {
-  const c = useBlanc();
-  const large = useLargeText();
-  const { fontScale } = useWindowDimensions();
-  return (
-    // At the accessibility text sizes the menu sits under its label.
-    <View
-      style={
-        large
-          ? { alignItems: 'flex-start', minHeight: 60, paddingVertical: 10, paddingLeft: 18, paddingRight: 16, gap: 4 }
-          : { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingLeft: 18, paddingRight: 16 }
-      }>
-      {/* The menu says its own name to VoiceOver, with the choice as its value: one stop, "Appearance, Automatic". */}
-      <BlancText variant="body" style={large ? undefined : { flex: 1 }} accessibilityElementsHidden importantForAccessibility="no">
-        {title}
-      </BlancText>
-      <Host ignoreSafeArea="all" matchContents>
-        <Menu
-          label={
-            <HStack spacing={10}>
-              <SwiftText modifiers={[font({ size: 15 * fontScale }), foregroundStyle(c.graphite)]}>{labels[choice]}</SwiftText>
-              <Image systemName="chevron.up.chevron.down" color={c.upcoming} modifiers={[font({ size: 13, weight: 'semibold' }), accessibilityHidden(true)]} />
-            </HStack>
-          }
-          modifiers={[accessibilityLabel(title), accessibilityValue(labels[choice])]}>
-          {/* Checked items whose state comes from the store, as iOS draws a menu picker's. */}
-          {options.map((option) => (
-            <Toggle
-              key={option}
-              label={labels[option]}
-              isOn={option === choice}
-              onIsOnChange={(on) => {
-                if (!on || option === choice) return;
-                haptics.select();
-                onChoose(option);
-              }}
-            />
-          ))}
-        </Menu>
-      </Host>
-    </View>
-  );
+  return <MenuRow settings label="Rate sets by" value={scale} options={EFFORT_SCALES} onChange={chooseEffortScale} />;
 }

@@ -123,7 +123,7 @@ describe('the warm-up sheet', () => {
   it('lists the ramp before the first set, with each step\'s plates, then the working set\'s', async () => {
     await open();
     expect(sections()).toEqual([
-      ['Warm-up sets', null],
+      ['Warm-up sets', 'lb × reps'],
       ['Working set', '225 lb'],
     ]);
     expect(rows()).toEqual(['Bar × 10 | Empty bar', '95 × 5 | 25 each side', '135 × 3 | 45 each side', '185 × 2 | 45 · 25 each side']);

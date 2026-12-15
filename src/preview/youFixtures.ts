@@ -13,6 +13,8 @@ export function buildYouFixtures(state: YouPreviewState, now = new Date()): Reco
     const date = new Date(now);
     date.setDate(date.getDate() - days);
     date.setHours(8, 0, 0, 0);
+    // Before breakfast a future sample would hide a weigh-in just logged.
+    if (date > now) return now.toISOString();
     return date.toISOString();
   };
   if (state === 'empty') return {

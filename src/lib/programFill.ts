@@ -264,7 +264,7 @@ export function builderLibrary(library: readonly Exercise[], equipment: Equipmen
 
 export function fitsDumbbellsOnly(exercise: Pick<Exercise, 'equipment'>): boolean {
   const equipment = exercise.equipment?.trim().toLowerCase();
-  return equipment === 'dumbbells' || equipment === 'bodyweight';
+  return equipment === 'dumbbells' || equipment === 'dumbbell' || equipment === 'bodyweight';
 }
 
 /** Id prefix of a stand-in row: a template movement the library lacks, held in its slot until it is filled. */

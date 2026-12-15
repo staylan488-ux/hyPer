@@ -662,6 +662,27 @@ describe('the first rest asks for alerts with a reason', () => {
     expect(h.requestPermissionsAsync).not.toHaveBeenCalled();
     expect(h.scheduleNotificationAsync).not.toHaveBeenCalled();
   });
+
+  it('honors Not now on another launch for a week, then offers the choice again', async () => {
+    const h = load(true);
+    const scheduling = h.module.scheduleRestEndNotification(later());
+    await vi.waitFor(() => expect(h.alert).toHaveBeenCalledOnce());
+    h.choose('Not now');
+    await scheduling;
+
+    vi.setSystemTime(new Date(2026, 10, 10, 14));
+    const next = load(true);
+    await next.module.scheduleRestEndNotification(later());
+    expect(next.alert).not.toHaveBeenCalled();
+    expect(next.requestPermissionsAsync).not.toHaveBeenCalled();
+
+    vi.setSystemTime(new Date(2026, 10, 11, 14));
+    const again = next.module.scheduleRestEndNotification(later());
+    await vi.waitFor(() => expect(next.alert).toHaveBeenCalledOnce());
+    next.choose('Continue');
+    await again;
+    expect(next.scheduleNotificationAsync).toHaveBeenCalledOnce();
+  });
 });
 
 describe('confirmed food writes with a failed refresh', () => {

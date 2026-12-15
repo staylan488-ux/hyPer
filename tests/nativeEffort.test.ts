@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
+import * as decimalText from '@/lib/decimalText';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
 // How hard a set was: rated in reps in reserve by default, or RPE by choice,
@@ -15,6 +16,7 @@ const entry = loadNativeModule<{
   effortLabel: (rpe: number, scale: Scale) => string;
   useEffortScaleStore: { getState: () => { scale: Scale }; setState: (state: { scale: Scale }) => void };
 }>('lib/setEntry.ts', {
+  '@/lib/decimalText': decimalText,
   'react-native': { ActionSheetIOS: { showActionSheetWithOptions } },
   './haptics': { haptics: { tap: vi.fn(), select: vi.fn() } },
   zustand: { create },

@@ -51,6 +51,17 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('adding workout sets while an insert is pending', () => {
+  it('saves a past set with its figures and time in the original insert, leaving a different live workout alone', async () => {
+    const log = { weight: 97.5, reps: 7, rpe: null, completed: true, completed_at: '2026-10-20T19:00:00.000Z' };
+    fetchMock.mockImplementation(async (_input, init) => init?.method === 'POST'
+      ? responseFor(init, 'new')
+      : Response.json([{ set_number: 1 }, { set_number: 3 }]));
+    const saved = await useAppStore.getState().addSetToWorkout('past', 'bench', log);
+    expect(saved).toMatchObject({ ...log, workout_id: 'past', exercise_id: 'bench', set_number: 4 });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== 'GET')).toHaveLength(1);
+    expect(useAppStore.getState().currentWorkout).toBe(workout);
+  });
+
   it('does not duplicate an inserted row already delivered by a concurrent read', async () => {
     const pending = deferred<Response>();
     fetchMock.mockReturnValueOnce(pending.promise);

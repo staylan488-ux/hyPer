@@ -84,9 +84,9 @@ export function rebalanceMacros(
 /** What follows the calories in the edit sheet, or null when both are typed. */
 export function followNote(typed: Partial<Record<FlexMacro, boolean>>): string | null {
   if (typed.carbs && typed.fat) return null;
-  if (typed.carbs) return 'Fat follows your calories; protein and carbs stay put.';
-  if (typed.fat) return 'Carbs follow your calories; protein and fat stay put.';
-  return 'Carbs and fat follow your calories; protein stays put.';
+  if (typed.carbs) return 'Only fat adjusts as you change calories.';
+  if (typed.fat) return 'Only carbs adjust as you change calories.';
+  return 'Carbs and fat adjust as you change calories.';
 }
 
 /**
@@ -106,7 +106,7 @@ export const TARGET_DRIFT_WARNING_PCT = 5;
 export function expenditureSummary(profile: {
   expenditure_kcal: number | null;
   expenditure_confidence: 'predicted' | 'learning' | 'measured' | null;
-} | null): { kcal: number | null; source: string; explanation: string } {
+} | null, progress?: string | null): { kcal: number | null; source: string; explanation: string } {
   const learned = profile?.expenditure_kcal ?? null;
   const confidence = profile?.expenditure_confidence ?? 'predicted';
   const source =
@@ -119,8 +119,7 @@ export function expenditureSummary(profile: {
     return {
       kcal: null,
       source,
-      explanation:
-        'Not learned yet, so targets use an estimate from your profile. Log food and weigh in for about three weeks and your burn shows here.',
+      explanation: `Your daily burn is estimated from your profile. ${progress ?? 'Log food and weigh in for about three weeks to see an estimate based on your logs.'}`,
     };
   }
   return {

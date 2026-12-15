@@ -67,6 +67,7 @@ async function render() {
 
 beforeEach(() => {
   plan = null;
+  app.setState({ workoutMode: 'split' });
   trainedToday = { title: 'Lower A' };
   saved = schedule;
   completions.setState({ workouts: [], loading: true, error: false });
@@ -81,6 +82,15 @@ afterEach(() => {
 });
 
 describe('Today’s plan on a day already trained', () => {
+  it('keeps the completed session without scheduling an inactive program in Flexible mode', async () => {
+    app.setState({ workoutMode: 'flexible' });
+    completions.setState({ workouts: [done('w-1', '2026-11-03', 'day-1')], loading: false });
+    await render();
+    expect(plan).toMatchObject({ hero: { kind: 'done' }, next: null, upNext: null });
+    await act(async () => app.setState({ workoutMode: 'split' }));
+    expect(plan?.upNext).toBe(days[1]);
+  });
+
   it('names the next session only once the completions load', async () => {
     await render();
     expect(plan?.hero.kind).toBe('done');

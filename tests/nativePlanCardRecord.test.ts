@@ -29,7 +29,7 @@ type Finished = {
   minutes: number | null;
   day: string;
 };
-type Props = { hero: HeroState; next: string | null; place: 'today' | 'train'; seeded?: boolean };
+type Props = { hero: HeroState; next: string | null; place: 'today' | 'train'; seeded?: boolean; fixedDays?: boolean };
 
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 const noop = () => {};
@@ -143,6 +143,12 @@ afterEach(() => {
 });
 
 describe('Plan card for a day already trained', () => {
+  it('keeps the day alongside the next exercise session on fixed weekdays', async () => {
+    history.setState({ finished: record });
+    await show({ hero: done, next: 'Wed · Legs', fixedDays: true, place: 'today' });
+    expect(host.textContent).toContain('Next: Wed · Legs');
+  });
+
   it('holds the record\'s place, blank, while History is read for a day decided this launch', async () => {
     await show({ hero: done, next: 'Tomorrow · Legs', place: 'today' });
 

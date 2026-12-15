@@ -3,12 +3,15 @@ import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { create } from 'zustand';
+import { create, createStore, useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 
 import * as movementOrder from '@/lib/movementOrder';
+import * as programSummary from '@/lib/programSummary';
 import * as setAutofill from '@/lib/setAutofill';
 import * as warmupPlates from '@/lib/warmupPlates';
 import type { WorkoutSet } from '@/types';
+import * as decimalText from '@/lib/decimalText';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
@@ -33,7 +36,7 @@ const flatten = (style: unknown): Record<string, unknown> =>
   Array.isArray(style) ? Object.assign({}, ...style.map(flatten)) : style && typeof style === 'object' ? (style as Record<string, unknown>) : {};
 // An animated view says when it is the one that fades with the scroll (its opacity driven by a shared value).
 const AnimatedView = ({ children, style }: Props) =>
-  createElement('div', { 'data-fades': 'opacity' in flatten(style) ? 'true' : undefined }, children);
+  createElement('div', { 'data-fades': 'opacity' in flatten(style) ? 'true' : undefined, 'data-position': flatten(style).position as string }, children);
 // A pressable keeps what VoiceOver hears.
 const Pressable = ({ children, accessibilityLabel }: Props) => createElement('div', { 'data-pressable': 'true', 'aria-label': accessibilityLabel as string | undefined }, children);
 const Text = ({ children, variant, tone, accessibilityLabel, accessibilityElementsHidden, style }: Props) =>
@@ -50,9 +53,9 @@ const Text = ({ children, variant, tone, accessibilityLabel, accessibilityElemen
   );
 /** Each figure field's typing, by its label, to type into from the test. */
 const typeInto: Record<string, (text: string) => void> = {};
-const FigureInput = ({ value, onChangeText, accessibilityLabel }: Props) => {
+const FigureInput = ({ value, fontSize, onChangeText, onFocus, accessibilityLabel }: Props) => {
   typeInto[accessibilityLabel as string] = onChangeText as (text: string) => void;
-  return createElement('span', { 'data-field': accessibilityLabel as string }, value as string);
+  return createElement('span', { 'data-field': accessibilityLabel as string, 'data-size': fontSize as number, onClick: onFocus as () => void }, value as string);
 };
 
 const set = (id: string, setNumber: number, completed: boolean, weight: number | null = null, reps: number | null = null) =>
@@ -71,6 +74,7 @@ let pairing: Record<string, unknown>;
 /** The movement's first set is up, with nothing of it logged yet. */
 let fresh: boolean;
 let largeText = false;
+let screenHeight = 874;
 let everySetLogged = false;
 let screenOptions: { unstable_headerRightItems?: () => { label: string }[] } = {};
 const Screen = ({ options }: { options: typeof screenOptions }) => {
@@ -80,6 +84,8 @@ const Screen = ({ options }: { options: typeof screenOptions }) => {
 let laterMovements: Record<string, unknown>[] = [];
 let dragListRenders = 0;
 const push = vi.fn();
+const stopRest = vi.fn();
+const logSet = vi.fn();
 
 /** Barbell Row, set 3 of 3 (or of `total`): two logged at 80 × 8, the third filled in from them. */
 function liveSession(total = 3) {
@@ -117,6 +123,7 @@ function liveSession(total = 3) {
 const { LARGE_TITLE_FOLD } = loadNativeModule<{ LARGE_TITLE_FOLD: number }>('lib/barTitle.ts', {});
 const showActionSheet = vi.fn();
 const setEntry = loadNativeModule<Record<string, unknown> & { useEffortScaleStore: { setState: (state: { scale: 'rir' | 'rpe' }) => void } }>('lib/setEntry.ts', {
+  '@/lib/decimalText': decimalText,
   'react-native': { ActionSheetIOS: { showActionSheetWithOptions: showActionSheet } },
   './haptics': { haptics: { tap: vi.fn(), select: vi.fn() } },
   zustand: { create },
@@ -143,6 +150,8 @@ async function open(options: { compile?: boolean } = {}) {
     'app/(tabs)/train/index.tsx',
     {
       'expo-router': { router: { push }, Stack: { Screen } },
+      zustand: { createStore, useStore },
+      'zustand/react/shallow': { useShallow },
       'expo-symbols': { SymbolView: Empty },
       'date-fns': dates,
       'react-native': {
@@ -153,12 +162,14 @@ async function open(options: { compile?: boolean } = {}) {
         ScrollView: Box,
         StyleSheet: { hairlineWidth: 0.5 },
         TextInput: Empty,
-        useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+        useWindowDimensions: () => ({ width: 402, height: screenHeight, fontScale: 1, scale: 3 }),
         View: Box,
       },
-      'react-native-keyboard-controller': { KeyboardStickyView: Box },
+      'react-native-gesture-handler': { Pressable },
+      'react-native-keyboard-controller': { KeyboardStickyView: Box, useKeyboardState: () => 0 },
       'react-native-reanimated': {
         default: { View: AnimatedView },
+        LayoutAnimationConfig: Box,
         FadeIn: { duration: () => ({}) },
         FadeOut: { duration: () => ({}) },
         useAnimatedScrollHandler: () => () => {},
@@ -171,12 +182,13 @@ async function open(options: { compile?: boolean } = {}) {
         scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
       },
       '@/lib/movementOrder': movementOrder,
+      '@/lib/programSummary': programSummary,
       '@/lib/setAutofill': setAutofill,
       '@/lib/warmupPlates': warmupPlates,
       '@/lib/workoutSessions': { TRAINING_WEEK: { weekStartsOn: 1 } },
-      '@/stores/appStore': { useAppStore: create(() => ({ logSet: vi.fn(), currentWorkout: null })) },
+      '@/stores/appStore': { useAppStore: create(() => ({ logSet, currentWorkout: null })) },
       '~/components/BlancText': { BlancText: Text },
-      '~/components/Capsule': { Capsule: ({ title }: Props) => createElement('button', null, title as string) },
+      '~/components/Capsule': { Capsule: ({ title, onPress }: Props) => createElement('button', { onClick: onPress as () => void }, title as string) },
       '~/components/Chip': {
         Chip: ({ label, accessibilityLabel, onPress }: Props) =>
           createElement('button', { 'aria-label': accessibilityLabel as string | undefined, onClick: onPress as () => void }, label as string),
@@ -214,7 +226,12 @@ async function open(options: { compile?: boolean } = {}) {
         reorderMovements: vi.fn(),
         setSkipped: vi.fn(),
       },
-      '~/lib/rest': { restSecondsFor: () => 90, startRest: vi.fn() },
+      '~/lib/rest': {
+        restSecondsFor: () => 90,
+        startRest: vi.fn(),
+        stopRest,
+        useRestStore: create(() => ({ session: { workoutId: 'w1', startedAt: 'earlier' } })),
+      },
       '~/lib/session': {
         liveSessionModel: () => session,
         useFocusStore: create(() => ({ exerciseId: null, focus: vi.fn() })),
@@ -237,9 +254,11 @@ async function open(options: { compile?: boolean } = {}) {
     },
     options,
   );
-  await act(async () => {
+  const redraw = async () => act(async () => {
     root.render(createElement(TrainScreen));
   });
+  await redraw();
+  return redraw;
 }
 
 /** The two captions under the figures, weight then reps: what is written, what VoiceOver hears, and whether they show. */
@@ -255,10 +274,13 @@ const type = async (field: 'Weight in pounds' | 'Reps', text: string) => {
 const textNamed = (words: string) => [...host.querySelectorAll<HTMLElement>('span')].find((span) => span.textContent === words);
 
 beforeEach(() => {
+  screenHeight = 874;
   total = 3;
   fresh = false;
   dragListRenders = 0;
   push.mockClear();
+  stopRest.mockClear();
+  logSet.mockReset();
   pairing = {};
   note = null;
   notes = {};
@@ -273,6 +295,16 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+});
+
+it.each([[667, 64], [874, 72]])('fits the set above the number pad at a screen height of %d', async (height, size) => {
+  screenHeight = height;
+  await open();
+  const sizes = () => [...host.querySelectorAll<HTMLElement>('[data-field]')].map((field) => Number(field.dataset.size));
+  expect(sizes()).toEqual([size, size]);
+  await type('Weight in pounds', '122.5');
+  await type('Reps', '10');
+  expect(sizes()).toEqual([56, 56]);
 });
 
 describe('the "last" captions under Train\'s figures', () => {
@@ -336,10 +368,29 @@ describe('the set card\'s target', () => {
     expect(captions()[1]).toEqual({ text: 'target 10', spoken: 'Target, 10 reps', shown: true });
   });
 
+  it('keeps the next set still and readable while acknowledging the last one', async () => {
+    await open();
+    const log = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Log set')!;
+    await act(async () => log.click());
+    const feedback = textNamed('Set 1 · Target hit');
+    expect(feedback?.closest('[data-position="absolute"]')).toBeTruthy();
+    expect(targetLine()?.textContent).toBe('Target · one more rep than last time');
+    await type('Reps', '12');
+    expect(textNamed('Set 1 · Target hit')).toBeUndefined();
+    expect(captions()[1].text).toBe('target 10');
+  });
+
   it('keeps the header block\'s fade with the target line inside it', async () => {
     await open();
     const faded = [...host.querySelectorAll<HTMLElement>('[data-fades]')];
     expect(faded[0].textContent).toContain('Target · one more rep than last time');
+  });
+
+  it('labels the planned range when the personalized target is outside it', async () => {
+    pairing = { plan: { target_reps_min: 12, target_reps_max: 15 } };
+    await open();
+    expect(host.querySelector('[data-field="Reps"]')?.textContent).toBe('10');
+    expect(host.textContent).toContain('12–15 reps planned');
   });
 
   it('keeps the reason at the accessibility sizes, free to wrap', async () => {
@@ -569,6 +620,58 @@ describe('the set card\'s warm-up and plates', () => {
 });
 
 describe('LiveWorkout isolation and React Compiler', () => {
+  it('offers reps alone on bodyweight sets and never fills the added weight with zero', async () => {
+    fresh = true;
+    previous = {};
+    const redraw = await open();
+    const original = liveSession();
+    const sets = original.sets.map((entry) => ({ ...entry, weight: 0, exercise: { ...entry.exercise, equipment: 'Bodyweight', name: 'Pull-Up' } }));
+    const movement = { ...original.movements[0], name: 'Pull-Up', sets };
+    session = { ...original, sets, movements: [movement], current: { movement, set: sets[0], setNumber: 1, index: 0 } };
+    await redraw();
+    expect(host.querySelector('[data-field="Added weight in pounds, optional"]')?.textContent).toBe('');
+    expect(host.textContent).toContain('Bodyweight · Reps are enough');
+    await type('Reps', '8');
+    const log = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Log set')!;
+    await act(async () => log.click());
+    expect(logSet).toHaveBeenCalledWith('s1', 0, 8, undefined);
+  });
+
+  it('retires the previous rest only after the next set saves without a new rest', async () => {
+    await open();
+    logSet.mockRejectedValueOnce(new Error('offline'));
+    const log = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Log set')!;
+    await act(async () => log.click());
+    expect(stopRest).not.toHaveBeenCalled();
+    await act(async () => log.click());
+    expect(stopRest).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps edits on the right movement and set, only within this workout', async () => {
+    const redraw = await open();
+    const original = liveSession();
+    await act(async () => host.querySelector<HTMLElement>('[data-field="Reps"]')!.click());
+    expect(host.textContent).toContain('Done');
+    await type('Weight in pounds', '82.5');
+    await type('Reps', '11');
+    const other = { ...set('p1', 1, false, 40, 8), exercise_id: 'press' };
+    const press = { ...original.movements[0], exerciseId: 'press', name: 'Press', sets: [other], done: 0 };
+    session = { ...original, movements: [...original.movements, press], current: { movement: press, set: other, setNumber: 1, index: 3 } };
+    await redraw();
+    // The native field can unmount without ever emitting blur.
+    expect(host.textContent).not.toContain('Done');
+    expect(host.textContent).toContain('next 82.5 lb × 11');
+    expect(host.querySelector('[data-field="Weight in pounds"]')?.textContent).toBe('40');
+    await type('Reps', '9');
+    session = original;
+    await redraw();
+    expect(host.querySelector('[data-field="Weight in pounds"]')?.textContent).toBe('82.5');
+    expect(host.querySelector('[data-field="Reps"]')?.textContent).toBe('11');
+    session = { ...original, workoutId: 'other' };
+    await redraw();
+    expect(host.querySelector('[data-field="Weight in pounds"]')?.textContent).toBe('80');
+  });
+
   it('compiles cleanly under React Compiler and does not re-render the movement list while typing weight or reps', async () => {
     await open({ compile: true });
     expect(dragListRenders).toBe(1);

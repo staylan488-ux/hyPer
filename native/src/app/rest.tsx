@@ -1,3 +1,4 @@
+import { router, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 
@@ -58,7 +59,24 @@ export default function RestSheet() {
   const c = useBlanc();
   const large = useLargeText();
   const session = useSessionModel();
-  const rest = useRestStore((state) => state.session);
+  const active = useRestStore((state) => state.session);
+  const navigation = useNavigation();
+  // A newly opened timer is idle even when the store still holds the
+  // previous rest. Only a countdown that finishes on this sheet closes it.
+  const [atOpen] = useState(active);
+  const [typingLength, setTypingLength] = useState(false);
+  // Keep the countdown on screen as the sheet slides away. Resetting the
+  // store would otherwise flash a new length and Start rest on the way out.
+  const [ending, setEnding] = useState<RestTimerSession | null>(null);
+  const rest = ending ?? (active?.status === 'completed' && active === atOpen ? null : active);
+  const finished = rest?.status === 'completed';
+  useEffect(() => {
+    if (!finished || typingLength) return;
+    const timeout = setTimeout(() => {
+      if (navigation.isFocused() && useRestStore.getState().session === rest) router.back();
+    }, 750);
+    return () => clearTimeout(timeout);
+  }, [finished, navigation, rest, typingLength]);
   const prefs = useRestStore((state) => state.prefs);
   const chosen = useRestStore((state) => state.chosen);
 
@@ -66,7 +84,7 @@ export default function RestSheet() {
   const paused = pausedLeft !== null;
   const running = rest?.status === 'running';
   // A rest in progress belongs to the movement it follows; otherwise the next one.
-  const exerciseId = running || paused ? (rest?.exerciseId ?? null) : (session?.current?.movement.exerciseId ?? null);
+  const exerciseId = rest ? (rest.exerciseId ?? null) : (session?.current?.movement.exerciseId ?? null);
   const movementName = session?.movements.find((movement) => movement.exerciseId === exerciseId)?.name ?? null;
   // The movement's saved length; +30 s changes only this rest.
   const length = restSecondsFor(exerciseId, prefs, chosen);
@@ -79,14 +97,16 @@ export default function RestSheet() {
 
   const chooseCustom = () => {
     haptics.tap();
+    setTypingLength(true);
     Alert.prompt(
       'Rest length',
       'Minutes, or minutes and seconds like 1:30.',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel', onPress: () => setTypingLength(false) },
         {
           text: 'Set',
           onPress: (value?: string) => {
+            setTypingLength(false);
             const seconds = parseRestInput(value ?? '');
             if (seconds === null) {
               haptics.error();
@@ -122,13 +142,16 @@ export default function RestSheet() {
     announce(`${spokenClock(restLeftNow())} left`);
   };
   const end = () => {
+    setEnding(rest);
     stopRest();
     announce('Rest ended');
+    router.back();
   };
 
   // Magic Tap (a two-finger double tap) pauses or resumes the rest, or
   // starts one, as the sheet's main button does.
   const magicTap = () => {
+    if (finished) return;
     haptics.tap();
     if (running) pause();
     else if (paused) resume();
@@ -148,6 +171,7 @@ export default function RestSheet() {
           A chip's reach (its hitSlop) ends at the track's edge, so the track is a clear 44 pt band around the
           fill it draws, and its margins take the band back out: it looks and sits as the 38 pt fill alone. */}
       <View
+        pointerEvents={finished ? 'none' : 'auto'}
         style={{
           flexDirection: 'row',
           flexWrap: 'wrap',
@@ -197,21 +221,23 @@ export default function RestSheet() {
       </View>
 
       {/* At the accessibility text sizes the buttons stack, each as wide as the sheet. */}
-      <View style={{ flexDirection: large ? 'column' : 'row', gap: 10, marginTop: 24, paddingHorizontal: space.inset }}>
-        {running || paused ? (
+      <View
+        pointerEvents={finished ? 'none' : 'auto'}
+        style={{ flexDirection: large ? 'column' : 'row', gap: 10, marginTop: 24, paddingHorizontal: space.inset, opacity: finished ? 0.4 : 1 }}>
+        {rest ? (
           <>
             <View style={large ? undefined : { flex: 1 }}>
               <Capsule title="+30 s" variant="quiet" size="large" fill accessibilityLabel="Add 30 seconds" onPress={addTime} />
             </View>
             <View style={large ? undefined : { flex: 1 }}>
-              {running ? (
+              {running || finished ? (
                 <Capsule title="Pause" variant="quiet" size="large" fill onPress={pause} />
               ) : (
                 <Capsule title="Resume" size="large" fill onPress={resume} />
               )}
             </View>
             <View style={large ? undefined : { flex: 1 }}>
-              <Capsule title="End rest" variant={running ? undefined : 'quiet'} size="large" fill onPress={end} />
+              <Capsule title="End rest" variant={paused ? 'quiet' : undefined} size="large" fill onPress={end} />
             </View>
           </>
         ) : (
@@ -275,10 +301,10 @@ function RestFigure({ rest, length }: { rest: RestTimerSession | null; length: n
   const paused = pausedLeft !== null;
   const left = running ? runningLeft : pausedLeft;
   // No rest under way: the time shown is the length, at rest. Paused keeps the countdown's digits, so Pause and Resume don't reflow it.
-  const idle = !running && !paused;
+  const idle = !rest;
   const figure = idle ? length : (left ?? 0);
   // Stopped, the time is the length and needs no word; the line stays, so starting a rest doesn't resize the sheet.
-  const caption = running ? 'left' : paused ? 'paused' : null;
+  const caption = running ? 'left' : paused ? 'paused' : idle ? null : 'Rest over';
   const text = formatClock(figure);
 
   return (
@@ -290,7 +316,7 @@ function RestFigure({ rest, length }: { rest: RestTimerSession | null; length: n
           ? `${spokenClock(figure)} of rest left`
           : paused
             ? `Rest paused, ${spokenClock(figure)} left`
-            : `Rest length, ${spokenClock(figure)}`
+            : idle ? `Rest length, ${spokenClock(figure)}` : 'Rest over'
       }
       style={{ alignItems: 'center', marginTop: 18 }}>
       {/* Counts down like the Clock app's timer: each second rolls, on tabular digits so they don't jitter. With

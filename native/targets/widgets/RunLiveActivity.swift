@@ -32,7 +32,7 @@ private extension RunActivityAttributes.ContentState {
     return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, seconds) : String(format: "%d:%02d", minutes, seconds)
   }
 
-  /// "7:52 /mi · avg 8:01", leaving out what is not known yet.
+  /// The live reading (including the lap for splits) and the average when known.
   var paceLine: String {
     if isResting { return isSplits ? "Rest lap" : "Paused" }
     let live = livePace == "—" ? nil : livePace
@@ -109,7 +109,7 @@ struct RunLockScreenView: View {
     let state = context.state
 
     VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .center, spacing: 14) {
+      HStack(alignment: .center, spacing: 10) {
         Text("P")
           .font(brandMark(size: 30))
           .foregroundStyle(blanc.brand)
@@ -124,10 +124,11 @@ struct RunLockScreenView: View {
             .font(.footnote)
             .monospacedDigit()
             .foregroundStyle(blanc.graphite)
-            .lineLimit(1)
+            .lineLimit(2)
+            .allowsTightening(true)
+            .minimumScaleFactor(0.85)
         }
-
-        Spacer(minLength: 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
 
         VStack(alignment: .trailing, spacing: 0) {
           RunClock(state: state, isStale: context.isStale)
@@ -135,11 +136,14 @@ struct RunLockScreenView: View {
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
             .foregroundStyle(state.clockStopped ? blanc.graphite : blanc.ink)
-            .frame(maxWidth: 120, alignment: .trailing)
+            // Leave the lap and pace room until the clock needs an hour digit.
+            // iOS keeps ticking between updates, so widen it one minute early.
+            .frame(maxWidth: state.elapsedS < 59 * 60 ? 96 : 128, alignment: .trailing)
           Text(state.isResting ? "resting" : state.isSplits ? "splits" : "long run")
             .font(.footnote)
             .foregroundStyle(state.isResting ? blanc.live : blanc.graphite)
         }
+        .layoutPriority(1)
       }
 
       if #available(iOS 17.0, *), !context.isStale {

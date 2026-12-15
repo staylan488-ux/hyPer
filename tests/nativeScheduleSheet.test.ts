@@ -8,7 +8,7 @@ import { create } from 'zustand';
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 
 import * as planSchedule from '@/lib/planSchedule';
-import type { PlanSchedule } from '@/lib/planSchedule';
+import type { PlanSchedule, ScheduleWorkout } from '@/lib/planSchedule';
 import type { HeroState } from '@/lib/todayModel';
 import type { Split, SplitDay } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
@@ -28,7 +28,7 @@ const program = (dayCount: number) => ({
 const inOrder: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-26', mode: 'flex', weekdays: [], anchorDay: 0, flexAnchorIndex: 0, updatedAt: '2026-10-26T08:00:00.000Z' };
 const weekly: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-26', mode: 'fixed', weekdays: [1, 3, 5], anchorDay: 1, updatedAt: '2026-10-26T08:00:00.000Z' };
 
-type Plan = { hero: HeroState; schedule: PlanSchedule | null; upNext: SplitDay | null | undefined; seeded?: boolean };
+type Plan = { hero: HeroState; schedule: PlanSchedule | null; upNext: SplitDay | null | undefined; seeded?: boolean; aheadKnown?: boolean; scheduleWorkouts?: ScheduleWorkout[] };
 const app = create(() => ({ activeSplit: program(3) as Split | null }));
 const todayPlan = create<Plan>(() => ({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined }));
 const auth = create(() => ({ user: { id: 'user-1' } }));
@@ -50,7 +50,6 @@ let host: HTMLDivElement;
 async function open() {
   const { default: ScheduleSheet } = loadNativeModule<{ default: () => ReactNode }>('app/schedule.tsx', {
     '@expo/ui/swift-ui': {
-      DatePicker: Empty,
       Host: Wrap,
       Text: Wrap,
       Picker: (props: PickerProps) => {
@@ -58,7 +57,7 @@ async function open() {
         return createElement(Fragment, null, props.children);
       },
     },
-    '@expo/ui/swift-ui/modifiers': { datePickerStyle: noop, pickerStyle: noop, tag: noop },
+    '@expo/ui/swift-ui/modifiers': { pickerStyle: noop, tag: noop },
     'date-fns': dates,
     'expo-router': { router: { back } },
     'expo-symbols': { SymbolView: ({ name }: { name: string }) => createElement('i', { 'data-symbol': name }) },
@@ -77,6 +76,7 @@ async function open() {
         createElement('button', { 'data-capsule': title, disabled: Boolean(disabled), onClick: onPress }, title),
     },
     '~/components/Form': {
+      PickerRow: Empty,
       ChoiceRow: ({ title, checked, onPress }: { title: string; checked: boolean; onPress: () => void }) =>
         createElement('button', { onClick: onPress }, title, checked ? createElement('i', { 'data-symbol': 'checkmark' }) : null),
       FormNote: ({ children }: PropsWithChildren) => createElement('p', null, children),
@@ -107,13 +107,14 @@ beforeEach(() => {
   back.mockClear();
   leaveGuarded = false;
   app.setState({ activeSplit: program(3) });
-  todayPlan.setState({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined, seeded: false });
+  todayPlan.setState({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined, seeded: false, aheadKnown: true, scheduleWorkouts: [] });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   host.remove();
 });
@@ -169,6 +170,33 @@ describe('Schedule sheet, set weekdays', () => {
   const circle = (weekday: string) => [...host.querySelectorAll('button')].find((button) => button.getAttribute('aria-label')?.startsWith(`${weekday},`))!;
   const note = () => [...host.querySelectorAll('p')].map((p) => p.textContent).join(' ');
 
+  it('shows one rotation before saving and moves dates as training days change', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 9, 26, 14));
+    todayPlan.setState({ hero: { kind: 'done', title: 'Upper A' }, schedule: weekly, upNext: days[1] });
+    await open();
+    expect(host.textContent).toContain('Lower AWed, Oct 28Upper BFri, Oct 30Upper AMon, Nov 2');
+    await act(async () => circle('Wednesday').click());
+    expect(host.textContent).toContain('Lower AFri, Oct 30Upper BMon, Nov 2Upper AFri, Nov 6');
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => pickers.mode.onSelectionChange('flex'));
+    expect(host.textContent).not.toContain('Nov 6');
+  });
+
+  it('keeps the rotation from a workout on a different day when Save changes nothing', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 9, 27, 14));
+    todayPlan.setState({
+      hero: { kind: 'done', title: 'Upper A' }, schedule: weekly, upNext: days[1],
+      scheduleWorkouts: [{ id: 'one', date: '2026-10-27', completed: true, split_day_id: 'day-1', created_at: '2026-10-27T16:00:00.000Z' }],
+    });
+    await open();
+    expect(host.textContent).toContain('Lower AThu, Oct 29');
+    await act(async () => saveButton().click());
+    expect(save).not.toHaveBeenCalled();
+    expect(back).toHaveBeenCalledOnce();
+  });
+
   it('keeps the days saved though the program’s number of days changed', async () => {
     // Saved for Mon, Wed, Fri; the program now has four days.
     app.setState({ activeSplit: program(4) });
@@ -176,7 +204,7 @@ describe('Schedule sheet, set weekdays', () => {
     await open();
 
     expect(trainingDays()).toEqual(['Monday, training day', 'Wednesday, training day', 'Friday, training day']);
-    expect(note()).toContain('4 program days at 3 sessions a week');
+    expect(note()).toContain('4 workouts rotate through 3 sessions a week');
     expect(leaveGuarded).toBe(false);
   });
 

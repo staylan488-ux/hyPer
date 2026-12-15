@@ -67,10 +67,12 @@ const Chip = ({ label, selected, onPress, accessibilityLabel, accessibilityHint 
 const Capsule = ({ title, onPress }: Props) => createElement('button', { onClick: onPress }, title as string);
 
 const prompt = vi.fn();
+const close = vi.fn();
+const stop = vi.fn();
 const setRestLength = vi.fn();
 let length = 90;
 /** The rest under way, if any, and the seconds it has left. */
-let rest: { status: 'running' | 'paused'; exerciseId: string | null } | null = null;
+let rest: { status: 'running' | 'paused' | 'completed'; exerciseId: string | null } | null = null;
 let left: number | null = null;
 // A tabular "1" leads by more than a proportional one; the stand-in tells them apart.
 const figureLead = vi.fn((_text: string, _size: number, opts?: { tabular?: boolean }) => (opts?.tabular === false ? -3 : -10));
@@ -78,11 +80,13 @@ const figureLead = vi.fn((_text: string, _size: number, opts?: { tabular?: boole
 let root: Root;
 let host: HTMLDivElement;
 
-async function open({ realChip = false } = {}) {
+async function open({ realChip = false, focused = true } = {}) {
+  const useRestStore = create(() => ({ session: rest, prefs: {}, chosen: null }));
+  stop.mockImplementation(() => useRestStore.setState({ session: null }));
   const { default: RestSheet } = loadNativeModule<{ default: () => ReactNode }>(
     'app/rest.tsx',
     {
-      'expo-router': { router: { back: vi.fn() } },
+      'expo-router': { router: { back: close }, useNavigation: () => ({ isFocused: () => focused }) },
       'react-native': { Alert: { prompt, alert: vi.fn() }, ScrollView: View, View },
       '@/lib/restTimer': restTimer,
       '~/components/BlancText': { BlancText: Text },
@@ -101,8 +105,8 @@ async function open({ realChip = false } = {}) {
         resumeRest: vi.fn(),
         setRestLength,
         startRest: vi.fn(),
-        stopRest: vi.fn(),
-        useRestStore: create(() => ({ session: rest, prefs: {}, chosen: null })),
+        stopRest: stop,
+        useRestStore,
       },
       '~/lib/session': { useSessionModel: () => null },
       '~/theme/blanc': { figureLead, restingFigure: { fontVariant: [] }, space: { inset: 16 }, useBlanc: () => ({}) },
@@ -112,12 +116,15 @@ async function open({ realChip = false } = {}) {
   await act(async () => {
     root.render(createElement(RestSheet));
   });
+  return useRestStore;
 }
 
 const chips = () => [...host.querySelectorAll<HTMLButtonElement>('[data-chip]')];
 const chosen = () => chips().filter((chip) => chip.dataset.selected === 'true').map((chip) => chip.textContent);
 
 beforeEach(() => {
+  close.mockClear();
+  stop.mockClear();
   prompt.mockReset();
   setRestLength.mockReset();
   chipRenders = 0;
@@ -163,7 +170,7 @@ describe('the rest sheet\'s length', () => {
     const [title, , buttons, , defaultValue] = prompt.mock.calls[0] as [string, string, { text: string; onPress?: (value?: string) => void }[], string, string];
     expect(title).toBe('Rest length');
     expect(defaultValue).toBe('1:30');
-    buttons.find((button) => button.text === 'Set')!.onPress!('2:15');
+    act(() => buttons.find((button) => button.text === 'Set')!.onPress!('2:15'));
     expect(setRestLength).toHaveBeenCalledWith(null, 135);
   });
 
@@ -236,6 +243,67 @@ describe('the rest sheet\'s length track', () => {
 });
 
 describe('the rest sheet\'s timer', () => {
+  it('shows zero as a running rest ends, then steps aside once', async () => {
+    vi.useFakeTimers();
+    rest = { status: 'running', exerciseId: 'row' };
+    left = 1;
+    const store = await open();
+    act(() => store.setState({ session: { status: 'completed', exerciseId: 'row' } }));
+    expect(host.textContent).toContain('0:00');
+    expect(host.textContent).toContain('Rest over');
+    expect(host.textContent).not.toContain('Start rest');
+    expect(close).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(close).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('opens normally after a previous rest ran out', async () => {
+    vi.useFakeTimers();
+    rest = { status: 'completed', exerciseId: 'row' };
+    await open();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(host.textContent).toContain('1:30');
+    expect(host.textContent).toContain('Start rest');
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('leaves the custom length prompt alone until the person answers', async () => {
+    vi.useFakeTimers();
+    rest = { status: 'running', exerciseId: 'row' };
+    const store = await open();
+    act(() => chips().find((chip) => chip.textContent === 'Custom')!.click());
+    act(() => store.setState({ session: { status: 'completed', exerciseId: 'row' } }));
+    act(() => vi.advanceTimersByTime(1200));
+    expect(close).not.toHaveBeenCalled();
+    const buttons = prompt.mock.calls[0][2] as { text: string; onPress: (value: string) => void }[];
+    act(() => buttons.find((button) => button.text === 'Set')!.onPress('2:30'));
+    expect(setRestLength).toHaveBeenCalledWith('row', 150);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('never pops a different screen when the rest finishes', async () => {
+    vi.useFakeTimers();
+    rest = { status: 'running', exerciseId: 'row' };
+    const store = await open({ focused: false });
+    act(() => store.setState({ session: { status: 'completed', exerciseId: 'row' } }));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('returns directly to the set when ending a rest', async () => {
+    rest = { status: 'paused', exerciseId: 'row' };
+    left = 75;
+    await open();
+    const end = [...host.querySelectorAll('button')].find((button) => button.textContent === 'End rest')!;
+    act(() => end.click());
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain('1:15');
+    expect(host.textContent).not.toContain('Start rest');
+  });
+
   it('runs no interval when idle or paused', async () => {
     const spy = vi.spyOn(globalThis, 'setInterval');
     try {

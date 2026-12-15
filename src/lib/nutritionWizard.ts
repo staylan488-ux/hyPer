@@ -16,7 +16,7 @@ import {
   type NutritionGoal,
   type UnitSystem,
 } from '@/lib/nutritionCalculator';
-import { parseDecimal } from '@/lib/decimalText';
+import { parseDecimalField } from '@/lib/decimalText';
 import {
   ageFromBirthYear,
   birthYearFromAge,
@@ -71,6 +71,9 @@ export interface WizardDraft {
   heightFeet: string;
   heightInches: string;
   heightCm: string;
+  /** A converted readout is rounded. Keep the original until that field is edited. */
+  weightReading: { imperial: string; metric: string; kg: number };
+  heightReading: { imperial: string; metric: string; cm: number };
   bodyFat: string;
   activity: ActivityLevel;
   goal: NutritionGoal;
@@ -99,7 +102,7 @@ export const MIN_AGE = 18;
 
 /** A typed number, a decimal comma included ("80,5"), held to its limits. */
 export function clampInput(value: string, min: number, max: number): number {
-  const parsed = parseDecimal(value);
+  const parsed = parseDecimalField(value);
   if (Number.isNaN(parsed)) return min;
   return Math.max(min, Math.min(max, parsed));
 }
@@ -118,15 +121,19 @@ export function initialWizardDraft(
   const savedWeightKg = weightKg ?? 77;
   const savedHeightCm = profile?.height_cm ?? 178;
   const height = cmToFeetInches(savedHeightCm);
+  const weightReading = { imperial: weightText(kgToLbs(savedWeightKg)), metric: weightText(savedWeightKg), kg: savedWeightKg };
+  const heightReading = { imperial: `${height.feet}:${height.inches}`, metric: String(Math.round(savedHeightCm)), cm: savedHeightCm };
   const goal = profile?.goal ?? 'lean_bulk';
   return {
     unitSystem: units,
     sex: profile?.sex ?? 'male',
     age: String(profile ? ageFromBirthYear(profile.birth_year, now) : 25),
-    weight: weightText(units === 'imperial' ? kgToLbs(savedWeightKg) : savedWeightKg),
+    weight: weightReading[units],
+    weightReading,
+    heightReading,
     heightFeet: String(height.feet),
     heightInches: String(height.inches),
-    heightCm: String(Math.round(savedHeightCm)),
+    heightCm: heightReading.metric,
     bodyFat: profile?.body_fat_pct != null ? String(profile.body_fat_pct) : '',
     activity: profile?.activity ?? 'moderately_active',
     goal,
@@ -136,35 +143,51 @@ export function initialWizardDraft(
   };
 }
 
-/** Switching units carries the typed weight and height across, rounded. */
+const heightText = (draft: WizardDraft) => draft.unitSystem === 'metric'
+  ? draft.heightCm
+  : `${draft.heightFeet}:${draft.heightInches}`;
+
+/** Switch units independently for each measurement. A height edit after
+ * converting 173.4 lb to 78.7 kg must not turn it into 173.5 lb on return. */
 export function switchWizardUnits(draft: WizardDraft, next: UnitSystem): WizardDraft {
   if (next === draft.unitSystem) return draft;
-  if (next === 'metric') {
-    // With no feet typed the height falls back to 5 ft 10 in. 0 in is a height
-    // (6 ft 0 in is 183 cm, not 6 ft 10 in), and blank inches beside typed feet
-    // read as 0, as Save reads them; 0 ft is not a height.
-    const feet = parseDecimal(draft.heightFeet) || 0;
-    const inches = parseDecimal(draft.heightInches);
-    return {
-      ...draft,
-      unitSystem: next,
-      weight: weightText(lbsToKg(parseDecimal(draft.weight) || 170)),
-      heightCm: String(
-        Math.round(feetInchesToCm(
-          feet || 5,
-          Number.isFinite(inches) ? Math.max(0, Math.min(11, inches)) : feet ? 0 : 10,
-        )),
-      ),
+  const from = draft.unitSystem;
+  const result = { ...draft, unitSystem: next };
+  if (draft.weightReading[from] !== draft.weight) {
+    const kg = wizardWeightKg(draft);
+    result.weightReading = {
+      kg,
+      imperial: from === 'imperial' ? draft.weight : validWeight(draft) ? weightText(kgToLbs(kg)) : '',
+      metric: from === 'metric' ? draft.weight : validWeight(draft) ? weightText(kg) : '',
     };
   }
-  const { feet, inches } = cmToFeetInches(parseDecimal(draft.heightCm) || 178);
-  return {
-    ...draft,
-    unitSystem: next,
-    weight: weightText(kgToLbs(parseDecimal(draft.weight) || 77)),
-    heightFeet: String(feet),
-    heightInches: String(inches),
-  };
+  result.weight = result.weightReading[next];
+  // The original height fields stay in the draft. Only rewrite the other
+  // unit after an edit. A blank or invalid field must stay incomplete.
+  if (draft.heightReading[from] !== heightText(draft)) {
+    const cm = wizardHeightCm(draft);
+    const valid = validHeight(draft);
+    if (next === 'metric') {
+      result.heightCm = valid ? String(Math.round(cm)) : '';
+    } else {
+      const { feet, inches } = cmToFeetInches(cm);
+      result.heightFeet = valid ? String(feet) : '';
+      result.heightInches = valid ? String(inches) : '';
+    }
+    result.heightReading = { imperial: `${result.heightFeet}:${result.heightInches}`, metric: result.heightCm, cm };
+  }
+  return result;
+}
+
+/** Switching units and back leaves nothing to discard. */
+export function wizardDraftChanged(draft: WizardDraft, initial: WizardDraft): boolean {
+  return draft.unitSystem !== initial.unitSystem || draft.sex !== initial.sex ||
+    draft.age !== initial.age || draft.bodyFat !== initial.bodyFat ||
+    draft.activity !== initial.activity || draft.goal !== initial.goal ||
+    draft.burn !== initial.burn || Math.abs(draft.rate - initial.rate) > 1e-9 ||
+    draft.weight !== initial.weight || heightText(draft) !== heightText(initial) ||
+    wizardWeightChanged(wizardWeightKg(initial), wizardWeightKg(draft)) ||
+    Math.abs(wizardHeightCm(draft) - wizardHeightCm(initial)) > 1e-9;
 }
 
 /** A new goal starts at that goal's usual rate. */
@@ -190,12 +213,14 @@ export function wizardRateBounds(draft: WizardDraft): { slower: boolean; faster:
 }
 
 export function wizardWeightKg(draft: WizardDraft): number {
+  if (draft.weightReading[draft.unitSystem] === draft.weight) return draft.weightReading.kg;
   return draft.unitSystem === 'imperial'
     ? lbsToKg(clampInput(draft.weight, 60, 700))
     : clampInput(draft.weight, 30, 300);
 }
 
 export function wizardHeightCm(draft: WizardDraft): number {
+  if (draft.heightReading[draft.unitSystem] === heightText(draft)) return draft.heightReading.cm;
   return draft.unitSystem === 'imperial'
     ? feetInchesToCm(clampInput(draft.heightFeet, 3, 8), clampInput(draft.heightInches, 0, 11))
     : clampInput(draft.heightCm, 100, 250);
@@ -205,17 +230,38 @@ export function wizardHeightCm(draft: WizardDraft): number {
 export function wizardBodyFatPct(draft: WizardDraft): number | null {
   const trimmed = draft.bodyFat.trim();
   if (!trimmed) return null;
-  const parsed = parseDecimal(trimmed);
+  const parsed = parseDecimalField(trimmed);
   return Number.isFinite(parsed) ? Math.max(3, Math.min(60, parsed)) : null;
 }
 
-/** Age, weight and height are filled in well enough to go on. */
+function inRange(text: string, min: number, max: number, whole = false): boolean {
+  const value = parseDecimalField(text);
+  return value >= min && value <= max && (!whole || Number.isInteger(value));
+}
+
+function validWeight(draft: WizardDraft): boolean {
+  return draft.unitSystem === 'imperial' ? inRange(draft.weight, 60, 700) : inRange(draft.weight, 30, 300);
+}
+
+function validHeight(draft: WizardDraft): boolean {
+  if (draft.unitSystem === 'metric') return inRange(draft.heightCm, 100, 250, true);
+  return inRange(draft.heightFeet, 3, 8, true) && (!draft.heightInches.trim() || inRange(draft.heightInches, 0, 11, true));
+}
+
+/** Show what to correct before saving, instead of silently saving a different number. */
+export function wizardBodyIssue(draft: WizardDraft): string | null {
+  const imperial = draft.unitSystem === 'imperial';
+  if (!inRange(draft.age, MIN_AGE, 100, true)) {
+    return parseDecimalField(draft.age) < MIN_AGE ? 'hyPer is for people 18 and over.' : 'Enter an age from 18 to 100.';
+  }
+  if (!validWeight(draft)) return imperial ? 'Enter a weight from 60 to 700 lb.' : 'Enter a weight from 30 to 300 kg.';
+  if (!validHeight(draft)) return imperial ? 'Enter 3 to 8 feet and 0 to 11 inches.' : 'Enter a height from 100 to 250 cm.';
+  if (draft.bodyFat.trim() && !inRange(draft.bodyFat, 3, 60)) return 'Enter body fat from 3% to 60% or leave it blank.';
+  return null;
+}
+
 export function wizardBodyReady(draft: WizardDraft): boolean {
-  return (
-    parseDecimal(draft.age) >= MIN_AGE &&
-    parseDecimal(draft.weight) > 0 &&
-    (draft.unitSystem === 'imperial' ? parseDecimal(draft.heightFeet) >= 3 : parseDecimal(draft.heightCm) >= 100)
-  );
+  return wizardBodyIssue(draft) === null;
 }
 
 export function wizardInput(draft: WizardDraft, profile: NutritionProfile | null | undefined): MacroTargetInput {
@@ -335,14 +381,9 @@ export function wizardOutcome(
   };
 }
 
-/**
- * Whether a recorded weight differs enough from the calculator's to log a new
- * weigh-in. The field shows one decimal, so an untouched weight can sit
- * exactly half a step (0.05) from the recorded one; the margin keeps that
- * rounding, which floating point can land just above 0.05, from counting.
- */
+/** Untouched values retain their full precision. Even a 0.1 lb edit counts. */
 export function wizardWeightChanged(latestKg: number | null, weightKg: number): boolean {
-  return latestKg == null || Math.abs(latestKg - weightKg) > 0.05 + 1e-9;
+  return latestKg == null || Math.abs(latestKg - weightKg) > 1e-9;
 }
 
 /**

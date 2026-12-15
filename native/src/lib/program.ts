@@ -29,6 +29,24 @@ export function confirmAlert({ title, message, confirmLabel = 'OK', cancelLabel 
 
 const userId = () => useAuthStore.getState().user?.id ?? null;
 
+/** A generated name belongs in the title, so typing replaces it immediately. */
+export function promptDayName(id: string, name: string, index: number) {
+  const label = dayLabel({ day_name: name }, index);
+  const generated = label === `Day ${index + 1}`;
+  Alert.prompt(generated ? `Rename ${label}` : 'Day name', undefined, [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Save',
+      onPress: (text?: string) => {
+        const next = (text ?? '').trim().slice(0, 40);
+        if ((!next && generated) || next === name) return;
+        haptics.select();
+        useSplitEditStore.getState().renameDay(id, next);
+      },
+    },
+  ], 'plain-text', generated ? '' : name);
+}
+
 // The caller's control plays the tap (a row, a capsule, a swipe action, or
 // the screen's own tap for a header item), so these two stay silent.
 
@@ -59,9 +77,9 @@ export async function offerPlanStart(splitId: string, name: string): Promise<boo
   if (!user || !(await shouldPromptPlanStart(user, splitId))) return false;
   // Only for the program that is still the active one.
   if (useAppStore.getState().activeSplit?.id !== splitId) return false;
-  Alert.alert(`${name} is active`, 'Set your Day 1 and weekly rhythm now. It takes about 15 seconds and lets hyPer call your next session.', [
+  Alert.alert(`${name} is active`, 'Choose a start date and training days to see your next workout on Today.', [
     { text: 'Later', style: 'cancel', onPress: () => dismissPlanStartPrompt(user, splitId) },
-    { text: 'Set now', onPress: () => router.push('/schedule') },
+    { text: 'Set schedule', onPress: () => router.push('/schedule') },
   ]);
   return true;
 }

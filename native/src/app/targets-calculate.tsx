@@ -1,11 +1,9 @@
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { accessibilityLabel, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
-import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { parseDecimal } from '@/lib/decimalText';
 import { recordManualBodyWeight } from '@/lib/healthWeights';
 import { macroCaloriePercentages } from '@/lib/nutritionCalculator';
 import {
@@ -17,10 +15,10 @@ import {
   stepWizardRate,
   switchWizardUnits,
   learnedBurnLooksLow,
-  wizardBodyReady,
-  MIN_AGE,
+  wizardBodyIssue,
   wizardBreakdown,
   wizardBurns,
+  wizardDraftChanged,
   wizardMethodNote,
   wizardOutcome,
   wizardRateBounds,
@@ -41,12 +39,13 @@ import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { SheetHeader } from '~/components/SheetHeader';
 import { Stepper } from '~/components/Stepper';
+import { TargetsEditor, type TargetReview } from '~/components/TargetsEditor';
 import { speak, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { figureLayout } from '~/lib/motion';
-import { loadWeights, stageTargets, useTargetsLoaded, useWeightStore } from '~/lib/you';
+import { loadWeights, useTargetsLoaded, useWeightStore } from '~/lib/you';
 import { type as typeScale, useBlanc } from '~/theme/blanc';
 
 /**
@@ -58,11 +57,14 @@ import { type as typeScale, useBlanc } from '~/theme/blanc';
  * for them: started from the defaults, saving wrote a profile without its
  * learned burn (and a made-up weigh-in).
  */
-export default function TargetsCalculateSheet() {
+type SetupProps = { onProfileSaved?: (weighInFailed: boolean) => void };
+
+export default function TargetsCalculateSheet({ onProfileSaved }: SetupProps) {
   const c = useBlanc();
   const profileRead = useTargetsLoaded('profile');
   const [weightsRead, setWeightsRead] = useState(() => !useWeightStore.getState().loading);
   const [open, setOpen] = useState(false);
+  const [review, setReview] = useState<TargetReview | null>(null);
   const ready = profileRead.loaded && weightsRead;
 
   useEffect(() => {
@@ -73,10 +75,11 @@ export default function TargetsCalculateSheet() {
     if (ready) setOpen(true);
   }, [ready]);
 
-  if (ready || open) return <Calculator />;
+  if (review) return <TargetsEditor review={review} />;
+  if (ready || open) return <Calculator onReview={setReview} onProfileSaved={onProfileSaved} />;
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 48 }}>
-      <SheetHeader title="Calculate targets" />
+      <SheetHeader title={onProfileSaved ? 'Set up profile' : 'Calculate targets'} />
       {profileRead.failed ? (
         <>
           <BlancText variant="footnote" tone="live" style={{ marginHorizontal: 32, marginTop: 24 }} accessibilityRole="alert">
@@ -93,7 +96,7 @@ export default function TargetsCalculateSheet() {
   );
 }
 
-function Calculator() {
+function Calculator({ onReview, onProfileSaved }: SetupProps & { onReview: (review: TargetReview) => void }) {
   const c = useBlanc();
   const profile = useAppStore((state) => state.nutritionProfile);
   // The latest weigh-in as the form opened. An Apple Health import can reload
@@ -109,6 +112,7 @@ function Calculator() {
   const heightField = useRef<TextField>(null);
   const bodyFatField = useRef<TextField>(null);
   const next = { returnKeyType: 'next' as const, submitBehavior: 'submit' as const };
+  const [editing, setEditing] = useState<'age' | 'weight' | 'heightCm' | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const large = useLargeText();
@@ -119,13 +123,17 @@ function Calculator() {
   const rate = wizardRateDisplay(draft, result);
   const rateBounds = wizardRateBounds(draft);
   const burns = wizardBurns(draft, profile);
-  const ready = wizardBodyReady(draft);
-  // A typed age under 18 says why nothing is calculated (a blank one doesn't).
-  const typedAge = parseDecimal(draft.age);
-  const underAge = draft.age.trim() !== '' && Number.isFinite(typedAge) && typedAge > 0 && typedAge < MIN_AGE;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const issue = wizardBodyIssue(draft);
+  const ready = !issue;
+  const dirty = wizardDraftChanged(draft, initial);
+  // The first digit of 34 or 78 is still being typed. Keep Save disabled,
+  // but wait to flag an incomplete number until the person leaves the field.
+  const typing = editing && /^\d*$/.test(draft[editing]) && draft[editing].length < (editing === 'heightCm' ? 3 : 2);
+  const adjusted = result.notes.some(({ code }) => code === 'calorie_floor' || code === 'deficit_capped_fat_mass' ||
+    code === 'deficit_capped_percent' || code === 'surplus_capped_percent');
+  const weightChanged = wizardWeightChanged(wizardWeightKg(initial), wizardWeightKg(draft));
 
-  const leave = useLeaveGuard(dirty, { title: 'Discard these changes?' }, { busy: saving });
+  useLeaveGuard(dirty || saving, { title: 'Discard these changes?' }, { busy: saving });
 
   const save = async () => {
     if (saving || !ready) return;
@@ -137,24 +145,29 @@ function Calculator() {
       await useAppStore.getState().updateNutritionProfile(outcome.profile);
     } catch {
       haptics.error();
-      setError('Could not save your profile. Your entries are kept; try again.');
+      setError('Could not save your profile. Your entries are still here. Try again.');
       setSaving(false);
       return;
     }
     const userId = useAuthStore.getState().user?.id;
     // With no weigh-in known (none yet, or the read failed) the form opens at a
     // default weight, which is recorded only once it is changed.
-    if (userId && wizardWeightChanged(openedKg ?? wizardWeightKg(initial), outcome.weightKg)) {
+    let weighInFailed = false;
+    if (userId && weightChanged) {
       try {
         await recordManualBodyWeight(userId, outcome.weightKg);
         void loadWeights();
       } catch {
-        // The profile is saved; the weight can be logged from Body weight.
+        weighInFailed = true;
       }
     }
-    haptics.success();
-    stageTargets({ ...outcome.targets, source: outcome.source }, { profileSaved: true });
-    leave(() => router.replace('/targets-edit'));
+    if (weighInFailed) haptics.error();
+    else haptics.success();
+    if (onProfileSaved) {
+      onProfileSaved(weighInFailed);
+      return;
+    }
+    onReview({ draft: { ...outcome.targets, source: outcome.source }, profileSaved: true, weighInFailed });
   };
 
   const imperial = draft.unitSystem === 'imperial';
@@ -166,8 +179,17 @@ function Calculator() {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 48 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-      <SheetHeader title="Calculate targets" />
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      style={{ backgroundColor: c.ground }}
+      contentContainerStyle={{ paddingBottom: 48 }}
+      stickyHeaderIndices={[0]}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets>
+      <View style={{ backgroundColor: c.ground, paddingBottom: 6 }}>
+        <SheetHeader title={onProfileSaved ? 'Set up profile' : 'Calculate targets'} />
+      </View>
 
       <Section title="You">
         <Label>
@@ -202,6 +224,8 @@ function Calculator() {
             unit="yrs"
             accessibilityLabel="Age, years"
             value={draft.age}
+            onFocus={() => setEditing('age')}
+            onBlur={() => setEditing(null)}
             keyboardType="number-pad"
             maxLength={3}
             selectTextOnFocus
@@ -215,6 +239,8 @@ function Calculator() {
             label="Weight"
             unit={imperial ? 'lb' : 'kg'}
             value={draft.weight}
+            onFocus={() => setEditing('weight')}
+            onBlur={() => setEditing(null)}
             keyboardType="decimal-pad"
             maxLength={5}
             selectTextOnFocus
@@ -239,6 +265,8 @@ function Calculator() {
               unit="cm"
               accessibilityLabel="Height, centimeters"
               value={draft.heightCm}
+              onFocus={() => setEditing('heightCm')}
+              onBlur={() => setEditing(null)}
               keyboardType="number-pad"
               maxLength={3}
               selectTextOnFocus
@@ -248,12 +276,15 @@ function Calculator() {
             />
           )}
           <Hairline />
-          <FieldRow ref={bodyFatField} label="Body fat" unit={draft.bodyFat.trim() ? '%' : undefined} value={draft.bodyFat} placeholder="Optional" keyboardType="decimal-pad" maxLength={4} onChangeText={(bodyFat) => update({ bodyFat })} />
+          <FieldRow ref={bodyFatField} label="Body fat" unit={draft.bodyFat.trim() ? '%' : undefined} value={draft.bodyFat} placeholder="Optional" keyboardType="decimal-pad" selectTextOnFocus maxLength={4} onChangeText={(bodyFat) => update({ bodyFat })} />
         </Label>
-        {underAge ? (
-          <FormNote alert>hyPer is for people 18 and over.</FormNote>
+        {issue && !typing ? (
+          <FormNote alert>{issue}</FormNote>
         ) : (
-          <FormNote>{openedKg != null ? 'Weight is from your latest weigh-in. ' : ''}Body fat, if you know it, bases calories and protein on lean mass.</FormNote>
+          <FormNote>
+            {openedKg != null ? 'Starting weight from your last weigh-in.\n' : ''}
+            Add body fat to calculate from lean mass.
+          </FormNote>
         )}
       </Section>
 
@@ -282,7 +313,7 @@ function Calculator() {
               />
             </View>
           ))}
-          {draft.goal !== 'maintain' ? (
+          {draft.goal !== 'maintain' && ready ? (
             <>
               <Hairline />
               {/* At the accessibility text sizes the stepper sits under the rate. */}
@@ -298,7 +329,7 @@ function Calculator() {
                   accessibilityRole="adjustable"
                   accessibilityLabel="Rate"
                   accessibilityValue={{
-                    text: speak(`${rate.value > 0 ? 'Plus' : 'Minus'} ${Math.abs(rate.value).toFixed(2)} percent of bodyweight a week, about ${rate.monthlyChange.toFixed(1)} ${rate.unit} a month`),
+                    text: speak(`${adjusted ? 'Goal ' : ''}${rate.value > 0 ? 'Plus' : 'Minus'} ${Math.abs(rate.value).toFixed(2)} percent of bodyweight a week, ${adjusted ? 'adjusted to' : 'about'} ${rate.monthlyChange.toFixed(1)} ${rate.unit} a month`),
                   }}
                   accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
                   onAccessibilityAction={(event) => {
@@ -306,11 +337,11 @@ function Calculator() {
                     if (event.nativeEvent.actionName === 'decrement') stepRate(-1);
                   }}>
                   <BlancText variant="bodyStrong" style={{ fontVariant: ['tabular-nums'] }}>
-                    {rate.value > 0 ? '+' : ''}
+                    {adjusted ? 'Goal ' : ''}{rate.value > 0 ? '+' : ''}
                     {rate.value.toFixed(2)}% a week
                   </BlancText>
                   <BlancText variant="footnote" tone="graphite" style={{ fontVariant: ['tabular-nums'] }}>
-                    About {rate.weeklyChange.toFixed(2)} {rate.unit} a week · {rate.monthlyChange.toFixed(1)} {rate.unit} a month
+                    {adjusted ? 'Adjusted to' : 'About'} {rate.weeklyChange.toFixed(2)} {rate.unit} a week · {rate.monthlyChange.toFixed(1)} {rate.unit} a month
                   </BlancText>
                 </View>
                 {/* The rate beside it is adjustable: VoiceOver steps it there, in one
@@ -331,72 +362,81 @@ function Calculator() {
         </Label>
       </Section>
 
-      <Section title="Targets">
-        <Label style={{ paddingTop: 16 }}>
-          <View
-            accessible
-            accessibilityLabel={ready ? speak(`${formatWhole(result.calories)} kcal a day · ${breakdownLine(wizardBreakdown(result), draft.goal)}`) : 'Calories a day, not calculated yet'}
-            style={{ paddingHorizontal: 18 }}>
-            {/* At the accessibility text sizes the words wrap below the capped figure. */}
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>
-              <RollingText variant="figure" size={48}>
-                {ready ? formatWhole(result.calories) : '–'}
-              </RollingText>
-              <Animated.View layout={figureLayout}>
-                <BlancText variant="secondary" tone="graphite">
-                  kcal a day
+      <Section title={onProfileSaved ? 'Estimate' : 'Targets'}>
+        {issue ? (
+          <FormNote>{issue}</FormNote>
+        ) : (
+          <>
+            <Label style={{ paddingTop: 16 }}>
+              <View
+                accessible
+                accessibilityLabel={speak(`${formatWhole(result.calories)} kcal a day · ${breakdownLine(wizardBreakdown(result), draft.goal)}`)}
+                style={{ paddingHorizontal: 18 }}>
+                {/* At the accessibility text sizes the words wrap below the capped figure. */}
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>
+                  <RollingText variant="figure" size={48}>
+                    {formatWhole(result.calories)}
+                  </RollingText>
+                  <Animated.View layout={figureLayout}>
+                    <BlancText variant="secondary" tone="graphite">
+                      kcal a day
+                    </BlancText>
+                  </Animated.View>
+                </View>
+                {/* The target explains itself: the burn it builds on, plus or minus the goal. */}
+                <BlancText variant="footnote" tone="graphite" style={{ marginTop: 2, marginBottom: 10, fontVariant: ['tabular-nums'] }}>
+                  {breakdownLine(wizardBreakdown(result), draft.goal)}
                 </BlancText>
-              </Animated.View>
-            </View>
-            {/* The target explains itself: the burn it builds on, plus or minus the goal. */}
-            <BlancText variant="footnote" tone="graphite" style={{ marginTop: 2, marginBottom: 10, fontVariant: ['tabular-nums'] }}>
-              {ready ? breakdownLine(wizardBreakdown(result), draft.goal) : ' '}
-            </BlancText>
-          </View>
-          {burns.learned !== null ? (
-            <>
-              <Hairline />
-              <ChoiceRow
-                title={`Learned burn · ${formatWhole(burns.learned)} kcal`}
-                detail="Adapts as you log and weigh in"
-                checked={draft.burn === 'learned'}
-                onPress={() => update({ burn: 'learned' })}
-              />
-              <Hairline />
-              <ChoiceRow
-                title={`Formula burn · ${formatWhole(burns.formula)} kcal`}
-                detail="Fixed, from your body and activity"
-                checked={draft.burn === 'formula'}
-                onPress={() => update({ burn: 'formula' })}
-              />
-              {learnedBurnLooksLow(burns) ? (
-                <BlancText variant="footnote" tone="graphite" style={{ marginHorizontal: 18, marginBottom: 12 }}>
-                  Your learned burn is well below the formula. That usually means some food isn’t being logged, so the
-                  formula is the safer start.
-                </BlancText>
+              </View>
+              {burns.learned !== null ? (
+                <>
+                  <Hairline />
+                  <ChoiceRow
+                    title={`Learned burn · ${formatWhole(burns.learned)} kcal`}
+                    detail="Adapts as you log and weigh in"
+                    checked={draft.burn === 'learned'}
+                    onPress={() => update({ burn: 'learned' })}
+                  />
+                  <Hairline />
+                  <ChoiceRow
+                    title={`Formula burn · ${formatWhole(burns.formula)} kcal`}
+                    detail="Fixed, from your body and activity"
+                    checked={draft.burn === 'formula'}
+                    onPress={() => update({ burn: 'formula' })}
+                  />
+                  {learnedBurnLooksLow(burns) ? (
+                    <BlancText variant="footnote" tone="graphite" style={{ marginHorizontal: 18, marginBottom: 12 }}>
+                      Your learned burn is well below the formula. That usually means some food isn’t being logged, so the
+                      formula is the safer start.
+                    </BlancText>
+                  ) : null}
+                </>
               ) : null}
-            </>
-          ) : null}
-          {/* Read-only: they follow the choices above. */}
-          <Hairline />
-          <Row form title="Protein" value={`${result.protein} g · ${split.protein}%`} />
-          <Hairline />
-          <Row form title="Carbs" value={`${result.carbs} g · ${split.carbs}%`} />
-          <Hairline />
-          <Row form title="Fat" value={`${result.fat} g · ${split.fat}%`} />
-        </Label>
-        {result.notes.map((note) => (
-          <FormNote key={note.code}>{note.message}</FormNote>
-        ))}
-        <FormNote>{wizardMethodNote(result)}</FormNote>
+              {/* Read-only: they follow the choices above. */}
+              <Hairline />
+              <Row form title="Protein" value={`${result.protein} g · ${split.protein}%`} />
+              <Hairline />
+              <Row form title="Carbs" value={`${result.carbs} g · ${split.carbs}%`} />
+              <Hairline />
+              <Row form title="Fat" value={`${result.fat} g · ${split.fat}%`} />
+            </Label>
+            {result.notes.map((note) => (
+              <FormNote key={note.code}>{note.message}</FormNote>
+            ))}
+            <FormNote>{wizardMethodNote(result)}</FormNote>
+          </>
+        )}
       </Section>
 
       {/* A failed save shows above the button, which stays where it was; the note announces it. */}
       {error ? <FormNote alert>{error}</FormNote> : null}
       <View style={{ marginHorizontal: 16, marginTop: 24 }}>
-        <Capsule title="Save profile and review" size="large" fill busy={saving} disabled={!ready} onPress={() => void save()} />
+        <Capsule title={onProfileSaved ? 'Save and return to coach' : 'Save profile and review'} size="large" fill busy={saving} disabled={!ready} onPress={() => void save()} />
       </View>
-      <FormNote>Saves your details and weight. Targets come next.</FormNote>
+      <FormNote>
+        {ready && weightChanged ? 'Saves your profile and logs this weight.' : 'Saves your profile.'}{' '}
+        {onProfileSaved ? 'Your targets stay unchanged.' : 'Review targets before applying them.'}
+      </FormNote>
     </ScrollView>
   );
 }

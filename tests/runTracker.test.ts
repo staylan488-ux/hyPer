@@ -403,6 +403,15 @@ describe('free run', () => {
     expect(onSample).not.toBeNull();
     expect(betweenSamples).toBe(onSample);
   });
+
+  it('shows the average that will be saved if callbacks have stopped', () => {
+    const tracker = createTracker(defaultTrackerConfig('free'), T0);
+    const samples = shift(buildScenarioSamples([{ speedMps: 3.5, durationS: 60 }]));
+    const { state } = drive(tracker, samples);
+    const now = samples[samples.length - 1].t + 30_000;
+    const finished = finishTracker(state, now);
+    expect(averagePaceSecPerMile(state, now)).toBeCloseTo(finished.elapsedS * 1609.344 / finished.totalDistanceM);
+  });
 });
 
 describe('interval laps', () => {

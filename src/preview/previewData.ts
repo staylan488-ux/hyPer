@@ -2,6 +2,7 @@
 // by the mock Supabase client and the store seeder without import cycles.
 // Constructed lazily on first access so importing this module in non-preview
 // mode never allocates fixture tables or runs date formatting at cold start.
+import { DESIGNER_MOVEMENTS } from '@/lib/designerMovements';
 import type {
   Exercise,
   Split,
@@ -114,16 +115,33 @@ function buildPreviewData(): PreviewData {
     ex('ex_hyper', 'Weighted Hyperextension', 'glutes', 'hamstrings', 'Machine', true),
     ex('ex_back_ext', '45° Back Extension', 'glutes', 'hamstrings', 'Machine', true),
     ex('ex_pullup', 'Pull-Up', 'back', 'biceps', 'Bodyweight', true),
-    ex('ex_front_lever_row', 'Front Lever Row', 'back', 'biceps', 'Bodyweight', true),
-    ex('ex_shrimp', 'Shrimp Squat', 'quads', 'glutes', 'Bodyweight', true),
-    ex('ex_ring_dip', 'Ring Dip', 'triceps', 'chest', 'Rings', true),
-    ex('ex_one_arm_dip', 'One-Arm Dip', 'triceps', 'chest', 'Bodyweight', true),
+    ...[
+      ex('ex_front_lever_row', 'Front Lever Row', 'back', 'biceps', 'Bodyweight', true),
+      ex('ex_shrimp', 'Shrimp Squat', 'quads', 'glutes', 'Bodyweight', true),
+      ex('ex_ring_dip', 'Ring Dip', 'triceps', 'chest', 'Rings', true),
+      ex('ex_one_arm_dip', 'One-Arm Dip', 'triceps', 'chest', 'Bodyweight', true),
+    ].map((exercise) => ({ ...exercise, category: 'calisthenics' as const })),
   ];
 
   const exercises: Exercise[] = [
     exBench, exIncline, exRow, exPulldown, exSquat, exRdl, exOhp, exCurl, exPushdown, exLateral, exLegcurl, exLegext, exCalf,
     ...libraryOnly,
   ];
+  // Keep the sample sessions' ids and history, but give the guided builder
+  // the movements and equipment it expects on a new account.
+  const byName = new Map(exercises.map((exercise) => [exercise.name, exercise]));
+  // Some of the sample's names predate the catalog. Adding a second id for
+  // the same lift would suggest swapping a back squat for another back squat.
+  byName.set('Barbell Back Squat', exSquat);
+  byName.set('Flat Barbell Bench Press', exBench);
+  byName.set('Incline Dumbbell Bench Press', exIncline);
+  byName.set('Tricep Pushdown', exPushdown);
+  for (const [name, [primary, secondary, compound, equipment]] of Object.entries(DESIGNER_MOVEMENTS)) {
+    const existing = byName.get(name);
+    if (existing) existing.equipment = equipment;
+    else exercises.push(ex(`library_${name.toLowerCase().replace(/\W+/g, '_')}`, name, primary as Exercise['muscle_group'],
+      secondary as Exercise['muscle_group_secondary'], equipment, compound));
+  }
 
   /* ── Split (active program) ── */
   let seq = 0;

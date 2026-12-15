@@ -14,6 +14,7 @@ import { countTargets, sessionTargets } from './setTargets';
 
 export type FinishedSummary = {
   dayName: string;
+  savedQuickStart?: boolean;
   startedAt: Date;
   finishedAt: Date;
   /** Logged or not, per set in session order: the tally on the summary label. */
@@ -88,10 +89,11 @@ export function summarize(
  * The label's last line: "session 2 of 4 this week", or "session 5 this week"
  * once the week's plan is passed. `weekCount` is null until it loads.
  */
-export function savedLine(weekCount: number | null, planned: number | null): string {
-  if (weekCount === null || Math.max(planned ?? 0, weekCount) <= 0) return 'Saved to History';
+export function savedLine(weekCount: number | null, planned: number | null, savedQuickStart = false): string {
+  const saved = savedQuickStart ? 'Saved to History and Quick starts' : 'Saved to History';
+  if (weekCount === null || Math.max(planned ?? 0, weekCount) <= 0) return saved;
   const of = planned && weekCount <= planned ? ` of ${planned}` : '';
-  return `Saved to History · session ${weekCount}${of} this week`;
+  return `${saved} · session ${weekCount}${of} this week`;
 }
 
 export const useFinishedStore = create<{ summary: FinishedSummary | null; set: (summary: FinishedSummary) => void }>((set) => ({

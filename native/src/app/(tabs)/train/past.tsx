@@ -266,13 +266,13 @@ function MovementBlock({
 }) {
   const c = useBlanc();
   const store = useAppStore.getState;
-  // One Add set at a time: taps while one is saving do nothing.
-  const adding = useRef(false);
-  const [addingShown, setAddingShown] = useState(false);
   // One set with an RPE keeps the column on every row, so the numbers line up.
-  const rpeColumn = movement.sets.some((set) => set.rpe);
+  const rpeColumn = movement.sets.some((set) => set.completed && set.rpe);
   // What the plan asked for, beside the name: "4 × 8–10".
-  const target = movement.plan ? planTarget(movement.plan) : null;
+  const planned = movement.plan ? planTarget(movement.plan) : null;
+  // An extra or missed set should not make the plan look like a bad count.
+  const target = planned && movement.sets.filter((set) => set.completed).length !== movement.targetSets
+    ? `${planned} planned` : planned;
   const line = [
     movement.substitutesFor ? `Instead of ${movement.substitutesFor.exercise_name ?? 'the planned movement'}` : null,
     movement.partnerName ? `Superset with ${movement.partnerName}` : null,
@@ -353,23 +353,10 @@ function MovementBlock({
     );
   };
 
-  const addSet = () => {
-    if (adding.current) return;
-    adding.current = true;
-    setAddingShown(true);
-    void runEdit(
-      workout.id,
-      async () => {
-        const created = await store().addSetToWorkout(workout.id, movement.exerciseId);
-        if (!created) throw new Error('Could not add that set.');
-      },
-      'Set not added',
-      'Set added',
-    ).then(() => {
-      adding.current = false;
-      setAddingShown(false);
-    });
-  };
+  const addSet = () => router.navigate({
+    pathname: '/past-set',
+    params: { workout: workout.id, exercise: movement.exerciseId, number: String(movement.sets.length + 1) },
+  });
 
   return (
     <Section
@@ -427,7 +414,7 @@ function MovementBlock({
         ))}
         <Animated.View layout={rowLayout}>
           <Hairline />
-          <Row title={addingShown ? 'Adding…' : 'Add set'} leading={<Plus />} onPress={addSet} />
+          <Row title="Add set" leading={<Plus />} onPress={addSet} />
         </Animated.View>
       </Label>
     </Section>
@@ -572,4 +559,3 @@ function Stats({ workout, activities }: { workout: HistoryWorkout; activities: P
     </Section>
   );
 }
-

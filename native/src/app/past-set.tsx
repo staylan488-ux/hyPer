@@ -4,6 +4,7 @@ import { Keyboard, ScrollView, View } from 'react-native';
 
 import { buildPastSetUpdate } from '@/lib/historyMonth';
 import { useAppStore } from '@/stores/appStore';
+import type { WorkoutSet } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Chip } from '~/components/Chip';
@@ -14,67 +15,85 @@ import { announce, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { editPastWorkout, useHistoryStore } from '~/lib/history';
 import { useLeaveGuard } from '~/lib/leaveGuard';
-import { chooseRpe, effortChip, parseNumber, useEffortScaleStore } from '~/lib/setEntry';
+import { chooseRpe, effortChip, isBodyweight, setNumbers, setWeightText, useEffortScaleStore } from '~/lib/setEntry';
 import { space, useBlanc } from '~/theme/blanc';
 
 /** Text VoiceOver skips: the fields are named "Weight in pounds" and "Reps", and the × is read as part of neither. */
 const spokenByField = { accessibilityElementsHidden: true, importantForAccessibility: 'no' as const };
 
 /**
- * Corrects one set of a past workout. Clearing weight or reps leaves the set
- * not logged; a failed save keeps the numbers for a retry.
+ * Adds or corrects one set of a past workout. Clearing an existing set's
+ * weight or reps leaves it unlogged. A new set is only created on Save.
  */
 export default function PastSetSheet() {
   const c = useBlanc();
   const large = useLargeText();
-  const params = useLocalSearchParams<{ workout: string; set: string; number?: string }>();
+  const params = useLocalSearchParams<{ workout: string; set?: string; exercise?: string; number?: string }>();
   const workout = useHistoryStore((state) => state.workouts.find((entry) => entry.id === params.workout) ?? null);
   const set = workout?.sets.find((entry) => entry.id === params.set) ?? null;
-  const [weight, setWeight] = useState(set?.weight == null ? '' : String(set.weight));
-  const [reps, setReps] = useState(set?.reps == null ? '' : String(set.reps));
-  const [rpe, setRpe] = useState<number | null>(set?.rpe ?? null);
+  const adding = !params.set && Boolean(params.exercise);
+  const movement = adding ? workout?.sets.find((entry) => entry.exercise_id === params.exercise) : set;
+  const bodyweight = isBodyweight(movement?.exercise);
+  // Offer the last logged figures for this movement. Effort is per set.
+  const [initial] = useState(() => {
+    const source = adding
+      ? workout?.sets.filter((entry) => entry.exercise_id === params.exercise && entry.completed).sort((a, b) => b.set_number - a.set_number)[0]
+      : set;
+    return { weight: setWeightText(source?.weight, bodyweight), reps: String(source?.reps ?? ''), rpe: set?.rpe ?? null };
+  });
+  const [weight, setWeight] = useState(initial.weight);
+  const [reps, setReps] = useState(initial.reps);
+  const [rpe, setRpe] = useState(initial.rpe);
+  // A write can succeed and the subsequent refresh fail. Retry that same
+  // row, even if the refreshed History hasn't reached the sheet yet.
+  const created = useRef<WorkoutSet | null>(null);
+  const savingNow = useRef(false);
   const effortScale = useEffortScaleStore((state) => state.scale);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const weightField = useRef<TextField>(null);
   const repsField = useRef<TextField>(null);
   const selectedOnce = useRef(false);
+  const startWithReps = bodyweight && !initial.weight;
   const number = params.number ?? String(set?.set_number ?? '');
-  const name = (set?.exercise as { name?: string } | undefined)?.name ?? 'Set';
+  const name = movement?.exercise?.name ?? 'Set';
 
   // Typed corrections hold the sheet: closing asks before they go.
-  const dirty =
-    set !== null &&
-    (weight.trim() !== (set.weight == null ? '' : String(set.weight)) ||
-      reps.trim() !== (set.reps == null ? '' : String(set.reps)) ||
-      rpe !== (set.rpe ?? null));
-  const leave = useLeaveGuard(dirty, { title: 'Discard this correction?' }, { busy: saving });
+  const dirty = weight.trim() !== initial.weight || reps.trim() !== initial.reps || rpe !== initial.rpe;
+  const leave = useLeaveGuard(dirty || saving, { title: adding ? 'Discard this set?' : 'Discard this correction?' }, { busy: saving });
   useAnnounce(failed && 'Not saved. Your numbers are kept; try again.');
 
+  const { weight: weightValue, reps: repsValue, issue } = setNumbers(weight, reps, bodyweight);
+  const incomplete = weightValue === null || repsValue === null;
+  const disabled = Boolean(issue) || (!set?.completed && incomplete);
+  // Name the consequence on the action itself. Inserting a warning above
+  // it would move the field as soon as the person clears a number.
+  const action = failed ? 'Retry' : set && !set.completed ? 'Log set' : set?.completed && incomplete ? 'Mark as not logged' : 'Save';
   const save = async () => {
-    if (!workout || !set || saving) return;
+    if (!workout || !movement || savingNow.current || disabled) return;
+    savingNow.current = true;
     Keyboard.dismiss();
-    const weightValue = weight.trim() ? parseNumber(weight) : null;
-    const repsValue = reps.trim() ? parseNumber(reps) : null;
-    // Typed text that is no number ("." alone) must not save as an emptied field.
-    if ((weight.trim() && weightValue === null) || (reps.trim() && repsValue === null)) {
-      haptics.error();
-      setFailed(true);
-      return;
-    }
     setSaving(true);
     setFailed(false);
     const values = { weight: weightValue, reps: repsValue === null ? null : Math.round(repsValue), rpe };
-    const ok = await editPastWorkout(workout.id, () => {
+    const ok = await editPastWorkout(workout.id, async () => {
       // A logged set takes its time from the workout as it is when the save runs.
       const latest = useHistoryStore.getState().workouts.find((entry) => entry.id === workout.id) ?? workout;
-      return useAppStore.getState().updateSet(set.id, buildPastSetUpdate(set, values, latest));
+      const existing = set ?? created.current;
+      const log = buildPastSetUpdate(existing, values, latest);
+      if (existing) return useAppStore.getState().updateSet(existing.id, log);
+      created.current = await useAppStore.getState().addSetToWorkout(workout.id, movement.exercise_id, log);
+      if (!created.current) throw new Error('Could not add that set.');
+      // A simultaneous add for this movement can return the same blank
+      // row to both callers. Finish recording it before acknowledging it.
+      if (log.completed && !created.current.completed) return useAppStore.getState().updateSet(created.current.id, log);
     });
     if (ok) {
       haptics.success();
       announce(`Set ${number} saved`);
       leave();
     } else {
+      savingNow.current = false;
       haptics.error();
       setFailed(true);
       setSaving(false);
@@ -88,9 +107,9 @@ export default function PastSetSheet() {
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       automaticallyAdjustKeyboardInsets>
-      <SheetHeader title={name} subtitle={`Set ${number}`} accessibilityLabel={`${name}, set ${number}`} />
+      <SheetHeader title={name} subtitle={adding ? `Add set ${number}` : `Set ${number}`} accessibilityLabel={`${name}, ${adding ? 'add ' : ''}set ${number}`} />
 
-      {set ? (
+      {movement ? (
         <View style={{ paddingHorizontal: space.inset, paddingTop: 18 }}>
           {/* At the accessibility text sizes the reps go under the weight when both do not fit. */}
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, ...(large ? { flexWrap: 'wrap' } : null) }}>
@@ -101,14 +120,14 @@ export default function PastSetSheet() {
                 fontSize={56}
                 onChangeText={setWeight}
                 keyboardType="decimal-pad"
-                autoFocus
+                autoFocus={!startWithReps}
                 selectTextOnFocus
                 // iOS skips selectTextOnFocus for a field focused as the sheet
                 // opens, and typed digits then landed after the old weight
                 // (found in milestone 5). Selecting it once it has focus makes
                 // the first digit replace the number.
                 onFocus={() => {
-                  if (selectedOnce.current) return;
+                  if (startWithReps || selectedOnce.current) return;
                   selectedOnce.current = true;
                   requestAnimationFrame(() => weightField.current?.setSelection(0, weight.length));
                 }}
@@ -118,10 +137,10 @@ export default function PastSetSheet() {
                 returnKeyType="next"
                 submitBehavior="submit"
                 onSubmitEditing={() => repsField.current?.focus()}
-                accessibilityLabel="Weight in pounds"
+                accessibilityLabel={bodyweight ? 'Added weight in pounds, optional' : 'Weight in pounds'}
               />
               <BlancText variant="secondary" tone="graphite" {...spokenByField}>
-                lb
+                {bodyweight ? 'lb added' : 'lb'}
               </BlancText>
             </View>
             <BlancText variant="figure" size={26} tone="graphite" style={{ marginBottom: 10 }} {...spokenByField}>
@@ -135,6 +154,12 @@ export default function PastSetSheet() {
                 onChangeText={setReps}
                 keyboardType="number-pad"
                 selectTextOnFocus
+                autoFocus={startWithReps}
+                onFocus={() => {
+                  if (!startWithReps || selectedOnce.current) return;
+                  selectedOnce.current = true;
+                  requestAnimationFrame(() => repsField.current?.setSelection(0, reps.length));
+                }}
                 editable={!saving}
                 maxLength={4}
                 accessibilityLabel="Reps"
@@ -156,14 +181,14 @@ export default function PastSetSheet() {
             style={{ alignSelf: 'flex-start', marginTop: 14 }}
           />
 
-          {failed ? (
+          {issue || failed ? (
             <BlancText variant="footnote" tone="live" style={{ marginTop: 12 }} accessibilityRole="alert">
-              Not saved. Your numbers are kept; try again.
+              {issue ?? 'Not saved. Your numbers are kept. Try again.'}
             </BlancText>
           ) : null}
 
           <View style={{ marginTop: 20 }}>
-            <Capsule title={failed ? 'Retry' : 'Save'} size="large" fill busy={saving} onPress={() => void save()} />
+            <Capsule title={action} size="large" fill busy={saving} disabled={disabled} onPress={() => void save()} />
           </View>
         </View>
       ) : (

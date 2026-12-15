@@ -222,6 +222,12 @@ describe('entry payload and source', () => {
     expect(buildEntryPayload({ foodId: 'f', servings: 1, source: 'manual', entryDate: new Date(), time: '12:00', group: group('s', null, 'snack') }).meal_type).toBe('snack');
   });
 
+  it('matches the diary precision even for amounts exactly between two hundredths', () => {
+    const entry = { foodId: 'chicken', source: 'manual', entryDate: new Date(), time: '18:12', group: null };
+    expect(buildEntryPayload({ ...entry, servings: 170 / 150 }).servings).toBe(1.13);
+    expect(buildEntryPayload({ ...entry, servings: 1.025 }).servings).toBe(1.03);
+  });
+
   it('names the source for a list food or each barcode provider', () => {
     expect(chosenFoodLogSource(food({ source: 'usda' }))).toBe('usda');
     expect(chosenFoodLogSource(food())).toBe('manual');
@@ -358,7 +364,9 @@ describe('day ledger and calendar', () => {
     // 150 g of a 28 g serving is saved as 5.36 servings, which is 150.08 g
     expect(servingLabel({ servings: 5.36, food: { serving_size: 28, serving_unit: 'g' } })).toBe('150 g');
     expect(servingLabel({ servings: 0.37, food: { serving_size: 28, serving_unit: 'g' } })).toBe('10.4 g');
-    expect(servingLabel({ servings: 0.33, food: { serving_size: 6, serving_unit: 'piece' } })).toBe('2 piece');
+    expect(servingLabel({ servings: 0.33, food: { serving_size: 6, serving_unit: 'piece' } })).toBe('2 pieces');
+    expect(servingLabel({ servings: 0.5, food: { serving_size: 2, serving_unit: 'pieces' } })).toBe('1 piece');
+    expect(servingLabel({ servings: 2, food: { serving_size: 1, serving_unit: 'bar (55 g)' } })).toBe('2 bar (55 g)');
     expect(servingLabel({ servings: 0.33, food: { serving_size: 1, serving_unit: 'cup' } })).toBe('0.33 cup');
     // 45 g of a 40 g serving is 1.125 servings, saved as 1.13
     expect(servingLabel({ servings: 1.13, food: { serving_size: 40, serving_unit: 'g' } })).toBe('45 g');

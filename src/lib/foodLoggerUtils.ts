@@ -1,5 +1,7 @@
 import { format } from 'date-fns';
 
+import { parseDecimalField } from '@/lib/decimalText';
+
 export type MeasurementUnit = 'serving' | 'g' | 'oz' | 'lb' | 'kg' | 'ml';
 
 type MeasurementCategory = 'serving' | 'mass' | 'volume';
@@ -192,6 +194,22 @@ export function numbersNearlyEqual(a: number, b: number, epsilon = 0.05): boolea
 }
 
 export type ManualFoodFields = { name: string; calories: string; protein: string; carbs: string; fat: string };
+
+/** Blank macros are optional. A mistyped number must not become a different one. */
+export function readManualFood(fields: ManualFoodFields) {
+  const read = (text: string) => text.trim() ? parseDecimalField(text) : 0;
+  const values = {
+    name: fields.name.trim(),
+    calories: read(fields.calories),
+    protein: read(fields.protein),
+    carbs: read(fields.carbs),
+    fat: read(fields.fat),
+  };
+  const invalid = (['calories', 'protein', 'carbs', 'fat'] as const)
+    .find((key) => !Number.isFinite(values[key]) || values[key] < 0);
+  return { values, invalid };
+}
+
 export type DescribeTargetState = { manualFood: ManualFoodFields; selectedSavedMealId: string | null };
 
 /**

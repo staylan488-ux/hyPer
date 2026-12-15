@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Keyboard, ScrollView, TextInput, View } from 'react-native';
 
 import { getBodyWeightHistorySince } from '@/lib/healthWeights';
@@ -20,12 +20,15 @@ import { FieldArea, FormNote, ToggleRow } from '~/components/Form';
 import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { Row } from '~/components/Row';
+import { TargetsEditor } from '~/components/TargetsEditor';
 import { askAiConsent } from '~/lib/aiConsent';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { isPreviewActive } from '~/platform/previewFlag';
-import { stageTargets, useWeightStore } from '~/lib/you';
+import { useWeightStore } from '~/lib/you';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
+
+import TargetsCalculateSheet from './targets-calculate';
 
 const PREVIEW_SUGGESTION: CoachRecommendation = {
   calories: 2400,
@@ -55,18 +58,25 @@ export default function TargetsCoachSheet() {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CoachRecommendation | null>(null);
+  const [calculating, setCalculating] = useState(false);
+  const [weighInFailed, setWeighInFailed] = useState(false);
   // The coach can take minutes; a failure shows above the button, whose note announces it.
 
   // Closing while the coach works would drop its answer; ask first.
   useLeaveGuard(asking, { title: 'Stop waiting for suggestions?', message: 'The goal you wrote is kept.' });
 
-  useEffect(() => {
-    if (!result) return;
-    // Only the four numbers become the draft; the words travel beside it.
+  // Return to the same goal and sharing choice. Saving the profile neither
+  // sends the goal nor accepts calculated targets on the person's behalf.
+  if (calculating) return (
+    <TargetsCalculateSheet onProfileSaved={(failed) => {
+      setWeighInFailed(failed);
+      setCalculating(false);
+    }} />
+  );
+  if (result) {
     const { calories, protein, carbs, fat } = result;
-    stageTargets({ calories, protein, carbs, fat, source: 'manual' }, { coach: result });
-    router.replace('/targets-edit');
-  }, [result]);
+    return <TargetsEditor review={{ draft: { calories, protein, carbs, fat, source: 'manual' }, coach: result }} />;
+  }
 
   const ask = async () => {
     if (!profile || asking) return;
@@ -130,12 +140,16 @@ export default function TargetsCoachSheet() {
       {!profile ? (
         <>
           <Label style={{ marginTop: 20 }}>
-            <Row title="Calculate targets first" detail="The coach needs your basic stats" chevron onPress={() => router.replace('/targets-calculate')} />
+            <Row title="Set up your profile" detail="The coach needs your basic stats" chevron onPress={() => {
+              Keyboard.dismiss();
+              setCalculating(true);
+            }} />
           </Label>
           <FormNote>Your goal text stays here while you set up your profile.</FormNote>
         </>
       ) : null}
 
+      {weighInFailed ? <FormNote alert>Your profile is saved, but the weigh-in failed. Log it again in Body weight.</FormNote> : null}
       <FieldArea style={{ marginHorizontal: space.gutter, marginTop: 20, paddingHorizontal: 10, paddingVertical: 8 }}>
         <TextInput
           selectionColor={c.ink}
@@ -159,10 +173,14 @@ export default function TargetsCoachSheet() {
       <Label style={{ marginTop: 16 }}>
         <ToggleRow label="Share daily burn and weight trend" value={share} disabled={asking} onChange={setShare} />
       </Label>
-      <FormNote>
-        Your profile, current targets and goal are sent either way.{' '}
-        {coachSource() === 'gemini' ? 'Gemini answers, and it counts toward the daily analysis limit.' : 'Your Mac worker answers.'}
-      </FormNote>
+      {isPreviewActive() ? (
+        <FormNote>Preview uses a sample suggestion. Nothing is sent or counted toward your limit.</FormNote>
+      ) : (
+        <FormNote>
+          Your profile, current targets and goal are sent either way.{' '}
+          {coachSource() === 'gemini' ? 'Gemini answers, and it counts toward the daily analysis limit.' : 'Your Mac worker answers.'}
+        </FormNote>
+      )}
 
       {error ? <FormNote alert>{error}</FormNote> : null}
       <View style={{ marginHorizontal: 16, marginTop: 24 }}>

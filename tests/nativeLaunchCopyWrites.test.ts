@@ -62,7 +62,7 @@ describe('Resume adaptive targets', () => {
   const targets = create<{ status: string; message: { text: string; alert?: boolean } | null }>(() => ({ status: 'idle', message: null }));
   const loadTargets = vi.fn(async () => { targets.setState({ status: 'error' }); });
   // This launch's read lands with what the account holds now.
-  const readLands = (target: Target) => loadTargets.mockImplementation(async () => {
+  const readLands = (target: Target | null) => loadTargets.mockImplementation(async () => {
     app.setState({ macroTarget: target, nutritionProfile: profile, macroTargetLoadedForUserId: USER, nutritionProfileLoadedForUserId: USER });
     targets.setState({ status: 'ready' });
   });
@@ -113,6 +113,21 @@ describe('Resume adaptive targets', () => {
     await act(async () => { await Promise.resolve(); });
   };
   const note = () => host.querySelector('[data-note]:last-of-type')?.textContent;
+
+  it('never offers to resume a target that has not been set', async () => {
+    readLands(null);
+    await open();
+    expect(host.textContent).not.toContain('Resume adaptive targets');
+    expect(updateMacroTarget).not.toHaveBeenCalled();
+  });
+
+  it('does not create a target from defaults if the saved one disappeared', async () => {
+    await open();
+    readLands(null);
+    await press('Resume adaptive targets');
+    expect(updateMacroTarget).not.toHaveBeenCalled();
+    expect(refreshAdaptiveTargets).not.toHaveBeenCalled();
+  });
 
   it('never re-learns from the copy while this launch’s reads fail', async () => {
     await open();
@@ -210,7 +225,7 @@ describe('the schedule editor’s default day', () => {
       '@/stores/authStore': { useAuthStore: auth },
       '~/components/BlancText': { BlancText: text },
       '~/components/Capsule': { Capsule },
-      '~/components/Form': { ChoiceRow: none, FormNote: ({ children }: Children) => createElement('p', null, children as ReactNode) },
+      '~/components/Form': { ChoiceRow: none, PickerRow: none, FormNote: ({ children }: Children) => createElement('p', null, children as ReactNode) },
       '~/components/Label': { Label: box },
       '~/components/Row': { Hairline: none },
       '~/components/Section': { Section: box },

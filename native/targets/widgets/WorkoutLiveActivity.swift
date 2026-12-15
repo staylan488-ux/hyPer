@@ -95,24 +95,28 @@ struct WorkoutLockScreenView: View {
     // room the padding and spacing give up.
     let controls = phase.hasControls
     VStack(alignment: .leading, spacing: controls ? 10 : 12) {
-      HStack(alignment: .center, spacing: 14) {
+      HStack(alignment: .center, spacing: 10) {
         Text("P")
           .font(brandMark(size: 30))
           .foregroundStyle(blanc.brand)
           .accessibilityHidden(true)
 
+        // Give the set the space between the mark and the clock. An extra
+        // spacer here used to cut both lines short on a 375 pt screen.
         VStack(alignment: .leading, spacing: 2) {
           Text(state.exerciseName)
             .font(.headline)
             .foregroundStyle(blanc.ink)
-            .lineLimit(1)
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
           Text(state.detailLine)
             .font(.footnote)
             .foregroundStyle(blanc.graphite)
             .lineLimit(1)
+            .minimumScaleFactor(0.85)
         }
-
-        Spacer(minLength: 8)
+        .allowsTightening(true)
+        .frame(maxWidth: .infinity, alignment: .leading)
 
         VStack(alignment: .trailing, spacing: 0) {
           lockFigure(phase, state: state, blanc: blanc)
@@ -120,6 +124,7 @@ struct WorkoutLockScreenView: View {
             .font(.footnote)
             .foregroundStyle(blanc.graphite)
         }
+        .layoutPriority(1)
       }
 
       if case .running(let range) = phase {

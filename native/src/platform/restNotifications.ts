@@ -25,11 +25,24 @@ Notifications.setNotificationHandler({
 });
 
 let permissionRequested = false;
+const DEFERRED_AT = 'hyper.rest-alerts-deferred-at';
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** This is a device prompt. Relaunching tomorrow shouldn't interrupt another set. */
+function deferredRecently() {
+  try {
+    const when = Number(globalThis.localStorage?.getItem(DEFERRED_AT));
+    const elapsed = Date.now() - when;
+    return when > 0 && elapsed >= 0 && elapsed < WEEK_MS;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Says why before iOS asks: its own prompt names only the app, and it came up
  * the moment the first set was logged with nothing to say it was the rest
- * timer. Not now leaves iOS's question for a later launch.
+ * timer. Not now leaves iOS's question for a later week.
  */
 function explainRestAlerts(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -44,9 +57,16 @@ function explainRestAlerts(): Promise<boolean> {
 async function ensurePermission(): Promise<boolean> {
   const status = await Notifications.getPermissionsAsync();
   if (status.granted) return true;
-  if (permissionRequested || !status.canAskAgain) return false;
+  if (permissionRequested || !status.canAskAgain || deferredRecently()) return false;
   permissionRequested = true;
-  if (!(await explainRestAlerts())) return false;
+  if (!(await explainRestAlerts())) {
+    try {
+      globalThis.localStorage?.setItem(DEFERRED_AT, String(Date.now()));
+    } catch {
+      // Still defer until the next launch if storage is unavailable.
+    }
+    return false;
+  }
   const requested = await Notifications.requestPermissionsAsync({
     ios: { allowAlert: true, allowSound: true, allowBadge: false },
   });

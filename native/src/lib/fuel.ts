@@ -36,13 +36,9 @@ const FOOD_COLUMNS = 'id, user_id, name, description, calories, protein, carbs, 
 export const dayKey = (date: Date) => format(date, 'yyyy-MM-dd');
 export const today = () => dayKey(new Date());
 
-/**
- * Today's key, read from the clock on every render. A hook by name, so the
- * React Compiler runs it each time instead of keeping the first render's day
- * on a screen that stays open past midnight.
- */
+/** Refresh the destination label even if a sheet stays untouched at midnight. */
 export function useTodayKey(): string {
-  return today();
+  return useFuelStore(today);
 }
 const monthOf = (key: string) => key.slice(0, 7);
 
@@ -89,7 +85,7 @@ type FuelState = {
   copyToToday: (entries: FoodLog[], group: NutritionGroup | null) => Promise<boolean>;
   /** Makes a meal or snack on the day shown: the group made, or null when it was not. */
   addGroup: (kind: 'meal' | 'snack') => Promise<NutritionGroup | null>;
-  reorderGroup: (groupId: string, direction: -1 | 1) => Promise<boolean>;
+  reorderGroup: (groupId: string, direction: -1 | 1, visible?: ReadonlySet<string>) => Promise<boolean>;
   deleteGroup: (group: NutritionGroup) => Promise<boolean>;
 };
 
@@ -378,8 +374,8 @@ export const useFuelStore = create<FuelState>((set, get) => {
       return result.created;
     }),
 
-    reorderGroup: editsCopy(async (groupId: string, direction: -1 | 1) => {
-      const result = await reorderNutritionGroup(dayGroups(), groupId, direction).catch(() => null);
+    reorderGroup: editsCopy(async (groupId: string, direction: -1 | 1, visible?: ReadonlySet<string>) => {
+      const result = await reorderNutritionGroup(dayGroups(), groupId, direction, visible).catch(() => null);
       if (!result) return false;
       if (!result.ok) {
         await get().refresh();

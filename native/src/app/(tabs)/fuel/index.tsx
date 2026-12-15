@@ -1,11 +1,11 @@
 import { addWeeks, format, isAfter, isSameDay, startOfDay } from 'date-fns';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ActionSheetIOS, Alert, Pressable, RefreshControl, useWindowDimensions, View, type AlertButton } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { ActionSheetIOS, Alert, Pressable, RefreshControl, ScrollView, useWindowDimensions, View, type AlertButton } from 'react-native';
 import { create } from 'zustand';
-import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
+import Animated, { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { getLogDate } from '@/lib/nutritionLogUtils';
 import { fuelDaySummary, warnsOverTarget, type FuelMacro } from '@/lib/fuelSummary';
@@ -30,22 +30,23 @@ import { RollingText } from '~/components/RollingText';
 import { Hairline, Row, type DetailParts } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { SwipeRow } from '~/components/SwipeRow';
-import { tabBarCover, TabScroll } from '~/components/TabScroll';
+import { scrolledFromRest, tabBarCover, TabScroll } from '~/components/TabScroll';
 import { UndoBar } from '~/components/UndoBar';
 import { Track } from '~/components/Track';
 import { DayMark } from '~/fuel/DayMark';
 import { GapRow } from '~/fuel/GapPicks';
-import { announce, screenReaderRunning, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
+import { announce, screenReaderRunning, speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
 import { dayKey, todayLogsInMatchingMeal, useFuelDay, useFuelStore, useTodayKey, type FoodLog } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { foldHolds, foldMeal, mealFoldKey, unfoldMeal, useMealFold } from '~/lib/mealFolds';
-import { blockExit, figureLayout, rowEnter, rowExit, rowLayout } from '~/lib/motion';
-import { useWorkoutBarShown } from '~/lib/workoutBar';
+import { blockExit, figureLayout, mealExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
+import { useTabBarExpand, useWorkoutBarShown } from '~/lib/workoutBar';
 import { useYouMealsStore } from '~/lib/you';
 import { figureLead, restingFigure, space, useBlanc } from '~/theme/blanc';
 
 const logFood = (day: string, group?: string) => router.push({ pathname: '/log-food', params: group ? { day, group } : { day } });
+type FuelParams = { from?: string };
 
 /** The month sheet, from the date under the title. */
 const openMonth = () => {
@@ -294,7 +295,38 @@ export default function FuelScreen() {
   useAnnounce(loadFailed ? "This day's food could not load." : null);
   const c = useBlanc();
   // Every day is written as Today writes its date ("Monday, November 2"), with the year only when it differs.
-  const dayLine = format(selectedDate, selectedDate.getFullYear() === Number(todayKey.slice(0, 4)) ? 'EEEE, MMMM d' : 'EEEE, MMMM d, yyyy');
+  const thisYear = selected.slice(0, 4) === todayKey.slice(0, 4);
+  const dayLine = format(selectedDate, thisYear ? 'EEEE, MMMM d' : 'EEEE, MMMM d, yyyy');
+  // Preserve the scroll position across days. When the date under Fuel
+  // passes behind the bar, keep a past date visible next to the +.
+  const [dateInBar, setDateInBar] = useState(false);
+  const pastDate = useSharedValue(false);
+  // A widget tap asks for today's figures. Consume it once, after navigation
+  // succeeds. If the date was scrolled away, give that visit a fresh scroll
+  // view so iOS positions the large title itself. Tab taps keep their place.
+  const { from } = useLocalSearchParams<FuelParams>();
+  const navigation = useNavigation<NativeStackNavigationProp<{ index: FuelParams }>>();
+  const [widgetVisit, setWidgetVisit] = useState(0);
+  useLayoutEffect(() => {
+    if (from !== 'widget') return;
+    const diary = useFuelStore.getState();
+    if (diary.selected !== todayKey) diary.select(todayKey);
+    if (pastDate.get()) {
+      pastDate.set(false);
+      setDateInBar(false);
+      setWidgetVisit((visit) => visit + 1);
+      useTabBarExpand.getState().expand();
+    }
+    // This screen is mounted before the global router on a cold launch.
+    navigation.setParams({ from: undefined });
+  }, [from, navigation, todayKey, pastDate]);
+  const onScrollY = (y: number) => {
+    'worklet';
+    const hidden = scrolledFromRest(y) > 84;
+    if (pastDate.get() === hidden) return;
+    pastDate.set(hidden);
+    scheduleOnRN(setDateInBar, hidden);
+  };
   // A day with nothing logged shows no figures (no 0 kcal, no 0 g): only Nothing logged and Log food.
   const empty = loaded && logs.length === 0;
 
@@ -305,6 +337,7 @@ export default function FuelScreen() {
   const sections = groups
     .map((group) => ({ group, logs: sortLedgerEntries(logs.filter((log) => log.group_id === group.id)) }))
     .filter((section) => section.logs.length > 0 || !section.group.label);
+  const visibleMeals = new Set(sections.map(({ group }) => group.id));
 
   // Pull down: the shown day's month and the targets, fresh.
   const [refreshing, setRefreshing] = useState(false);
@@ -320,7 +353,17 @@ export default function FuelScreen() {
     <>
       <Stack.Screen
         options={{
-          title: 'Fuel',
+          title: !live && dateInBar ? format(selectedDate, thisYear ? 'EEE, MMM d' : 'MMM d, yyyy') : 'Fuel',
+          // After editing an older entry, get back to today's diary in one tap.
+          unstable_headerLeftItems: () => live ? [] : [{
+            type: 'button',
+            label: 'Today',
+            onPress: () => {
+              haptics.select();
+              const diary = useFuelStore.getState();
+              diary.select(diary.todayKey);
+            },
+          }],
           // The date under the title opens the month; the clock opens the
           // logged days by week, in Train's History's place, with + at the edge.
           unstable_headerRightItems: () => [
@@ -345,7 +388,7 @@ export default function FuelScreen() {
           ],
         }}
       />
-      <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <TabScroll key={widgetVisit} onScrollY={onScrollY} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         {/* The date under the large title is the month's button, with the
             small chevron Log food's destination line has. It stays in the
             page, so the native large title keeps its collapse. */}
@@ -444,9 +487,12 @@ export default function FuelScreen() {
                 <MealSection title={NO_MEAL} logs={unassigned} groups={groups} lateNight={lateNight} day={selected} todayKey={todayKey} userId={userId} savedMealsByName={savedMealsByName} />
               </Animated.View>
             ) : null}
+            {/* A reorder swaps two blocks in place. Sliding them through
+                each other superimposed both sets of text. Folds and edits
+                keep the same order and still slide the rows below them. */}
             {sections.map(({ group, logs: entries }) => (
-              <Animated.View key={group.id} entering={rowEnter} exiting={blockExit} layout={rowLayout}>
-                <MealSection title={nutritionGroupTitle(group, groups)} group={group} logs={entries} groups={groups} lateNight={lateNight} day={selected} todayKey={todayKey} userId={userId} savedMealsByName={savedMealsByName} />
+              <Animated.View key={`${group.id}:${group.sort_order}`} entering={rowEnter} exiting={mealExit} layout={rowLayout}>
+                <MealSection title={nutritionGroupTitle(group, groups)} group={group} logs={entries} groups={groups} visibleMeals={visibleMeals} lateNight={lateNight} day={selected} todayKey={todayKey} userId={userId} savedMealsByName={savedMealsByName} />
               </Animated.View>
             ))}
 
@@ -496,96 +542,156 @@ function WeekStrip({ selected, dayKcal, target, goal, todayKey }: {
   goal: NutritionGoal | undefined;
   todayKey: string;
 }) {
-  const c = useBlanc();
-  const days = weekDays(selected);
+  const screenReader = useScreenReader();
+  // iOS knows the destination at finger-up. Load the diary then, keeping
+  // the existing pages under the native scroll until it finishes sliding.
+  const [turn, setTurn] = useState<{ from: Date; to: string } | null>(null);
+  const anchor = turn?.to === dayKey(selected) ? turn.from : selected;
+  const days = weekDays(anchor);
   const now = startOfDay(new Date(`${todayKey}T12:00:00`));
-  const go = (weeks: number) => {
-    const target = addWeeks(selected, weeks);
-    const next = isAfter(startOfDay(target), now) ? now : target;
+  const dateForWeek = (weeks: number) => {
+    const date = addWeeks(anchor, weeks);
+    return isAfter(startOfDay(date), now) ? now : date;
+  };
+  const go = (weeks: number, sliding = false) => {
+    const next = dateForWeek(weeks);
     if (isSameDay(next, selected)) return null;
+    setTurn(sliding ? { from: anchor, to: dayKey(next) } : null);
     haptics.select();
     useFuelStore.getState().select(dayKey(next));
     return next;
   };
-  const swipe = Gesture.Pan()
-    .activeOffsetX([-24, 24])
-    .failOffsetY([-14, 14])
-    .runOnJS(true)
-    .onEnd((event) => {
-      if (event.translationX < -50) go(1);
-      else if (event.translationX > 50) go(-1);
-    });
-  // The swipe, for VoiceOver: each day offers the week before and after.
+  // Native paging keeps the dates under the finger, even while the diary
+  // is busy. As in History, only the middle page is interactive.
+  const { width } = useWindowDimensions();
+  const monday = dayKey(days[0]);
+  const hasNext = isAfter(now, days[6]);
+  // The spoken week actions update the same seven buttons so focus stays put.
+  const offsets = screenReader ? [0] : hasNext ? [-1, 0, 1] : [-1, 0];
+
   const weekActions = [
     { name: 'previousWeek', label: 'Previous week' },
     ...(isSameDay(selected, now) ? [] : [{ name: 'nextWeek', label: 'Next week' }]),
   ];
 
   return (
-    <GestureDetector gesture={swipe}>
-      {/* Each day is its own button, so VoiceOver can pick any of them. */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12, marginTop: 12 }}>
-        {/* Keyed by weekday, so a week change updates the same buttons and VoiceOver keeps its place. */}
-        {days.map((day, index) => {
-          const key = dayKey(day);
-          const isSelected = isSameDay(day, selected);
-          const isToday = isSameDay(day, now);
-          const future = isAfter(startOfDay(day), now);
-          const kcal = dayKcal.get(key);
-          return (
-            <Pressable
-              key={index}
-              disabled={future}
-              accessibilityRole="button"
-              accessibilityLabel={`${isToday ? 'Today, ' : ''}${format(day, 'EEEE, MMMM d')}${kcal === undefined ? '' : `, ${speak(`${formatWhole(kcal)} kcal`)}`}`}
-              accessibilityState={{ selected: isSelected, disabled: future }}
-              accessibilityActions={weekActions}
-              onAccessibilityAction={(event) => {
-                const next = go(event.nativeEvent.actionName === 'nextWeek' ? 1 : -1);
-                if (next) announce(`${isSameDay(next, now) ? 'Today, ' : ''}${format(next, 'EEEE, MMMM d')}`);
-              }}
-              onPress={() => {
-                haptics.select();
-                useFuelStore.getState().select(key);
-              }}
-              style={({ pressed }) => ({ width: 46, alignItems: 'center', gap: 6, paddingVertical: 4, opacity: future ? 0.55 : pressed ? 0.5 : 1 })}>
-              <BlancText variant="footnote" tone="graphite" maxFontSizeMultiplier={DAY_CELL_TEXT_MAX}>
-                {format(day, 'EEEEE')}
-              </BlancText>
-              <View
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 18,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: isSelected ? c.capsule : 'transparent',
-                }}>
-                <BlancText
-                  variant="body"
-                  weight={isToday || isSelected ? '600' : '400'}
-                  tone={isSelected ? 'onCapsule' : 'ink'}
-                  maxFontSizeMultiplier={DAY_CELL_TEXT_MAX}
-                  style={{ fontVariant: ['tabular-nums'] }}>
-                  {format(day, 'd')}
-                </BlancText>
-              </View>
-              {/* Every day shows its food under the date, the chosen one too: on the
-                  ground below its circle, so a day with food never reads as empty. */}
-              <View style={{ marginTop: 3 }}>
-                <DayMark logged={kcal !== undefined} kcal={kcal} target={target} goal={goal} />
-              </View>
-            </Pressable>
-          );
-        })}
-      </View>
-    </GestureDetector>
+    <ScrollView
+      // Start each week centred. Reusing the previous scroll position and
+      // correcting it in a layout effect briefly shows the wrong week on iOS.
+      key={screenReader ? 'spoken' : monday}
+      horizontal
+      scrollEnabled={!screenReader}
+      pagingEnabled
+      decelerationRate="fast"
+      directionalLockEnabled
+      showsHorizontalScrollIndicator={false}
+      showsVerticalScrollIndicator={false}
+      scrollsToTop={false}
+      contentOffset={{ x: screenReader ? 0 : width, y: 0 }}
+      style={{ marginTop: 12, flexGrow: 0 }}
+      onScrollEndDrag={({ nativeEvent }) => {
+        const { contentOffset, targetContentOffset } = nativeEvent;
+        const page = Math.round((targetContentOffset?.x ?? width) / width);
+        if (page === 0 || (page === 2 && hasNext)) {
+          go(page - 1, Math.abs(contentOffset.x - page * width) > 1);
+        } else if (!hasNext && contentOffset.x > width + 24) {
+          // A further pull from earlier this week returns to today.
+          go(1);
+        }
+      }}
+      onMomentumScrollEnd={() => setTurn(null)}>
+      {offsets.map((offset) => {
+        const current = offset === 0;
+        const destination = current ? anchor : dateForWeek(offset);
+        const week = current ? days : weekDays(destination);
+        return (
+          <View
+            key={offset}
+            pointerEvents={current ? 'auto' : 'none'}
+            accessibilityElementsHidden={!current}
+            style={{ width, flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12 }}>
+            {week.map((day, index) => {
+              const key = dayKey(day);
+              const isSelected = isSameDay(day, destination);
+              const isToday = key === todayKey;
+              const future = key > todayKey;
+              const kcal = dayKcal.get(key);
+              const content = <DiaryDate day={day} isToday={isToday} isSelected={isSelected} kcal={kcal} target={target} goal={goal} />;
+              const cell = { width: 46, flexShrink: 1, alignItems: 'center' as const, gap: 6, paddingVertical: 4, opacity: future ? 0.55 : 1 };
+              if (!current) return <View key={index} style={cell}>{content}</View>;
+              return (
+                <Pressable
+                  key={index}
+                  disabled={future}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${isToday ? 'Today, ' : ''}${format(day, 'EEEE, MMMM d')}${kcal === undefined ? '' : `, ${speak(`${formatWhole(kcal)} kcal`)}`}`}
+                  accessibilityState={{ selected: isSelected, disabled: future }}
+                  accessibilityActions={weekActions}
+                  onAccessibilityAction={(event) => {
+                    const next = go(event.nativeEvent.actionName === 'nextWeek' ? 1 : -1);
+                    if (next) announce(`${isSameDay(next, now) ? 'Today, ' : ''}${format(next, 'EEEE, MMMM d')}`);
+                  }}
+                  onPress={() => {
+                    haptics.select();
+                    useFuelStore.getState().select(key);
+                  }}
+                  style={({ pressed }) => [cell, pressed && { opacity: 0.5 }]}>
+                  {content}
+                </Pressable>
+              );
+            })}
+          </View>
+        );
+      })}
+    </ScrollView>
   );
 }
 
-function MealSection({ title, group, logs, groups, lateNight, day, todayKey, userId, savedMealsByName }: {
+function DiaryDate({ day, isToday, isSelected, kcal, target, goal }: {
+  day: Date;
+  isToday: boolean;
+  isSelected: boolean;
+  kcal?: number;
+  target: number | null;
+  goal?: NutritionGoal;
+}) {
+  const c = useBlanc();
+  return (
+    <>
+      <BlancText variant="footnote" tone="graphite" maxFontSizeMultiplier={DAY_CELL_TEXT_MAX}>
+        {format(day, 'EEEEE')}
+      </BlancText>
+      <View
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 18,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: isSelected ? c.capsule : 'transparent',
+        }}>
+        <BlancText
+          variant="body"
+          weight={isToday || isSelected ? '600' : '400'}
+          tone={isSelected ? 'onCapsule' : 'ink'}
+          maxFontSizeMultiplier={DAY_CELL_TEXT_MAX}
+          style={{ fontVariant: ['tabular-nums'] }}>
+          {format(day, 'd')}
+        </BlancText>
+      </View>
+      {/* Every day shows its food under the date, the chosen one too: on the
+          ground below its circle, so a day with food never reads as empty. */}
+      <View style={{ marginTop: 3 }}>
+        <DayMark logged={kcal !== undefined} kcal={kcal} target={target} goal={goal} />
+      </View>
+    </>
+  );
+}
+
+function MealSection({ title, group, logs, groups, visibleMeals, lateNight, day, todayKey, userId, savedMealsByName }: {
   title: string;
   group?: NutritionGroup;
+  visibleMeals?: ReadonlySet<string>;
   logs: FoodLog[];
   groups: NutritionGroup[];
   lateNight: boolean;
@@ -633,8 +739,13 @@ function MealSection({ title, group, logs, groups, lateNight, day, todayKey, use
       ...reuse,
       { label: 'Log food here', run: () => logFood(day, group.id) },
     ];
-    if (canReorderNutritionGroup(groups, group.id, -1)) actions.push({ label: 'Move up', run: () => report(store.reorderGroup(group.id, -1), 'Not moved') });
-    if (canReorderNutritionGroup(groups, group.id, 1)) actions.push({ label: 'Move down', run: () => report(store.reorderGroup(group.id, 1), 'Not moved') });
+    for (const direction of [-1, 1] as const) {
+      if (!canReorderNutritionGroup(groups, group.id, direction, visibleMeals)) continue;
+      actions.push({
+        label: direction === -1 ? 'Move up' : 'Move down',
+        run: () => report(store.reorderGroup(group.id, direction, visibleMeals), 'Not moved'),
+      });
+    }
     if (!group.label) {
       actions.push({
         label: `Delete ${title}`,
@@ -647,7 +758,7 @@ function MealSection({ title, group, logs, groups, lateNight, day, todayKey, use
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title,
-        message: !group.label ? 'Its foods stay on the day, in no meal.' : undefined,
+        message: !group.label && logs.length ? 'Deleting this group moves its foods to No meal.' : undefined,
         options,
         cancelButtonIndex: actions.length,
         destructiveButtonIndex: destructive >= 0 ? destructive : undefined,

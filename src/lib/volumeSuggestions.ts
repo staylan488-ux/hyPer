@@ -222,11 +222,14 @@ export function applyVolumeSuggestion(draft: DraftSplit, suggestion: VolumeSugge
     const current = day.exercises[at];
     if (plannedMovementSets(current) !== suggestion.fromSets) return draft;
     const target = suggestion.toSets;
+    // As in the sets stepper, changing a fixed count shouldn't switch on
+    // Set range. Keep both ends of an existing range when possible.
+    const ranged = current.target_sets_min !== current.target_sets_max;
     exercises = day.exercises.map((exercise, index) => (index !== at ? exercise : {
       ...exercise,
       target_sets: target,
-      target_sets_min: Math.min(exercise.target_sets_min, target),
-      target_sets_max: Math.max(exercise.target_sets_max, target),
+      target_sets_min: ranged ? Math.min(exercise.target_sets_min, target) : target,
+      target_sets_max: ranged ? Math.max(exercise.target_sets_max, target) : target,
     }));
   } else {
     if (day.exercises.some((exercise) => exercise.exercise_id === suggestion.exercise.id)) return draft;

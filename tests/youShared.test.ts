@@ -23,6 +23,7 @@ import {
   learnedBurnLooksLow,
   wizardBreakdown,
   wizardBurns,
+  wizardDraftChanged,
   wizardOutcome,
   wizardRateBounds,
   wizardRateDisplay,
@@ -132,9 +133,9 @@ describe('target rules on You', () => {
   });
 
   it('says which macros follow the calories', () => {
-    expect(followNote({})).toBe('Carbs and fat follow your calories; protein stays put.');
-    expect(followNote({ carbs: true })).toBe('Fat follows your calories; protein and carbs stay put.');
-    expect(followNote({ fat: true })).toBe('Carbs follow your calories; protein and fat stay put.');
+    expect(followNote({})).toBe('Carbs and fat adjust as you change calories.');
+    expect(followNote({ carbs: true })).toBe('Only fat adjusts as you change calories.');
+    expect(followNote({ fat: true })).toBe('Only carbs adjust as you change calories.');
     expect(followNote({ carbs: true, fat: true })).toBeNull();
   });
 
@@ -156,6 +157,9 @@ describe('target rules on You', () => {
     expect(expenditureSummary(profile)).toMatchObject({ kcal: 2650, source: 'Learning from your logs' });
     expect(expenditureSummary({ ...profile, expenditure_confidence: 'predicted' }).kcal).toBeNull();
     expect(expenditureSummary(null).source).toBe('Estimated from your profile');
+    const progress = 'Log food on 5 more days and your burn shows here.';
+    expect(expenditureSummary({ ...profile, expenditure_confidence: 'predicted' }, progress).explanation)
+      .toBe(`Your daily burn is estimated from your profile. ${progress}`);
     expect(expenditureSummary({ ...profile, expenditure_confidence: 'measured' }).source).toBe('Inferred from logs and weight trend');
   });
 
@@ -202,6 +206,9 @@ describe('body weight words', () => {
     expect(parseWeighIn('82.5', 'kg')).toEqual({ kilograms: 82.5 });
     expect(parseWeighIn('', 'kg')).toEqual({ error: 'Enter a weight first.' });
     expect(parseWeighIn('-3', 'kg')).toEqual({ error: 'Enter a weight first.' });
+    expect(parseWeighIn('17.3.4', 'lb')).toEqual({ error: 'Use just one decimal point or comma.' });
+    expect(parseWeighIn('78,3.5', 'kg')).toHaveProperty('error');
+    expect(parseWeighIn('73kg', 'kg')).toHaveProperty('error');
   });
 
   it('reads a weigh-in typed with a decimal comma', () => {
@@ -235,6 +242,7 @@ describe('target calculator draft', () => {
     const outcome = wizardOutcome(draft, profile, now);
     expect(wizardWeightChanged(78.4, outcome.weightKg)).toBe(false);
     expect(wizardWeightChanged(78.4, wizardOutcome(switchWizardUnits(draft, 'metric'), profile, now).weightKg)).toBe(false);
+    expect(wizardWeightChanged(78.4, wizardOutcome({ ...draft, weight: '172.9' }, profile, now).weightKg)).toBe(true);
     expect(wizardWeightChanged(78.4, wizardOutcome({ ...draft, weight: '175' }, profile, now).weightKg)).toBe(true);
     expect(wizardWeightChanged(null, outcome.weightKg)).toBe(true);
     // 78.35 kg shows as 78.4: the rounding alone is not a new weigh-in.
@@ -252,6 +260,32 @@ describe('target calculator draft', () => {
     expect(back).toMatchObject({ weight: '172.8', heightFeet: '5', heightInches: '10' });
   });
 
+  it('keeps the typed measurements through a round trip, including a change to just one of them', () => {
+    const draft = { ...initialWizardDraft(profile, 78.4, now), weight: '173.4' };
+    const metric = switchWizardUnits(draft, 'metric');
+    expect(metric.weight).toBe('78.7');
+    expect(wizardOutcome(metric, profile, now).weightKg).toBeCloseTo(lbsToKg(173.4), 5);
+    const imperial = switchWizardUnits({ ...metric, heightCm: '182' }, 'imperial');
+    expect(imperial).toMatchObject({ weight: '173.4', heightFeet: '6', heightInches: '0' });
+    expect(wizardOutcome(imperial, profile, now).profile.height_cm).toBe(182);
+    const edited = switchWizardUnits({ ...imperial, weight: '175' }, 'metric');
+    expect(edited).toMatchObject({ heightCm: '182', weight: '79.4' });
+    expect(switchWizardUnits({ ...edited, heightCm: '165' }, 'imperial')).toMatchObject({
+      heightFeet: '5', heightInches: '5', weight: '175',
+    });
+  });
+
+  it('never uses the start of an invalid weight or body fat entry as a measurement', () => {
+    const draft = initialWizardDraft(profile, 78.4, now);
+    for (const weight of ['', '17..4', '7,8.4', '12', '930']) {
+      expect(wizardBodyReady({ ...draft, weight })).toBe(false);
+      expect(wizardBodyReady(switchWizardUnits({ ...draft, weight }, 'metric'))).toBe(false);
+    }
+    expect(wizardBodyReady({ ...draft, bodyFat: '1..5' })).toBe(false);
+    expect(wizardBodyReady({ ...draft, heightInches: '14' })).toBe(false);
+    expect(wizardBodyReady({ ...draft, heightInches: '' })).toBe(true);
+  });
+
   it('reads weight and body fat typed with a decimal comma', () => {
     const draft = { ...initialWizardDraft(profile, 78.4, now), unitSystem: 'metric' as const, weight: '80,5', bodyFat: '14,5' };
     expect(wizardBodyReady(draft)).toBe(true);
@@ -264,21 +298,32 @@ describe('target calculator draft', () => {
   it('starts a 182 cm height at 6 ft 0 in, never 5 ft 12 in', () => {
     const draft = initialWizardDraft({ ...profile, height_cm: 182 }, 78.4, now);
     expect(draft).toMatchObject({ heightFeet: '6', heightInches: '0' });
-    expect(wizardOutcome(draft, profile, now).profile.height_cm).toBe(182.9);
+    expect(wizardOutcome(draft, profile, now).profile.height_cm).toBe(182);
+    expect(wizardOutcome({ ...draft, heightInches: '1' }, profile, now).profile.height_cm).toBe(185.4);
   });
 
-  it('carries 6 ft 0 in across a unit switch as about 183 cm, never 6 ft 10 in', () => {
+  it('keeps the original height even when the displayed feet and inches are rounded', () => {
     const imperial = initialWizardDraft({ ...profile, height_cm: 182 }, 78.4, now);
-    expect(switchWizardUnits(imperial, 'metric').heightCm).toBe('183');
+    const inCm = switchWizardUnits(imperial, 'metric');
+    expect(inCm.heightCm).toBe('182');
+    expect(wizardDraftChanged(inCm, imperial)).toBe(true);
+    expect(wizardDraftChanged(switchWizardUnits(inCm, 'imperial'), imperial)).toBe(false);
+    const oneMore = switchWizardUnits({ ...inCm, heightCm: '183' }, 'imperial');
+    expect(oneMore).toMatchObject({ heightFeet: '6', heightInches: '0' });
+    expect(wizardDraftChanged(oneMore, imperial)).toBe(true);
+    expect(wizardOutcome(oneMore, profile, now).profile.height_cm).toBe(183);
     const metric = initialWizardDraft({ ...profile, height_cm: 182, unit_system: 'metric' }, 78.4, now);
     const there = switchWizardUnits(metric, 'imperial');
     expect(there).toMatchObject({ heightFeet: '6', heightInches: '0' });
-    expect(switchWizardUnits(there, 'metric').heightCm).toBe('183');
-    // Inches are held to 0–11, as Save holds them.
-    expect(switchWizardUnits({ ...imperial, heightInches: '13' }, 'metric').heightCm).toBe('211');
-    // Only a field that cannot be read falls back to 5 ft 10 in; 0 ft is not a height.
-    expect(switchWizardUnits({ ...imperial, heightFeet: '', heightInches: '' }, 'metric').heightCm).toBe('178');
-    expect(switchWizardUnits({ ...imperial, heightFeet: '0', heightInches: '4' }, 'metric').heightCm).toBe('163');
+    // The rounded feet and inches are for display. The starting 182 cm is still known.
+    expect(switchWizardUnits(there, 'metric').heightCm).toBe('182');
+    // Invalid heights stay incomplete. Switching units cannot invent a valid height.
+    for (const fields of [{ heightInches: '13' }, { heightFeet: '', heightInches: '' }, { heightFeet: '0', heightInches: '4' }]) {
+      const incomplete = switchWizardUnits({ ...imperial, ...fields }, 'metric');
+      expect(incomplete.heightCm).toBe('');
+      expect(wizardBodyReady(incomplete)).toBe(false);
+      expect(switchWizardUnits(incomplete, 'imperial')).toMatchObject(fields);
+    }
     // Blank inches beside typed feet are 0, as Save reads them.
     expect(switchWizardUnits({ ...imperial, heightFeet: '6', heightInches: '' }, 'metric').heightCm).toBe('183');
   });
@@ -319,10 +364,11 @@ describe('target calculator draft', () => {
     expect(wizardBodyFatPct({ ...draft, bodyFat: ' ' })).toBeNull();
     expect(wizardBodyReady(draft)).toBe(false);
     // hyPer is for adults: 17 isn't enough, 18 is.
-    expect(wizardBodyReady({ ...draft, age: '17' })).toBe(false);
-    expect(wizardBodyReady({ ...draft, age: '18' })).toBe(true);
+    expect(wizardBodyReady({ ...draft, age: '17', bodyFat: '' })).toBe(false);
+    expect(wizardBodyReady({ ...draft, age: '18', bodyFat: '' })).toBe(true);
+    expect(wizardBodyReady({ ...draft, age: '18', bodyFat: '80' })).toBe(false);
     const outcome = wizardOutcome({ ...draft, age: '34' }, profile, now);
-    expect(outcome.profile).toMatchObject({ birth_year: 1992, height_cm: 177.8, adaptive_enabled: true, phase_started_on: '2026-09-01' });
+    expect(outcome.profile).toMatchObject({ birth_year: 1992, height_cm: profile.height_cm, adaptive_enabled: true, phase_started_on: '2026-09-01' });
     expect(outcome.targets.calories).toBe(outcome.computed.calories);
   });
 });

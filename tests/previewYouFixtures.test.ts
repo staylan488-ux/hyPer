@@ -3,6 +3,12 @@ import { buildYouFixtures, youSavedMeals } from '@/preview/youFixtures';
 import { PREVIEW_USER_ID } from '@/preview/previewData';
 
 describe('You preview account states', () => {
+  it('leaves a morning weigh-in newer than the sample, even just after midnight', () => {
+    const now = new Date(2026, 11, 15, 0, 29);
+    const rows = buildYouFixtures('populated', now).body_weight_measurements;
+    expect(Date.parse(String(rows[0].measured_at))).toBeLessThanOrEqual(now.getTime());
+  });
+
   it('provides months of weight history, calculator inputs and a connected service', () => {
     const now = new Date('2026-09-06T12:00:00Z');
     const tables = buildYouFixtures('populated', now);

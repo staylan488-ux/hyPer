@@ -2,12 +2,12 @@ import { SymbolView } from 'expo-symbols';
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, Pressable, TextInput, View } from 'react-native';
 
-import { parseDecimal } from '@/lib/decimalText';
-import { describeTargetUnchanged, type ManualFoodFields } from '@/lib/foodLoggerUtils';
+import { parseDecimalField } from '@/lib/decimalText';
+import { describeTargetUnchanged, readManualFood, type ManualFoodFields } from '@/lib/foodLoggerUtils';
 import { describeFoodWithAi, type FoodDescriptionResult } from '@/lib/foodDescription';
-import { formatMacroInput } from '@/lib/foodUnits';
+import { foodBasisLabel, formatMacroInput, servingsToLog } from '@/lib/foodUnits';
 import { resolveManualFood, type OneOffFood } from '@/lib/manualFood';
-import { createMealIngredient, decodeMealComposition } from '@/lib/mealComposition';
+import { createMealIngredient, decodeMealComposition, mealAmount } from '@/lib/mealComposition';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
 import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
 import { providerFallbackNote } from '@/lib/photoReview';
@@ -25,6 +25,7 @@ import { Section } from '~/components/Section';
 import { Stepper } from '~/components/Stepper';
 import { speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { SAVE_FAILED, saveFoodEntry, workerAccessToken } from '~/lib/foodLogger';
+import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
@@ -61,13 +62,7 @@ export function manualFromFood(food: Pick<Food, 'name' | 'calories' | 'protein' 
 
 const DESCRIBE_LIMIT = 1500;
 
-const valuesOf = (fields: ManualFoodFields) => ({
-  name: fields.name.trim(),
-  calories: parseDecimal(fields.calories) || 0,
-  protein: parseDecimal(fields.protein) || 0,
-  carbs: parseDecimal(fields.carbs) || 0,
-  fat: parseDecimal(fields.fat) || 0,
-});
+type ManualValues = ReturnType<typeof readManualFood>['values'];
 
 const MACRO_FIELDS = ['calories', 'protein', 'carbs', 'fat'] as const;
 
@@ -80,12 +75,13 @@ export function manualHasChanges(draft: ManualDraft, base: ManualDraft, savedMea
   const sameServings = draft.servings === base.servings;
   if (sameServings && (['name', ...MACRO_FIELDS] as const).every((key) => draft.fields[key] === base.fields[key])) return false;
   const saved = draft.selectedSavedMealId ? savedMeals?.find((meal) => meal.id === draft.selectedSavedMealId) : null;
-  return !(saved && sameServings && foodValuesMatch(saved, valuesOf(draft.fields)));
+  const { values, invalid } = readManualFood(draft.fields);
+  return !(saved && sameServings && !invalid && foodValuesMatch(saved, values));
 }
 
 function tryAddManualIngredient(
   addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
-  values: ReturnType<typeof valuesOf>,
+  values: ManualValues,
   servingsValue: number,
 ): string | null {
   try {
@@ -116,7 +112,7 @@ async function runDescribeFood(description: string): Promise<
 
 async function runUpdateSavedMeal(
   updating: string,
-  values: ReturnType<typeof valuesOf>,
+  values: ManualValues,
 ): Promise<
   | { status: 'signed_out' }
   | { status: 'failed' }
@@ -147,7 +143,7 @@ async function runManualSubmit({
   onCreatedSavedMeal,
   onBarcodeBound,
 }: {
-  values: ReturnType<typeof valuesOf>;
+  values: ManualValues;
   selectedSavedMeal: Food | null;
   draft: ManualDraft;
   savedMeals: Food[];
@@ -253,15 +249,21 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   }, [describeTyped, onDescribeText]);
 
   const selectedSavedMeal = draft.selectedSavedMealId ? savedMeals.find((meal) => meal.id === draft.selectedSavedMealId) ?? null : null;
-  const values = valuesOf(draft.fields);
+  const { values, invalid } = readManualFood(draft.fields);
   // Next on the keyboard walks Name and the macros in order.
   const macroFields = useRef<(TextField | null)[]>([]);
-  const usingSavedValues = Boolean(selectedSavedMeal && foodValuesMatch(selectedSavedMeal, values));
+  const usingSavedValues = Boolean(!invalid && selectedSavedMeal && foodValuesMatch(selectedSavedMeal, values));
   // A built meal's recipe is changed in the meal builder; numbers typed here would replace it.
   const builtMeal = Boolean(selectedSavedMeal && decodeMealComposition(selectedSavedMeal.description));
   const suggestions = nameFocused ? savedMealSuggestions(savedMeals, draft.fields.name) : [];
-  const servings = parseDecimal(draft.servings);
-  const servingsValue = Number.isFinite(servings) && servings > 0 ? servings : 1;
+  // Match the meal editor and the precision of a logged serving. A blank or
+  // zero amount must never silently save a whole serving.
+  const typedServings = parseDecimalField(draft.servings);
+  const portion = purpose === 'ingredients' ? typedServings : servingsToLog(typedServings);
+  const servingsValue = mealAmount(portion) === null ? null : portion;
+  const servingsField = useRef<TextField>(null);
+  const [servingsFocused, setServingsFocused] = useState(false);
+  const showServingError = servingsValue === null && !servingsFocused;
 
   // What lands without a press of its own being spoken: the AI's estimate,
   // and a saved meal updated (its failures announce themselves as alerts).
@@ -271,7 +273,10 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   useAnnounce(estimateWords ? `Estimate for ${estimateWords}` : null);
   useAnnounce(mealMessage && !mealMessage.alert ? mealMessage.text : null);
 
-  const setField = (field: keyof ManualFoodFields, value: string) => setDraft((current) => ({ ...current, fields: { ...current.fields, [field]: value } }));
+  // A text view can also send the current value on focus or selection.
+  const setField = (field: keyof ManualFoodFields, value: string) => setDraft((current) =>
+    current.fields[field] === value ? current : { ...current, fields: { ...current.fields, [field]: value } },
+  );
 
   const applyEstimate = (result: FoodDescriptionResult) => {
     setDraft((current) => ({
@@ -318,7 +323,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
 
   const updateSavedMeal = async () => {
     const updating = draft.selectedSavedMealId;
-    if (!updating || updatingMeal || builtMeal) return;
+    if (invalid || !updating || updatingMeal || builtMeal) return;
     if (!values.name) {
       haptics.error();
       setMealMessage({ text: 'Meal name is required to update.', alert: true });
@@ -354,7 +359,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   };
 
   const submit = async () => {
-    if (!values.name || saving) return;
+    if (invalid || !values.name || saving || servingsValue === null) return;
     if (purpose === 'ingredients') {
       const failure = tryAddManualIngredient(actions.addIngredients, values, servingsValue);
       if (failure) {
@@ -401,7 +406,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   // The Stepper plays each step's tick.
   const stepServings = (delta: number) => {
     setDraft((current) => {
-      const now = parseDecimal(current.servings);
+      const now = parseDecimalField(current.servings);
       const next = Math.max(0.25, Math.round(((Number.isFinite(now) ? now : 1) + delta) * 100) / 100);
       return { ...current, servings: String(next) };
     });
@@ -481,6 +486,8 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
           <FieldRow
             label="Name"
             wide
+            grows
+            autoCorrect={false}
             value={draft.fields.name}
             onChangeText={(text) => setField('name', text)}
             onFocus={() => setNameFocused(true)}
@@ -522,8 +529,13 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
                   label={key[0].toUpperCase() + key.slice(1)}
                   unit={key === 'calories' ? 'kcal' : 'g'}
                   value={draft.fields[key]}
+                  // Use the same text view as Name. On the first fast entry
+                  // after Next, the single-line control could lose a digit.
+                  grows
+                  invalid={invalid === key}
                   onChangeText={(text) => setField(key, text)}
                   keyboardType="decimal-pad"
+                  selectTextOnFocus={draft.fields[key].length > 0}
                   placeholder="0"
                   returnKeyType={last ? 'done' : 'next'}
                   submitBehavior={last ? 'blurAndSubmit' : 'submit'}
@@ -535,23 +547,29 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
           <Hairline />
           {/* At the accessibility sizes the label takes its own line and the amount and stepper sit under it. */}
           <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingLeft: 18, paddingRight: 16, gap: 12, ...(large ? { flexWrap: 'wrap', paddingTop: 10 } : null) }}>
-            {/* The stepper for VoiceOver: swipe up or down on Servings; the − and + are hidden behind it. */}
-            <View
+            {/* Like the fields above, tapping the label edits the number.
+                VoiceOver can also adjust the amount by swiping up or down. */}
+            <Pressable
               accessible
+              onPress={() => servingsField.current?.focus()}
+              hitSlop={{ right: 12 }}
               accessibilityRole="adjustable"
               accessibilityLabel="Servings"
-              accessibilityValue={{ text: `${servingsValue} serving${servingsValue === 1 ? '' : 's'}` }}
+              accessibilityValue={{ text: servingsValue === null ? 'Enter servings' : `${servingsValue} serving${servingsValue === 1 ? '' : 's'}` }}
               accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
               onAccessibilityAction={(event) => {
                 if (event.nativeEvent.actionName === 'increment') stepServings(0.25);
-                else if (servingsValue > 0.25) stepServings(-0.25);
+                else if (servingsValue !== null && servingsValue > 0.25) stepServings(-0.25);
               }}
-              style={large ? { flexBasis: '100%' } : { flex: 1 }}>
+              style={[{ minHeight: 44, justifyContent: 'center' }, large ? { flexBasis: '100%' } : { flex: 1 }]}>
               <BlancText variant="body">Servings</BlancText>
-            </View>
+            </Pressable>
             <TextInput
+              ref={servingsField}
               selectionColor={c.ink}
               value={draft.servings}
+              onFocus={() => setServingsFocused(true)}
+              onBlur={() => setServingsFocused(false)}
               onChangeText={(text) => setDraft((current) => ({ ...current, servings: text }))}
               keyboardType="decimal-pad"
               returnKeyType="done"
@@ -565,7 +583,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
                 they're hidden from it; Voice Control and keyboards keep them. */}
             <View accessibilityElementsHidden={screenReader} importantForAccessibility={screenReader ? 'no-hide-descendants' : 'auto'}>
               <Stepper
-                canMinus={servingsValue > 0.25}
+                canMinus={servingsValue !== null && servingsValue > 0.25}
                 minusLabel="Fewer servings"
                 plusLabel="More servings"
                 onMinus={() => stepServings(-0.25)}
@@ -574,14 +592,26 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
             </View>
           </View>
         </Label>
-        {selectedSavedMeal ? <FormNote>{usingSavedValues ? 'Using saved meal values' : 'Editing saved meal values'}</FormNote> : null}
+        {invalid ? (
+          <FormNote alert>Check {invalid}. Enter a number or leave it blank.</FormNote>
+        ) : showServingError ? (
+          <FormNote alert>Enter at least 0.01 servings.</FormNote>
+        ) : servingsValue !== null && servingsValue !== 1 && values.calories > 0 ? (
+          <FormNote>
+            {purpose === 'ingredients' ? 'This ingredient' : 'This entry'} · {formatWhole(values.calories * servingsValue)} kcal
+            {values.protein > 0 ? ` · ${formatWhole(values.protein * servingsValue)} g protein` : ''}
+          </FormNote>
+        ) : null}
+        {selectedSavedMeal ? (
+          <FormNote>{usingSavedValues ? 'Using' : 'Editing'} saved meal values {foodBasisLabel(selectedSavedMeal)}.</FormNote>
+        ) : null}
       </Section>
 
       {purpose === 'log' ? (
         <View style={{ marginTop: 18 }}>
           {selectedSavedMeal && !usingSavedValues && !builtMeal ? (
             <View style={{ paddingHorizontal: space.gutter }}>
-              <Capsule title="Update saved meal" variant="quiet" busy={updatingMeal} disabled={saving} onPress={() => void updateSavedMeal()} />
+              <Capsule title="Update saved meal" variant="quiet" busy={updatingMeal} disabled={saving || !values.name || Boolean(invalid)} onPress={() => void updateSavedMeal()} />
             </View>
           ) : !selectedSavedMeal ? (
             <Label>
@@ -606,7 +636,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
           size="large"
           fill
           busy={saving}
-          disabled={!values.name || updatingMeal}
+          disabled={!values.name || Boolean(invalid) || updatingMeal || servingsValue === null}
           onPress={() => void submit()}
         />
       </View>

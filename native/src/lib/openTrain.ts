@@ -1,5 +1,7 @@
 import { router } from 'expo-router';
 
+import { useTabBarExpand } from './workoutBar';
+
 /**
  * Train at its top level, with the workout: switches to the tab and closes any
  * page left open in its stack (History, Program), so the workout never opens
@@ -9,5 +11,8 @@ import { router } from 'expo-router';
  * it doesn't switch tabs.
  */
 export function openTrain() {
+  // A minimized workout bar disappears on Train. Restore the tabs so
+  // switching back to the diary doesn't require a second tap.
+  useTabBarExpand.getState().expand();
   router.navigate('/train', { __internal__popToNavigator: true } as Parameters<typeof router.navigate>[1]);
 }

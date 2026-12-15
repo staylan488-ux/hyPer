@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ActivitySession, Workout } from '@/types';
-import { dayEntries } from '../native/src/lib/historyDay';
+import { activityMergeMessage, dayEntries } from '../native/src/lib/historyDay';
 
 const at = (hour: number, minute = 0) => new Date(2026, 10, 5, hour, minute).toISOString();
 const workout = (id: string, createdAt: string | null): Pick<Workout, 'id' | 'created_at' | 'date'> => ({ id, created_at: createdAt ?? undefined, date: '2026-11-05' });
@@ -12,6 +12,17 @@ const ids = (entries: ReturnType<typeof dayEntries>) =>
   entries.map((entry) => (entry.kind === 'workout' ? entry.workout.id : (entry.activity as unknown as { id: string }).id));
 
 describe("History's day list", () => {
+  it('previews both parts, their merged time, distance and any lost notes before removing an entry', () => {
+    const first = { ...activity('swim', at(6, 30)), source: 'whoop', activity_type: 'swimming', duration_seconds: 1320, distance_m: 900 } as ActivitySession;
+    const second = { ...first, id: 'swim2', started_at: at(6, 58), duration_seconds: 960, distance_m: 650, notes: 'Drills' };
+    const message = activityMergeMessage(second, first);
+    expect(message).toContain('Swimming · 6:58 AM\nSwimming · 6:30 AM');
+    expect(message).toContain('Swimming · 6:30 AM · 38 min · 0.96 mi');
+    expect(message).toContain('Notes from “Swimming · 6:58 AM” will be lost');
+    expect(activityMergeMessage(first, first)).toBeNull();
+    expect(activityMergeMessage(first, { ...second, date: '2026-11-06' })).toBeNull();
+  });
+
   it('puts workouts and activities in one order, earliest first', () => {
     const entries = dayEntries(
       [workout('lift', at(7, 15))],

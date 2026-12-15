@@ -1,10 +1,10 @@
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { router, Stack, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useIsFocused, useLocalSearchParams, type Href } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { Alert, Keyboard, ScrollView, TextInput, View } from 'react-native';
+import { Alert, Keyboard, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { saveSplitEdit } from '@/lib/splitEditActions';
@@ -32,7 +32,7 @@ import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import { programVolumeLine } from '@/lib/muscleProgress';
 import { formatSetCount, lowMainMuscles, programVolume } from '@/lib/muscleVolume';
 import { plural } from '@/lib/programSummary';
-import { dayLabel, daySummary, splitToDraft, type DraftDay } from '@/lib/splitDraft';
+import { dayLabel, daySummary, splitDraftError, splitToDraft, type DraftDay } from '@/lib/splitDraft';
 import { blankSplitDraft } from '@/lib/splitDraftSeed';
 import { NEW_SPLIT_DRAFT_ID, clearSplitDraft, readSplitDraft } from '@/lib/splitDraftStorage';
 import { useAppStore } from '@/stores/appStore';
@@ -42,7 +42,7 @@ import { volumeSuggestions, type VolumeSuggestion } from '@/lib/volumeSuggestion
 import type { Exercise } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { FormNote } from '~/components/Form';
+import { FieldRow, FormNote } from '~/components/Form';
 import { Label } from '~/components/Label';
 import type { MenuAction } from '~/components/HoldMenu';
 import { Hairline, Row } from '~/components/Row';
@@ -52,8 +52,8 @@ import { UndoBar } from '~/components/UndoBar';
 import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { rowEnter, rowExit, rowLayout } from '~/lib/motion';
-import { afterProgramSaved, confirmAlert, liveWorkoutDayId, refuseRemovingLiveDay, refuseSavingWithoutLiveDay } from '~/lib/program';
-import { space, type as typeScale, useBlanc } from '~/theme/blanc';
+import { afterProgramSaved, confirmAlert, liveWorkoutDayId, promptDayName, refuseRemovingLiveDay, refuseSavingWithoutLiveDay } from '~/lib/program';
+import { space, useBlanc } from '~/theme/blanc';
 
 /**
  * Creating and editing share one editor. A new program starts at the chooser
@@ -75,11 +75,17 @@ export default function ProgramEditScreen() {
     openedDay.current = true;
     const { draft, restorable } = useSplitEditStore.getState();
     if (!restorable && draft?.days.some((entry) => entry.id === day)) {
-      router.push({ pathname: '/program-edit/day', params: { id: day } });
+      openEditorPage({ pathname: '/program-edit/day', params: { id: day } });
     }
   }, [day]);
   if (mode === 'new' && !hasDraft) return <Chooser onNotice={setNotice} />;
   return <Editor notice={notice} />;
+}
+
+// Blur the form before navigating, or iOS reopens the keyboard on Back.
+function openEditorPage(href: Href) {
+  Keyboard.dismiss();
+  router.push(href);
 }
 
 const cancel = () => {
@@ -298,6 +304,7 @@ function Editor({ notice }: { notice: string | null }) {
   // Text fields keep their own text while typing; a restored draft refills them.
   const [formKey, setFormKey] = useState(0);
   const isNew = Boolean(draft?._isNew);
+  const canSave = Boolean(draft && !splitDraftError(draft));
   // The Undo bar belongs to the screen on top; a day pushed over this one shows its own.
   const focused = useIsFocused();
   // The library, for suggestions that add a movement; raising one the program has needs none.
@@ -315,7 +322,7 @@ function Editor({ notice }: { notice: string | null }) {
   const save = () => {
     Keyboard.dismiss();
     const editing = useSplitEditStore.getState().draft;
-    if (editing && refuseSavingWithoutLiveDay(editing)) return;
+    if (!editing || splitDraftError(editing) || refuseSavingWithoutLiveDay(editing)) return;
     void saveSplitEdit({
       createSplit: useAppStore.getState().createSplit,
       onSaved: (saved) => {
@@ -343,7 +350,7 @@ function Editor({ notice }: { notice: string | null }) {
             label: saving ? 'Saving…' : isNew ? 'Create' : 'Save',
             variant: 'prominent',
             tintColor: c.ink,
-            disabled: saving,
+            disabled: saving || !canSave,
             onPress: () => {
               haptics.tap();
               save();
@@ -351,7 +358,7 @@ function Editor({ notice }: { notice: string | null }) {
           },
         ],
       }) satisfies ComponentProps<typeof Stack.Screen>['options'],
-    [isNew, saving, c.ink],
+    [isNew, saving, canSave, c.ink],
   );
 
   if (!draft) return <Stack.Screen options={{ title: '' }} />;
@@ -361,7 +368,7 @@ function Editor({ notice }: { notice: string | null }) {
   const addDay = () => {
     store().addDay(`Day ${draft.days.length + 1}`);
     const added = store().draft?.days.at(-1);
-    if (added) router.push({ pathname: '/program-edit/day', params: { id: added.id } });
+    if (added) openEditorPage({ pathname: '/program-edit/day', params: { id: added.id } });
   };
 
   return (
@@ -420,26 +427,35 @@ function Editor({ notice }: { notice: string | null }) {
         {notice ? <FormNote>{notice}</FormNote> : null}
 
         <Label key={formKey} style={{ marginTop: 12 }}>
-          <TextField
+          <FieldRow
+            wide
+            grows
+            labelWidth={104}
+            autoCorrect={false}
             label="Name"
-            initial={draft.name}
-            placeholder="Push Pull Legs"
+            defaultValue={draft.name}
+            placeholder="Required"
             maxLength={60}
-            onChange={(text) => store().renameSplit(text)}
+            onChangeText={(text) => store().renameSplit(text)}
           />
           <Hairline />
-          <TextField
+          <FieldRow
+            wide
+            grows
+            labelWidth={104}
+            autoCorrect={false}
             label="Description"
-            initial={draft.description ?? ''}
+            defaultValue={draft.description ?? ''}
             placeholder="Optional"
             maxLength={200}
-            onChange={(text) => store().updateDescription(text)}
+            onChangeText={(text) => store().updateDescription(text)}
           />
         </Label>
         {error ? <FormNote alert>{error}</FormNote> : null}
 
-        <Section title="Days" action={draft.days.length > 1 ? { title: 'Reorder', onPress: () => router.push('/program-reorder') } : undefined}>
+        <Section title="Days" action={draft.days.length > 1 ? { title: 'Reorder', onPress: () => openEditorPage('/program-reorder') } : undefined}>
           <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
+            {draft.days.length === 0 ? <FormNote>Add at least one training day.</FormNote> : null}
             {draft.days.map((day, index) => (
               <Animated.View key={day.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
                 {index > 0 ? <Hairline /> : null}
@@ -468,7 +484,7 @@ function Editor({ notice }: { notice: string | null }) {
 function WeeklySets({ draft, library }: { draft: NonNullable<ReturnType<typeof useSplitEditStore.getState>['draft']>; library: readonly Exercise[] }) {
   const suggestions = useMemo(() => volumeSuggestions(draft, library).slice(0, 2), [draft, library]);
   const low = useMemo(() => lowMainMuscles(programVolume(draft)), [draft]);
-  const open = () => router.push('/program-edit/muscles');
+  const open = () => openEditorPage('/program-edit/muscles');
   return (
     <Section title="Sets per week">
       <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
@@ -512,78 +528,20 @@ function SuggestionRow({ suggestion }: { suggestion: VolumeSuggestion }) {
   );
 }
 
-/** A form row whose text the field keeps while typing; each change goes to the draft. */
-function TextField({ label, initial, placeholder, maxLength, onChange }: {
-  label: string;
-  initial: string;
-  placeholder: string;
-  maxLength: number;
-  onChange: (text: string) => void;
-}) {
-  const c = useBlanc();
-  // At the accessibility text sizes the label sits over the field, as FieldRow's does.
-  const large = useLargeText();
-  return (
-    <View
-      style={
-        large
-          ? { gap: 4, minHeight: 52, paddingLeft: 18, paddingRight: 16, paddingVertical: 12 }
-          : { flexDirection: 'row', alignItems: 'flex-start', gap: 12, minHeight: 52, paddingLeft: 18, paddingRight: 16, paddingVertical: 15 }
-      }>
-      {/* The field carries the label for VoiceOver. */}
-      <BlancText variant="body" style={large ? undefined : { width: 104 }} accessibilityElementsHidden importantForAccessibility="no">
-        {label}
-      </BlancText>
-      {/* Grows to fit a long name; Return finishes instead of adding a line. */}
-      <TextInput
-        defaultValue={initial}
-        onChangeText={(text) => onChange(text.replace(/\n/g, ' '))}
-        placeholder={placeholder}
-        placeholderTextColor={c.upcoming}
-        maxLength={maxLength}
-        multiline
-        scrollEnabled={false}
-        submitBehavior="blurAndSubmit"
-        autoCorrect={false}
-        returnKeyType="done"
-        selectionColor={c.ink}
-        accessibilityLabel={label}
-        style={[typeScale.fieldLines, { color: c.ink, padding: 0, paddingTop: 0 }, large ? null : { flex: 1 }]}
-      />
-    </View>
-  );
-}
-
 /** A day: tap to open it; swipe to remove (Undo brings it back); hold for the menu. */
 function DayRow({ day, index, total }: { day: DraftDay; index: number; total: number }) {
   const label = dayLabel(day, index);
   const store = useSplitEditStore.getState;
   // The live workout's day stays: removing it would drop that session.
   const live = useAppStore((state) => liveWorkoutDayId(state.currentWorkout) === day.id);
-  const open = () => router.push({ pathname: '/program-edit/day', params: { id: day.id } });
+  const open = () => openEditorPage({ pathname: '/program-edit/day', params: { id: day.id } });
   // A draft change: the Undo bar can bring it back.
   const remove = () => {
     if (refuseRemovingLiveDay(day.id, label)) return;
     store().removeDay(day.id);
     haptics.success();
   };
-  const rename = () =>
-    Alert.prompt(
-      'Day name',
-      undefined,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Save',
-          onPress: (text?: string) => {
-            haptics.select();
-            store().renameDay(day.id, (text ?? '').slice(0, 40));
-          },
-        },
-      ],
-      'plain-text',
-      day.day_name,
-    );
+  const rename = () => promptDayName(day.id, day.day_name, index);
   const move = (direction: -1 | 1) => {
     haptics.select();
     store().reorderDays(day.id, direction);
