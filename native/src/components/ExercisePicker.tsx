@@ -1,7 +1,17 @@
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Pressable, ScrollView, TextInput, View } from 'react-native';
+import {
+  ActionSheetIOS,
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  SectionList,
+  TextInput,
+  View,
+  type SectionListData,
+  type SectionListRenderItemInfo,
+} from 'react-native';
 
 import { customExercise, normalizeExerciseName } from '@/lib/customExercises';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
@@ -29,6 +39,23 @@ const NO_MATCHES: SwapMatch[] = [];
 /** A row that leads the list, with the line that says why. */
 export type LeadRow = { exercise: Exercise; line: string };
 const NO_LEAD: LeadRow[] = [];
+
+type PickerItem =
+  | { kind: 'match'; key: string; match: LeadRow }
+  | { kind: 'create'; key: 'create'; typed: string }
+  | { kind: 'exercise'; key: string; exercise: Exercise }
+  | { kind: 'show-skills'; key: 'show-skills' };
+
+type PickerSection = {
+  key: string;
+  title?: string;
+  titleTop?: number;
+  topGap?: number;
+  footer?: string | null;
+  data: PickerItem[];
+};
+
+const itemKey = (item: PickerItem) => item.key;
 
 type PickerProps = {
   title: string;
@@ -192,124 +219,168 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
     );
   };
 
-  // Each row takes plain props, so a tick, a save or a new search redraws
-  // only the rows it changes. `after` puts a hairline above the first row
-  // when the Create row sits on top of it in the same card.
-  const rows = (list: Exercise[], after = false) =>
-    list.map((exercise, index) => (
-      <ExerciseRow
-        key={exercise.id}
-        exercise={exercise}
-        first={index === 0 && !after}
-        selectable={selected !== undefined}
-        ticked={selected?.has(exercise.id) ?? false}
-        locked={busyId !== null}
-        busy={busyId === exercise.id}
-        showMuscle={searching || muscle === 'all'}
-        onPick={onPick}
-      />
-    ));
+  const swapFooter = swap?.note ? swapNoteLine(swap.note) : null;
 
-  return (
-      <ScrollView showsVerticalScrollIndicator={false}
-        style={{ flex: 1, backgroundColor: c.ground }}
-        contentContainerStyle={{ paddingBottom: 40 }}
-        stickyHeaderIndices={[0]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag">
-        <View style={{ backgroundColor: c.ground, paddingBottom: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-            <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-            <View style={{ flex: 1, alignItems: 'center' }}>
-              <BlancText variant="headline" accessibilityRole="header">
-                {title}
-              </BlancText>
-              {subtitle ? (
-                <BlancText variant="footnote" tone="graphite" numberOfLines={large ? undefined : 1}>
-                  {subtitle}
-                </BlancText>
-              ) : null}
-            </View>
-            {action ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={action.accessibilityLabel}
-                hitSlop={6}
-                onPress={() => {
-                  haptics.tap();
-                  action.onPress();
-                }}
-                style={({ pressed }) => ({
-                  minWidth: 44,
-                  ...(large ? { minHeight: 44, paddingVertical: 8 } : { height: 44 }),
-                  paddingHorizontal: 16,
-                  borderRadius: 22,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: c.capsule,
-                  opacity: pressed ? 0.7 : 1,
-                })}>
-                <BlancText variant="headline" tone="onCapsule" size={16}>
-                  {action.title}
-                </BlancText>
-              </Pressable>
-            ) : (
-              <View style={{ width: 44 }} />
-            )}
-          </View>
+  const sections = useMemo<PickerSection[]>(() => {
+    const next: PickerSection[] = [];
+    if (matches.length > 0) {
+      next.push({
+        key: 'matches',
+        title: leadTitle,
+        titleTop: 8,
+        footer: swapFooter,
+        data: matches.map((match) => ({ kind: 'match', key: `match:${match.exercise.id}`, match })),
+      });
+    }
+    if (canCreate || rest.length > 0 || (skills.length > 0 && !skillsOpen)) {
+      const mainItems: PickerItem[] = [];
+      if (canCreate) mainItems.push({ kind: 'create', key: 'create', typed });
+      for (const exercise of rest) mainItems.push({ kind: 'exercise', key: `rest:${exercise.id}`, exercise });
+      if (skills.length > 0 && !skillsOpen) mainItems.push({ kind: 'show-skills', key: 'show-skills' });
+      next.push({
+        key: 'main',
+        title: matches.length > 0 && rest.length > 0 ? 'More movements' : undefined,
+        titleTop: 22,
+        // Under "More movements" the list follows its heading; with nothing more to list, the skills row stands clear of the note.
+        topGap: matches.length === 0 ? 4 : rest.length > 0 ? 0 : 14,
+        data: mainItems,
+      });
+    }
+    if (skills.length > 0 && skillsOpen) {
+      next.push({
+        key: 'skills',
+        title: 'Bodyweight skills',
+        titleTop: 18,
+        data: skills.map((exercise) => ({ kind: 'exercise', key: `skill:${exercise.id}`, exercise })),
+      });
+    }
+    return next;
+  }, [matches, leadTitle, swapFooter, canCreate, typed, rest, skills, skillsOpen]);
 
-          {/* The whole pill is the field: a tap on the glass or beside the text types too. */}
+  const showMuscle = searching || muscle === 'all';
+  const selectable = selected !== undefined;
+  const locked = busyId !== null;
+
+  const renderSectionHeader = ({ section }: { section: SectionListData<PickerItem, PickerSection> }) => {
+    if (section.title) {
+      return (
+        <BlancText
+          variant="footnote"
+          tone="graphite"
+          accessibilityRole="header"
+          style={{ marginTop: section.titleTop ?? 8, marginBottom: 6, marginHorizontal: space.gutter }}>
+          {section.title}
+        </BlancText>
+      );
+    }
+    if (section.topGap) return <View style={{ height: section.topGap }} />;
+    return null;
+  };
+
+  const renderSectionFooter = ({ section }: { section: SectionListData<PickerItem, PickerSection> }) => {
+    if (!section.footer) return null;
+    return (
+      <BlancText variant="footnote" tone="graphite" style={{ marginTop: 10, marginHorizontal: space.gutter }}>
+        {section.footer}
+      </BlancText>
+    );
+  };
+
+  const renderItem = ({ item, index }: SectionListRenderItemInfo<PickerItem, PickerSection>) => {
+    if (item.kind === 'match') {
+      return (
+        <Label style={{ overflow: 'hidden' }}>
+          <ExerciseRow
+            exercise={item.match.exercise}
+            first={index === 0}
+            selectable={false}
+            ticked={false}
+            locked={locked}
+            busy={busyId === item.match.exercise.id}
+            showMuscle={false}
+            detail={item.match.line}
+            onPick={onPick}
+          />
+        </Label>
+      );
+    }
+    if (item.kind === 'create') {
+      return (
+        <Label style={{ overflow: 'hidden' }}>
           <Pressable
-            accessible={false}
-            onPress={() => searchField.current?.focus()}
-            style={{
+            accessibilityRole="button"
+            accessibilityLabel={`Create ${item.typed}`}
+            accessibilityHint="Then choose its main muscle"
+            onPress={() => {
+              haptics.tap();
+              create();
+            }}
+            style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',
-              gap: 8,
-              // At the accessibility text sizes the field grows with its text.
-              ...(large ? { minHeight: 44, paddingVertical: 8 } : { height: 44 }),
-              marginHorizontal: 16,
-              marginTop: 14,
-              paddingHorizontal: 14,
-              borderRadius: 22,
-              borderCurve: 'continuous',
-              backgroundColor: c.fill,
-            }}>
-            <SymbolView name="magnifyingglass" size={16} weight="medium" tintColor={c.graphite} />
-            <TextInput
-              selectionColor={c.ink}
-              ref={searchField}
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search movements"
-              placeholderTextColor={c.graphite}
-              returnKeyType="search"
-              clearButtonMode="while-editing"
-              autoCorrect={false}
-              accessibilityLabel="Search movements"
-              lineBreakModeIOS="tail"
-              style={[typeScale.field, { flex: 1, color: c.ink, padding: 0 }]}
-            />
+              gap: 12,
+              minHeight: 60,
+              ...(large ? { paddingVertical: 10 } : null),
+              paddingLeft: 18,
+              paddingRight: 16,
+              backgroundColor: pressed ? c.pressed : 'transparent',
+            })}>
+            <SymbolView name="plus" size={15} weight="semibold" tintColor={c.ink} />
+            <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} spoken={false} style={{ flex: 1 }}>
+              Create “{item.typed}”
+            </BlancText>
           </Pressable>
+        </Label>
+      );
+    }
+    if (item.kind === 'show-skills') {
+      return (
+        <Label style={{ overflow: 'hidden' }}>
+          {index > 0 ? <Hairline /> : null}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              haptics.tap();
+              setShowSkills(true);
+            }}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+              minHeight: 60,
+              ...(large ? { paddingVertical: 10 } : null),
+              paddingLeft: 18,
+              paddingRight: 16,
+              backgroundColor: pressed ? c.pressed : 'transparent',
+            })}>
+            <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} style={{ flex: 1 }}>
+              Show bodyweight skills
+            </BlancText>
+            <SymbolView name="chevron.down" size={13} weight="semibold" tintColor={c.upcoming} />
+          </Pressable>
+        </Label>
+      );
+    }
+    return (
+      <Label style={{ overflow: 'hidden' }}>
+        <ExerciseRow
+          exercise={item.exercise}
+          first={index === 0}
+          selectable={selectable}
+          ticked={selected?.has(item.exercise.id) ?? false}
+          locked={locked}
+          busy={busyId === item.exercise.id}
+          showMuscle={showMuscle}
+          onPick={onPick}
+        />
+      </Label>
+    );
+  };
 
-          <ScrollView showsVerticalScrollIndicator={false}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
-            style={{ marginTop: 12 }}>
-            {(['all', ...muscles] as const).map((group) => (
-              <Chip
-                key={group}
-                label={group === 'all' ? 'All' : MUSCLE_GROUP_LABELS[group]}
-                selected={muscle === group}
-                onPress={() => setMuscle(group)}
-              />
-            ))}
-          </ScrollView>
-        </View>
-
+  const listHeader =
+    accessory || library === null ? (
+      <>
         {accessory ? <Label style={{ marginTop: 4, marginBottom: 14 }}>{accessory}</Label> : null}
-
         {library === null && !loadFailed ? <ActivityIndicator style={{ marginTop: 32 }} /> : null}
         {loadFailed && library === null ? (
           <View style={{ alignItems: 'center', gap: 12, marginTop: 32 }}>
@@ -326,118 +397,130 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
             />
           </View>
         ) : null}
+      </>
+    ) : undefined;
 
-        {/* A swap opens on the movements that train the same muscles the same way. */}
-        {matches.length > 0 ? (
-          <>
-            <BlancText variant="footnote" tone="graphite" accessibilityRole="header" style={{ marginTop: 8, marginBottom: 6, marginHorizontal: space.gutter }}>
-              {leadTitle}
+  const listFooter = empty ? (
+    <BlancText variant="secondary" tone="graphite" style={{ textAlign: 'center', marginTop: 32 }}>
+      {emptyLine}
+    </BlancText>
+  ) : undefined;
+
+  return (
+    <>
+      {/* Pinned header: collapsable={false} keeps RNScreens' iOS 26 formSheet container at 2 subviews (header + SectionList) so the chip ScrollView stays inside the header instead of overlapping it. */}
+      <View collapsable={false} style={{ backgroundColor: c.ground, paddingBottom: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
+          <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <BlancText variant="headline" accessibilityRole="header">
+              {title}
             </BlancText>
-            <Label style={{ overflow: 'hidden' }}>
-              {matches.map((match, index) => (
-                <ExerciseRow
-                  key={match.exercise.id}
-                  exercise={match.exercise}
-                  first={index === 0}
-                  selectable={false}
-                  ticked={false}
-                  locked={busyId !== null}
-                  busy={busyId === match.exercise.id}
-                  showMuscle={false}
-                  detail={match.line}
-                  onPick={onPick}
-                />
-              ))}
-            </Label>
-            {swap?.note ? (
-              <BlancText variant="footnote" tone="graphite" style={{ marginTop: 10, marginHorizontal: space.gutter }}>
-                {swapNoteLine(swap.note)}
+            {subtitle ? (
+              <BlancText variant="footnote" tone="graphite" numberOfLines={large ? undefined : 1}>
+                {subtitle}
               </BlancText>
             ) : null}
-            {rest.length > 0 ? (
-              <BlancText variant="footnote" tone="graphite" accessibilityRole="header" style={{ marginTop: 22, marginBottom: 6, marginHorizontal: space.gutter }}>
-                More movements
+          </View>
+          {action ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={action.accessibilityLabel}
+              hitSlop={6}
+              onPress={() => {
+                haptics.tap();
+                action.onPress();
+              }}
+              style={({ pressed }) => ({
+                minWidth: 44,
+                ...(large ? { minHeight: 44, paddingVertical: 8 } : { height: 44 }),
+                paddingHorizontal: 16,
+                borderRadius: 22,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: c.capsule,
+                opacity: pressed ? 0.7 : 1,
+              })}>
+              <BlancText variant="headline" tone="onCapsule" size={16} spoken={false}>
+                {action.title}
               </BlancText>
-            ) : null}
-          </>
-        ) : null}
+            </Pressable>
+          ) : (
+            <View style={{ width: 44 }} />
+          )}
+        </View>
 
-        {/* The list sits in a white label on the chalk, like every other list. */}
-        {canCreate || rest.length > 0 || (skills.length > 0 && !skillsOpen) ? (
-          // Under "More movements" the list follows its heading; with nothing more to list, the skills row stands clear of the note.
-          <Label style={{ marginTop: matches.length === 0 ? 4 : rest.length > 0 ? 0 : 14, overflow: 'hidden' }}>
-            {canCreate ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Create ${typed}`}
-                accessibilityHint="Then choose its main muscle"
-                onPress={() => {
-                  haptics.tap();
-                  create();
-                }}
-                style={({ pressed }) => ({
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 12,
-                  minHeight: 60,
-                  ...(large ? { paddingVertical: 10 } : null),
-                  paddingLeft: 18,
-                  paddingRight: 16,
-                  backgroundColor: pressed ? c.pressed : 'transparent',
-                })}>
-                <SymbolView name="plus" size={15} weight="semibold" tintColor={c.ink} />
-                <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} style={{ flex: 1 }}>
-                  Create “{typed}”
-                </BlancText>
-              </Pressable>
-            ) : null}
+        {/* The whole pill is the field: a tap on the glass or beside the text types too. */}
+        <Pressable
+          accessible={false}
+          onPress={() => searchField.current?.focus()}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            // At the accessibility text sizes the field grows with its text.
+            ...(large ? { minHeight: 44, paddingVertical: 8 } : { height: 44 }),
+            marginHorizontal: 16,
+            marginTop: 14,
+            paddingHorizontal: 14,
+            borderRadius: 22,
+            borderCurve: 'continuous',
+            backgroundColor: c.fill,
+          }}>
+          <SymbolView name="magnifyingglass" size={16} weight="medium" tintColor={c.graphite} />
+          <TextInput
+            selectionColor={c.ink}
+            ref={searchField}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search movements"
+            placeholderTextColor={c.graphite}
+            returnKeyType="search"
+            clearButtonMode="while-editing"
+            autoCorrect={false}
+            accessibilityLabel="Search movements"
+            lineBreakModeIOS="tail"
+            style={[typeScale.field, { flex: 1, color: c.ink, padding: 0 }]}
+          />
+        </Pressable>
 
-            {rows(rest, canCreate)}
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
+          style={{ marginTop: 12 }}>
+          {(['all', ...muscles] as const).map((group) => (
+            <Chip
+              key={group}
+              label={group === 'all' ? 'All' : MUSCLE_GROUP_LABELS[group]}
+              selected={muscle === group}
+              onPress={() => setMuscle(group)}
+            />
+          ))}
+        </ScrollView>
+      </View>
 
-            {/* Skills stay folded only while there are gym movements above them. */}
-            {skills.length > 0 && !skillsOpen ? (
-              <>
-                {canCreate || rest.length > 0 ? <Hairline /> : null}
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    haptics.tap();
-                    setShowSkills(true);
-                  }}
-                  style={({ pressed }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 12,
-                    minHeight: 60,
-                    ...(large ? { paddingVertical: 10 } : null),
-                    paddingLeft: 18,
-                    paddingRight: 16,
-                    backgroundColor: pressed ? c.pressed : 'transparent',
-                  })}>
-                  <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} style={{ flex: 1 }}>
-                    Show bodyweight skills
-                  </BlancText>
-                  <SymbolView name="chevron.down" size={13} weight="semibold" tintColor={c.upcoming} />
-                </Pressable>
-              </>
-            ) : null}
-          </Label>
-        ) : null}
-        {skills.length > 0 && skillsOpen ? (
-          <>
-            <BlancText variant="footnote" tone="graphite" accessibilityRole="header" style={{ marginTop: 18, marginBottom: 6, marginHorizontal: space.gutter }}>
-              Bodyweight skills
-            </BlancText>
-            <Label style={{ overflow: 'hidden' }}>{rows(skills)}</Label>
-          </>
-        ) : null}
-
-        {empty ? (
-          <BlancText variant="secondary" tone="graphite" style={{ textAlign: 'center', marginTop: 32 }}>
-            {emptyLine}
-          </BlancText>
-        ) : null}
-      </ScrollView>
+      <SectionList<PickerItem, PickerSection>
+        sections={sections}
+        keyExtractor={itemKey}
+        renderItem={renderItem}
+        renderSectionHeader={renderSectionHeader}
+        renderSectionFooter={renderSectionFooter}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={listFooter}
+        extraData={{ selected, busyId, showMuscle, large, c }}
+        stickySectionHeadersEnabled={false}
+        showsVerticalScrollIndicator={false}
+        style={{ flex: 1, backgroundColor: c.ground }}
+        contentContainerStyle={{ paddingBottom: 40 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        initialNumToRender={16}
+        maxToRenderPerBatch={16}
+        windowSize={7}
+      />
+    </>
   );
 }
 
@@ -487,12 +570,12 @@ const ExerciseRow = memo(function ExerciseRow({ exercise, first, selectable, tic
           opacity: locked && !busy ? 0.4 : 1,
         })}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1}>
+          <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} spoken={false}>
             {exercise.name}
           </BlancText>
           {detail ?? muscleLine ? (
             // A match's line may wrap once on a narrow phone; a muscle never needs to.
-            <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : detail ? 2 : 1} style={{ marginTop: 1 }}>
+            <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : detail ? 2 : 1} spoken={false} style={{ marginTop: 1 }}>
               {detail ?? muscleLine}
             </BlancText>
           ) : null}

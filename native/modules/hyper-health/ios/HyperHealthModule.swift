@@ -7,15 +7,12 @@ import HealthKit
 // in pages, and an observer that reports new samples.
 public class HyperHealthModule: Module {
   private let healthStore = HKHealthStore()
-  private let isoFormatter = ISO8601DateFormatter()
-  // JS sends `new Date().toISOString()`, which always has milliseconds; a
-  // default ISO8601DateFormatter cannot parse those, so try a fractional-aware
-  // formatter first.
-  private let isoFractionalFormatter: ISO8601DateFormatter = {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }()
+  // Value-typed FormatStyle instances are Sendable and thread-safe across
+  // concurrent HealthKit callbacks (unlike shared ISO8601DateFormatter objects).
+  // JS sends `new Date().toISOString()`, which includes milliseconds; try the
+  // fractional style first and fall back to whole-second ISO 8601.
+  private static let isoFractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+  private static let isoStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
   private var weightObserver: HKObserverQuery?
 
   private var bodyMassType: HKQuantityType? {
@@ -23,7 +20,7 @@ public class HyperHealthModule: Module {
   }
 
   private func parseISODate(_ raw: String) -> Date? {
-    isoFractionalFormatter.date(from: raw) ?? isoFormatter.date(from: raw)
+    (try? Self.isoFractionalStyle.parse(raw)) ?? (try? Self.isoStyle.parse(raw))
   }
 
   public func definition() -> ModuleDefinition {
@@ -58,7 +55,6 @@ public class HyperHealthModule: Module {
       if let rawSince = options["since"] as? String, let since = self.parseISODate(rawSince) {
         predicate = HKQuery.predicateForSamples(withStart: since, end: nil, options: .strictStartDate)
       }
-      let formatter = self.isoFormatter
       let query = HKSampleQuery(
         sampleType: bodyMassType,
         predicate: predicate,
@@ -72,7 +68,7 @@ public class HyperHealthModule: Module {
         let values = (samples as? [HKQuantitySample] ?? []).map { sample in
           [
             "id": sample.uuid.uuidString,
-            "measuredAt": formatter.string(from: sample.startDate),
+            "measuredAt": sample.startDate.ISO8601Format(),
             "kilograms": sample.quantity.doubleValue(for: .gramUnit(with: .kilo)),
             "sourceBundle": sample.sourceRevision.source.bundleIdentifier,
             "sourceName": sample.sourceRevision.source.name,

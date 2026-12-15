@@ -1,15 +1,14 @@
 import { useState, type ReactNode } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert } from 'react-native';
 
-import { describeTargetChange, shownTargetChange } from '@/lib/targetChanges';
+import { describeTargetChange, shownTargetChange, type MacroTargetChange } from '@/lib/targetChanges';
 import { useAppStore } from '@/stores/appStore';
-import { announce, speak, useLargeText } from '~/lib/accessibility';
+import { announce } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
 import { useWeightStore } from '~/lib/you';
 
-import { BlancText } from './BlancText';
-import { Capsule } from './Capsule';
+import { ActionNoticeRow } from './ActionNoticeRow';
 
 /** Noon of a day key ("2026-11-16"), so the week it falls in never depends on the hour. */
 export function dayFromKey(key: string): Date {
@@ -32,10 +31,17 @@ export function useShownTargetChange() {
  * Renders nothing when there is no change to show, including on a backend
  * without the change record. `after` (a hairline in a group) shows only with it.
  */
+async function tryUndoTargetChange(change: MacroTargetChange): Promise<{ ok: true; done: boolean } | { ok: false }> {
+  try {
+    return { ok: true, done: await useAppStore.getState().undoTargetChange(change) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function TargetChangeRow({ after }: { after?: ReactNode }) {
   const shown = useShownTargetChange();
   const unit = useWeightStore((state) => state.unit);
-  const large = useLargeText();
   const [undoing, setUndoing] = useState(false);
   if (!shown) return null;
   const { title, line } = describeTargetChange(shown, unit);
@@ -43,42 +49,38 @@ export function TargetChangeRow({ after }: { after?: ReactNode }) {
   const undo = async () => {
     if (undoing) return;
     setUndoing(true);
-    try {
-      const done = await useAppStore.getState().undoTargetChange(shown.change);
-      if (done) {
-        haptics.success();
-        const back = useAppStore.getState().targetChange;
-        if (back) {
-          const words = describeTargetChange({ change: back, undone: true }, unit);
-          announce(`${words.title}. ${words.line}`);
-        }
-      }
-    } catch {
+    const result = await tryUndoTargetChange(shown.change);
+    setUndoing(false);
+    if (!result.ok) {
       haptics.error();
       Alert.alert('Not undone', 'Check your connection and try again.');
-    } finally {
-      setUndoing(false);
+      return;
+    }
+    if (result.done) {
+      haptics.success();
+      const back = useAppStore.getState().targetChange;
+      if (back) {
+        const words = describeTargetChange({ change: back, undone: true }, unit);
+        announce(`${words.title}. ${words.line}`);
+      }
     }
   };
 
-  const button = shown.undone ? null : (
-    <Capsule title="Undo" variant="quiet" size="small" busy={undoing} accessibilityLabel="Undo target change" onPress={() => void undo()} />
-  );
-
-  // Laid out as a list row, but the reason wraps in full (it is what Undo
-  // rests on), and VoiceOver reads the title and reason as one, then Undo.
   return (
-    <View>
-      <View style={{ flexDirection: large ? 'column' : 'row', alignItems: large ? 'flex-start' : 'center', gap: 12, minHeight: 60, paddingVertical: 10, paddingLeft: 18, paddingRight: 16 }}>
-        <View accessible accessibilityLabel={speak(`${title}. ${line}`)} style={{ flex: large ? undefined : 1, minWidth: 0, gap: 1 }}>
-          <BlancText variant="bodyStrong">{title}</BlancText>
-          <BlancText variant="secondary" tone="graphite">
-            {line}
-          </BlancText>
-        </View>
-        {button}
-      </View>
-      {after}
-    </View>
+    <ActionNoticeRow
+      title={title}
+      line={line}
+      action={
+        shown.undone
+          ? null
+          : {
+              title: 'Undo',
+              accessibilityLabel: 'Undo target change',
+              busy: undoing,
+              onPress: () => void undo(),
+            }
+      }
+      after={after}
+    />
   );
 }

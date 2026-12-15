@@ -1,4 +1,4 @@
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { router, Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -30,7 +30,7 @@ import { formatSet, formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { today, todayTotalsShown, useFuelStore } from '~/lib/fuel';
 import { figureLayout } from '~/lib/motion';
-import { useNow, usePreviousHistory, usePreviousStarts, useSessionModel, type SessionModel } from '~/lib/session';
+import { usePreviousHistory, usePreviousStarts, useSessionModel, type SessionModel } from '~/lib/session';
 import { sessionTargets, setTargetFor } from '~/lib/setTargets';
 import { useTodayPlan } from '~/lib/today';
 import { moveTodaySection, useTodayOrder, type TodaySection } from '~/lib/todayOrder';
@@ -50,7 +50,6 @@ const FUEL_BLOCK_HEIGHT = 136;
 const FLUSH = { marginTop: 0 };
 
 export default function TodayScreen() {
-  const now = useNow(30_000);
   const session = useSessionModel();
   const plan = useTodayPlan();
   const target = useAppStore((state) => state.macroTarget);
@@ -96,6 +95,13 @@ export default function TodayScreen() {
     [],
   );
 
+  // Scrolled past the large title, the corner P steps back with it on the UI thread.
+  const onScrollY = (y: number) => {
+    'worklet';
+    const scrolled = scrolledFromRest(y);
+    markAtRest.set(Math.max(0, Math.min(1, 1 - (scrolled - 8) / 36)));
+  };
+
   // Each group's heading sits close over its content; the list sets the groups apart.
   const groups: Record<TodaySection, ReactNode> = {
     training: session ? (
@@ -129,11 +135,11 @@ export default function TodayScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 {/* At the accessibility text sizes the figure stops growing and the words wrap below it. */}
                 <View style={{ flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: 8, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>
-                  <RollingText variant="figure" size={56} style={{ ...restingFigure, letterSpacing: -1.25, marginLeft: figureLead(formatWhole(totals.calories), 56, { tabular: false }) }}>
+                  <RollingText variant="figure" size={56} spoken={false} style={{ ...restingFigure, letterSpacing: -1.25, marginLeft: figureLead(formatWhole(totals.calories), 56, { tabular: false }) }}>
                     {formatWhole(totals.calories)}
                   </RollingText>
                   <Animated.View layout={figureLayout}>
-                    <BlancText variant="secondary" tone="graphite">
+                    <BlancText variant="secondary" tone="graphite" spoken={false}>
                       of {formatWhole(target.calories)} kcal
                     </BlancText>
                   </Animated.View>
@@ -211,15 +217,11 @@ export default function TodayScreen() {
       <TabScroll
         // A lifted group has the touch: the page holds still under it.
         scrollEnabled={!dragging}
-        onScroll={(event) => {
-          // Scrolled past the large title, the corner P steps back with it.
-          const scrolled = scrolledFromRest(event.nativeEvent.contentOffset.y);
-          markAtRest.value = Math.max(0, Math.min(1, 1 - (scrolled - 8) / 36));
-        }}
+        onScrollY={onScrollY}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         <Animated.View style={rise}>
           <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 2 }}>
-            {format(now, 'EEEE, MMMM d')}
+            {format(parseISO(todayKey), 'EEEE, MMMM d')}
           </BlancText>
 
           {/* Hold a group and glass cards come in behind them all; drag it into place, and the cards fade once it is set down. */}
@@ -293,15 +295,15 @@ function Meter({ label, value, of, progress, warnOver }: { label: string; value:
   return (
     <View style={large ? undefined : { flex: 1 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', ...(large ? { flexWrap: 'wrap', columnGap: 8 } : null) }}>
-        <BlancText variant="secondary" tone="graphite">
+        <BlancText variant="secondary" tone="graphite" spoken={false}>
           {label}
         </BlancText>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', ...(large ? { flexWrap: 'wrap' } : null) }}>
           {/* A figure reads in regular weight: bold is for headings. */}
-          <RollingText variant="secondary" style={{ fontVariant: ['tabular-nums'], textAlign: 'right' }}>
+          <RollingText variant="secondary" spoken={false} style={{ fontVariant: ['tabular-nums'], textAlign: 'right' }}>
             {value}
           </RollingText>
-          <BlancText variant="secondary" tone="graphite" style={{ fontVariant: ['tabular-nums'] }}>
+          <BlancText variant="secondary" tone="graphite" spoken={false} style={{ fontVariant: ['tabular-nums'] }}>
             {` of ${of}`}
           </BlancText>
         </View>

@@ -1,3 +1,4 @@
+import { getAccountScopeGeneration } from '@/lib/accountScope';
 import { supabase } from '@/lib/supabase';
 import type { PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import type { MovementHistoryMap, PastSession } from '@/lib/setTargets';
@@ -78,18 +79,26 @@ export function buildMovementHistory(
   workouts: ReadonlyArray<{ id: string; date: string }>,
   previousSets: PreviousSetSummary[],
 ): MovementHistoryMap {
-  const byMovement = new Map<string, PreviousSetSummary[]>();
+  const byWorkout = new Map<string, Map<string, PreviousSetSummary[]>>();
   for (const set of previousSets) {
     if (!Number.isFinite(Number(set.set_number))) continue;
-    const key = `${set.workout_id}:${set.exercise_id}`;
-    const sets = byMovement.get(key) ?? [];
+    let byExercise = byWorkout.get(set.workout_id);
+    if (!byExercise) {
+      byExercise = new Map();
+      byWorkout.set(set.workout_id, byExercise);
+    }
+    let sets = byExercise.get(set.exercise_id);
+    if (!sets) {
+      sets = [];
+      byExercise.set(set.exercise_id, sets);
+    }
     sets.push(set);
-    byMovement.set(key, sets);
   }
   const history: MovementHistoryMap = {};
   for (const workout of workouts) {
-    for (const [key, sets] of byMovement) {
-      if (!key.startsWith(`${workout.id}:`)) continue;
+    const byExercise = byWorkout.get(workout.id);
+    if (!byExercise) continue;
+    for (const [exerciseId, sets] of byExercise) {
       sets.sort((a, b) => Number(a.set_number) - Number(b.set_number));
       const slots: PastSession['sets'][number][] = [];
       let previousNumber: number | undefined;
@@ -113,7 +122,7 @@ export function buildMovementHistory(
         logged = true;
       }
       if (!logged) continue;
-      (history[sets[0].exercise_id] ??= []).push({ workoutId: workout.id, date: workout.date, sets: slots });
+      (history[exerciseId] ??= []).push({ workoutId: workout.id, date: workout.date, sets: slots });
     }
   }
   return history;
@@ -149,6 +158,7 @@ export type PreviousTraining = {
  * newest set per position. Null on a query error.
  */
 export async function fetchPreviousTraining({ userId, workoutId, date, beforeCreatedAt, exerciseIds }: PreviousTrainingQuery): Promise<PreviousTraining | null> {
+  if (exerciseIds.length === 0) return { targets: {}, history: {} };
   let query = supabase
     .from('workouts')
     .select('id, date')
@@ -218,15 +228,32 @@ export function buildPreviousMovementNotes(
   exerciseIds: ReadonlyArray<string>,
 ): PreviousMovementNotes {
   const wanted = new Set(exerciseIds);
+  if (wanted.size === 0) return {};
   const found: PreviousMovementNotes = {};
+  let foundCount = 0;
   for (const workout of workouts) {
+    if (!workout.notes) continue;
     const { movementNotes } = parseWorkoutNotes(workout.notes);
     for (const [exerciseId, note] of Object.entries(movementNotes)) {
-      if (wanted.has(exerciseId) && !found[exerciseId]) found[exerciseId] = { note, date: workout.date, workoutId: workout.id };
+      if (wanted.has(exerciseId) && !found[exerciseId]) {
+        found[exerciseId] = { note, date: workout.date, workoutId: workout.id };
+        foundCount += 1;
+      }
     }
-    if (Object.keys(found).length === wanted.size) break;
+    if (foundCount === wanted.size) break;
   }
   return found;
+}
+
+type PreviousNotesRow = { id: string; date: string; notes: string | null };
+const PREVIOUS_NOTES_CACHE_TTL_MS = 60_000;
+let previousNotesCacheVersion = 0;
+let previousNotesCache: { key: string; rows: PreviousNotesRow[]; at: number } | null = null;
+
+/** Clears cached earlier workout notes (called when workout notes change or on account reset). */
+export function invalidatePreviousMovementNotesCache(): void {
+  previousNotesCacheVersion += 1;
+  previousNotesCache = null;
 }
 
 /**
@@ -239,6 +266,14 @@ export async function fetchPreviousMovementNotes({ userId, workoutId, date, exer
   date: string;
   exerciseIds: string[];
 }): Promise<PreviousMovementNotes | null> {
+  if (exerciseIds.length === 0) return {};
+  const scopeGen = getAccountScopeGeneration();
+  const version = previousNotesCacheVersion;
+  const cacheKey = `${scopeGen}:${version}:${userId}:${workoutId}:${date}`;
+  const now = Date.now();
+  if (previousNotesCache && previousNotesCache.key === cacheKey && now - previousNotesCache.at < PREVIOUS_NOTES_CACHE_TTL_MS) {
+    return buildPreviousMovementNotes(previousNotesCache.rows, exerciseIds);
+  }
   const { data, error } = await supabase
     .from('workouts')
     .select('id, date, notes, created_at')
@@ -250,5 +285,9 @@ export async function fetchPreviousMovementNotes({ userId, workoutId, date, exer
     .order('created_at', { ascending: false })
     .limit(30);
   if (error) return null;
-  return buildPreviousMovementNotes((data ?? []) as { id: string; date: string; notes: string | null }[], exerciseIds);
+  const rows = (data ?? []) as PreviousNotesRow[];
+  if (getAccountScopeGeneration() === scopeGen && previousNotesCacheVersion === version) {
+    previousNotesCache = { key: cacheKey, rows, at: Date.now() };
+  }
+  return buildPreviousMovementNotes(rows, exerciseIds);
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import index from '@/lib/genericFoodIndex.json';
-import { foodWords, genericFoods, genericFoodToFood, rankGenericFoods, searchGenericFoods, stemFoodWord } from '@/lib/genericFoods';
+import { foodWords, genericFoods, genericFoodToFood, rankGenericFoods, searchGenericFoods, stemFoodWord, warmGenericFoods } from '@/lib/genericFoods';
 import { buildIndex, serialize, stem } from '../scripts/build-food-index.mjs';
 
 // Log food's search runs over the app's own list of USDA's generic foods
@@ -146,11 +146,28 @@ describe('searching the food list', () => {
   });
 
   it('is quick enough to run on every letter', () => {
-    genericFoods();
+    warmGenericFoods();
+    warmGenericFoods(); // idempotent
     const started = performance.now();
     for (const query of ['ch', 'chi', 'chic', 'chick', 'chicke', 'chicken', 'chicken b', 'chicken breast']) rankGenericFoods(query);
     // a few milliseconds each here; the limit only catches a search that has become slow
     expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('preserves exact top-K ordering across synonym, prefix, numeric and edge queries', () => {
+    expect(rankGenericFoods('banana', 0)).toEqual([]);
+    expect(rankGenericFoods('2% milk', 5).map((f) => f.name)).toContain('Milk, reduced fat (2%)');
+    expect(rankGenericFoods('pb', 3)[0]?.name).toMatch(/peanut/i);
+    expect(rankGenericFoods('evoo', 3)[0]?.name).toMatch(/olive/i);
+    expect(rankGenericFoods('chicken br', 8)[0]?.name).toMatch(/chicken breast/i);
+    // Top-N is a strict prefix of a larger top-M for the same query.
+    for (const q of ['ch', 'egg', 'skim milk', 'berries', 'burger', 'dry oats', 'greek yogurt', 'chicken b', 'a']) {
+      const top25 = rankGenericFoods(q, 25).map((f) => f.fdcId);
+      const top8 = rankGenericFoods(q, 8).map((f) => f.fdcId);
+      const top1 = rankGenericFoods(q, 1).map((f) => f.fdcId);
+      expect(top8, q).toEqual(top25.slice(0, 8));
+      expect(top1, q).toEqual(top25.slice(0, 1));
+    }
   });
 });
 

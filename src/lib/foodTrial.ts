@@ -1,4 +1,5 @@
 import { isPreviewActive } from '@/preview/flag';
+import { getDefaultFoodAnalysisMode, getSupabaseAnonKey, getSupabaseUrl } from '@/lib/env';
 import type { PhotoAnalysisImage } from '@/lib/photoAnalysis';
 import type { Food } from '@/types';
 import { FOOD_TRIAL_MODEL, trialFoodTotals as itemTotals, validateTrialItems, type FoodTrialResult, type TrialFoodItem as TrialItem } from '../../supabase/functions/analyze-food-trial/model';
@@ -13,14 +14,15 @@ import { getServingOptions, normalizeServingInput, resolveServingInterpretation,
 const MODE_KEY = 'hyper.food-analysis.mode';
 export function getFoodAnalysisMode(): 'worker' | 'gemini' {
   const mode = globalThis.localStorage?.getItem(MODE_KEY);
-  return mode === 'gemini' || (mode !== 'worker' && import.meta.env.VITE_FOOD_ANALYSIS_MODE === 'gemini') ? 'gemini' : 'worker';
+  if (mode === 'gemini' || mode === 'worker') return mode;
+  return getDefaultFoodAnalysisMode();
 }
 export function saveFoodAnalysisMode(mode: 'worker' | 'gemini') {
   globalThis.localStorage?.setItem(MODE_KEY, mode);
 }
 
 const endpoint = () => {
-  const url = import.meta.env.VITE_SUPABASE_URL;
+  const url = getSupabaseUrl();
   if (!url) throw new Error('Hosted food trial is not configured in this build.');
   return `${url.replace(/\/+$/, '')}/functions/v1/analyze-food-trial`;
 };
@@ -169,7 +171,7 @@ async function post(
   try {
     const response = await fetch(endpoint(), {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${accessToken}`, apikey: getSupabaseAnonKey(), 'Content-Type': 'application/json' },
       body: JSON.stringify(onProgress ? { ...body, progress: true } : body),
       signal,
     });

@@ -118,4 +118,35 @@ describe('what the server keeps, and what a screen sees', () => {
     expect(withDeviceFood(egg)).toBe(egg);
     expect(stored.size).toBe(0);
   });
+
+  it('caches parsed objects in memory across repeated reads and updates on write or clear', () => {
+    stored.set('hyper:device-food:fatsecret:4411:5522', JSON.stringify(details));
+    const getItem = vi.fn((key: string) => stored.get(key) ?? null);
+    const setItem = vi.fn((key: string, value: string) => { stored.set(key, value); });
+    vi.stubGlobal('localStorage', { getItem, setItem });
+    const parseSpy = vi.spyOn(JSON, 'parse');
+
+    expect(readDeviceFood('fatsecret:4411:5522')).toEqual(details);
+    expect(readDeviceFood('fatsecret:4411:5522')).toEqual(details);
+    expect(readDeviceFood('fatsecret:4411:5522')).toEqual(details);
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    // Mutating a returned copy must not poison the cached entry.
+    const first = readDeviceFood('fatsecret:4411:5522')!;
+    first.calories = 9999;
+    expect(readDeviceFood('fatsecret:4411:5522')?.calories).toBe(120);
+
+    // Writes update the cache without re-parsing JSON.
+    expect(keepDeviceFood({ ...yogurt, calories: 140 })).toBe(true);
+    expect(readDeviceFood('fatsecret:4411:5522')?.calories).toBe(140);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    // Clearing forces the next read back to storage.
+    forgetDeviceFoodsForTest();
+    expect(readDeviceFood('fatsecret:4411:5522')?.calories).toBe(140);
+    expect(getItem).toHaveBeenCalledTimes(2);
+    expect(parseSpy).toHaveBeenCalledTimes(2);
+    parseSpy.mockRestore();
+  });
 });

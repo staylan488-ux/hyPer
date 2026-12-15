@@ -106,6 +106,49 @@ describe('delete-account function', () => {
     expect(response.status).toBe(503);
     expect(s.deleteUser).not.toHaveBeenCalled();
   });
+
+  it('parallelizes pre-delete reads/cleanup and post-delete revocations while preserving the deleteUser barrier', async () => {
+    let preActive = 0;
+    let prePeak = 0;
+    let postActive = 0;
+    let postPeak = 0;
+    let deleted = false;
+    let preFinishedBeforeDelete = false;
+    let postStartedOnlyAfterDelete = true;
+
+    const bump = async (kind: 'pre' | 'post') => {
+      if (kind === 'pre') {
+        preActive += 1;
+        prePeak = Math.max(prePeak, preActive);
+      } else {
+        if (!deleted) postStartedOnlyAfterDelete = false;
+        postActive += 1;
+        postPeak = Math.max(postPeak, postActive);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (kind === 'pre') preActive -= 1;
+      else postActive -= 1;
+    };
+
+    const { services: s } = services({
+      whoopAccess: vi.fn(async () => { await bump('pre'); return 'whoop-access'; }),
+      appleRefreshToken: vi.fn(async () => { await bump('pre'); return 'apple-refresh'; }),
+      removeFoodRecords: vi.fn(async () => { await bump('pre'); }),
+      deleteUser: vi.fn(async () => {
+        preFinishedBeforeDelete = preActive === 0;
+        deleted = true;
+      }),
+      revokeWhoop: vi.fn(async () => { await bump('post'); }),
+      revokeApple: vi.fn(async () => { await bump('post'); }),
+    });
+
+    const response = await createDeleteAccountHandler(s)(post('good-token'));
+    expect(response.status).toBe(200);
+    expect(prePeak).toBe(3);
+    expect(preFinishedBeforeDelete).toBe(true);
+    expect(postStartedOnlyAfterDelete).toBe(true);
+    expect(postPeak).toBe(2);
+  });
 });
 
 describe('listing the food records to remove', () => {

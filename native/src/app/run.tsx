@@ -161,7 +161,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
   const [mode, setMode] = useState<RunMode>('free');
   const [autoLap, setAutoLap] = useState<AutoLapChoice>(DEFAULT_AUTO_LAP);
   // Set when Custom distance is chosen, so its field opens ready to type (not on a later visit).
-  const customFocus = useRef(false);
+  const [customFocus, setCustomFocus] = useState(false);
   const customField = useRef<TextField>(null);
   const [customMetres, setCustomMetres] = useState(DEFAULT_CUSTOM_AUTO_LAP_M);
   const [source, setSource] = useState<SourceChoice>(preview ? gpsScenarios[0].id : 'gps');
@@ -267,7 +267,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
                   options={AUTO_LAP_OPTIONS}
                   onChange={(next) => {
                     // Custom distance asks for a number: its field comes up ready to type.
-                    if (next === 'custom' && autoLap !== 'custom') customFocus.current = true;
+                    if (next === 'custom' && autoLap !== 'custom') setCustomFocus(true);
                     setAutoLap(next as AutoLapChoice);
                   }}
                 />
@@ -276,7 +276,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
                     <Hairline />
                     <FieldRow
                       ref={customField}
-                      autoFocus={customFocus.current}
+                      autoFocus={customFocus}
                       selectTextOnFocus
                       // iOS skips selectTextOnFocus for a field focused as it appears: select
                       // the number once it has focus, so typing replaces it.
@@ -351,17 +351,6 @@ function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
   const [figure, unit] = restHero ? [formatRunClock(currentLapSeconds(state, now)), ''] : splitFigure(pace);
   const caption = restHero ? 'Rest' : tracker.resting ? 'Paused' : intervals ? 'Lap pace' : 'Pace';
   const lastLap = state.laps.length > 0 ? state.laps[state.laps.length - 1] : null;
-
-  // Split confirms only a lap the tracker took: a tap inside its debounce
-  // changes nothing, so it says nothing. The tracker commits a split before
-  // the next render, which reads whether one landed.
-  const pendingSplit = useRef<{ before: number | null } | null>(null);
-  useEffect(() => {
-    const pending = pendingSplit.current;
-    if (!pending) return;
-    pendingSplit.current = null;
-    if (state.lastManualSplitMs !== pending.before) haptics.success();
-  });
 
   // VoiceOver hears the GPS line change: on the way in, at the lock (the
   // clock starts there) and when the signal drops or comes back. A rest is
@@ -500,8 +489,7 @@ function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
               title="Split"
               primary
               onPress={() => {
-                pendingSplit.current = { before: state.lastManualSplitMs };
-                tracker.split();
+                if (tracker.split()) haptics.success();
               }}
             />
           ) : intervals && !large ? (
@@ -596,7 +584,7 @@ function HoldToFinish({ onFinish }: { onFinish: () => void }) {
   const c = useBlanc();
   const large = useLargeText();
   const [holding, setHolding] = useState(false);
-  const [width, setWidth] = useState(0);
+  const fillWidth = useSharedValue(0);
   const progress = useSharedValue(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The hold is complete and the finger is still down: the run ends as it lifts.
@@ -642,7 +630,19 @@ function HoldToFinish({ onFinish }: { onFinish: () => void }) {
     }, HOLD_TO_FINISH_MS);
   };
 
-  const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
+  // GPU clip-wipe: slide the filled surface across on translateX and counter-translate
+  // the inverted text so the words stay locked in place while turning over.
+  const fill = useAnimatedStyle(() => {
+    const w = fillWidth.value;
+    const p = progress.value;
+    return {
+      opacity: p > 0 && w > 0 ? 1 : 0,
+      transform: [{ translateX: -(1 - p) * w }],
+    };
+  });
+  const counterFill = useAnimatedStyle(() => ({
+    transform: [{ translateX: (1 - progress.value) * fillWidth.value }],
+  }));
   // VoiceOver cannot hold, so its double tap (and its Finish run action) asks
   // instead: a stray one never ends the run.
   const confirmFinish = () =>
@@ -666,7 +666,9 @@ function HoldToFinish({ onFinish }: { onFinish: () => void }) {
       }}
       onPressIn={begin}
       onPressOut={cancel}
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      onLayout={(event) => {
+        fillWidth.value = event.nativeEvent.layout.width;
+      }}
       style={{
         ...(large ? { minHeight: 64, paddingVertical: 10 } : { flex: 1.3, height: 64 }),
         borderRadius: 32,
@@ -679,18 +681,28 @@ function HoldToFinish({ onFinish }: { onFinish: () => void }) {
         {title}
       </BlancText>
       {/* The hold fills the capsule in ink, the words turning over as it passes them. */}
-      <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 0, bottom: 0, overflow: 'hidden', backgroundColor: c.capsule }, fill]}>
-        <View style={{ width, height: '100%', justifyContent: 'center' }}>
+      <Animated.View
+        pointerEvents="none"
+        style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, overflow: 'hidden', backgroundColor: c.capsule }, fill]}>
+        <Animated.View style={[{ flex: 1, justifyContent: 'center' }, counterFill]}>
           <BlancText variant="headline" size={18} tone="onCapsule" style={words}>
             {title}
           </BlancText>
-        </View>
+        </Animated.View>
       </Animated.View>
     </Pressable>
   );
 }
 
 /* ── After the run ── */
+
+async function trySaveTrackedRun(run: FinishedRun) {
+  try {
+    return { ok: true as const, saved: await useAppStore.getState().saveTrackedRun(run) };
+  } catch (error) {
+    return { ok: false as const, error };
+  }
+}
 
 function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
   const c = useBlanc();
@@ -707,33 +719,33 @@ function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
     if (saving) return;
     setSaving(true);
     setSaveError(null);
-    try {
-      const saved = await useAppStore.getState().saveTrackedRun(run);
-      if (!saved) {
-        haptics.error();
-        setSaveError('Could not save the run. It stays here until you discard it.');
-        return;
-      }
-      haptics.success();
-      announce('Run saved');
-      discard();
-      // History opens on the run's day, so the run just saved is what shows
-      // (a run kept for later can be from another day). That is the day its
-      // record is filed under, as History lists it: a retry reuses the record
-      // its first try made, dated where that try was. History already open in
-      // Train shows again without reading, so read that month here.
-      const savedDay = getActivitySessionDateKey(saved);
-      const runDay = savedDay ? parseISO(savedDay) : new Date(run.startedAtMs);
-      selectHistoryDay(runDay);
-      void loadHistoryMonth(startOfMonth(runDay));
-      router.dismiss();
-      router.navigate('/train/history');
-    } catch (error) {
+    const result = await trySaveTrackedRun(run);
+    setSaving(false);
+    if (!result.ok) {
       haptics.error();
-      setSaveError(runSaveErrorMessage(error));
-    } finally {
-      setSaving(false);
+      setSaveError(runSaveErrorMessage(result.error));
+      return;
     }
+    const saved = result.saved;
+    if (!saved) {
+      haptics.error();
+      setSaveError('Could not save the run. It stays here until you discard it.');
+      return;
+    }
+    haptics.success();
+    announce('Run saved');
+    discard();
+    // History opens on the run's day, so the run just saved is what shows
+    // (a run kept for later can be from another day). That is the day its
+    // record is filed under, as History lists it: a retry reuses the record
+    // its first try made, dated where that try was. History already open in
+    // Train shows again without reading, so read that month here.
+    const savedDay = getActivitySessionDateKey(saved);
+    const runDay = savedDay ? parseISO(savedDay) : new Date(run.startedAtMs);
+    selectHistoryDay(runDay);
+    void loadHistoryMonth(startOfMonth(runDay));
+    router.dismiss();
+    router.navigate('/train/history');
   };
 
   const confirmDiscard = () => {

@@ -7,11 +7,13 @@ import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { timeAsDate, usesDayGroups } from '~/lib/foodLogger';
 
-import { useLogger } from './context';
+import { useLoggerActions, useLoggerDestination, useLoggerState } from './context';
 
 /** Day and time for the entry; the meal is the sheet's destination line, under its title. */
 export function WhenBlock({ disabled }: { disabled?: boolean }) {
-  const { when, setWhen, selectedKey, purpose } = useLogger();
+  const { setWhen } = useLoggerActions();
+  const { purpose } = useLoggerState();
+  const { when, selectedKey } = useLoggerDestination();
   // The Day picker ends on today, moving on at midnight while the sheet is open.
   const currentDay = useCurrentDayKey();
   const latestDay = endOfDay(parseISO(currentDay));

@@ -387,9 +387,12 @@ CREATE INDEX IF NOT EXISTS idx_split_exercises_day_id ON split_exercises(split_d
 CREATE INDEX IF NOT EXISTS idx_split_exercises_superset_group_id ON split_exercises(superset_group_id);
 CREATE INDEX IF NOT EXISTS idx_workouts_user_id ON workouts(user_id);
 CREATE INDEX IF NOT EXISTS idx_workouts_date ON workouts(date);
+CREATE INDEX IF NOT EXISTS idx_workouts_user_date ON workouts(user_id, date DESC);
+CREATE INDEX IF NOT EXISTS idx_workouts_user_open_created_at ON workouts(user_id, created_at DESC) WHERE NOT completed;
 CREATE INDEX IF NOT EXISTS idx_workouts_whoop_session ON workouts(whoop_session_id) WHERE whoop_session_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sets_workout_id ON sets(workout_id);
 CREATE INDEX IF NOT EXISTS idx_sets_exercise_id ON sets(exercise_id);
+CREATE INDEX IF NOT EXISTS idx_sets_workout_exercise_completed ON sets(workout_id, exercise_id) WHERE completed;
 CREATE INDEX IF NOT EXISTS idx_body_weight_measurements_user_time ON body_weight_measurements(user_id, measured_at DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_sessions_user_date ON activity_sessions(user_id, date);
 CREATE INDEX IF NOT EXISTS idx_activity_sessions_user_started_at ON activity_sessions(user_id, started_at);
@@ -403,6 +406,7 @@ CREATE INDEX IF NOT EXISTS idx_nutrition_logs_group ON nutrition_logs(group_id, 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_nutrition_logs_external_identity ON nutrition_logs(user_id, source, external_id) WHERE external_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_foods_external_identity ON foods(user_id, external_source, external_id) WHERE user_id IS NOT NULL AND external_source IS NOT NULL AND external_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_foods_user_id ON foods(user_id);
+CREATE INDEX IF NOT EXISTS idx_foods_user_created_at ON foods(user_id, created_at DESC);
 
 -- Plan Schedules (training start-date & weekday mapping, synced across devices)
 CREATE TABLE IF NOT EXISTS plan_schedules (
@@ -487,9 +491,9 @@ ALTER TABLE flex_day_templates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE exercise_rest_preferences ENABLE ROW LEVEL SECURITY;
 
 -- Profiles policies
-CREATE POLICY "Users can view own profile" ON profiles FOR SELECT USING (auth.uid() = id);
-CREATE POLICY "Users can update own profile" ON profiles FOR UPDATE USING (auth.uid() = id);
-CREATE POLICY "Users can insert own profile" ON profiles FOR INSERT WITH CHECK (auth.uid() = id);
+CREATE POLICY "Users can view own profile" ON profiles FOR SELECT USING ((SELECT auth.uid()) = id);
+CREATE POLICY "Users can update own profile" ON profiles FOR UPDATE USING ((SELECT auth.uid()) = id);
+CREATE POLICY "Users can insert own profile" ON profiles FOR INSERT WITH CHECK ((SELECT auth.uid()) = id);
 
 -- Exercises policies
 -- Shared rows and your own; you add only your own (no client update/delete).
@@ -497,112 +501,112 @@ CREATE POLICY "Users can view shared and own exercises" ON exercises FOR SELECT 
 CREATE POLICY "Users can insert own exercises" ON exercises FOR INSERT TO authenticated WITH CHECK (user_id = (SELECT auth.uid()));
 
 -- Splits policies
-CREATE POLICY "Users can view own splits" ON splits FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own splits" ON splits FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own splits" ON splits FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own splits" ON splits FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own splits" ON splits FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own splits" ON splits FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own splits" ON splits FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own splits" ON splits FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Split days policies
 CREATE POLICY "Users can view own split days" ON split_days FOR SELECT USING (
-  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can insert own split days" ON split_days FOR INSERT WITH CHECK (
-  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can update own split days" ON split_days FOR UPDATE USING (
-  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can delete own split days" ON split_days FOR DELETE USING (
-  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM splits WHERE splits.id = split_days.split_id AND splits.user_id = (SELECT auth.uid()))
 );
 
 -- Split exercises policies
 CREATE POLICY "Users can view own split exercises" ON split_exercises FOR SELECT USING (
-  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can insert own split exercises" ON split_exercises FOR INSERT WITH CHECK (
-  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can update own split exercises" ON split_exercises FOR UPDATE USING (
-  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can delete own split exercises" ON split_exercises FOR DELETE USING (
-  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM split_days JOIN splits ON splits.id = split_days.split_id WHERE split_days.id = split_exercises.split_day_id AND splits.user_id = (SELECT auth.uid()))
 );
 
 -- Workouts policies
-CREATE POLICY "Users can view own workouts" ON workouts FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own workouts" ON workouts FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own workouts" ON workouts FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own workouts" ON workouts FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own workouts" ON workouts FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own workouts" ON workouts FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own workouts" ON workouts FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own workouts" ON workouts FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Sets policies
 CREATE POLICY "Users can view own sets" ON sets FOR SELECT USING (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can insert own sets" ON sets FOR INSERT WITH CHECK (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can update own sets" ON sets FOR UPDATE USING (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can delete own sets" ON sets FOR DELETE USING (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = sets.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 
 -- Body weight policies
-CREATE POLICY "Users can view own body weight" ON body_weight_measurements FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own body weight" ON body_weight_measurements FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own body weight" ON body_weight_measurements FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can delete own body weight" ON body_weight_measurements FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own body weight" ON body_weight_measurements FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own body weight" ON body_weight_measurements FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own body weight" ON body_weight_measurements FOR UPDATE USING ((SELECT auth.uid()) = user_id) WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own body weight" ON body_weight_measurements FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Activity sessions policies
-CREATE POLICY "Users can view own activity sessions" ON activity_sessions FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own activity sessions" ON activity_sessions FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own activity sessions" ON activity_sessions FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own activity sessions" ON activity_sessions FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own activity sessions" ON activity_sessions FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own activity sessions" ON activity_sessions FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own activity sessions" ON activity_sessions FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own activity sessions" ON activity_sessions FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Activity segments policies
-CREATE POLICY "Users can view own activity segments" ON activity_segments FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own activity segments" ON activity_segments FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own activity segments" ON activity_segments FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own activity segments" ON activity_segments FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own activity segments" ON activity_segments FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own activity segments" ON activity_segments FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own activity segments" ON activity_segments FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own activity segments" ON activity_segments FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- WHOOP connection policies: owner may read status; only service role writes.
 -- whoop_tokens intentionally has NO policies.
-CREATE POLICY "Users can view own whoop connection" ON whoop_connections FOR SELECT USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own whoop connection" ON whoop_connections FOR SELECT USING ((SELECT auth.uid()) = user_id);
 -- Foods policies
 -- user_id NULL: a shared food (such as a USDA one), for signed-in accounts only
 -- Existing shared rows (user_id NULL) stay readable for old logs; nobody adds new ones.
 CREATE POLICY "Users can view own foods" ON foods FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()) OR user_id IS NULL);
 CREATE POLICY "Users can insert own foods" ON foods FOR INSERT TO authenticated WITH CHECK (user_id = (SELECT auth.uid()));
-CREATE POLICY "Users can update own foods" ON foods FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own foods" ON foods FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can update own foods" ON foods FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own foods" ON foods FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Nutrition logs policies
-CREATE POLICY "Users can view own nutrition logs" ON nutrition_logs FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own nutrition logs" ON nutrition_logs FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own nutrition logs" ON nutrition_logs FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own nutrition logs" ON nutrition_logs FOR DELETE USING (auth.uid() = user_id);
-CREATE POLICY "Users can view own nutrition groups" ON nutrition_groups FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own nutrition groups" ON nutrition_groups FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own nutrition groups" ON nutrition_groups FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can delete own nutrition groups" ON nutrition_groups FOR DELETE USING (auth.uid() = user_id);
-CREATE POLICY "Users can view own nutrition imports" ON nutrition_import_batches FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own nutrition imports" ON nutrition_import_batches FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own nutrition imports" ON nutrition_import_batches FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can delete own nutrition imports" ON nutrition_import_batches FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own nutrition logs" ON nutrition_logs FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own nutrition logs" ON nutrition_logs FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own nutrition logs" ON nutrition_logs FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own nutrition logs" ON nutrition_logs FOR DELETE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can view own nutrition groups" ON nutrition_groups FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own nutrition groups" ON nutrition_groups FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own nutrition groups" ON nutrition_groups FOR UPDATE USING ((SELECT auth.uid()) = user_id) WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own nutrition groups" ON nutrition_groups FOR DELETE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can view own nutrition imports" ON nutrition_import_batches FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own nutrition imports" ON nutrition_import_batches FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own nutrition imports" ON nutrition_import_batches FOR UPDATE USING ((SELECT auth.uid()) = user_id) WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own nutrition imports" ON nutrition_import_batches FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Macro targets policies
-CREATE POLICY "Users can view own macro targets" ON macro_targets FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own macro targets" ON macro_targets FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own macro targets" ON macro_targets FOR UPDATE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own macro targets" ON macro_targets FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own macro targets" ON macro_targets FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own macro targets" ON macro_targets FOR UPDATE USING ((SELECT auth.uid()) = user_id);
 
 -- Nutrition profile policies
-CREATE POLICY "Users can view own nutrition profile" ON nutrition_profiles FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own nutrition profile" ON nutrition_profiles FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own nutrition profile" ON nutrition_profiles FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can delete own nutrition profile" ON nutrition_profiles FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own nutrition profile" ON nutrition_profiles FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own nutrition profile" ON nutrition_profiles FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own nutrition profile" ON nutrition_profiles FOR UPDATE USING ((SELECT auth.uid()) = user_id) WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own nutrition profile" ON nutrition_profiles FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Macro target changes: own rows only, nothing signed out; a client can change only undone_at (Undo)
 ALTER TABLE public.macro_target_changes ENABLE ROW LEVEL SECURITY;
@@ -620,47 +624,47 @@ CREATE POLICY "Users can update own macro target changes" ON public.macro_target
   WITH CHECK (user_id = (SELECT auth.uid()));
 
 -- Volume landmarks policies
-CREATE POLICY "Users can view own volume landmarks" ON volume_landmarks FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own volume landmarks" ON volume_landmarks FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own volume landmarks" ON volume_landmarks FOR UPDATE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own volume landmarks" ON volume_landmarks FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own volume landmarks" ON volume_landmarks FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own volume landmarks" ON volume_landmarks FOR UPDATE USING ((SELECT auth.uid()) = user_id);
 
 -- Plan schedules policies
-CREATE POLICY "Users can view own plan schedules" ON plan_schedules FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own plan schedules" ON plan_schedules FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own plan schedules" ON plan_schedules FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own plan schedules" ON plan_schedules FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own plan schedules" ON plan_schedules FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own plan schedules" ON plan_schedules FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own plan schedules" ON plan_schedules FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own plan schedules" ON plan_schedules FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Program preferences policies
-CREATE POLICY "Users can view own program preferences" ON program_preferences FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own program preferences" ON program_preferences FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own program preferences" ON program_preferences FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own program preferences" ON program_preferences FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own program preferences" ON program_preferences FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own program preferences" ON program_preferences FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own program preferences" ON program_preferences FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own program preferences" ON program_preferences FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Workout day plans policies (owned through the workout)
 CREATE POLICY "Users can view own workout day plans" ON workout_day_plans FOR SELECT USING (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can insert own workout day plans" ON workout_day_plans FOR INSERT WITH CHECK (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can update own workout day plans" ON workout_day_plans FOR UPDATE USING (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 CREATE POLICY "Users can delete own workout day plans" ON workout_day_plans FOR DELETE USING (
-  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = auth.uid())
+  EXISTS (SELECT 1 FROM workouts WHERE workouts.id = workout_day_plans.workout_id AND workouts.user_id = (SELECT auth.uid()))
 );
 
 -- Flex day templates policies
-CREATE POLICY "Users can view own flex day templates" ON flex_day_templates FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own flex day templates" ON flex_day_templates FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own flex day templates" ON flex_day_templates FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own flex day templates" ON flex_day_templates FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own flex day templates" ON flex_day_templates FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own flex day templates" ON flex_day_templates FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own flex day templates" ON flex_day_templates FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own flex day templates" ON flex_day_templates FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Rest preferences policies
-CREATE POLICY "Users can view own rest preferences" ON exercise_rest_preferences FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can insert own rest preferences" ON exercise_rest_preferences FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can update own rest preferences" ON exercise_rest_preferences FOR UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete own rest preferences" ON exercise_rest_preferences FOR DELETE USING (auth.uid() = user_id);
+CREATE POLICY "Users can view own rest preferences" ON exercise_rest_preferences FOR SELECT USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can insert own rest preferences" ON exercise_rest_preferences FOR INSERT WITH CHECK ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can update own rest preferences" ON exercise_rest_preferences FOR UPDATE USING ((SELECT auth.uid()) = user_id);
+CREATE POLICY "Users can delete own rest preferences" ON exercise_rest_preferences FOR DELETE USING ((SELECT auth.uid()) = user_id);
 
 -- Agent actions audit log (20261123180000): before/after snapshots for 1-tap Undo
 CREATE TABLE IF NOT EXISTS public.agent_actions (
@@ -1354,7 +1358,6 @@ DECLARE
   v_day_id UUID;
   v_exercise_id UUID;
   v_kept_day_ids UUID[] := '{}';
-  v_kept_exercise_ids UUID[] := '{}';
   v_day_kept_exercise_ids UUID[];
 BEGIN
   IF NOT public.is_approved_user() THEN
@@ -1440,7 +1443,6 @@ BEGIN
         RETURNING id INTO v_exercise_id;
       END IF;
 
-      v_kept_exercise_ids := array_append(v_kept_exercise_ids, v_exercise_id);
       v_day_kept_exercise_ids := array_append(v_day_kept_exercise_ids, v_exercise_id);
     END LOOP;
 
@@ -1578,7 +1580,7 @@ BEGIN
       ('exercises', 'name', 120), ('exercises', 'muscle_group', 60),
       ('exercises', 'muscle_group_secondary', 60), ('exercises', 'equipment', 80),
       ('flex_day_templates', 'label', 120),
-      ('foods', 'name', 300), ('foods', 'serving_unit', 60), ('foods', 'description', 4000),
+      ('foods', 'name', 300), ('foods', 'serving_unit', 60),
       ('foods', 'fdc_id', 40), ('foods', 'external_id', 200), ('foods', 'external_source', 40), ('foods', 'source', 40),
       ('nutrition_import_batches', 'file_name', 300), ('nutrition_import_batches', 'file_hash', 200),
       ('nutrition_logs', 'external_id', 200), ('nutrition_logs', 'meal_type', 40), ('nutrition_logs', 'source', 40),
@@ -1600,6 +1602,20 @@ BEGIN
     EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I CHECK (char_length(%I) <= %s) NOT VALID',
       c.tbl, c.tbl || '_' || c.col || '_size', c.col, c.max_chars);
   END LOOP;
+
+  -- Composed meals store their ingredient JSON in foods.description (20261212222000).
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'foods' AND column_name = 'description'
+  ) THEN
+    ALTER TABLE public.foods DROP CONSTRAINT IF EXISTS foods_description_size;
+    ALTER TABLE public.foods ADD CONSTRAINT foods_description_size CHECK (
+      CASE
+        WHEN description LIKE 'hyper:meal-composition:v1:%' THEN char_length(description) <= 65536
+        ELSE char_length(description) <= 4000
+      END
+    ) NOT VALID;
+  END IF;
 
   FOR c IN
     SELECT * FROM (VALUES

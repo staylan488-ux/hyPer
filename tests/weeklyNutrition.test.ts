@@ -14,15 +14,16 @@ import type { WeeklyNutritionData } from '@/hooks/useWeeklyNutrition';
 
 type Log = { date: string; servings: number; food_id: string; food: { id: string; calories: number; protein: number } };
 let logs: Log[] = [];
-const fetchNutritionLogsWithFoods = vi.fn(async (_user: string, range: { from: string; to: string }) => ({
+const fetchNutritionLogsWithFoods = vi.fn(async (_user: string, range: { from: string; to?: string }) => ({
   // As the query does: only the logs within the range.
-  data: logs.filter((log) => log.date >= range.from && log.date <= range.to),
+  data: logs.filter((log) => log.date >= range.from && (range.to === undefined || log.date <= range.to)),
   error: null,
 }));
 vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'me' }));
 vi.mock('@/lib/nutritionLogQueries', () => ({ fetchNutritionLogsWithFoods: (...args: Parameters<typeof fetchNutritionLogsWithFoods>) => fetchNutritionLogsWithFoods(...args) }));
 
-const { averageLoggedDays, useWeeklyNutrition } = await import('@/hooks/useWeeklyNutrition');
+const { averageLoggedDays, fetchWeeklyNutrition, useWeeklyNutrition } = await import('@/hooks/useWeeklyNutrition');
+const { getDailyIntake } = await import('@/lib/nutritionIntake');
 
 const log = (date: string, calories: number, protein = 0): Log => ({ date, servings: 1, food_id: date, food: { id: date, calories, protein } });
 
@@ -99,5 +100,91 @@ describe('useWeeklyNutrition', () => {
     await read('2026-11-04');
     await read('2026-11-05');
     expect(fetchNutritionLogsWithFoods.mock.calls.map((call) => call[1].to)).toEqual(['2026-11-04', '2026-11-05']);
+  });
+
+  it('refetch keeps previous data visible while refreshing in background and updates smoothly in place', async () => {
+    logs = [log('2026-11-04', 2000, 140)];
+    const initial = await read('2026-11-04');
+    expect(initial.loading).toBe(false);
+    expect(initial.refreshing).toBe(false);
+    expect(initial.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
+
+    let finishRefresh!: (result: { data: Log[]; error: null }) => void;
+    fetchNutritionLogsWithFoods.mockImplementationOnce(
+      () => new Promise((resolve) => { finishRefresh = resolve; }),
+    );
+
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = seen.current!.refetch();
+      await Promise.resolve();
+    });
+
+    // Stale-while-revalidate: previous data stays visible, loading stays false, refreshing is true.
+    expect(seen.current!.loading).toBe(false);
+    expect(seen.current!.refreshing).toBe(true);
+    expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
+
+    await act(async () => {
+      finishRefresh({ data: [log('2026-11-04', 2450, 165)], error: null });
+      await pending;
+    });
+
+    expect(seen.current!.loading).toBe(false);
+    expect(seen.current!.refreshing).toBe(false);
+    expect(seen.current!.error).toBeNull();
+    expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2450, protein: 165 });
+  });
+
+  it('keeps previous data when a background refetch fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    logs = [log('2026-11-04', 2000, 140)];
+    await read('2026-11-04');
+
+    fetchNutritionLogsWithFoods.mockImplementationOnce(async () => ({ data: [], error: new Error('offline') as never }));
+    await act(async () => {
+      await seen.current!.refetch();
+    });
+
+    expect(seen.current!.loading).toBe(false);
+    expect(seen.current!.refreshing).toBe(false);
+    expect(seen.current!.error).toContain('Couldn’t load nutrition totals');
+    expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
+  });
+
+  it('chunks 35-day reads across 28-day windows for both weekly nutrition and adaptive daily intake', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 4, 12)); // 2026-11-04
+    logs = [
+      log('2026-10-01', 2100, 150),
+      log('2026-10-28', 2200, 155),
+      log('2026-10-29', 2300, 160),
+      log('2026-11-04', 2400, 165),
+    ];
+
+    const weekly = await fetchWeeklyNutrition('2026-11-04', 35);
+    expect(fetchNutritionLogsWithFoods.mock.calls.map((call) => call[1])).toEqual([
+      { from: '2026-10-01', to: '2026-10-28' },
+      { from: '2026-10-29', to: '2026-11-04' },
+    ]);
+    expect(weekly?.weeklyNutrition.filter((day) => day.calories > 0)).toEqual([
+      { date: '2026-10-01', calories: 2100, protein: 150 },
+      { date: '2026-10-28', calories: 2200, protein: 155 },
+      { date: '2026-10-29', calories: 2300, protein: 160 },
+      { date: '2026-11-04', calories: 2400, protein: 165 },
+    ]);
+
+    fetchNutritionLogsWithFoods.mockClear();
+    const intake = await getDailyIntake('me', '2026-10-01');
+    expect(fetchNutritionLogsWithFoods.mock.calls.map((call) => call[1])).toEqual([
+      { from: '2026-10-01', to: '2026-10-28' },
+      { from: '2026-10-29' },
+    ]);
+    expect(intake).toEqual([
+      { date: '2026-10-01', calories: 2100 },
+      { date: '2026-10-28', calories: 2200 },
+      { date: '2026-10-29', calories: 2300 },
+      { date: '2026-11-04', calories: 2400 },
+    ]);
   });
 });

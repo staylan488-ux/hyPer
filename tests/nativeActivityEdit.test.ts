@@ -71,9 +71,9 @@ async function open() {
         return null;
       },
     },
-    '~/components/GlassButton': { GlassButton: Empty },
     '~/components/Label': { Label: Wrap },
     '~/components/Row': { Hairline: Empty, Row: Empty },
+    '~/components/SheetHeader': { SheetHeader: Empty },
     '~/lib/accountData': { useCurrentDayKey: () => dates.format(new Date(), 'yyyy-MM-dd') },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
@@ -82,7 +82,7 @@ async function open() {
       saveActivity,
       useHistoryStore: create(() => ({ activities: [run] })),
     },
-    '~/lib/leaveGuard': { useLeaveGuard: noop },
+    '~/lib/leaveGuard': { useLeaveGuard: () => (run: () => void = noop) => run() },
     '~/theme/blanc': { space: { section: 28 }, useBlanc: () => ({}) },
   });
   await act(async () => { root.render(createElement(ActivitySheet)); });

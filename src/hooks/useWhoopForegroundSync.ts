@@ -2,16 +2,19 @@ import { useEffect } from 'react';
 
 import { onAppVisible } from '@/lib/appVisibility';
 import { useAppStore } from '@/stores/appStore';
+import { useAuthStore } from '@/stores/authStore';
 import { shouldAttemptWhoopAutoSync } from '@/lib/whoopForegroundSync';
 
 const lastAttemptByUser = new Map<string, number>();
 
-export function useWhoopForegroundSync(userId: string | undefined): void {
+export function useWhoopForegroundSync(userId: string | undefined, enabled?: boolean): void {
   const fetchWhoopConnection = useAppStore((state) => state.fetchWhoopConnection);
   const syncWhoop = useAppStore((state) => state.syncWhoop);
+  const earlyAccess = useAuthStore((state) => state.earlyAccess);
+  const active = Boolean(userId) && (enabled ?? earlyAccess);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !active) return;
     let cancelled = false;
     let syncing = false;
 
@@ -46,5 +49,5 @@ export function useWhoopForegroundSync(userId: string | undefined): void {
       cancelled = true;
       stopWatching();
     };
-  }, [fetchWhoopConnection, syncWhoop, userId]);
+  }, [active, fetchWhoopConnection, syncWhoop, userId]);
 }

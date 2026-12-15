@@ -23,7 +23,6 @@ const replacements = {
   'lib/nativeAuth': 'nativeAuth.ts',
   'preview/flag': 'previewFlag.ts',
   'lib/appVisibility': 'appVisibility.ts',
-  'lib/haptics': 'haptics.ts',
   'lib/keepAwake': 'keepAwake.ts',
   'lib/restNotifications': 'restNotifications.ts',
   'lib/liveActivity': 'liveActivity.ts',

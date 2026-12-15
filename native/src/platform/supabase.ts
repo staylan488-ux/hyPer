@@ -9,7 +9,6 @@ import { withRefreshDiagnostics } from '@/lib/authDiagnostics';
 import { pauseAuth, resumeAuth } from '@/lib/authResume';
 import { createSecureAuthStorage } from '@/lib/nativeSecureStorage';
 import { timedFetch } from '@/lib/timedFetch';
-import { createMockClient } from '@/preview/mockSupabase';
 
 import { hyperKeychain } from '../../modules/hyper-keychain';
 import { isPreviewActive } from './previewFlag';
@@ -22,22 +21,30 @@ if (!preview && (!url || !anonKey)) {
   throw new Error('Missing Supabase environment variables');
 }
 
-export const supabase: SupabaseClient = preview
-  ? createMockClient()
-  : createClient(url as string, anonKey as string, {
-      auth: {
-        // The session lives in the Keychain under the item names the
-        // Capacitor app (hyPer 1.x) used, so the 2.0 update kept people signed
-        // in, with the shared timeouts, cache and sign-out tombstone.
-        storage: createSecureAuthStorage(hyperKeychain, () => true),
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: false,
-        flowType: 'pkce',
-      },
-      // A stalled connection fails after a deadline instead of hanging.
-      global: { fetch: withRefreshDiagnostics(timedFetch) },
-    });
+function makeSupabaseClient(): SupabaseClient {
+  if (preview) {
+    // Lazy require so production boots never evaluate mockSupabase or construct preview tables.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createMockClient } = require('@/preview/mockSupabase') as typeof import('@/preview/mockSupabase');
+    return createMockClient();
+  }
+  return createClient(url as string, anonKey as string, {
+    auth: {
+      // The session lives in the Keychain under the item names the
+      // Capacitor app (hyPer 1.x) used, so the 2.0 update kept people signed
+      // in, with the shared timeouts, cache and sign-out tombstone.
+      storage: createSecureAuthStorage(hyperKeychain, () => true),
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: false,
+      flowType: 'pkce',
+    },
+    // A stalled connection fails after a deadline instead of hanging.
+    global: { fetch: withRefreshDiagnostics(timedFetch) },
+  });
+}
+
+export const supabase: SupabaseClient = makeSupabaseClient();
 
 // Refresh the session when the app becomes active and pause the refresh timer
 // when it leaves, from React Native's AppState. Both steps are bounded and

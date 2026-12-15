@@ -396,7 +396,7 @@ describe('barcode provider foods', () => {
 });
 
 describe('USDA foods', () => {
-  const usda = { id: 'usda-171287', name: 'Egg, whole, raw', calories: 143, protein: 12.6, carbs: 0.7, fat: 9.5, serving_size: 50, serving_unit: 'g', source: 'usda', fdc_id: '171287' } as never;
+  const usda = { id: 'usda-171287', name: 'Egg, whole, raw', calories: 143, protein: 12.6, carbs: 0.7, fat: 9.5, serving_size: 50, serving_unit: 'g', source: 'usda' as const, fdc_id: '171287', user_id: null };
 
   it('reuses only the user\'s own row for the same food and serving', async () => {
     mocks.results.push({ data: { id: 'mine' } });
@@ -411,5 +411,57 @@ describe('USDA foods', () => {
     expect(await ensureFoodRow(usda)).toBe('new-row');
     const insert = mocks.chains[1].find(([method]) => method === 'insert');
     expect(insert?.[1]).toMatchObject({ user_id: 'user-1', source: 'usda', fdc_id: '171287', serving_size: 50, serving_unit: 'g' });
+  });
+
+  it('reuses an already-persisted user-owned USDA row without a pre-SELECT', async () => {
+    const ownedUsda = { ...usda, id: 'persisted-uuid', user_id: 'user-1' };
+    expect(await ensureFoodRow(ownedUsda)).toBe('persisted-uuid');
+    expect(mocks.chains).toHaveLength(0);
+  });
+});
+
+describe('custom, saved meal and manual entry foods', () => {
+  const baseCustom = {
+    id: 'saved-meal-uuid',
+    user_id: 'user-1',
+    name: 'Overnight Oats',
+    calories: 400,
+    protein: 25,
+    carbs: 50,
+    fat: 10,
+    serving_size: 1,
+    serving_unit: 'serving',
+    source: 'saved_meal' as const,
+    fdc_id: null,
+  };
+
+  it.each(['custom', 'saved_meal', 'manual_entry'] as const)(
+    'reuses a user-owned %s row directly without a pre-SELECT roundtrip',
+    async (source) => {
+      expect(await ensureFoodRow({ ...baseCustom, source })).toBe('saved-meal-uuid');
+      expect(mocks.chains).toHaveLength(0);
+    },
+  );
+
+  it('still checks existence for a non-owned custom id and inserts if absent', async () => {
+    mocks.results.push({ data: null }, { data: { id: 'created-custom' } });
+    expect(await ensureFoodRow({ ...baseCustom, user_id: null, source: 'custom' })).toBe('created-custom');
+    expect(mocks.chains).toHaveLength(2);
+    expect(mocks.chains[0]).toContainEqual(['select', 'id']);
+    expect(mocks.chains[1][1][0]).toBe('insert');
+  });
+
+  it('skips pre-SELECT and inserts directly for temporary photo ids', async () => {
+    mocks.results.push({ data: { id: 'created-photo' } });
+    expect(await ensureFoodRow({ ...baseCustom, id: 'photo-123', user_id: null, source: 'manual_entry' })).toBe('created-photo');
+    expect(mocks.chains).toHaveLength(1);
+    expect(mocks.chains[0][1][0]).toBe('insert');
+  });
+
+  it('recovers the existing row id on a concurrent 23505 unique conflict in persistExternalFood', async () => {
+    mocks.results.push({ data: null }, { error: { code: '23505', message: 'duplicate key' } }, { data: { id: 'raced-id' } });
+    const item = { name: 'Bar', calories: 200, protein: 20, carbs: 22, fat: 7, serving_size: 45, serving_unit: 'g', external_id: '999888777' };
+    expect(await persistExternalFood(item, 'user-a', 'open_food_facts')).toBe('raced-id');
+    expect(mocks.chains).toHaveLength(3);
   });
 });

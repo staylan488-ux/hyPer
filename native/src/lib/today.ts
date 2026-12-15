@@ -1,9 +1,10 @@
 import { format, parseISO, startOfMonth } from 'date-fns';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 
 import { fetchHistoryMonth, historyDayKey, historyWorkoutTitle, orderHistoryMovements, type HistoryWorkout } from '@/lib/historyMonth';
-import { nextPlannedDay, todayHero, weekSessionTarget } from '@/lib/todayModel';
+import type { PlanSchedule, ScheduleWorkout } from '@/lib/planSchedule';
+import { nextPlannedDay, todayHero, weekSessionTarget, type HeroState } from '@/lib/todayModel';
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
 import { usePlanSchedule } from '@/hooks/usePlanSchedule';
 import { useScheduleWorkouts } from '@/hooks/useScheduleWorkouts';
@@ -12,7 +13,7 @@ import { readTodayDone } from '@/lib/todayDay';
 import { getWorkoutDurationMs } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
-import type { SplitDay } from '@/types';
+import type { Split, SplitDay } from '@/types';
 
 import { useAccountDay, useWorkoutsRevision } from './accountData';
 import { loadHistoryMonth, useHistoryStore } from './history';
@@ -25,40 +26,174 @@ export const useScheduleRevision = create<{ revision: number; bump: () => void }
   bump: () => set((state) => ({ revision: state.revision + 1 })),
 }));
 
+export type TodayPlan = {
+  hero: HeroState;
+  next: string | null;
+  upNext: SplitDay | null | undefined;
+  /** The days after today can be planned: the schedule and its completions have loaded. */
+  aheadKnown: boolean;
+  schedule: PlanSchedule | null;
+  scheduleWorkouts: ScheduleWorkout[];
+  adaptiveSchedulingEnabled: boolean;
+  weekDone: number | null;
+  weekTarget: number | null;
+  /** The hero comes from the phone's copy (never for the widgets). */
+  seeded: boolean;
+  /** Forces a fresh read of today's plan, schedule, completions and week count. */
+  refresh: () => void;
+};
+
+type TodayPlanStoreState = {
+  /** Mounted consumer id currently running the shared reads, or null when none is mounted. */
+  driverId: string | null;
+  /** Account that owns `plan`, so account switches and sign-out never leak cached plan state. */
+  userId: string | null;
+  /** Latest computed plan published by the active driver. */
+  plan: TodayPlan | null;
+  /** Bumped by manual refresh() calls to re-read schedule, completions, done state and week sessions. */
+  manualRefresh: number;
+};
+
+/** Shared state backing every mounted useTodayPlan() consumer so reads and persistence run once. */
+export const useTodayPlanStore = create<TodayPlanStoreState>(() => ({
+  driverId: null,
+  userId: null,
+  plan: null,
+  manualRefresh: 0,
+}));
+
+/** Forces the active useTodayPlan() driver to re-read the schedule, completions, done state and week count. */
+export function refreshTodayPlan(): void {
+  useTodayPlanStore.setState((state) => ({ manualRefresh: state.manualRefresh + 1 }));
+}
+
+const EMPTY_SPLITS: Split[] = [];
+const EMPTY_WORKOUTS: ScheduleWorkout[] = [];
+const LOADING_HERO: HeroState = { kind: 'loading' };
+const INITIAL_PLAN: TodayPlan = {
+  hero: LOADING_HERO,
+  next: null,
+  upNext: undefined,
+  aheadKnown: false,
+  schedule: null,
+  scheduleWorkouts: EMPTY_WORKOUTS,
+  adaptiveSchedulingEnabled: false,
+  weekDone: null,
+  weekTarget: null,
+  seeded: false,
+  refresh: refreshTodayPlan,
+};
+
+const activeConsumers = new Set<string>();
+// Tracks the last persisted TodaySeed per account so driver handoffs never duplicate noteTodayPlan writes.
+let lastNoted: { userId: string; json: string } | null = null;
+
+function registerConsumer(consumerId: string): () => void {
+  activeConsumers.add(consumerId);
+  if (useTodayPlanStore.getState().driverId === null) {
+    useTodayPlanStore.setState({ driverId: consumerId });
+  }
+  return () => {
+    activeConsumers.delete(consumerId);
+    if (useTodayPlanStore.getState().driverId === consumerId) {
+      const nextDriver = activeConsumers.values().next().value ?? null;
+      useTodayPlanStore.setState({ driverId: nextDriver });
+    }
+  };
+}
+
+function syncNotedPlan(userId: string | undefined, seedJson: string | null): void {
+  if (!userId || !seedJson) {
+    lastNoted = null;
+    return;
+  }
+  if (lastNoted?.userId === userId && lastNoted.json === seedJson) return;
+  lastNoted = { userId, json: seedJson };
+  noteTodayPlan(JSON.parse(seedJson) as TodaySeed);
+}
+
+const retryWorkout = () => {
+  void useAppStore.getState().fetchCurrentWorkout();
+};
+
+function sameTodayPlan(a: TodayPlan | null, b: TodayPlan): boolean {
+  if (!a) return false;
+  return (
+    a.hero === b.hero &&
+    a.next === b.next &&
+    a.upNext === b.upNext &&
+    a.aheadKnown === b.aheadKnown &&
+    a.schedule === b.schedule &&
+    a.scheduleWorkouts === b.scheduleWorkouts &&
+    a.adaptiveSchedulingEnabled === b.adaptiveSchedulingEnabled &&
+    a.weekDone === b.weekDone &&
+    a.weekTarget === b.weekTarget &&
+    a.seeded === b.seeded &&
+    a.refresh === b.refresh
+  );
+}
+
+/** Clears cached plan state on sign-out or account switch. */
+export function resetTodayPlan(): void {
+  lastNoted = null;
+  finishedRead = null;
+  useTodayMonth.setState({ key: null, workouts: [] });
+  useTodayPlanStore.setState({ userId: null, plan: null, manualRefresh: 0 });
+}
+
 /**
  * Today's training plan by the shared rules (src/lib/todayModel's todayHero):
  * the live session, the day planned by the program's schedule, a rest day, or
  * a session already done. Also the next session and this week's count.
  *
+ * Every mounted consumer shares ONE driver (first mounted, e.g. TodayPlanSync
+ * in TabsLayout) backed by useTodayPlanStore, so schedule, completions,
+ * today-done, week-sessions reads and noteTodayPlan persistence run once rather
+ * than duplicating per screen.
+ *
  * A cold start later the same day shows the plan this phone last decided
  * (launchCache's seed) while the reads it rests on land; `seeded` says so.
  */
-export function useTodayPlan() {
-  const userId = useAuthStore((state) => state.user?.id);
+export function useTodayPlan(): TodayPlan {
+  const consumerId = useId();
+  const currentUserId = useAuthStore((state) => state.user?.id ?? null);
+  const isDriver = useTodayPlanStore((state) => state.driverId === consumerId);
+  // Passive consumers only subscribe to the published plan for the current account;
+  // the driver returns null here so publishing its own plan never causes a second render.
+  const sharedPlan = useTodayPlanStore((state) =>
+    state.driverId === consumerId ? null : currentUserId && state.userId === currentUserId ? state.plan : null,
+  );
+  const manualRefresh = useTodayPlanStore((state) => (isDriver ? state.manualRefresh : 0));
+
+  useLayoutEffect(() => registerConsumer(consumerId), [consumerId]);
+
+  const userId = isDriver ? currentUserId ?? undefined : undefined;
   const { dayKey, refreshedAt, loading } = useAccountDay();
-  const activeSplit = useAppStore((state) => state.activeSplit);
-  const currentWorkout = useAppStore((state) => state.currentWorkout);
-  const currentWorkoutDayPlan = useAppStore((state) => state.currentWorkoutDayPlan);
-  const splits = useAppStore((state) => state.splits);
-  const workoutMode = useAppStore((state) => state.workoutMode);
-  const hydratedForUserId = useAppStore((state) => state.hydratedForUserId);
-  const workoutLoaded = useAppStore((state) => Boolean(userId) && state.workoutLoadedForUserId === userId);
-  const launchSeed = useLaunchHint((state) => state.seed);
-  const holdPlan = useLaunchHint((state) => state.holdPlan);
+  const activeSplit = useAppStore((state) => (isDriver ? state.activeSplit : null));
+  const currentWorkout = useAppStore((state) => (isDriver ? state.currentWorkout : null));
+  const currentWorkoutDayPlan = useAppStore((state) => (isDriver ? state.currentWorkoutDayPlan : null));
+  const splits = useAppStore((state) => (isDriver ? state.splits : EMPTY_SPLITS));
+  const workoutMode = useAppStore((state) => (isDriver ? state.workoutMode : 'split'));
+  const hydratedForUserId = useAppStore((state) => (isDriver ? state.hydratedForUserId : null));
+  const workoutLoaded = useAppStore((state) => isDriver && Boolean(userId) && state.workoutLoadedForUserId === userId);
+  const launchSeed = useLaunchHint((state) => (isDriver ? state.seed : null));
+  const holdPlan = useLaunchHint((state) => (isDriver ? state.holdPlan : false));
   const adaptiveSchedulingEnabled = useAdaptiveSplitScheduling();
-  const revision = useScheduleRevision((state) => state.revision);
+  const revision = useScheduleRevision((state) => (isDriver ? state.revision : 0));
   // History's deletes and completions, and pull to refresh, re-read what was done.
-  const workoutsRevision = useWorkoutsRevision((state) => state.revision);
-  const { schedule, loading: scheduleLoading } = usePlanSchedule(userId, activeSplit?.id, revision);
+  const workoutsRevision = useWorkoutsRevision((state) => (isDriver ? state.revision : 0));
+  const scheduleRevision = revision + manualRefresh;
+  const { schedule, loading: scheduleLoading } = usePlanSchedule(userId, activeSplit?.id, scheduleRevision);
+  const scheduleRefreshKey = `${workoutsRevision}:${manualRefresh}`;
   const {
     workouts: scheduleWorkouts,
     loading: scheduleWorkoutsLoading,
     error: scheduleError,
     retry: retrySchedule,
-  } = useScheduleWorkouts(userId, activeSplit, schedule, currentWorkout, adaptiveSchedulingEnabled, workoutsRevision);
+  } = useScheduleWorkouts(userId, activeSplit, schedule, currentWorkout, adaptiveSchedulingEnabled, scheduleRefreshKey);
 
   // Starting or finishing a session changes whether today is done and the week's count.
-  const refreshKey = `${refreshedAt}:${workoutsRevision}:${currentWorkout?.id ?? ''}:${currentWorkout?.completed ?? ''}`;
+  const refreshKey = `${refreshedAt}:${workoutsRevision}:${manualRefresh}:${currentWorkout?.id ?? ''}:${currentWorkout?.completed ?? ''}`;
   const { done: todayDone, confirmed: doneConfirmed } = useTodayDone(userId, dayKey, refreshKey);
   const storeReady = Boolean(userId) && hydratedForUserId === userId;
   // The phone's copy didn't say "no workout": the plan waits for this launch's workout read.
@@ -66,31 +201,34 @@ export function useTodayPlan() {
   // The account load is over and that read still hasn't landed (no connection):
   // the card says so with Retry rather than holding an empty place.
   const workoutReadFailed = heldForWorkout && !loading;
-  const [retryWorkout] = useState(() => () => void useAppStore.getState().fetchCurrentWorkout());
 
   const hero = useMemo(
     () =>
-      workoutReadFailed ? { kind: 'schedule-error' as const, retry: retryWorkout } : todayHero({
-        heroLoading: (loading && !storeReady) || heldForWorkout,
-        currentWorkout,
-        currentWorkoutDayPlan,
-        splits,
-        todayDone,
-        workoutMode,
-        activeSplit,
-        schedule,
-        scheduleLoading,
-        scheduleWorkoutsLoading,
-        scheduleWorkouts,
-        scheduleError,
-        retrySchedule,
-        refreshedAt,
-        dayKey,
-        adaptiveSchedulingEnabled,
-      }),
+      !userId
+        ? LOADING_HERO
+        : workoutReadFailed
+          ? { kind: 'schedule-error' as const, retry: retryWorkout }
+          : todayHero({
+            heroLoading: (loading && !storeReady) || heldForWorkout,
+            currentWorkout,
+            currentWorkoutDayPlan,
+            splits,
+            todayDone,
+            workoutMode,
+            activeSplit,
+            schedule,
+            scheduleLoading,
+            scheduleWorkoutsLoading,
+            scheduleWorkouts,
+            scheduleError,
+            retrySchedule,
+            refreshedAt,
+            dayKey,
+            adaptiveSchedulingEnabled,
+          }),
     [
+      userId,
       workoutReadFailed,
-      retryWorkout,
       loading,
       storeReady,
       heldForWorkout,
@@ -115,40 +253,40 @@ export function useTodayPlan() {
   // The plan decided earlier today, while this launch decides it again, and
   // only from the same schedule and days (a change shows the card's place).
   const basis = useMemo(
-    () => planBasis({ activeSplit, schedule, adaptiveSchedulingEnabled }),
-    [activeSplit, schedule, adaptiveSchedulingEnabled],
+    () => (userId ? planBasis({ activeSplit, schedule, adaptiveSchedulingEnabled }) : ''),
+    [userId, activeSplit, schedule, adaptiveSchedulingEnabled],
   );
   const fromSeed = useMemo(
-    () => (!currentWorkout && !heldForWorkout && (!storeReady || hero.kind === 'loading')
+    () => (userId && !currentWorkout && !heldForWorkout && (!storeReady || hero.kind === 'loading')
       ? heroFromSeed(launchSeed, { dayKey, activeSplit, workoutMode, basis })
       : null),
-    [currentWorkout, heldForWorkout, storeReady, hero.kind, launchSeed, dayKey, activeSplit, workoutMode, basis],
+    [userId, currentWorkout, heldForWorkout, storeReady, hero.kind, launchSeed, dayKey, activeSplit, workoutMode, basis],
   );
 
   // The days after today are planned from the completions. A day already
   // trained shows before they load, so its next session waits for them.
   const aheadLoading = scheduleLoading || scheduleWorkoutsLoading;
-  const aheadKnown = !aheadLoading && !scheduleError;
+  const aheadKnown = Boolean(userId) && !aheadLoading && !scheduleError;
   const nextDay =
-    !fromSeed && (hero.kind === 'rest' || hero.kind === 'done') && aheadKnown
+    userId && !fromSeed && (hero.kind === 'rest' || hero.kind === 'done') && aheadKnown
       ? nextPlannedDay({ activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey })
       : null;
   // A plan shown from the phone's copy shows the next session that copy kept.
-  const next = fromSeed ? launchSeed?.next ?? null : nextDay?.label ?? null;
+  const next = userId ? (fromSeed ? launchSeed?.next ?? null : nextDay?.label ?? null) : null;
   // The session up next: today's, or after a rest day or a day trained, the
   // next planned one. undefined while unknown (loading, a plan shown from the
   // phone's copy, or the completions failed to load); null when there is none
   // to go by.
   let upNext: SplitDay | null | undefined = null;
-  if (fromSeed) upNext = undefined;
+  if (!userId || fromSeed) upNext = undefined;
   else if (hero.kind === 'planned') upNext = hero.day;
   else if (hero.kind === 'rest' || hero.kind === 'done') upNext = aheadKnown ? nextDay?.day ?? null : undefined;
   else if (hero.kind === 'loading' || hero.kind === 'schedule-error') upNext = undefined;
   const week = useWeekSessions(userId, dayKey, refreshKey);
-  const seedWeek = !currentWorkout && launchSeed?.dayKey === dayKey ? launchSeed.weekDone : null;
+  const seedWeek = userId && !currentWorkout && launchSeed?.dayKey === dayKey ? launchSeed.weekDone : null;
 
   // Kept for the next cold start: only a plan decided from this launch's own reads.
-  const stable = storeReady && !currentWorkout && doneConfirmed && !fromSeed ? seedHero(hero) : null;
+  const stable = userId && storeReady && !currentWorkout && doneConfirmed && !fromSeed ? seedHero(hero) : null;
   const seedJson = stable
     ? JSON.stringify({
       dayKey,
@@ -161,23 +299,47 @@ export function useTodayPlan() {
     } satisfies TodaySeed)
     : null;
   useEffect(() => {
-    if (seedJson) noteTodayPlan(JSON.parse(seedJson) as TodaySeed);
-  }, [seedJson]);
+    if (!isDriver) return;
+    syncNotedPlan(userId, seedJson);
+  }, [isDriver, userId, seedJson]);
 
-  return {
-    hero: fromSeed ?? hero,
-    next,
-    upNext,
-    /** The days after today can be planned: the schedule and its completions have loaded. */
-    aheadKnown,
-    schedule,
-    scheduleWorkouts,
-    adaptiveSchedulingEnabled,
-    weekDone: week.dates?.length ?? seedWeek,
-    weekTarget: weekSessionTarget(workoutMode, schedule, activeSplit),
-    /** The hero comes from the phone's copy (never for the widgets). */
-    seeded: fromSeed !== null,
-  };
+  const weekDone = week.dates?.length ?? seedWeek;
+  const weekTarget = userId ? weekSessionTarget(workoutMode, schedule, activeSplit) : null;
+  const driverPlan = useMemo<TodayPlan>(
+    () =>
+      !userId
+        ? INITIAL_PLAN
+        : {
+          hero: fromSeed ?? hero,
+          next,
+          upNext,
+          aheadKnown,
+          schedule,
+          scheduleWorkouts,
+          adaptiveSchedulingEnabled,
+          weekDone,
+          weekTarget,
+          seeded: fromSeed !== null,
+          refresh: refreshTodayPlan,
+        },
+    [userId, fromSeed, hero, next, upNext, aheadKnown, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, weekDone, weekTarget],
+  );
+
+  useLayoutEffect(() => {
+    if (!isDriver) return;
+    const state = useTodayPlanStore.getState();
+    if (!currentUserId) {
+      if (state.userId !== null || state.plan !== null) {
+        useTodayPlanStore.setState({ userId: null, plan: null });
+      }
+      return;
+    }
+    if (state.userId !== currentUserId || !sameTodayPlan(state.plan, driverPlan)) {
+      useTodayPlanStore.setState({ userId: currentUserId, plan: driverPlan });
+    }
+  }, [isDriver, currentUserId, driverPlan]);
+
+  return isDriver ? driverPlan : sharedPlan ?? INITIAL_PLAN;
 }
 
 /**
@@ -250,6 +412,14 @@ async function readTodayMonth(key: string, dayKey: string, read: number): Promis
   }
 }
 
+function ensureFinishedRead(key: string, dayKey: string, thisMonth: boolean): Promise<void> {
+  if (finishedRead?.key !== key) {
+    const read = ++finishedReads;
+    finishedRead = { key, settled: thisMonth ? loadHistoryMonth() : readTodayMonth(key, dayKey, read) };
+  }
+  return finishedRead.settled;
+}
+
 /**
  * The workout finished today, read again on each refresh while today is
  * done: from History's month while History shows this month (its edits show
@@ -274,12 +444,8 @@ export function useFinishedToday(done: boolean): FinishedToday | null | undefine
 
   useEffect(() => {
     if (!done || !userId) return;
-    if (finishedRead?.key !== key) {
-      const read = ++finishedReads;
-      finishedRead = { key, settled: thisMonth ? loadHistoryMonth() : readTodayMonth(key, dayKey, read) };
-    }
     let cancelled = false;
-    void finishedRead.settled.then(() => {
+    void ensureFinishedRead(key, dayKey, thisMonth).then(() => {
       if (!cancelled) setSettled(key);
     });
     return () => {

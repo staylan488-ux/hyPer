@@ -74,14 +74,14 @@ async function draw(look: (typeof PALETTES)[number], plan: ReadonlyMap<string, n
   const { MuscleFigure } = loadNativeModule<{ MuscleFigure: (props: FigureProps) => ReactNode }>(
     'components/MuscleFigure.tsx',
     {
-      'react-native': { Pressable: Wrap, View, useColorScheme: () => (look.dark ? 'dark' : 'light') },
+      'react-native': { Pressable: Wrap, View },
       'react-native-svg': { default: Wrap, ClipPath: Wrap, Defs: () => null, Ellipse: Shape('i'), G: Wrap, Path: Shape('b') },
       '@/lib/maquette': maquette,
       '@/lib/muscleProgress': muscleProgress,
       '@/lib/muscleVolume': muscleVolume,
       '~/lib/anatomy': anatomy,
-      '~/lib/accessibility': { ...silentAccessibility, useIncreaseContrast: () => look.contrast },
-      '~/theme/blanc': { useBlanc: () => palette(look.name) },
+      '~/lib/accessibility': silentAccessibility,
+      '~/theme/blanc': { useBlancTheme: () => ({ c: palette(look.name), dark: look.dark, contrast: look.contrast }) },
       '~/theme/muscleTones': muscleTones,
       './BlancText': { BlancText: Text },
     },

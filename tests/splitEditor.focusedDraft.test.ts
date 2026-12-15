@@ -17,7 +17,6 @@ vi.mock('@/stores/splitEditStore', () => ({ useSplitEditStore: Object.assign(
   { getState: () => editor.state },
 ) }));
 vi.mock('@/lib/commitFocusedField', () => ({ commitFocusedField: editor.commit }));
-vi.mock('@/lib/confirmDialog', () => ({ requestConfirm: editor.confirm }));
 
 const createSplit = vi.fn();
 
@@ -67,7 +66,7 @@ describe('program editor with a focused numeric draft', () => {
   it('commits before Cancel checks dirtiness and keeps the edit when discard is declined', async () => {
     const values = typeMaxSets();
     const onClose = vi.fn();
-    await cancelSplitEdit(onClose);
+    await cancelSplitEdit(onClose, editor.confirm);
     expect(values.target_sets_max).toBe(5);
     expect(editor.confirm).toHaveBeenCalledOnce();
     expect(editor.confirm.mock.calls[0]).toMatchObject([{ confirmLabel: 'Discard', destructive: true }]);
@@ -77,15 +76,15 @@ describe('program editor with a focused numeric draft', () => {
 
   it('uses the same focused-draft check for sheet close, including confirmed discard', async () => {
     typeMaxSets();
-    expect(await discardSplitEdit()).toBe(false);
+    expect(await discardSplitEdit(editor.confirm)).toBe(false);
     expect(editor.state.discardEdit).not.toHaveBeenCalled();
     editor.confirm.mockResolvedValue(true);
-    expect(await discardSplitEdit()).toBe(true);
+    expect(await discardSplitEdit(editor.confirm)).toBe(true);
     expect(editor.state.discardEdit).toHaveBeenCalledOnce();
   });
 
   it('closes an untouched draft without asking, keeping its device copy', async () => {
-    expect(await discardSplitEdit()).toBe(true);
+    expect(await discardSplitEdit(editor.confirm)).toBe(true);
     expect(editor.confirm).not.toHaveBeenCalled();
     expect(editor.state.cancelEdit).toHaveBeenCalledOnce();
     expect(editor.state.discardEdit).not.toHaveBeenCalled();
@@ -123,7 +122,7 @@ describe('program editor with a focused numeric draft', () => {
     const onClose = vi.fn();
     editor.state.saving = true;
     await saveSplitEdit({ createSplit, onSaved: vi.fn(), onClose });
-    expect(await discardSplitEdit()).toBe(false);
+    expect(await discardSplitEdit(editor.confirm)).toBe(false);
     expect(editor.commit).not.toHaveBeenCalled();
     expect(editor.state.saveEdit).not.toHaveBeenCalled();
     expect(editor.state.cancelEdit).not.toHaveBeenCalled();

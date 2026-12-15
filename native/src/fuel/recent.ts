@@ -62,12 +62,14 @@ useAuthStore.subscribe((state) => {
   if (cache && state.user?.id !== cache.userId) keep(null);
 });
 
-// Food was logged, changed or deleted somewhere (Fuel reloads after every
-// write): read the list again in the background, so the next open already
-// shows it and nothing moves once it is on screen.
+// Food was logged, changed or deleted somewhere (Fuel bumps writeRevision on
+// every nutrition write): read the list again in the background, so the next
+// open already shows it and nothing moves once it is on screen. Subscribing to
+// writeRevision rather than `logs` array identity avoids refetching on month
+// switches, pull-to-refresh, or unrelated store updates.
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 useFuelStore.subscribe((state, previous) => {
-  if (!cache || state.logs === previous.logs) return;
+  if (!cache || !state.writeRevision || state.writeRevision === previous.writeRevision) return;
   if (refreshTimer) clearTimeout(refreshTimer);
   const { userId } = cache;
   refreshTimer = setTimeout(() => {

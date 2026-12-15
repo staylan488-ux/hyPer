@@ -31,10 +31,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('History edit failure and retry', () => {
-  it('does not finish a workout after failed target growth, and repairs the same target on retry', async () => {
+  it('does not finish a workout after a failed superset set insert, and syncs completion once sets are added', async () => {
     const workout = makeWorkout();
     workout.sets = [makeSet(1), makeSet(2)];
     const plan = makePlan();
+    const curl: Exercise = { ...row, id: 'curl', name: 'Curl' };
     let failInsert = true;
     backend.from.mockImplementation((table: string) => {
       if (table === 'workout_day_plans') {
@@ -43,11 +44,28 @@ describe('History edit failure and retry', () => {
         return chain;
       }
       if (table === 'sets') {
+        let exerciseFilter: string | null = null;
         const chain = query({ data: workout.sets, error: null });
-        chain.insert = vi.fn((rows: Array<{ set_number: number }>) => {
+        chain.eq = vi.fn((column: string, value: unknown) => {
+          if (column === 'exercise_id') exerciseFilter = String(value);
+          return chain;
+        });
+        chain.then = (resolve: (value: Result) => unknown) => {
+          const data = exerciseFilter
+            ? workout.sets.filter((entry) => entry.exercise_id === exerciseFilter)
+            : workout.sets;
+          return Promise.resolve({ data, error: null }).then(resolve);
+        };
+        chain.insert = vi.fn((input: { exercise_id: string; set_number: number } | Array<{ exercise_id: string; set_number: number }>) => {
           if (failInsert) return query({ data: null, error: { message: 'offline' } });
-          workout.sets.push(...rows.map((entry) => makeSet(entry.set_number, false)));
-          return query({ data: null, error: null });
+          const rows = Array.isArray(input) ? input : [input];
+          const created = rows.map((entry) => ({
+            ...makeSet(entry.set_number, false),
+            id: `${entry.exercise_id}-${entry.set_number}`,
+            exercise_id: entry.exercise_id,
+          }));
+          workout.sets.push(...created);
+          return query({ data: Array.isArray(input) ? created : created[0], error: null });
         });
         return chain;
       }
@@ -62,22 +80,23 @@ describe('History edit failure and retry', () => {
       if (syncCompletion) await useAppStore.getState().syncWorkoutCompletion(workout.id);
       await useAppStore.getState().fetchWorkoutById(workout.id);
     });
-    const edit = () => useAppStore.getState().updateWorkoutExerciseTargetSets(workout.id, 'row', 3);
 
-    expect(await runWorkoutEdit(edit, refresh)).toBe(false);
+    expect(await runWorkoutEdit(() => useAppStore.getState().addSupersetToWorkout(workout.id, 'row', curl), refresh)).toBe(false);
     expect(refresh).toHaveBeenLastCalledWith(false);
-    expect(plan.items[0].target_sets).toBe(3);
+    expect(plan.items.map((entry) => entry.exercise_id)).toEqual(['row', 'curl']);
     expect(workout.sets).toHaveLength(2);
     expect(workout.completed).toBe(false);
 
     failInsert = false;
-    expect(await runWorkoutEdit(edit, refresh)).toBe(true);
+    expect(await runWorkoutEdit(async () => {
+      await useAppStore.getState().addSetToWorkout(workout.id, 'curl');
+    }, refresh)).toBe(true);
     expect(refresh).toHaveBeenLastCalledWith(true);
-    expect(workout.sets.map((set) => [set.set_number, set.completed])).toEqual([[1, true], [2, true], [3, false]]);
+    expect(workout.sets.filter((set) => set.exercise_id === 'curl').map((set) => [set.set_number, set.completed])).toEqual([[1, false]]);
     expect(workout.completed).toBe(false);
   });
 
-  it.each(['updateWorkoutExerciseTargetSets', 'addSupersetToWorkout', 'clearWorkoutSuperset'] as const)('%s rejects a failed plan write before touching sets', async (action) => {
+  it.each(['addSupersetToWorkout', 'clearWorkoutSuperset'] as const)('%s rejects a failed plan write before touching sets', async (action) => {
     const plan = makePlan();
     plan.items[0].superset_group_id = action === 'clearWorkoutSuperset' ? 'group' : null;
     const chain = query({ data: plan, error: null });
@@ -87,11 +106,9 @@ describe('History edit failure and retry', () => {
       return chain;
     });
     const store = useAppStore.getState();
-    const request = action === 'updateWorkoutExerciseTargetSets'
-      ? store.updateWorkoutExerciseTargetSets('workout', 'row', 3)
-      : action === 'addSupersetToWorkout'
-        ? store.addSupersetToWorkout('workout', 'row', { ...row, id: 'curl', name: 'Curl' })
-        : store.clearWorkoutSuperset('workout', 'row');
+    const request = action === 'addSupersetToWorkout'
+      ? store.addSupersetToWorkout('workout', 'row', { ...row, id: 'curl', name: 'Curl' })
+      : store.clearWorkoutSuperset('workout', 'row');
     await expect(request).rejects.toThrow('Could not save the workout plan');
     expect(backend.from.mock.calls.every(([table]) => table === 'workout_day_plans')).toBe(true);
   });

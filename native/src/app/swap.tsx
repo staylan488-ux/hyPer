@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 
 import { suggestAdds } from '@/lib/addSuggestions';
@@ -131,12 +131,7 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
   const [created, setCreated] = useState<Exercise[]>([]);
   // While a pick saves, the sheet holds still: closing it then would leave the
   // save to close whatever screen is showing. After the save it steps aside.
-  const [exit, setExit] = useState<'back' | 'dismiss' | null>(null);
-  useLeaveGuard(swapping !== null && exit === null, undefined, { busy: true });
-  useEffect(() => {
-    if (exit === 'back') router.back();
-    if (exit === 'dismiss') router.dismiss(2);
-  }, [exit]);
+  const leave = useLeaveGuard(swapping !== null, undefined, { busy: true });
 
   const inWorkout = useMemo(
     () => new Set(past ? past.sets.map((set) => set.exercise_id) : session?.movements.map((entry) => entry.exerciseId)),
@@ -166,7 +161,7 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
     if (saved) {
       haptics.success();
       announce(`${copy.done} ${exercise.name}`);
-      setExit('back');
+      leave();
     } else {
       haptics.error();
       setSwapping(null);
@@ -202,7 +197,7 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
       haptics.success();
       announce(`${copy.done} ${exercise.name}${kept ? `, and to ${session.dayName}` : ''}`);
     }
-    setExit(exitTo);
+    leave(exitTo === 'dismiss' ? () => router.dismiss(2) : undefined);
   };
 
   return (
@@ -255,12 +250,7 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
   const [created, setCreated] = useState<Exercise[]>([]);
   // One pick closes the sheet once; ticked picks are kept from a stray swipe down.
   const done = useRef(false);
-  const [leaving, setLeaving] = useState(false);
-  useLeaveGuard(picked.length > 0 && !leaving, { title: 'Discard your picks?' });
-  // After Add, closes once the guard has stepped aside.
-  useEffect(() => {
-    if (leaving) router.back();
-  }, [leaving]);
+  const leave = useLeaveGuard(picked.length > 0, { title: 'Discard your picks?' });
   const exclude = useMemo(() => new Set(target?.excludeExerciseIds ?? []), [target]);
   const selected = useMemo(() => new Set(picked.map((exercise) => exercise.id)), [picked]);
   const extras = useMemo(() => [...created, ...(target?.extraExercises ?? [])], [created, target]);
@@ -289,7 +279,7 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
     done.current = true;
     useSplitEditStore.getState().addExercises(dayId, picked);
     haptics.success();
-    setLeaving(true);
+    leave();
   };
 
   return (

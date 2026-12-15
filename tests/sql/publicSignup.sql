@@ -1,7 +1,8 @@
 -- Public sign-up regression. Run with psql -X -v ON_ERROR_STOP=1 against a
 -- disposable LOCAL Supabase database (it needs auth.uid(), auth.identities and
--- the Supabase roles) after applying 20261109120000_private_beta_and_ai_caps.sql
--- and 20261111120000_public_signup_hardening.sql. All fixtures roll back.
+-- the Supabase roles) after applying 20261109120000_private_beta_and_ai_caps.sql,
+-- 20261111120000_public_signup_hardening.sql and
+-- 20261212222000_widen_composed_meal_description_size.sql. All fixtures roll back.
 --
 -- Two strangers (A and B) sign up in open mode. B must not see or change
 -- anything of A's, must not add to any shared list, and a signed-out caller
@@ -140,6 +141,40 @@ BEGIN
   BEGIN
     INSERT INTO public.exercises (name, muscle_group) VALUES (repeat('x', 121), 'chest');
     RAISE EXCEPTION 'Oversized exercise name accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  -- Composed meals (> 4000 chars, <= 65536 chars) pass foods_description_size,
+  -- while plain descriptions > 4000 chars and composed meals > 65536 chars fail.
+  INSERT INTO public.foods (name, calories, protein, carbs, fat, source, description)
+  VALUES ('Fixture A plain description', 100, 10, 10, 2, 'saved_meal', repeat('x', 4000));
+  INSERT INTO public.foods (name, calories, protein, carbs, fat, source, description)
+  VALUES (
+    'Fixture A 15-ingredient meal',
+    850,
+    55,
+    80,
+    25,
+    'saved_meal',
+    'hyper:meal-composition:v1:' || repeat('a', 5500)
+  );
+  BEGIN
+    INSERT INTO public.foods (name, calories, protein, carbs, fat, source, description)
+    VALUES ('Fixture A oversized plain description', 100, 10, 10, 2, 'saved_meal', repeat('x', 4001));
+    RAISE EXCEPTION 'Oversized plain food description accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.foods (name, calories, protein, carbs, fat, source, description)
+    VALUES (
+      'Fixture A oversized composed meal',
+      850,
+      55,
+      80,
+      25,
+      'saved_meal',
+      'hyper:meal-composition:v1:' || repeat('a', 65536 - 26 + 1)
+    );
+    RAISE EXCEPTION 'Oversized composed meal description accepted';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
 END $$;

@@ -140,9 +140,10 @@ describe('single-call Gemini serving adapter', () => {
       expect(fetcher).toHaveBeenCalledTimes(1);
     }
   });
-  it('answers a plain amount without calling Gemini', async () => {
+  it('answers a plain amount without calling Gemini and records zero cost', async () => {
     const fetcher = vi.fn();
-    expect(await interpretServing({ ...input, text: 'I ate 6 pieces' }, 'fixture-key', fetcher)).toMatchObject({ interpretation: { servings: 1.2 } });
+    const result = await interpretServing({ ...input, text: 'I ate 6 pieces' }, 'fixture-key', fetcher);
+    expect(result).toMatchObject({ interpretation: { servings: 1.2 }, usage: { estimatedTokenUsd: 0, modelCalls: 0 } });
     expect(fetcher).not.toHaveBeenCalled();
   });
   it('validates input and configuration before dispatch', async () => {

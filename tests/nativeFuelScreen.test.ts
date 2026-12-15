@@ -777,3 +777,157 @@ describe('deleting a meal of your own', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 });
+
+describe('FuelScreen lifted saved-meals lookup & SignIn selector scoping', () => {
+  it('subscribes to saved meals once at FuelScreen rather than per section or entry row', async () => {
+    const savedFoods: Food[] = [
+      { ...oats, id: 'saved-oats', source: 'saved_meal', user_id: 'user-a' },
+    ];
+    const subscribeSavedFoodsCache = vi.fn(() => noop);
+    const readSavedFoodsCache = vi.fn(() => savedFoods);
+    const logs = [
+      { id: 'log-oats', date: TODAY, food: oats, servings: 1, logged_at: `${TODAY}T08:00:00Z`, group_id: 'g1', sort_order: 0 },
+      { id: 'log-milk', date: TODAY, food: milkFood, servings: 1, logged_at: `${TODAY}T09:00:00Z`, group_id: 'g1', sort_order: 1 },
+      { id: 'log-milk-2', date: TODAY, food: milkFood, servings: 2, logged_at: `${TODAY}T12:00:00Z`, group_id: 'g2', sort_order: 0 },
+    ];
+    const groups = [
+      { id: 'g1', user_id: 'user-a', date: TODAY, kind: 'meal', label: 'breakfast', sort_order: 0 },
+      { id: 'g2', user_id: 'user-a', date: TODAY, kind: 'meal', label: 'lunch', sort_order: 1 },
+    ];
+    const fuel = { selected: TODAY, logs, groups, deleteEntry, restoreEntry, deleteGroup, copyToToday: vi.fn(async () => true) };
+    const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
+      'date-fns': dates,
+      'expo-router': { router: { push }, Stack: { Screen: Empty } },
+      'expo-symbols': { SymbolView: Empty },
+      'react-native': { ActionSheetIOS: { showActionSheetWithOptions: actionSheet }, Alert: { alert }, Pressable: Wrap, RefreshControl: Empty, StyleSheet: { hairlineWidth: 0.33 }, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }), View: Wrap },
+      'react-native-gesture-handler': { Gesture: { Pan: () => new Proxy({}, { get: (_t, _k, chain) => () => chain }) }, GestureDetector: Wrap },
+      'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
+      '@/lib/nutritionLogUtils': logUtils,
+      '@/lib/fuelSummary': fuelSummary,
+      '@/lib/mealComposition': composition,
+      '@/lib/nutritionCalendar': calendar,
+      '@/lib/nutritionDay': { canReorderNutritionGroup: () => false, offersMoveToPreviousDay: () => false },
+      '@/lib/nutritionGroups': groupsRules,
+      '@/lib/nutritionLedger': ledger,
+      '@/lib/nutritionMacros': macros,
+      '@/lib/repeatEntries': { alreadyOnDay: () => false },
+      '@/lib/savedFoodsCache': { readSavedFoodsCache, subscribeSavedFoodsCache },
+      '@/lib/savedMealFromLog': savedMealFromLog,
+      '@/stores/appStore': { useAppStore: (select: (state: object) => unknown) => select({ macroTarget: null, macroTargetLoadedForUserId: 'user-a', nutritionProfile: null }) },
+      '@/stores/authStore': { useAuthStore: (select: (state: object) => unknown) => select({ user: { id: 'user-a' } }) },
+      '~/components/BlancText': { BlancText: Wrap },
+      '~/components/Capsule': { Capsule: Empty },
+      '~/components/Label': { Label: Wrap },
+      '~/components/HoldMenu': { showActionSheet: noop },
+      '~/components/RollingText': { RollingText: Wrap },
+      '~/components/Row': { Row: (props: RowProps) => { rows[props.title] = props; return null; }, Hairline: Empty },
+      '~/components/Section': { Section: Wrap },
+      '~/components/SwipeRow': { SwipeRow: Wrap },
+      '~/components/TabScroll': { TabScroll: Wrap, tabBarCover: () => 0 },
+      '~/components/UndoBar': { UndoBar: Empty },
+      '~/lib/workoutBar': { useWorkoutBarShown: (select: (state: { shown: boolean }) => unknown) => select({ shown: false }) },
+      zustand: { create: zustandCreate },
+      '~/components/Track': { Track: Empty },
+      '~/fuel/GapPicks': { GapRow: Empty },
+      '~/fuel/DayMark': { DayMark: Empty },
+      '~/lib/format': { formatWhole: String },
+      '~/lib/fuel': {
+        dayKey: (date: Date) => dates.format(date, 'yyyy-MM-dd'),
+        useTodayKey: () => TODAY,
+        todayLogsInMatchingMeal: () => null,
+        useFuelDay: () => ({ selected: TODAY, loaded: true, status: 'ready', logs, groups }),
+        useFuelStore: Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel }),
+      },
+      '~/lib/accessibility': silentAccessibility,
+      '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
+      '~/lib/mealFolds': mealFolds,
+      '~/lib/motion': {},
+      '~/lib/you': { useYouMealsStore: (select: (state: { meals: Food[] | null }) => unknown) => select({ meals: null }) },
+      '~/theme/blanc': { useBlanc: () => ({}), space: { gutter: 16 }, figureLead: () => 0, restingFigure: {} },
+    }, { compile: true }).default;
+
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => { root!.render(createElement(Fuel)); });
+
+    // 2 sections + 3 entry rows, yet subscribeSavedFoodsCache is registered exactly ONCE at FuelScreen!
+    expect(subscribeSavedFoodsCache).toHaveBeenCalledTimes(1);
+    // Oats matches saved-oats so Save as meal is omitted; Milk does not match so Save as meal is offered.
+    expect(rows.Oats.menu!.some((item) => item.title === 'Save as meal')).toBe(false);
+    expect(rows.Milk.menu!.some((item) => item.title === 'Save as meal')).toBe(true);
+  });
+
+  it('scopes useAuthStore in sign-in.tsx so unrelated auth-store changes do not re-render SignIn', async () => {
+    const authStore = zustandCreate(() => ({
+      user: null as { id: string } | null,
+      session: null,
+      profile: null as { display_name: string } | null,
+      loading: false,
+      initialized: false,
+      reconnecting: false,
+      passwordRecovery: false,
+      betaAccess: 'unknown',
+      earlyAccess: false,
+      signIn: vi.fn(async () => ({ error: null })),
+      signUp: vi.fn(async () => ({ error: null, existingAccount: false })),
+      resendSignupConfirmation: vi.fn(async () => ({ error: null })),
+      requestPasswordReset: vi.fn(async () => ({ error: null })),
+      signInWithGoogle: vi.fn(async () => ({ error: null })),
+      signInWithApple: vi.fn(async () => ({ error: null })),
+    }));
+    let renders = 0;
+    const SignIn = loadNativeModule<{ default: ComponentType }>('app/sign-in.tsx', {
+      'expo-image': { Image: Empty },
+      'expo-symbols': { SymbolView: Empty },
+      'react-native': {
+        Alert: { alert: noop },
+        Keyboard: { dismiss: noop },
+        StyleSheet: { hairlineWidth: 0.33 },
+        View: Wrap,
+      },
+      'react-native-keyboard-controller': { KeyboardAwareScrollView: Wrap },
+      'react-native-reanimated': { default: { View: Wrap } },
+      'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+      '@/stores/authStore': { useAuthStore: authStore },
+      '~/components/AuthForm': {
+        AuthField: Empty,
+        MIN_NEW_PASSWORD_LENGTH: 8,
+        MIN_PASSWORD_LENGTH: 6,
+        SHORT_NEW_PASSWORD_MESSAGE: '',
+        SHORT_PASSWORD_MESSAGE: '',
+        TextLink: Empty,
+      },
+      '~/components/BlancText': { BlancText: Wrap },
+      '~/components/BrandMark': { BrandMark: () => { renders += 1; return null; }, EMBLEM_MARK_SIZE: 40 },
+      '~/components/Capsule': { Capsule: Empty },
+      '~/components/Label': { Label: Wrap },
+      '~/components/Row': { Hairline: Empty },
+      '~/lib/accessibility': silentAccessibility,
+      '~/lib/brand': { useIntroRise: () => ({}) },
+      '~/lib/fuelReminder': { clearFuelReminders: async () => {} },
+      '~/lib/auth': { authErrorWords: String },
+      '~/lib/authLink': { useAuthLinkError: Object.assign((select: (s: { message: string | null }) => unknown) => select({ message: null }), { getState: () => ({ clear: noop }) }) },
+      '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
+      '~/lib/links': { openPage: async () => {}, PRIVACY_URL: '', TERMS_URL: '' },
+      '~/lib/widgets': { clearWidgetSnapshot: noop },
+      '~/platform/nativeAuth': { SIGN_IN_CANCELLED: 'cancelled' },
+      '~/theme/blanc': { space: { gutter: 16, inset: 16 }, useBlanc: () => ({}) },
+      '../../assets/images/google-g.svg': 0,
+    }).default;
+
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => { root!.render(createElement(SignIn)); });
+    const afterMount = renders;
+
+    // Unrelated auth state changes must NOT re-render SignIn.
+    await act(async () => {
+      authStore.setState({ initialized: true, betaAccess: 'approved', earlyAccess: true, profile: { display_name: 'Sinan' } });
+    });
+    expect(renders).toBe(afterMount);
+
+    // Changing loading (which SignIn reads) DOES re-render SignIn.
+    await act(async () => { authStore.setState({ loading: true }); });
+    expect(renders).toBe(afterMount + 1);
+  });
+});

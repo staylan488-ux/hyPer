@@ -1,15 +1,15 @@
 import { commitFocusedField } from '@/lib/commitFocusedField';
-import { requestConfirm, type ConfirmOptions } from '@/lib/confirmDialog';
+import type { ConfirmOptions } from '@/lib/confirmDialog';
 import { useSplitEditStore } from '@/stores/splitEditStore';
 
 /**
  * Both Cancel and the sheet's close controls must include a focused cell.
  * Unsaved edits are only dropped after an in-app confirmation; discarding
  * also forgets the device copy, while closing an untouched draft keeps a copy
- * the user has not decided on yet. `confirm` asks the question: requestConfirm
- * by default, iOS's own alert in the app.
+ * the user has not decided on yet. `confirm` asks the question (iOS's own alert
+ * in the app).
  */
-export async function discardSplitEdit(confirm: (options: ConfirmOptions) => Promise<boolean> = requestConfirm): Promise<boolean> {
+export async function discardSplitEdit(confirm: (options: ConfirmOptions) => Promise<boolean>): Promise<boolean> {
   if (useSplitEditStore.getState().saving) return false;
   commitFocusedField();
   const { isDirty, draft } = useSplitEditStore.getState();

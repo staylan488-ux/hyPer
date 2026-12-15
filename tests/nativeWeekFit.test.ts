@@ -17,6 +17,7 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 type Module = {
   useWeekFitLookup: (session: SessionModel) => void;
   weekFitFor: (workoutId: string) => { elsewhere: MuscleSets; planned: MuscleSets | null } | null;
+  resetWeekFit: () => void;
   sessionMovementSets: (session: SessionModel) => Array<{ exercise: { name: string }; done: number; left: number }>;
   programExerciseIds: () => Set<string>;
 };
@@ -44,7 +45,12 @@ let weekFit: Module;
 let live: SessionModel;
 const app = create(() => ({ activeSplit: split as typeof split | null, workoutMode: 'split', currentWorkout: { id: 'live' } }));
 const readWeekSetsBesides = vi.fn<(userId: string, workoutId: string) => Promise<MuscleSets>>();
-const completions = { loading: false };
+const todayPlan = create(() => ({
+  schedule: null,
+  scheduleWorkouts: [],
+  adaptiveSchedulingEnabled: false,
+  aheadKnown: true,
+}));
 
 function Probe() {
   weekFit.useWeekFitLookup(live);
@@ -55,14 +61,11 @@ const render = () => act(async () => { root.render(createElement(Probe)); });
 describe('the week kept ready for the Add list', () => {
   beforeEach(() => {
     live = session();
-    completions.loading = false;
+    todayPlan.setState({ schedule: null, scheduleWorkouts: [], adaptiveSchedulingEnabled: false, aheadKnown: true });
     app.setState({ activeSplit: split, workoutMode: 'split' });
     readWeekSetsBesides.mockReset().mockResolvedValue(new Map([['hamstrings', 2]]));
     weekFit = loadNativeModule<Module>('lib/weekFit.ts', {
       zustand: { create },
-      '@/hooks/useAdaptiveSplitScheduling': { useAdaptiveSplitScheduling: () => false },
-      '@/hooks/usePlanSchedule': { usePlanSchedule: () => ({ schedule: null, loading: false }) },
-      '@/hooks/useScheduleWorkouts': { useScheduleWorkouts: () => ({ workouts: [], loading: completions.loading }) },
       '@/lib/muscleVolume': muscleVolume,
       '@/lib/weekSetsRead': { readWeekSetsBesides },
       '@/stores/appStore': { useAppStore: app },
@@ -71,8 +74,8 @@ describe('the week kept ready for the Add list', () => {
         useAccountDay: (select: (state: { dayKey: string }) => unknown) => select({ dayKey: '2026-11-18' }),
         useWorkoutsRevision: (select: (state: { revision: number }) => unknown) => select({ revision: 0 }),
       },
-      './today': { useScheduleRevision: (select: (state: { revision: number }) => unknown) => select({ revision: 0 }) },
-    });
+      './today': { useTodayPlan: () => todayPlan() },
+    }, { compile: true });
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -91,14 +94,16 @@ describe('the week kept ready for the Add list', () => {
     // Both days once: a squat's 3 sets are 1.5 for the glutes, a bench's 3 are 1.5 for the triceps.
     expect(Object.fromEntries(week.planned!)).toEqual({ quads: 3, glutes: 1.5, hamstrings: 4, chest: 3, triceps: 1.5 });
     expect(weekFit.weekFitFor('another')).toBeNull();
+
+    weekFit.resetWeekFit();
+    expect(weekFit.weekFitFor('live')).toBeNull();
   });
 
   it('is not ready while the plan’s completions are still loading, or when the read fails', async () => {
-    completions.loading = true;
+    todayPlan.setState({ aheadKnown: false });
     await render();
     expect(weekFit.weekFitFor('live')).toBeNull();
-    completions.loading = false;
-    await render();
+    await act(async () => { todayPlan.setState({ aheadKnown: true }); });
     expect(weekFit.weekFitFor('live')).not.toBeNull();
 
     live = session('next');

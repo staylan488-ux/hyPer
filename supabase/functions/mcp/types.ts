@@ -70,6 +70,8 @@ export interface NutritionLogRow {
   sort_order: number;
   source: string;
   created_at?: string | null;
+  /** Optional PostgREST-embedded food row (`food:foods(...)`) to avoid follow-up food reads. */
+  food?: FoodRow | null;
 }
 
 export interface MacroTargetRow {
@@ -288,6 +290,8 @@ export interface McpRepository {
   getFoodById(foodId: string): Promise<FoodRow | null>;
   searchUserFoods(userId: string, query: string | null, limit: number): Promise<FoodRow[]>;
   insertFood(food: NewFoodInsert): Promise<FoodRow>;
+  /** Optional bulk insert for multiple foods in one roundtrip. */
+  insertFoods?(foods: NewFoodInsert[]): Promise<FoodRow[]>;
   updateFood(userId: string, foodId: string, patch: FoodPatch): Promise<FoodRow | null>;
   insertNutritionGroup(group: NewNutritionGroupInsert): Promise<NutritionGroupRow>;
   updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number): Promise<void>;

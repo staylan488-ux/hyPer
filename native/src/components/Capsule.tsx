@@ -1,26 +1,25 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  useColorScheme,
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
   type ViewStyle,
 } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 
 import { useLargeText, useReduceMotion } from '~/lib/accessibility';
 import { emitGlassPress } from '~/lib/glassPress';
 import { haptics } from '~/lib/haptics';
-import { useBlanc } from '~/theme/blanc';
+import { useBlancTheme } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
-import { useScriptedCapsule, type ScriptedCapsule } from './GlassDemo';
+import { glassDemoOn, useScriptedCapsule, type ScriptedCapsule } from './GlassDemo';
 import { dismissOpenSwipeRow, isRowGestureActive } from './SwipeRow';
-import { BloomClip, DemoFinger, readPressDemo, useTapBloom, type BloomTone } from './TapBloom';
+import { BloomClip, DemoFinger, readPressDemo, useTapBloom, type BloomTone, type PressDemo, type TapBloom } from './TapBloom';
 
 type CapsuleProps = {
   title: string;
@@ -76,8 +75,7 @@ export function Capsule({
   accessibilityLabel,
   style,
 }: CapsuleProps) {
-  const c = useBlanc();
-  const dark = useColorScheme() === 'dark';
+  const { c, dark } = useBlancTheme();
   const large = useLargeText();
   const reduceMotion = useReduceMotion();
   const scale = useSharedValue(1);
@@ -137,77 +135,12 @@ export function Capsule({
     onPress();
   };
 
-  // Debug only: the glass demo's scripted finger (-hyperDemo glass) presses this capsule by its
-  // title: the sink, the light and (for a workout action) the wave, without the action itself.
-  const scriptedNow = useRef<Pick<ScriptedCapsule, 'press' | 'release'>>({ press: () => {}, release: () => {} });
-  scriptedNow.current = {
-    press: (x, y) => {
-      scale.set(withSpring(sunk, spring));
-      bloom.play(x, y);
-      if (tone === 'effort') {
-        viewRef.current?.measureInWindow((wx, wy) => emitGlassPress({ x: wx + x, y: wy + y, tone: 'effort' }));
-      }
-    },
-    release: () => scale.set(withSpring(1, spring)),
-  };
-  const [scripted] = useState<ScriptedCapsule>(() => ({
-    measure: () =>
-      new Promise((resolve) => {
-        const view = viewRef.current;
-        if (!view) resolve({ x: 0, y: 0, width: 0, height: 0 });
-        else view.measureInWindow((x, y, width, h) => resolve({ x, y, width, height: h }));
-      }),
-    press: (x, y) => scriptedNow.current.press(x, y),
-    release: () => scriptedNow.current.release(),
-  }));
-  useScriptedCapsule(title, scripted);
-
-  // Debug only: a scripted press of this capsule, again and again or held.
-  const [finger, setFinger] = useState<{ x: number; y: number } | null>(null);
-  useEffect(() => {
-    if (!demoOn || !demo) return;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    const run = () => {
-      const box = sizeRef.current;
-      const x = box.width * demo.at;
-      const y = box.height / 2;
-      setFinger({ x, y });
-      if (demo.hold !== null) {
-        scale.set(sunk);
-        bloom.hold(x, y, demo.hold);
-        return;
-      }
-      scale.set(withSpring(sunk, spring));
-      bloom.play(x, y);
-      if (tone === 'effort') {
-        viewRef.current?.measureInWindow((wx, wy) => emitGlassPress({ x: wx + x, y: wy + y, tone: 'effort' }));
-      }
-      timers.push(
-        setTimeout(() => {
-          scale.set(withSpring(1, spring));
-          setFinger(null);
-        }, 110 * slow),
-      );
-    };
-    timers.push(setTimeout(run, 2500));
-    if (demo.hold === null) {
-      const every = setInterval(run, 2600 * slow);
-      return () => {
-        clearInterval(every);
-        timers.forEach(clearTimeout);
-      };
-    }
-    return () => timers.forEach(clearTimeout);
-    // The demo reads launch arguments once; it never restarts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoOn]);
-
   const radius = height / 2;
   const look = glassLook(primary, dark);
 
   return (
     <AnimatedPressable
-      ref={viewRef}
+      ref={__DEV__ && (glassDemoOn || demoOn) ? viewRef : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: !!inactive, busy: !!busy }}
@@ -270,14 +203,136 @@ export function Capsule({
             size={size === 'large' ? 17 : 16}
             weight={glass && !primary ? look.quietWeight : undefined}
             numberOfLines={large ? 3 : 1}
+            spoken={false}
             style={[{ lineHeight: size === 'large' ? 22 : 20 }, large ? { flexShrink: 1, textAlign: 'center' } : null]}>
             {title}
           </BlancText>
         </View>
       )}
-      {demoOn ? <DemoFinger x={finger?.x ?? 0} y={finger?.y ?? 0} dark={dark} shown={finger !== null} /> : null}
+      {__DEV__ && glassDemoOn ? (
+        <ScriptedCapsuleBridge
+          title={title}
+          viewRef={viewRef}
+          onPress={(x, y) => {
+            scale.set(withSpring(sunk, spring));
+            bloom.play(x, y);
+            if (tone === 'effort') {
+              viewRef.current?.measureInWindow((wx, wy) => emitGlassPress({ x: wx + x, y: wy + y, tone: 'effort' }));
+            }
+          }}
+          onRelease={() => scale.set(withSpring(1, spring))}
+        />
+      ) : null}
+      {__DEV__ && demoOn && demo ? (
+        <PressDemoOverlay
+          demo={demo}
+          dark={dark}
+          slow={slow}
+          sunk={sunk}
+          spring={spring}
+          tone={tone}
+          scale={scale}
+          bloom={bloom}
+          sizeRef={sizeRef}
+          viewRef={viewRef}
+        />
+      ) : null}
     </AnimatedPressable>
   );
+}
+
+/** Debug only: registers a capsule with the glass demo's scripted finger (-hyperDemo glass). */
+function ScriptedCapsuleBridge({
+  title,
+  viewRef,
+  onPress,
+  onRelease,
+}: {
+  title: string;
+  viewRef: RefObject<ComponentRef<typeof View> | null>;
+  onPress: (x: number, y: number) => void;
+  onRelease: () => void;
+}) {
+  const handlers = useRef({ onPress, onRelease });
+  useEffect(() => {
+    handlers.current = { onPress, onRelease };
+  }, [onPress, onRelease]);
+  const [scripted] = useState<ScriptedCapsule>(() => ({
+    measure: () =>
+      new Promise((resolve) => {
+        const view = viewRef.current;
+        if (!view) resolve({ x: 0, y: 0, width: 0, height: 0 });
+        else view.measureInWindow((x, y, width, h) => resolve({ x, y, width, height: h }));
+      }),
+    press: (x, y) => handlers.current.onPress(x, y),
+    release: () => handlers.current.onRelease(),
+  }));
+  useScriptedCapsule(title, scripted);
+  return null;
+}
+
+/** Debug only: plays a scripted press on this capsule (-hyperPress). */
+function PressDemoOverlay({
+  demo,
+  dark,
+  slow,
+  sunk,
+  spring,
+  tone,
+  scale,
+  bloom,
+  sizeRef,
+  viewRef,
+}: {
+  demo: PressDemo;
+  dark: boolean;
+  slow: number;
+  sunk: number;
+  spring: { damping: number; stiffness: number; mass: number };
+  tone: BloomTone;
+  scale: SharedValue<number>;
+  bloom: TapBloom;
+  sizeRef: RefObject<{ width: number; height: number }>;
+  viewRef: RefObject<ComponentRef<typeof View> | null>;
+}) {
+  const [finger, setFinger] = useState<{ x: number; y: number } | null>(null);
+  const runDemo = useEffectEvent((timers: ReturnType<typeof setTimeout>[]) => {
+    const box = sizeRef.current;
+    const x = box.width * demo.at;
+    const y = box.height / 2;
+    setFinger({ x, y });
+    if (demo.hold !== null) {
+      scale.set(sunk);
+      bloom.hold(x, y, demo.hold);
+      return;
+    }
+    scale.set(withSpring(sunk, spring));
+    bloom.play(x, y);
+    if (tone === 'effort') {
+      viewRef.current?.measureInWindow((wx, wy) => emitGlassPress({ x: wx + x, y: wy + y, tone: 'effort' }));
+    }
+    timers.push(
+      setTimeout(() => {
+        scale.set(withSpring(1, spring));
+        setFinger(null);
+      }, 110 * slow),
+    );
+  });
+
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    timers.push(setTimeout(() => runDemo(timers), 2500));
+    if (demo.hold === null) {
+      const every = setInterval(() => runDemo(timers), 2600 * slow);
+      return () => {
+        clearInterval(every);
+        timers.forEach(clearTimeout);
+      };
+    }
+    return () => timers.forEach(clearTimeout);
+  }, [demo.hold, slow]);
+
+  return <DemoFinger x={finger?.x ?? 0} y={finger?.y ?? 0} dark={dark} shown={finger !== null} />;
 }
 
 function clamp(value: number, min: number, max: number) {

@@ -78,7 +78,7 @@ const { default: PickExerciseSheet } = loadNativeModule<{ default: () => ReactNo
     },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn() } },
-    '~/lib/leaveGuard': { useLeaveGuard: () => {} },
+    '~/lib/leaveGuard': { useLeaveGuard: () => (run: () => void = back) => run() },
     '~/lib/history': { editPastWorkout: vi.fn(), useHistoryStore: create(() => ({ workouts: [] })) },
     '~/lib/movement': {
       addMovement,

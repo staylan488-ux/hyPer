@@ -1,45 +1,50 @@
 // The words VoiceOver speaks for Blanc's shorthand ("3 × 8–12 · last 135 lb").
 // Plain functions, no React Native, so the shared tests can run them.
 
-type Unit = {
-  /** The unit as written, a regular expression source. */
-  written: string;
+type UnitSpec = {
   one: string;
   many: string;
-  /** How the app writes it after a number: "20m" is minutes, "400 m" metres. */
-  space?: 'attached' | 'spaced';
 };
 
-// Longer units before the ones they start with ("m/s" before "m").
-const UNITS: Unit[] = [
-  { written: 'm/s', one: 'meter per second', many: 'meters per second' },
-  { written: 'kcal', one: 'calorie', many: 'calories' },
-  { written: 'lbs?', one: 'pound', many: 'pounds' },
-  { written: 'kg', one: 'kilogram', many: 'kilograms' },
-  { written: 'g', one: 'gram', many: 'grams' },
-  { written: 'oz', one: 'ounce', many: 'ounces' },
-  { written: 'ml', one: 'milliliter', many: 'milliliters' },
-  { written: 'mi', one: 'mile', many: 'miles' },
-  { written: 'km', one: 'kilometer', many: 'kilometers' },
-  { written: 'min', one: 'minute', many: 'minutes' },
-  { written: 'sec', one: 'second', many: 'seconds' },
-  { written: 'h', one: 'hour', many: 'hours' },
-  { written: 'cm', one: 'centimeter', many: 'centimeters' },
-  { written: 'ft', one: 'foot', many: 'feet' },
-  { written: 'yrs?', one: 'year', many: 'years' },
-  { written: 's', one: 'second', many: 'seconds', space: 'spaced' },
-  { written: 'm', one: 'minute', many: 'minutes', space: 'attached' },
-  { written: 'm', one: 'meter', many: 'meters', space: 'spaced' },
-];
+// Keys for spaced-only units (" s", " m") include their leading space so "20m"
+// reads as minutes while "400 m" reads as meters and "30s" stays untouched.
+const UNIT_SPECS: Record<string, UnitSpec> = {
+  'm/s': { one: 'meter per second', many: 'meters per second' },
+  kcal: { one: 'calorie', many: 'calories' },
+  lb: { one: 'pound', many: 'pounds' },
+  lbs: { one: 'pound', many: 'pounds' },
+  kg: { one: 'kilogram', many: 'kilograms' },
+  g: { one: 'gram', many: 'grams' },
+  oz: { one: 'ounce', many: 'ounces' },
+  ml: { one: 'milliliter', many: 'milliliters' },
+  mi: { one: 'mile', many: 'miles' },
+  km: { one: 'kilometer', many: 'kilometers' },
+  min: { one: 'minute', many: 'minutes' },
+  sec: { one: 'second', many: 'seconds' },
+  h: { one: 'hour', many: 'hours' },
+  cm: { one: 'centimeter', many: 'centimeters' },
+  ft: { one: 'foot', many: 'feet' },
+  yr: { one: 'year', many: 'years' },
+  yrs: { one: 'year', many: 'years' },
+  ' s': { one: 'second', many: 'seconds' },
+  m: { one: 'minute', many: 'minutes' },
+  ' m': { one: 'meter', many: 'meters' },
+};
 
-const GAP = { attached: '', spaced: ' ', either: ' ?' } as const;
+const RATE_WORDS: Record<string, string> = {
+  wk: ' a week',
+  week: ' a week',
+  day: ' a day',
+  mi: ' per mile',
+  km: ' per kilometer',
+};
 
-// Built once: BlancText speaks every plain line it draws.
-const UNIT_PATTERNS = UNITS.map(({ written, one, many, space }) => ({
-  pattern: new RegExp(`(^|[^\\w.,])(\\d[\\d,]*(?:\\.\\d+)?)${GAP[space ?? 'either']}${written}\\b`, 'g'),
-  one,
-  many,
-}));
+// Fast bailout: every rule in `speak()` requires at least one of these tokens.
+const NEEDS_SPEAK = /[·–—/~↑\u00a0\d]|\b(?:avg|kcal)\b/;
+
+// Built once: BlancText speaks every plain line it draws. Longer units come
+// before the ones they start with ("m/s" before "m").
+const UNIT_PATTERN = /(^|[^\w.,])(\d[\d,]*(?:\.\d+)?)( ?(?:m\/s|kcal|lbs?|kg|g|oz|ml|mi|km|min|sec|h|cm|ft|yrs?)| s|m| m)\b/g;
 
 /**
  * What VoiceOver should say for a line written in Blanc's shorthand: the
@@ -49,7 +54,8 @@ const UNIT_PATTERNS = UNITS.map(({ written, one, many, space }) => ({
  * → "135 pounds × 8" (VoiceOver says "times").
  */
 export function speak(text: string): string {
-  let spoken = text
+  if (!NEEDS_SPEAK.test(text)) return text;
+  const spoken = text
     // A no-break space (it keeps "avg 172.4 lb" on one line) reads as a space.
     .replace(/\u00a0/g, ' ')
     .replace(/\s*·\s*/g, ', ')
@@ -58,18 +64,16 @@ export function speak(text: string): string {
     .replace(/(\d)\s*[–—]\s*(?=(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b)/g, '$1 to ')
     .replace(/(\d) \/ (\d)/g, '$1 of $2')
     // Rates: "+0.42 lb/wk", "7:59 /mi".
-    .replace(/ ?\/(wk|week)\b/g, ' a week')
-    .replace(/ ?\/day\b/g, ' a day')
-    .replace(/ ?\/mi\b/g, ' per mile')
-    .replace(/ ?\/km\b/g, ' per kilometer')
+    .replace(/ ?\/(wk|week|day|mi|km)\b/g, (_match, unit: string) => RATE_WORDS[unit])
     // "add ~2 sets"
     .replace(/~(\d)/g, 'about $1')
     // A month's "avg 172.4 lb"
     .replace(/\bavg\b/g, 'average')
-    .replace(/↑\s*/g, '');
-  for (const { pattern, one, many } of UNIT_PATTERNS) {
-    spoken = spoken.replace(pattern, (_match, before: string, value: string) => `${before}${value} ${value === '1' ? one : many}`);
-  }
+    .replace(/↑\s*/g, '')
+    .replace(UNIT_PATTERN, (_match, before: string, value: string, rawUnit: string) => {
+      const spec = UNIT_SPECS[rawUnit === ' s' || rawUnit === ' m' ? rawUnit : rawUnit.trimStart()];
+      return `${before}${value} ${value === '1' ? spec.one : spec.many}`;
+    });
   // A bare "kcal" (a column's unit) reads as calories too.
   return spoken.replace(/\bkcal\b/g, 'calories');
 }

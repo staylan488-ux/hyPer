@@ -19,14 +19,64 @@ export {
 } from '@/lib/healthWeightCore';
 
 const HEALTH_WEIGHT_SYNC_CURSOR_PREFIX = 'hyper:health-weight-sync-cursor:';
+const HEALTH_WEIGHT_SYNCED_IDS_PREFIX = 'hyper:health-weight-synced-ids:';
+const HEALTH_WEIGHT_OVERLAP_MS = 24 * 60 * 60 * 1_000;
+const HEALTH_WEIGHT_SYNCED_IDS_RETENTION_MS = 48 * 60 * 60 * 1_000;
+const HEALTH_WEIGHT_SYNCED_IDS_MAX = 500;
 
 export interface HealthWeightSyncResult {
   imported: number;
   latest: BodyWeightMeasurement | null;
 }
 
+export interface SyncNativeBodyWeightsOptions {
+  /** Fetch the latest measurement after syncing (off by default to avoid redundant reads). */
+  includeLatest?: boolean;
+}
+
 function cursorKey(userId: string): string {
   return `${HEALTH_WEIGHT_SYNC_CURSOR_PREFIX}${userId}`;
+}
+
+function syncedIdsKey(userId: string): string {
+  return `${HEALTH_WEIGHT_SYNCED_IDS_PREFIX}${userId}`;
+}
+
+type SyncedIdEntry = [id: string, measuredAtMs: number];
+
+function readSyncedIds(userId: string): Map<string, number> {
+  const result = new Map<string, number>();
+  try {
+    const raw = localStorage.getItem(syncedIdsKey(userId));
+    if (!raw) return result;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return result;
+    for (const item of parsed) {
+      if (Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'number' && Number.isFinite(item[1])) {
+        result.set(item[0], item[1]);
+      }
+    }
+  } catch {
+    // Corrupt or unavailable storage: fall back to idempotent upsert.
+  }
+  return result;
+}
+
+function writeSyncedIds(userId: string, synced: Map<string, number>, cursorMs: number): void {
+  const cutoff = Number.isFinite(cursorMs) ? cursorMs - HEALTH_WEIGHT_SYNCED_IDS_RETENTION_MS : Number.NEGATIVE_INFINITY;
+  const entries: SyncedIdEntry[] = [];
+  for (const [id, at] of synced) {
+    if (at >= cutoff) entries.push([id, at]);
+  }
+  if (entries.length > HEALTH_WEIGHT_SYNCED_IDS_MAX) {
+    entries.sort((a, b) => a[1] - b[1]);
+    entries.splice(0, entries.length - HEALTH_WEIGHT_SYNCED_IDS_MAX);
+  }
+  try {
+    localStorage.setItem(syncedIdsKey(userId), JSON.stringify(entries));
+  } catch {
+    // Storage full/unavailable: next sync safely re-upserts idempotently.
+  }
 }
 
 /** Where getBodyWeightHistorySince's window starts: `days` days before `now`, as an ISO time. */
@@ -177,19 +227,28 @@ function checkSyncCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Apple Health sync stopped.', 'AbortError');
 }
 
-export async function syncNativeBodyWeights(userId: string, signal?: AbortSignal): Promise<HealthWeightSyncResult> {
+export async function syncNativeBodyWeights(
+  userId: string,
+  signal?: AbortSignal,
+  options?: SyncNativeBodyWeightsOptions,
+): Promise<HealthWeightSyncResult> {
   checkSyncCancelled(signal);
-  if (!hasNativeHealth()) return { imported: 0, latest: await getLatestBodyWeight(userId) };
+  const includeLatest = options?.includeLatest === true;
+  if (!hasNativeHealth()) {
+    return { imported: 0, latest: includeLatest ? await getLatestBodyWeight(userId) : null };
+  }
 
   const previousCursor = localStorage.getItem(cursorKey(userId));
   let since = previousCursor
-    ? new Date(Math.max(0, Date.parse(previousCursor) - 24 * 60 * 60 * 1_000)).toISOString()
+    ? new Date(Math.max(0, Date.parse(previousCursor) - HEALTH_WEIGHT_OVERLAP_MS)).toISOString()
     : undefined;
+  const syncedIds = readSyncedIds(userId);
   const importedIds = new Set<string>();
   let previousNewest: number | undefined;
 
   // Samples come back oldest first, so a large backlog is read page by page.
-  // Pages overlap at their boundary second; the upsert absorbs the repeat.
+  // Pages overlap at their boundary second; previously-synced external_ids
+  // are skipped so foreground resumes don't re-upsert unchanged weigh-ins.
   for (let pass = 0; pass < HEALTH_WEIGHT_MAX_PASSES; pass++) {
     checkSyncCancelled(signal);
     const { samples } = await NativeHealth.readWeightSamples({ since, limit: HEALTH_WEIGHT_PAGE_SIZE });
@@ -197,19 +256,30 @@ export async function syncNativeBodyWeights(userId: string, signal?: AbortSignal
     const rows = samples
       .map((sample) => normalizeNativeWeightSample(userId, sample))
       .filter((sample): sample is NonNullable<typeof sample> => sample != null);
+    const pageSeen = new Set<string>();
+    const unsyncedRows = rows.filter((row) => {
+      if (syncedIds.has(row.external_id) || pageSeen.has(row.external_id)) return false;
+      pageSeen.add(row.external_id);
+      return true;
+    });
 
-    if (rows.length > 0) {
+    if (unsyncedRows.length > 0) {
       const { error } = await supabase
         .from('body_weight_measurements')
-        .upsert(rows, { onConflict: 'user_id,source,external_id' });
+        .upsert(unsyncedRows, { onConflict: 'user_id,source,external_id' });
       if (error) throw new Error(error.message);
 
-      rows.forEach((row) => importedIds.add(row.external_id));
-      const latestTimestamp = rows.reduce(
+      for (const row of unsyncedRows) {
+        importedIds.add(row.external_id);
+        syncedIds.set(row.external_id, Date.parse(row.measured_at));
+      }
+      const latestTimestamp = unsyncedRows.reduce(
         (latest, row) => row.measured_at > latest ? row.measured_at : latest,
-        rows[0].measured_at,
+        unsyncedRows[0].measured_at,
       );
       advanceCursor(userId, latestTimestamp);
+      const currentCursor = localStorage.getItem(cursorKey(userId));
+      writeSyncedIds(userId, syncedIds, currentCursor ? Date.parse(currentCursor) : Date.parse(latestTimestamp));
     }
 
     // A successful upload owns its cursor even if Stop was tapped while it
@@ -230,7 +300,10 @@ export async function syncNativeBodyWeights(userId: string, signal?: AbortSignal
   }
 
   checkSyncCancelled(signal);
-  return { imported: importedIds.size, latest: await getLatestBodyWeight(userId) };
+  return {
+    imported: importedIds.size,
+    latest: includeLatest ? await getLatestBodyWeight(userId) : null,
+  };
 }
 
 export async function enableNativeBodyWeightSync(userId: string): Promise<HealthWeightSyncResult> {

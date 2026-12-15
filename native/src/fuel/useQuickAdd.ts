@@ -1,0 +1,311 @@
+// Shared retry-safe quick-add and take-out state machine used by both Log food
+// lists (Recent, Saved, Search) and Fuel's Close the gap sheet.
+import { useCallback } from 'react';
+
+import { ensureFoodRow } from '@/lib/foodPersistence';
+import { createMealIngredient, type MealIngredient } from '@/lib/mealComposition';
+import { createPendingEntryId } from '@/lib/pendingEntryId';
+import { chosenFoodLogSource } from '@/lib/saveNutritionEntry';
+import type { Food } from '@/types';
+import { announce } from '~/lib/accessibility';
+import { saveFoodEntry, type When } from '~/lib/foodLogger';
+import { useFuelStore } from '~/lib/fuel';
+import { haptics } from '~/lib/haptics';
+
+import { useLoggerActions, useLoggerDestination, useLoggerState } from './context';
+import {
+  getSessionQuickAddHandles,
+  quickAddDestinationPrefix,
+  quickAddKey,
+  type AddedQuickAdd,
+  type PendingQuickAdd,
+  type QuickAddDestination,
+  type QuickAddState,
+} from './quickAddStore';
+
+/**
+ * Saves a quick add: the food's row, then the entry. False when either fails.
+ * The try lives out here because the React Compiler can't compile a hook that
+ * throws inside one.
+ */
+export async function saveQuickAdd(food: Food, entry: Omit<Parameters<typeof saveFoodEntry>[0], 'foodId'>): Promise<boolean> {
+  try {
+    // Exactly what the row shows (one serving of its basis, or the amount it
+    // names), never a portion it did not show.
+    const foodId = await ensureFoodRow(food);
+    if (!foodId) return false;
+    await saveFoodEntry({ ...entry, foodId });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type QuickAddStorage = {
+  getPending: (key: string) => PendingQuickAdd | undefined;
+  setPending: (key: string, attempt: PendingQuickAdd) => void;
+  deletePending: (key: string) => void;
+  getAdded: (key: string) => AddedQuickAdd | undefined;
+  setAdded: (key: string, entry: AddedQuickAdd) => void;
+  deleteAdded: (key: string) => void;
+  setState: (key: string, state: QuickAddState | null) => void;
+  startResolving?: (foodKey: string) => boolean;
+  stopResolving?: (foodKey: string) => void;
+  beginSave?: () => () => void;
+  saveFood?: typeof saveQuickAdd;
+};
+
+export type QuickAddResolve =
+  | {
+      /** Destination determines the storage key (Log food lists: day + meal + food). */
+      mode: 'byDestination';
+      resolve: () => QuickAddDestination | Promise<QuickAddDestination>;
+      keyFor: (when: When, foodKey: string) => string;
+    }
+  | {
+      /** Food key is already scoped to the destination (Close the gap: one day per session). */
+      mode: 'byKey';
+      resolveInitial: () => Promise<QuickAddDestination>;
+    };
+
+function tryAddIngredient(addIngredients: (ingredients: MealIngredient[]) => void, food: Food, servings: number): void {
+  try {
+    addIngredients([createMealIngredient(food, servings)]);
+  } catch (cause) {
+    // No FormNote on this path: the sheet's error line is all a sighted person gets.
+    announce(cause instanceof Error ? cause.message : 'Could not add ingredient.');
+    throw cause;
+  }
+}
+
+/**
+ * Executes a single retry-safe quick add: deduplicates concurrent taps, reuses
+ * the original retry id and destination after an unconfirmed write, and updates
+ * state/haptics/VoiceOver/Fuel refresh identically across all quick-add surfaces.
+ */
+export async function executeQuickAdd({
+  foodKey,
+  food,
+  servings = 1,
+  source,
+  quiet = false,
+  storage,
+  resolve,
+}: {
+  foodKey: string;
+  food: Food;
+  servings?: number;
+  source?: string;
+  quiet?: boolean;
+  storage: QuickAddStorage;
+  resolve: QuickAddResolve;
+}): Promise<boolean> {
+  let key: string;
+  let attempt: PendingQuickAdd;
+  let releaseResolve: (() => void) | null = null;
+
+  if (resolve.mode === 'byDestination') {
+    let targetWhen: When;
+    let targetGroups: QuickAddDestination['groups'];
+    const destination = resolve.resolve();
+    if ('then' in destination) {
+      if (storage.startResolving && !storage.startResolving(foodKey)) return false;
+      releaseResolve = storage.beginSave?.() ?? null;
+      const resolved = await destination.catch(() => null);
+      storage.stopResolving?.(foodKey);
+      if (!resolved) {
+        releaseResolve?.();
+        return false;
+      }
+      targetWhen = resolved.when;
+      targetGroups = resolved.groups;
+    } else {
+      targetWhen = destination.when;
+      targetGroups = destination.groups;
+    }
+    key = resolve.keyFor(targetWhen, foodKey);
+    const kept = storage.getPending(key);
+    // One write at a time for a food and meal, read now rather than as drawn,
+    // so a second tap before the redraw can't start another; a confirmed one
+    // (its removal running or not) is not logged again.
+    if (kept?.inFlight) {
+      releaseResolve?.();
+      return false;
+    }
+    if (storage.getAdded(key)) {
+      releaseResolve?.();
+      return true;
+    }
+    // A retry after an unconfirmed save writes that same entry: its id (the
+    // write upserts on it, so it can't log twice), its time and its meal.
+    attempt = kept ?? { pending: createPendingEntryId(), when: targetWhen, groups: targetGroups, inFlight: false };
+    attempt.inFlight = true;
+    storage.setPending(key, attempt);
+    storage.setState(key, 'saving');
+  } else {
+    key = foodKey;
+    const kept = storage.getPending(key);
+    if (kept?.inFlight) return false;
+    if (storage.getAdded(key)) return true;
+    storage.setState(key, 'saving');
+    if (kept) {
+      attempt = kept;
+      attempt.inFlight = true;
+    } else {
+      // Held before the meals are read, so a second tap meanwhile waits for this one.
+      attempt = { pending: createPendingEntryId(), when: { date: new Date(), time: '00:00', groupId: null }, groups: [], inFlight: true };
+      storage.setPending(key, attempt);
+      const initial = await resolve.resolveInitial();
+      attempt.when = initial.when;
+      attempt.groups = initial.groups;
+    }
+  }
+
+  // The id this save writes under (the same one a retry reuses), kept for taking it back.
+  const entryId = attempt.pending.take();
+  const release = releaseResolve ?? storage.beginSave?.() ?? null;
+  const saveFood = storage.saveFood ?? saveQuickAdd;
+  const saved = await saveFood(food, {
+    servings,
+    source: source ?? chosenFoodLogSource(food),
+    when: attempt.when,
+    groups: attempt.groups,
+    pending: attempt.pending,
+  });
+  attempt.inFlight = false;
+  if (!saved) {
+    if (!quiet) haptics.error();
+    storage.setState(key, 'error');
+    release?.();
+    announce(`Couldn't confirm ${food.name}`);
+    return false;
+  }
+  storage.deletePending(key);
+  storage.setAdded(key, { id: entryId, name: food.name, removing: false });
+  if (!quiet) haptics.success();
+  storage.setState(key, 'done');
+  release?.();
+  // The row says so too, but VoiceOver stays on the + it pressed.
+  if (!quiet) announce(`${food.name} added`);
+  // Fuel, Today and the widgets show it at once, whether or not the sheet stays open.
+  void useFuelStore.getState().refreshAfterWrite();
+  return true;
+}
+
+/** Takes back what a quick add logged (a mis-tapped +), and the + comes back. */
+export async function executeQuickTakeOut({
+  key,
+  storage,
+}: {
+  key: string;
+  storage: Pick<QuickAddStorage, 'getAdded' | 'deleteAdded' | 'setState' | 'beginSave'>;
+}): Promise<boolean> {
+  const logged = storage.getAdded(key);
+  if (!logged || logged.removing) return false;
+  logged.removing = true;
+  const release = storage.beginSave?.() ?? null;
+  storage.setState(key, 'saving');
+  const removed = await useFuelStore.getState().deleteEntry(logged.id).catch(() => false);
+  logged.removing = false;
+  release?.();
+  if (!removed) {
+    haptics.error();
+    storage.setState(key, 'done');
+    announce(`Couldn't take out ${logged.name}`);
+    return false;
+  }
+  storage.deleteAdded(key);
+  haptics.success();
+  storage.setState(key, null);
+  announce(`${logged.name} taken out`);
+  void useFuelStore.getState().refreshAfterWrite();
+  return true;
+}
+
+/**
+ * Shared quick-add retry/state-machine hook for callers that own their own
+ * scoped persistence (e.g. Close the gap's per-day session store).
+ */
+export function useQuickAddMachine({
+  getStorage,
+  resolveInitial,
+  onBeforeAdd,
+}: {
+  getStorage: () => QuickAddStorage;
+  resolveInitial: () => Promise<QuickAddDestination>;
+  onBeforeAdd?: () => void;
+}) {
+  const add = useCallback(
+    async (foodKey: string, food: Food, options: { servings?: number; source?: string; quiet?: boolean } = {}): Promise<boolean> => {
+      onBeforeAdd?.();
+      return executeQuickAdd({
+        foodKey,
+        food,
+        servings: options.servings,
+        source: options.source,
+        quiet: options.quiet,
+        storage: getStorage(),
+        resolve: { mode: 'byKey', resolveInitial },
+      });
+    },
+    [getStorage, resolveInitial, onBeforeAdd],
+  );
+
+  const takeOut = useCallback(
+    async (foodKey: string): Promise<boolean> =>
+      executeQuickTakeOut({
+        key: foodKey,
+        storage: getStorage(),
+      }),
+    [getStorage],
+  );
+
+  return { add, takeOut };
+}
+
+/**
+ * One-tap logging from Log food's lists: one serving now (or the amount given),
+ * into the sheet's meal. Does not subscribe the parent list to `quickAddStore`
+ * — each row subscribes to its own key via `useQuickAddRowState`.
+ */
+export function useQuickAdd() {
+  const { addIngredients, beginSave, getDestination, resolveQuickAddDestination } = useLoggerActions();
+  const { purpose, editing } = useLoggerState();
+  const { when } = useLoggerDestination();
+  const destinationPrefix = quickAddDestinationPrefix(when);
+
+  const add = useCallback(
+    async (foodKey: string, food: Food, options: { servings?: number; source?: string } = {}): Promise<boolean> => {
+      const servings = options.servings ?? 1;
+      if (purpose === 'ingredients') {
+        tryAddIngredient(addIngredients, food, servings);
+        return true;
+      }
+      const handles = getSessionQuickAddHandles();
+      const resolve = resolveQuickAddDestination ?? getDestination;
+      return executeQuickAdd({
+        foodKey,
+        food,
+        servings,
+        source: options.source,
+        storage: { ...handles, beginSave },
+        resolve: { mode: 'byDestination', resolve, keyFor: quickAddKey },
+      });
+    },
+    [purpose, addIngredients, beginSave, getDestination, resolveQuickAddDestination],
+  );
+
+  const takeOut = useCallback(
+    async (foodKey: string): Promise<boolean> => {
+      const handles = getSessionQuickAddHandles();
+      const { when: currentWhen } = getDestination();
+      return executeQuickTakeOut({
+        key: quickAddKey(currentWhen, foodKey),
+        storage: { ...handles, beginSave },
+      });
+    },
+    [beginSave, getDestination],
+  );
+
+  return { add, takeOut, destinationPrefix, enabled: !editing, purpose };
+}

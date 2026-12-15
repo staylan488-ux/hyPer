@@ -21,7 +21,7 @@ import { readSavedFoodsCache, subscribeSavedFoodsCache } from '@/lib/savedFoodsC
 import { canSaveAsMeal } from '@/lib/savedMealFromLog';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
-import type { NutritionGroup } from '@/types';
+import type { Food, NutritionGroup } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Label } from '~/components/Label';
@@ -190,14 +190,39 @@ function copyToToday(logs: FoodLog[], group: NutritionGroup | null) {
 /**
  * The saved meals this session last read (Log food's Saved list, else You's),
  * so a built saved meal logged from Saved does not offer Save as meal again.
- * Watched, not read once: Save as meal closes without refreshing Fuel, and the
- * offer follows the list it reloads.
+ * Watched once at FuelScreen, not per row: Save as meal closes without
+ * refreshing Fuel, and the offer follows the list it reloads.
  */
-function useKnownSavedMeals() {
-  const userId = useAuthStore((state) => state.user?.id);
+function useKnownSavedMeals(userId: string | undefined) {
   const logged = useSyncExternalStore(subscribeSavedFoodsCache, () => readSavedFoodsCache(userId));
   const you = useYouMealsStore((state) => state.meals);
   return logged ?? you;
+}
+
+/** Matches `savedMealFromLog`'s normalized food-name key for O(1) per-row lookup. */
+const savedMealNameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Indexes saved meals by normalized name once per list change to avoid O(R * S) scans in rows. */
+function indexSavedMeals(meals: readonly Food[] | null | undefined): Map<string, Food[]> {
+  const byName = new Map<string, Food[]>();
+  if (!meals?.length) return byName;
+  for (const meal of meals) {
+    const key = savedMealNameKey(String(meal.name ?? ''));
+    const bucket = byName.get(key);
+    if (bucket) bucket.push(meal);
+    else byName.set(key, [meal]);
+  }
+  return byName;
+}
+
+/** O(1) lookup wrapper over `canSaveAsMeal` using the screen-level saved-meals index. */
+function canSaveEntriesAsMeal(entries: readonly FoodLog[], savedMealsByName: ReadonlyMap<string, Food[]>): boolean {
+  const foods = entries.filter((entry) => entry.food && Number(entry.servings) > 0);
+  if (foods.length === 0) return false;
+  if (foods.length > 1) return true;
+  const food = foods[0].food!;
+  const matches = savedMealsByName.get(savedMealNameKey(String(food.name ?? '')));
+  return canSaveAsMeal(foods, matches);
 }
 
 /** Opens the meal builder with these foods at the amounts eaten, to keep as a saved meal; nothing is logged. */
@@ -231,6 +256,8 @@ export default function FuelScreen() {
   // Bulking, going past a target is a good day, not a red one.
   const goal = useAppStore((state) => state.nutritionProfile?.goal);
   const { selected, logs, groups, loaded, status } = useFuelDay();
+  const savedMeals = useKnownSavedMeals(userId);
+  const savedMealsByName = useMemo(() => indexSavedMeals(savedMeals), [savedMeals]);
   // The latest delete's Undo, for a few seconds; leaving Fuel lets it go.
   const deleted = useDeletedEntry((state) => state.entry);
   const deletedKey = useDeletedEntry((state) => state.key);
@@ -414,12 +441,12 @@ export default function FuelScreen() {
           <View>
             {unassigned.length > 0 ? (
               <Animated.View key="unassigned" entering={rowEnter} exiting={blockExit} layout={rowLayout}>
-                <MealSection title={NO_MEAL} logs={unassigned} groups={groups} lateNight={lateNight} day={selected} todayKey={todayKey} />
+                <MealSection title={NO_MEAL} logs={unassigned} groups={groups} lateNight={lateNight} day={selected} todayKey={todayKey} userId={userId} savedMealsByName={savedMealsByName} />
               </Animated.View>
             ) : null}
             {sections.map(({ group, logs: entries }) => (
               <Animated.View key={group.id} entering={rowEnter} exiting={blockExit} layout={rowLayout}>
-                <MealSection title={nutritionGroupTitle(group, groups)} group={group} logs={entries} groups={groups} lateNight={lateNight} day={selected} todayKey={todayKey} />
+                <MealSection title={nutritionGroupTitle(group, groups)} group={group} logs={entries} groups={groups} lateNight={lateNight} day={selected} todayKey={todayKey} userId={userId} savedMealsByName={savedMealsByName} />
               </Animated.View>
             ))}
 
@@ -556,7 +583,7 @@ function WeekStrip({ selected, dayKcal, target, goal, todayKey }: {
   );
 }
 
-function MealSection({ title, group, logs, groups, lateNight, day, todayKey }: {
+function MealSection({ title, group, logs, groups, lateNight, day, todayKey, userId, savedMealsByName }: {
   title: string;
   group?: NutritionGroup;
   logs: FoodLog[];
@@ -564,20 +591,20 @@ function MealSection({ title, group, logs, groups, lateNight, day, todayKey }: {
   lateNight: boolean;
   day: string;
   todayKey: string;
+  userId: string | undefined;
+  savedMealsByName: ReadonlyMap<string, Food[]>;
 }) {
   const c = useBlanc();
   const kcal = logs.reduce((sum, log) => sum + (logMacro(log, 'calories') ?? 0), 0);
-  const savedMeals = useKnownSavedMeals();
   // A past day's meal can be logged again today, and any day's kept as a
   // saved meal (Unassigned too).
   const copyable = day !== todayKey && logs.some((log) => log.food);
-  const savable = canSaveAsMeal(logs, savedMeals);
+  const savable = canSaveEntriesAsMeal(logs, savedMealsByName);
   // A meal with food folds down to its heading, name and calories, and this
   // phone keeps it so. The fold holds only over the entries it was made
   // with: food logged or moved in opens the meal, so it never lands out of
   // sight, and the fold is then let go rather than closing again if that
   // food is deleted.
-  const userId = useAuthStore((state) => state.user?.id);
   const foldKey = mealFoldKey(day, group?.id);
   const entryIds = logs.map((log) => log.id);
   const fold = useMealFold(userId, foldKey);
@@ -663,7 +690,7 @@ function MealSection({ title, group, logs, groups, lateNight, day, todayKey }: {
               {logs.map((log, index) => (
                 <Animated.View key={log.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
                   {index > 0 ? <Hairline /> : null}
-                  <EntryRow log={log} groups={groups} lateNight={lateNight} todayKey={todayKey} />
+                  <EntryRow log={log} groups={groups} lateNight={lateNight} todayKey={todayKey} savedMealsByName={savedMealsByName} />
                 </Animated.View>
               ))}
               {logs.length === 0 && group ? (
@@ -697,8 +724,13 @@ function entryDetail(log: FoodLog): DetailParts {
 }
 
 /** One entry: tap to edit; swipe for More and Delete (all the way deletes); hold for the menu. */
-function EntryRow({ log, groups, lateNight, todayKey }: { log: FoodLog; groups: NutritionGroup[]; lateNight: boolean; todayKey: string }) {
-  const savedMeals = useKnownSavedMeals();
+function EntryRow({ log, groups, lateNight, todayKey, savedMealsByName }: {
+  log: FoodLog;
+  groups: NutritionGroup[];
+  lateNight: boolean;
+  todayKey: string;
+  savedMealsByName: ReadonlyMap<string, Food[]>;
+}) {
   const name = log.food?.name ?? 'Food';
   const edit = () => router.push({ pathname: '/log-food', params: { entry: log.id } });
   // The row slides away at once; it comes back if the delete fails, and Undo at the foot brings it back.
@@ -729,7 +761,7 @@ function EntryRow({ log, groups, lateNight, todayKey }: { log: FoodLog; groups: 
       ? [{ title: 'Copy to today', symbol: 'doc.on.doc', run: () => copyToToday([log], groups.find((group) => group.id === log.group_id) ?? null) }]
       : []),
     // Any entry can be kept as a saved meal, unless it is one already.
-    ...(canSaveAsMeal([log], savedMeals) ? [{ title: 'Save as meal', symbol: 'bookmark', run: () => saveAsMeal([log]) }] : []),
+    ...(canSaveEntriesAsMeal([log], savedMealsByName) ? [{ title: 'Save as meal', symbol: 'bookmark', run: () => saveAsMeal([log]) }] : []),
     { title: 'Delete', symbol: 'trash', destructive: true, removes: true, run: remove },
   ];
 

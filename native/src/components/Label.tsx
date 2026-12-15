@@ -1,12 +1,12 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
+import { View, type StyleProp, type ViewProps, type ViewStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { space } from '~/theme/blanc';
 
-type LabelProps = ComponentProps<typeof Animated.View> & {
-  /** Inside a parent that already keeps the gutter: no outer margin. */
-  bleed?: boolean;
-};
+type LabelProps = ComponentProps<typeof Animated.View>;
+
+const BASE_STYLE: ViewStyle = { marginLeft: space.gutter - space.labelPad, marginRight: 0 };
 
 /**
  * A block of content on the page. Blanc has no cards: what used to be the
@@ -18,13 +18,27 @@ type LabelProps = ComponentProps<typeof Animated.View> & {
  * block reaches 2 pt past the screen's left edge and that inner edge lands on
  * the 16 pt gutter, in line with the large title and the section headers. A
  * row's press highlight runs the screen's full width, as in iOS's own plain
- * lists. It takes Reanimated's `layout`, so a group grows and shrinks with
- * its rows instead of snapping.
+ * lists. When given Reanimated's `layout`, `entering`, or `exiting` props, it
+ * uses `Animated.View`; otherwise it renders a plain `View` to avoid per-block
+ * Reanimated overhead.
  */
-export function Label({ bleed, style, children, ...rest }: LabelProps) {
+export function Label({ style, children, layout, entering, exiting, animatedProps, ...rest }: LabelProps) {
+  if (layout || entering || exiting || animatedProps) {
+    return (
+      <Animated.View
+        {...rest}
+        layout={layout}
+        entering={entering}
+        exiting={exiting}
+        animatedProps={animatedProps}
+        style={[BASE_STYLE, style]}>
+        {children}
+      </Animated.View>
+    );
+  }
   return (
-    <Animated.View {...rest} style={[bleed ? null : { marginLeft: space.gutter - space.labelPad, marginRight: 0 }, style]}>
-      {children}
-    </Animated.View>
+    <View {...(rest as ViewProps)} style={[BASE_STYLE, style as StyleProp<ViewStyle>]}>
+      {children as ReactNode}
+    </View>
   );
 }

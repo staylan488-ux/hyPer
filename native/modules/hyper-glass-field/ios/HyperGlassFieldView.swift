@@ -35,7 +35,9 @@ final class HyperGlassFieldView: ExpoView {
   /// whichever view is showing it).
   static func reach(_ send: (HyperGlassFieldView) -> Void) {
     let views = live
+    #if DEBUG
     views.filter { !$0.usesShared }.forEach(send)
+    #endif
     if let v = views.first(where: { $0.usesShared }) { send(v) }
   }
   static var appearanceOverride: Bool? { didSet { all.allObjects.forEach { $0.appearanceChanged() } } }
@@ -46,9 +48,10 @@ final class HyperGlassFieldView: ExpoView {
   var appearanceProp: String? { didSet { appearanceChanged() } }
   var reduceMotionProp: Bool? { didSet { motionSettingChanged() } }
   var paused = false { didSet { updateRunning() } }
+  private var sharedAttached = false
+  #if DEBUG
   /// In the app: no debug prop set, so this view shows the shared field.
   var usesShared: Bool { demo == nil && appearanceProp == nil && snapshotSpec == nil }
-  private var sharedAttached = false
   var debugStats = UserDefaults.standard.bool(forKey: "hyperGlassStats")
   /// Debug comparison, one step per frame: "reference" loops glass6.html's 10 s script as
   /// approved (no keep-alive); "keep" plays it once and runs on with the keep-alive; "fade" the
@@ -59,15 +62,24 @@ final class HyperGlassFieldView: ExpoView {
   var demoDot = false { didSet { dot.isHidden = !demoDot } }
   /// Debug comparison: "dir|name|k1,k2,…" writes the frames at those demo frame indices as PNGs.
   var snapshotSpec: String? { didSet { parseSnapshots() } }
+  #else
+  var usesShared: Bool { true }
+  var debugStats: Bool { get { false } set {} }
+  var demo: String? { get { nil } set {} }
+  var demoFrameMs: Double { get { 16 } set {} }
+  var demoDot: Bool { get { false } set {} }
+  var snapshotSpec: String? { get { nil } set {} }
+  #endif
 
   // MARK: state
 
   private let metalView = GlassMetalView()
+  private var light = false
+  #if DEBUG
   private var gpu: GlassGPU?
   private var shownFirstFrame = false
   private var fluid: GlassFluid?
   private var link: CADisplayLink?
-  private var light = false
   private var builtLight = false
   private var simTime: Double = 0
   private var accumulator: Double = 0
@@ -106,6 +118,7 @@ final class HyperGlassFieldView: ExpoView {
   private var statGpuMax: Double = 0
   private var statStart: CFTimeInterval = 0
   private var statCpu: Double = 0
+  #endif
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -121,9 +134,11 @@ final class HyperGlassFieldView: ExpoView {
     ml.isOpaque = true
     ml.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
     ml.presentsWithTransaction = false
+    #if DEBUG
     dot.isHidden = true
     dot.zPosition = 10
     layer.addSublayer(dot)
+    #endif
     light = resolveLight()
     applyGround()
     HyperGlassFieldView.all.add(self)
@@ -131,22 +146,28 @@ final class HyperGlassFieldView: ExpoView {
     metalView.alpha = 0
     GlassGPU.whenReady { [weak self] gpu in
       guard let self, let gpu else { return }
+      #if DEBUG
       self.gpu = gpu
+      #endif
       self.metalView.metalLayer.device = gpu.device
       self.setNeedsLayout()
     }
 
     let nc = NotificationCenter.default
+    #if DEBUG
     nc.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
     nc.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     nc.addObserver(self, selector: #selector(powerChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
-    nc.addObserver(self, selector: #selector(systemMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     nc.addObserver(self, selector: #selector(systemContrastChanged), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
+    #endif
+    nc.addObserver(self, selector: #selector(systemMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     nc.addObserver(self, selector: #selector(worldFirstFrame), name: GlassWorld.firstFrame, object: nil)
   }
 
   deinit {
+    #if DEBUG
     link?.invalidate()
+    #endif
     NotificationCenter.default.removeObserver(self)
     if sharedAttached { GlassWorld.shared.detach(ObjectIdentifier(self)) }
   }
@@ -171,12 +192,16 @@ final class HyperGlassFieldView: ExpoView {
     let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
     if metalView.metalLayer.drawableSize != size {
       metalView.metalLayer.drawableSize = size
+      #if DEBUG
       needsDraw = true
+      #endif
       if sharedAttached { GlassWorld.shared.requestDraw() }
     }
+    #if DEBUG
     let aspect = Float(bounds.width / bounds.height)
     let grid = GlassFluid.gridSize(aspect: aspect)
     if !usesShared, fluid == nil || fluid!.simH != grid.simH || fluid!.dyeH != grid.dyeH { rebuild(aspect: aspect) }
+    #endif
     updateRunning()
   }
 
@@ -190,20 +215,28 @@ final class HyperGlassFieldView: ExpoView {
     if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { appearanceChanged() }
   }
 
+  #if DEBUG
   @objc private func didEnterBackground() { inBackground = true; updateRunning() }
   @objc private func willEnterForeground() { inBackground = false; needsDraw = true; updateRunning() }
   @objc private func powerChanged() {
     DispatchQueue.main.async { self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled; self.updateFrameRate() }
   }
-  @objc private func systemMotionChanged() { motionSettingChanged() }
   /// Increase Contrast turned on or off: the same field, drawn faintly or in full.
   @objc private func systemContrastChanged() { needsDraw = true; updateRunning() }
+  #endif
+  @objc private func systemMotionChanged() { motionSettingChanged() }
 
   /// On screen, in the foreground and not paused: the only time the field may run.
+  #if DEBUG
   var isLive: Bool { usesShared ? sharedAttached : window != nil && !isHidden && !paused && !inBackground && fluid != nil }
+  #else
+  var isLive: Bool { sharedAttached }
+  #endif
 
   private var reduceMotion: Bool {
+    #if DEBUG
     if demo != nil { return false }
+    #endif
     return reduceMotionProp ?? HyperGlassFieldView.reduceMotionOverride ?? UIAccessibility.isReduceMotionEnabled
   }
 
@@ -219,9 +252,13 @@ final class HyperGlassFieldView: ExpoView {
     // appearance under the glass, where nobody sees it but iOS still reads it when it picks
     // the tab bar's light or dark glass (the bar went white on one tab until a relaunch).
     // A private (debug) field paints what shows before its first frame: the page itself.
+    #if DEBUG
     backgroundColor = usesShared ? .clear : light ? UIColor(red: 0.949, green: 0.945, blue: 0.929, alpha: 1) : .black
     dot.backgroundColor = UIColor(white: light ? 0 : 1, alpha: light ? 0.18 : 0.30).cgColor
     dot.borderColor = UIColor(white: light ? 0 : 1, alpha: light ? 0.30 : 0.55).cgColor
+    #else
+    backgroundColor = .clear
+    #endif
   }
 
   private func appearanceChanged() {
@@ -232,6 +269,7 @@ final class HyperGlassFieldView: ExpoView {
       updateRunning()
       return
     }
+    #if DEBUG
     guard next != light else { return }
     light = next
     applyGround()
@@ -247,6 +285,7 @@ final class HyperGlassFieldView: ExpoView {
     meterValue = nil; meterEpoch += 1
     needsDraw = true
     updateRunning()
+    #endif
   }
 
   private func motionSettingChanged() {
@@ -254,11 +293,14 @@ final class HyperGlassFieldView: ExpoView {
       if sharedAttached { GlassWorld.shared.setReduceMotion(reduceMotion) }
       return
     }
+    #if DEBUG
     if reduceMotion { waves.removeAll(); pendingVelocity.removeAll(); pendingDye.removeAll() }
     needsDraw = true
     updateRunning()
+    #endif
   }
 
+  #if DEBUG
   private func rebuild(aspect: Float) {
     guard let gpu, let f = GlassFluid(gpu: gpu, aspect: aspect) else { return }
     fluid = f
@@ -298,17 +340,21 @@ final class HyperGlassFieldView: ExpoView {
     if fluid != nil { warmUp() }
     updateRunning()
   }
+  #endif
 
   // MARK: running
 
   private func updateRunning() {
     applyGround()
     if usesShared {
+      #if DEBUG
       if let l = link { l.invalidate(); link = nil }
       fluid = nil
+      #endif
       updateShared()
       return
     }
+    #if DEBUG
     if sharedAttached { sharedAttached = false; GlassWorld.shared.detach(ObjectIdentifier(self)); metalView.alpha = 0; shownFirstFrame = false }
     if fluid == nil { setNeedsLayout() }  // a view that just turned private builds its own field at the next layout
     let shouldRun = isLive && (needsDraw || !reduceMotion)
@@ -324,6 +370,7 @@ final class HyperGlassFieldView: ExpoView {
       l.invalidate()
       link = nil
     }
+    #endif
   }
 
   /// Lends the layer to the shared field while this view is on screen, and takes it back when
@@ -357,6 +404,7 @@ final class HyperGlassFieldView: ExpoView {
     }
   }
 
+  #if DEBUG
   private func updateFrameRate() {
     guard let link else { return }
     let active = demo != nil || CACurrentMediaTime() < activeUntil
@@ -509,6 +557,7 @@ final class HyperGlassFieldView: ExpoView {
       statFrames = 0; statSteps = 0; statGpu = 0; statGpuMax = 0; statCpu = 0; statStart = now
     }
   }
+  #endif
 
   // MARK: input from the app (window points)
 
@@ -519,6 +568,7 @@ final class HyperGlassFieldView: ExpoView {
       GlassWorld.shared.finger(phase: phase, x: Float(q.x / bounds.width), y: Float(1 - q.y / bounds.height))
       return
     }
+    #if DEBUG
     guard !reduceMotion, demo == nil, bounds.width > 0 else { return }
     let p = convert(windowPoint, from: nil)
     switch phase {
@@ -540,6 +590,7 @@ final class HyperGlassFieldView: ExpoView {
       lastTouch = nil
       markActive(1)
     }
+    #endif
   }
 
   /// A scroll moved the page by (dx, dy) points: the glass behind is dragged along a little.
@@ -550,10 +601,12 @@ final class HyperGlassFieldView: ExpoView {
     let fy = max(-GlassTuning.stirMax, min(GlassTuning.stirMax, Float(dy / bounds.height) * k))
     guard fx != 0 || fy != 0 else { return }
     if usesShared { GlassWorld.shared.stir(fx: fx, fy: fy); return }
+    #if DEBUG
     for x in [Float(0.2), 0.5, 0.8] {
       appendVelocity(GFSplat(point: SIMD2(x, 0.5), radius: GlassTuning.stirRadius, color: SIMD4(fx, fy, 0, 0)))
     }
     markActive(1)
+    #endif
   }
 
   /// The warm wave from a press at a window point.
@@ -562,21 +615,26 @@ final class HyperGlassFieldView: ExpoView {
     let p = convert(windowPoint, from: nil)
     guard bounds.insetBy(dx: -40, dy: -40).contains(p) else { return }
     if usesShared { GlassWorld.shared.wave(x: Float(p.x / bounds.width), y: Float(1 - p.y / bounds.height)); return }
+    #if DEBUG
     waves.append((Float(p.x / bounds.width), Float(1 - p.y / bounds.height), GlassTuning.waveSteps))
     markActive(2.5)
+    #endif
   }
 
   /// A raw splat in the reference's units (x, y in 0…1 with y up; forces as the reference's).
   func splat(x: Float, y: Float, dx: Float, dy: Float, color: SIMD3<Float>, radius: Float) {
     if usesShared { GlassWorld.shared.splat(x: x, y: y, dx: dx, dy: dy, color: color, radius: radius); return }
+    #if DEBUG
     guard !reduceMotion, demo == nil else { return }
     var vs: [GFSplat] = [], ds: [GFSplat] = []
     GlassFluid.splats(x: x, y: y, dx: dx, dy: dy, color: color == .zero ? nil : color, radius: radius, into: &vs, dye: &ds)
     vs.forEach(appendVelocity)
     pendingDye += ds
     markActive(1)
+    #endif
   }
 
+  #if DEBUG
   private func appendVelocity(_ s: GFSplat) {
     if pendingVelocity.count < 256 { pendingVelocity.append(s) }
   }
@@ -670,8 +728,10 @@ final class HyperGlassFieldView: ExpoView {
       if !all { NSLog("[glass] snapshot %@", path) }
     }
   }
+  #endif
 }
 
+#if DEBUG
 /// Breaks the display link's strong hold on its target.
 private final class WeakTarget: NSObject {
   weak var view: HyperGlassFieldView?
@@ -685,9 +745,12 @@ private final class WeakTarget: NSObject {
 extension HyperGlassFieldView {
   fileprivate func tickFromLink(_ link: CADisplayLink) { tick(link) }
 }
+#endif
 
 extension GlassTuning {
+  #if DEBUG
   static let dtDouble: Double = 1.0 / 60.0
+  #endif
   // Scrolling (not in the reference, which has no scroll): three broad splats across the
   // middle of the field, the page's movement scaled so a brisk scroll stirs about as much as
   // an eddy does, never more than a light push.

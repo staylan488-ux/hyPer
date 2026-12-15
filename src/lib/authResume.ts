@@ -30,18 +30,14 @@ function bounded<T>(run: () => Promise<T>, ms = AUTH_STEP_TIMEOUT_MS): Promise<T
   return withTimeout(Promise.resolve().then(run), ms, TIMED_OUT);
 }
 
-function inForeground(): boolean {
-  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
-}
-
 // Clears the SDK's ticker and starts a fresh one, which checks the session
 // immediately. Calling these also removes the SDK's own visibility listener,
-// leaving foreground handling to installAuthResume.
+// leaving foreground handling to native AppState (native/src/platform/supabase.ts).
 async function restartAutoRefresh(auth: AuthControls): Promise<void> {
   const { startAutoRefresh, stopAutoRefresh } = auth;
   if (!startAutoRefresh || !stopAutoRefresh) return;
   await bounded(() => stopAutoRefresh.call(auth));
-  if (inForeground()) await bounded(() => startAutoRefresh.call(auth));
+  await bounded(() => startAutoRefresh.call(auth));
 }
 
 async function refresh(auth: AuthControls): Promise<string> {
@@ -115,19 +111,4 @@ export function recoverAuthSession(auth: AuthControls): Promise<void> {
 /** The recovery in progress, if any, so a new attempt can wait for it. */
 export function pendingAuthRecovery(): Promise<void> {
   return recovering ?? Promise.resolve();
-}
-
-/** Wires foreground/background handling once at startup. Returns a disposer. */
-export function installAuthResume(auth: AuthControls): () => void {
-  if (typeof document === 'undefined' || !auth.startAutoRefresh || !auth.stopAutoRefresh) return () => {};
-
-  const visibilityChanged = () => {
-    if (document.visibilityState === 'visible') void resumeAuth(auth, 'visible');
-    else if (document.visibilityState === 'hidden') void pauseAuth(auth, 'hidden');
-  };
-  document.addEventListener('visibilitychange', visibilityChanged);
-
-  return () => {
-    document.removeEventListener('visibilitychange', visibilityChanged);
-  };
 }

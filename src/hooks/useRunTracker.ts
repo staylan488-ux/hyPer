@@ -1,5 +1,5 @@
 // React wiring for the run tracker engine: position source lifecycle, 1s UI
-// tick, wake lock, throttled crash-recovery snapshots, and audio cues on
+// tick, keep-awake, throttled crash-recovery snapshots, and audio cues on
 // engine events. The `PositionSource` port is injectable so preview mode
 // replays scripted scenarios through identical code — including a
 // simulated clock, so a 10× replay still reads as real pace and elapsed time.
@@ -33,7 +33,6 @@ import {
   type TrackerState,
 } from '@/lib/runTracker';
 import { playLapCue, playSprintEndCue, playSprintStartCue } from '@/lib/runTrackerCues';
-import { createDeviceMotionDetector } from '@/lib/deviceMotion';
 import { hasNativeRun, NativeRun, type NativeRunControl } from '@/lib/nativeBridge';
 import { createNativeRunSource, type NativeRunCursors } from '@/lib/nativeRunSource';
 import { useKeepAwakeWhile } from '@/lib/keepAwake';
@@ -57,83 +56,13 @@ export interface PositionSource {
   detach?: () => void;
 }
 
-export function createGeolocationSource(): PositionSource {
-  let watchId: number | null = null;
-  let stopped = false;
-  let motionListener: ((event: DeviceMotionEvent) => void) | null = null;
-  const motionDetector = createDeviceMotionDetector();
-
-  const attachMotionListener = () => {
-    if (stopped || motionListener != null) return;
-    motionListener = (event) => {
-      motionDetector.add(Date.now(), event.acceleration, event.accelerationIncludingGravity);
-    };
-    window.addEventListener('devicemotion', motionListener);
-  };
-
-  const startMotionAssist = () => {
-    if (!('DeviceMotionEvent' in window)) return;
-    const constructor = window.DeviceMotionEvent as typeof DeviceMotionEvent & {
-      requestPermission?: () => Promise<'granted' | 'denied'>;
-    };
-    try {
-      const permission = constructor.requestPermission?.();
-      if (permission) {
-        void permission.then((result) => {
-          if (result === 'granted') attachMotionListener();
-        }).catch(() => undefined);
-      } else {
-        attachMotionListener();
-      }
-    } catch {
-      // Motion assist is optional. GPS tracking continues if unavailable or denied.
-    }
-  };
-
+function createUnavailablePositionSource(): PositionSource {
   return {
     getNowMs: () => Date.now(),
-    start: (onSample, onError) => {
-      stopped = false;
-      if (!('geolocation' in navigator)) {
-        onError('GPS is not available on this device.');
-        return;
-      }
-      startMotionAssist();
-      watchId = navigator.geolocation.watchPosition(
-        (position) => {
-          onSample({
-            t: position.timestamp,
-            lat: position.coords.latitude,
-            lon: position.coords.longitude,
-            accuracyM: position.coords.accuracy,
-            speedMps: position.coords.speed,
-            motionDetected: motionDetector.hasSignal()
-              ? motionDetector.isMoving(Date.now())
-              : undefined,
-          });
-        },
-        (error) => {
-          onError(
-            error.code === error.PERMISSION_DENIED
-              ? 'Location permission denied. Allow location access to track runs.'
-              : 'GPS signal lost.',
-          );
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-      );
+    start: (_onSample, onError) => {
+      onError('GPS is not available on this device.');
     },
-    stop: () => {
-      stopped = true;
-      if (watchId != null && 'geolocation' in navigator) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-      }
-      if (motionListener != null) {
-        window.removeEventListener('devicemotion', motionListener);
-        motionListener = null;
-      }
-      motionDetector.reset();
-    },
+    stop: () => undefined,
   };
 }
 
@@ -146,7 +75,7 @@ function createDefaultPositionSource(
 ): PositionSource {
   return hasNativeRun()
     ? createNativeRunSource(runId, resume, cursors, onNativeReset, recoverLegacyControls)
-    : createGeolocationSource();
+    : createUnavailablePositionSource();
 }
 
 // replays relative-time samples at `timeScale`× while getNowMs advances at the
@@ -205,46 +134,44 @@ export interface UseRunTracker {
   paused: boolean;
   start: (mode: RunMode, autoLapM: number | null, source?: PositionSource) => void;
   resume: (source?: PositionSource) => void;
-  split: () => void;
+  split: () => boolean;
   toggleRest: () => void;
   resting: boolean;
   finish: () => FinishedRun | null;
   discard: () => void;
 }
 
+interface InitialRunStorage {
+  finishedRun: FinishedRun | null;
+  resumable: boolean;
+}
+
+// Parse persisted recovery state once on mount instead of repeating
+// localStorage reads and JSON.parse calls across separate state initializers.
+function readInitialRunStorage(): InitialRunStorage {
+  try {
+    const raw = localStorage.getItem(RUN_TRACKER_STORAGE_KEY);
+    if (!raw) return { finishedRun: null, resumable: false };
+    const now = Date.now();
+    const finishedRun = restoreFinishedRun(raw, now);
+    if (finishedRun) return { finishedRun, resumable: false };
+    return { finishedRun: null, resumable: restoreTracker(raw, now) != null };
+  } catch {
+    return { finishedRun: null, resumable: false };
+  }
+}
+
 export function useRunTracker(): UseRunTracker {
   const [state, setState] = useState<TrackerState | null>(null);
-  const [finishedRun, setFinishedRun] = useState<FinishedRun | null>(() => {
-    try {
-      return restoreFinishedRun(localStorage.getItem(RUN_TRACKER_STORAGE_KEY), Date.now());
-    } catch {
-      return null;
-    }
-  });
+  const [recovery, setRecovery] = useState<InitialRunStorage>(readInitialRunStorage);
+  const { finishedRun, resumable } = recovery;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [gpsError, setGpsError] = useState<string | null>(null);
-  const [resumable, setResumable] = useState(() => {
-    try {
-      return restoreTracker(localStorage.getItem(RUN_TRACKER_STORAGE_KEY), Date.now()) != null;
-    } catch {
-      return false;
-    }
-  });
-  const [initialTrace] = useState<GpsTracePoint[]>(() => {
-    try {
-      const restoredState = restoreTracker(localStorage.getItem(RUN_TRACKER_STORAGE_KEY), Date.now());
-      return restoredState
-        ? restoreTrackerTrace(localStorage.getItem(RUN_TRACKER_TRACE_STORAGE_KEY), restoredState.runId)
-        : [];
-    } catch {
-      return [];
-    }
-  });
 
   const stateRef = useRef<TrackerState | null>(null);
   const sourceRef = useRef<PositionSource | null>(null);
   const lastSnapshotRef = useRef(0);
-  const traceRef = useRef<GpsTracePoint[]>(initialTrace);
+  const traceRef = useRef<GpsTracePoint[]>([]);
   const lastTraceSnapshotRef = useRef(0);
   // Native resume from a snapshot without cursors: samples at or before this
   // time were already counted, so the full re-drain must skip them.
@@ -275,7 +202,11 @@ export function useRunTracker(): UseRunTracker {
       } catch {
         // storage full/blocked — tracking continues without state recovery
       }
-      if (t - lastTraceSnapshotRef.current >= TRACE_SNAPSHOT_THROTTLE_MS) {
+      // When the native recorder is active, its durable JSONL file already
+      // persists every GPS sample on disk, so skip multi-megabyte synchronous
+      // SQLite localStorage writes for the 18,000-point in-memory trace.
+      if (!hasNativeRun() && t - lastTraceSnapshotRef.current >= TRACE_SNAPSHOT_THROTTLE_MS) {
+        lastTraceSnapshotRef.current = t;
         try {
           localStorage.setItem(
             RUN_TRACKER_TRACE_STORAGE_KEY,
@@ -283,8 +214,6 @@ export function useRunTracker(): UseRunTracker {
           );
         } catch {
           // Diagnostics are optional; never let quota pressure affect tracking.
-        } finally {
-          lastTraceSnapshotRef.current = t;
         }
       }
     }
@@ -304,8 +233,7 @@ export function useRunTracker(): UseRunTracker {
     const finished: TrackerState = { ...current, status: 'finished' };
     stateRef.current = finished;
     setState(finished);
-    setFinishedRun(run);
-    setResumable(false);
+    setRecovery({ finishedRun: run, resumable: false });
     try {
       localStorage.setItem(RUN_TRACKER_STORAGE_KEY, serializeFinishedRun(run, Date.now()));
       localStorage.removeItem(RUN_TRACKER_TRACE_STORAGE_KEY);
@@ -381,12 +309,11 @@ export function useRunTracker(): UseRunTracker {
       const now = source?.getNowMs() ?? Date.now();
       const tracker = createTracker(defaultTrackerConfig(mode, autoLapM), now);
       const activeSource = source ?? createDefaultPositionSource(tracker.runId, false);
-      setFinishedRun(null);
       traceRef.current = [];
       replayCutoffMsRef.current = null;
       stateRef.current = tracker;
       setState(tracker);
-      setResumable(false);
+      setRecovery({ finishedRun: null, resumable: false });
       lastSnapshotRef.current = now;
       lastTraceSnapshotRef.current = now;
       try {
@@ -405,22 +332,25 @@ export function useRunTracker(): UseRunTracker {
       // Native kept recording controls while JS was away. Replay against the
       // saved pause state so a lock-screen Resume does not become another
       // Pause, and background GPS recorded during rest remains excluded.
+      const nativeRun = hasNativeRun();
       const restored = restoreTracker(localStorage.getItem(RUN_TRACKER_STORAGE_KEY), Date.now(), {
-        preservePause: !source && hasNativeRun(),
+        preservePause: !source && nativeRun,
       });
       if (!restored) {
-        setResumable(false);
+        setRecovery((prev) => (prev.resumable ? { ...prev, resumable: false } : prev));
         return;
       }
-      traceRef.current = restoreTrackerTrace(
-        localStorage.getItem(RUN_TRACKER_TRACE_STORAGE_KEY),
-        restored.runId,
-      );
+      traceRef.current = nativeRun
+        ? []
+        : restoreTrackerTrace(
+            localStorage.getItem(RUN_TRACKER_TRACE_STORAGE_KEY),
+            restored.runId,
+          );
       stateRef.current = restored;
       setState(restored);
-      setResumable(false);
+      setRecovery((prev) => (prev.resumable ? { ...prev, resumable: false } : prev));
       const resumePoint = nativeResumePoint(restored);
-      replayCutoffMsRef.current = source || !hasNativeRun() ? null : resumePoint.replayCutoffMs;
+      replayCutoffMsRef.current = source || !nativeRun ? null : resumePoint.replayCutoffMs;
       const onNativeReset = (cursors: NativeRunCursors) => {
         // The recorder's sequence is behind the saved cursors (a fresh file,
         // or a sequence that fell back after a failed write), so its numbers
@@ -449,13 +379,15 @@ export function useRunTracker(): UseRunTracker {
     [attachSource, commit],
   );
 
-  const split = useCallback(() => {
+  const split = useCallback((): boolean => {
     const current = stateRef.current;
     const source = sourceRef.current;
-    if (!current || !source) return;
+    if (!current || !source) return false;
     const { state: next, events } = manualSplit(current, source.getNowMs());
+    if (next === current) return false;
     commit(next);
     applyEvents(events);
+    return true;
   }, [applyEvents, commit]);
 
   const restToggle = useCallback(() => {
@@ -487,10 +419,9 @@ export function useRunTracker(): UseRunTracker {
     stateRef.current = null;
     traceRef.current = [];
     setState(null);
-    setFinishedRun(null);
     gpsErrorRef.current = null;
     setGpsError(null);
-    setResumable(false);
+    setRecovery({ finishedRun: null, resumable: false });
     try {
       localStorage.removeItem(RUN_TRACKER_STORAGE_KEY);
       localStorage.removeItem(RUN_TRACKER_TRACE_STORAGE_KEY);
@@ -511,40 +442,8 @@ export function useRunTracker(): UseRunTracker {
     return () => window.clearInterval(interval);
   }, [isRunning]);
 
-  // The app: expo-keep-awake (native/src/platform/keepAwake.ts). The wake
-  // lock effect below only runs outside the app, where `document` exists.
+  // Keep the screen awake while tracking via expo-keep-awake (native/src/platform/keepAwake.ts).
   useKeepAwakeWhile(isRunning);
-
-  // keep the screen awake while tracking (re-acquire on visibility return;
-  // fails quietly under Low Power Mode)
-  useEffect(() => {
-    if (!isRunning || typeof document === 'undefined' || !('wakeLock' in navigator)) return;
-
-    let sentinel: WakeLockSentinel | null = null;
-    let cancelled = false;
-
-    const acquire = async () => {
-      try {
-        if (!cancelled && document.visibilityState === 'visible') {
-          sentinel = await navigator.wakeLock.request('screen');
-        }
-      } catch {
-        // denied — tracking still works while the app is foregrounded
-      }
-    };
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') void acquire();
-    };
-
-    void acquire();
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', handleVisibility);
-      void sentinel?.release().catch(() => {});
-    };
-  }, [isRunning]);
 
   // Native: re-drain samples the recorder persisted while the app was
   // suspended (locked screen mid-run), which live listeners never received.
@@ -566,10 +465,12 @@ export function useRunTracker(): UseRunTracker {
         const now = source.getNowMs();
         try {
           localStorage.setItem(RUN_TRACKER_STORAGE_KEY, serializeTracker(current, now));
-          localStorage.setItem(
-            RUN_TRACKER_TRACE_STORAGE_KEY,
-            serializeTrackerTrace(current.runId, now, traceRef.current),
-          );
+          if (!hasNativeRun()) {
+            localStorage.setItem(
+              RUN_TRACKER_TRACE_STORAGE_KEY,
+              serializeTrackerTrace(current.runId, now, traceRef.current),
+            );
+          }
         } catch {
           // storage full/blocked — a resume falls back to the last snapshot
         }

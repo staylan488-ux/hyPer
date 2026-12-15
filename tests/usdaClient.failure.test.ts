@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const supabaseMock = vi.hoisted(() => ({ functions: { invoke: vi.fn() } }));
 vi.mock('@/lib/supabase', () => ({ supabase: supabaseMock }));
 
-import { FoodLookupError, foodLookupFailure, searchUsdaFoodsSecure, searchUsdaFoodsSecureStrict } from '@/lib/usdaClient';
+import {
+  FoodLookupError,
+  foodLookupFailure,
+  searchFatSecretFoodsSecure,
+  searchUsdaFoodsSecure,
+  searchUsdaFoodsSecureStrict,
+} from '@/lib/usdaClient';
 
 // What supabase-js hands back for each way a function call can fail.
 const noAnswer = { name: 'FunctionsFetchError', message: 'Failed to send a request to the Edge Function', context: new TypeError('Network request failed') };
@@ -49,5 +55,38 @@ describe('why a food search failed', () => {
   it('still answers the photo flow with no foods rather than throwing', async () => {
     supabaseMock.functions.invoke.mockResolvedValue({ data: null, error: answered(502) });
     await expect(searchUsdaFoodsSecure('kiwi')).resolves.toEqual([]);
+  });
+
+  it('reads typed JSON directly from food-lookup without JSON.stringify or JSON.parse round-trips', async () => {
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    supabaseMock.functions.invoke.mockResolvedValueOnce({
+      data: {
+        foods: [
+          {
+            fdcId: 12345,
+            description: 'Kiwi, green, raw',
+            foodNutrients: [
+              { nutrientId: 1008, unitName: 'KCAL', value: 61 },
+              { nutrientId: 1003, unitName: 'G', value: 1.1 },
+              { nutrientId: 1005, unitName: 'G', value: 14.7 },
+              { nutrientId: 1004, unitName: 'G', value: 0.5 },
+            ],
+          },
+        ],
+      },
+      error: null,
+    });
+    const foods = await searchUsdaFoodsSecure('kiwi');
+    expect(foods).toHaveLength(1);
+    expect(foods[0]).toMatchObject({ name: 'Kiwi, green, raw', calories: 61 });
+
+    supabaseMock.functions.invoke.mockResolvedValueOnce({ data: { configured: false }, error: null });
+    await expect(searchFatSecretFoodsSecure('yogurt')).resolves.toBeNull();
+
+    expect(stringifySpy).not.toHaveBeenCalled();
+    expect(parseSpy).not.toHaveBeenCalled();
+    stringifySpy.mockRestore();
+    parseSpy.mockRestore();
   });
 });

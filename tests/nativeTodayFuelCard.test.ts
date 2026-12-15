@@ -109,7 +109,7 @@ async function open() {
     'expo-router': { router, Stack: { Screen: Empty } },
     'expo-symbols': { SymbolView },
     'react-native': { Pressable, RefreshControl: Empty, View: Wrap },
-    'react-native-reanimated': { default: { View: Wrap } },
+    'react-native-reanimated': { default: { View: Wrap }, useAnimatedScrollHandler: () => () => {} },
     '@/lib/todayModel': todayModel,
     '@/types': types,
     '@/lib/fuelSummary': fuelSummary,
@@ -143,7 +143,7 @@ async function open() {
     '~/components/Tally': { Tally: Empty },
     '~/components/Row': { Hairline: Empty, Row },
     '~/components/Section': { Section },
-    '~/components/TabScroll': { TabScroll: Wrap },
+    '~/components/TabScroll': { scrolledFromRest: (offset: number) => offset + 165, TabScroll: Wrap },
     '~/components/Track': { Track: Empty },
     '~/components/WeekCheckInRow': { WeekCheckInRow: Empty },
     '~/lib/weekCheckInDay': { isCheckInToday: () => false },
@@ -161,7 +161,7 @@ async function open() {
     '~/lib/openTrain': { openTrain: () => undefined },
     '~/lib/fuel': { today: () => DAY, todayTotalsShown, useFuelStore: fuelStore },
     '~/lib/motion': { figureLayout: undefined },
-    '~/lib/session': { useNow: () => Date.now(), usePreviousHistory: () => ({}), usePreviousStarts: () => ({}), useSessionModel: () => null },
+    '~/lib/session': { usePreviousHistory: () => ({}), usePreviousStarts: () => ({}), useSessionModel: () => null },
     '~/lib/setTargets': nativeSetTargets,
     '~/lib/today': { useTodayPlan: () => ({ hero: { kind: 'rest' }, next: null, ...week }) },
     '~/theme/blanc': { space: { gutter: 20, labelPad: 18, group: 40 }, useBlanc: () => ({ pressed: '#E7E6E1', upcoming: '#707069' }), figureLead: () => 0, restingFigure: {} },
@@ -205,6 +205,17 @@ describe('Today’s corner mark', () => {
     act(() => root.unmount());
     root = createRoot(host);
     expect(markAtRest.value).toBe(1);
+  });
+
+  it('formats the header date from the current day key without a polling timer', async () => {
+    const spy = vi.spyOn(globalThis, 'setInterval');
+    try {
+      await open();
+      expect(shown()).toContain('Wednesday, November 4');
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

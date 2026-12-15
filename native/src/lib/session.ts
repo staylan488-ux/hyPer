@@ -10,14 +10,14 @@ import { fetchMovementSets } from '@/lib/movementHistory';
 import type { PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import { fetchPreviousMovementNotes, fetchPreviousTraining, type PreviousMovementNotes } from '@/lib/previousSetTargets';
 import type { MovementHistoryMap, RepRange } from '@/lib/setTargets';
-import type { Exercise } from '@/types';
+import type { Exercise, Split, Workout } from '@/types';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
 import { haptics } from './haptics';
 import { sessionModelCache, type SessionModel } from './sessionModel';
 
-export type { Movement, SessionModel } from './sessionModel';
+export { isLiveWorkout, type Movement, type SessionModel } from './sessionModel';
 
 /** The movement the person chose to work on next, if not the first unfinished one. */
 export const useFocusStore = create<{ exerciseId: string | null; focus: (id: string | null) => void }>((set) => ({
@@ -45,17 +45,19 @@ export const usePendingSkips = create<{ workoutId: string | null; skips: Record<
   skips: {},
 }));
 
+const NO_SPLITS: Split[] = [];
 const NO_SKIPS: Record<string, boolean> = {};
+const isActiveWorkout = (workout: Workout | null | undefined): workout is Workout => Boolean(workout && !workout.completed);
 
 // One build of the model per change, shared by every screen that shows it.
 const sharedSessionModel = sessionModelCache();
 
 export function useSessionModel(): SessionModel | null {
-  const workout = useAppStore((state) => state.currentWorkout);
-  const split = useAppStore((state) => state.activeSplit);
-  const splits = useAppStore((state) => state.splits);
-  const plan = useAppStore((state) => state.currentWorkoutDayPlan);
-  const focused = useFocusStore((state) => state.exerciseId);
+  const workout = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.currentWorkout : null));
+  const split = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.activeSplit : null));
+  const splits = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.splits : NO_SPLITS));
+  const plan = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.currentWorkoutDayPlan : null));
+  const focused = useFocusStore((state) => (workout ? state.exerciseId : null));
   const skips = usePendingSkips((state) => (workout && state.workoutId === workout.id ? state.skips : NO_SKIPS));
   return sharedSessionModel(workout, { split, splits, plan, skips }, focused);
 }
@@ -77,8 +79,8 @@ export function liveSessionModel(): SessionModel | null {
  * leaves the store without one otherwise.
  */
 export function useWorkoutDayPlan() {
-  const workoutId = useAppStore((state) => state.currentWorkout?.id ?? null);
-  const planWorkoutId = useAppStore((state) => state.currentWorkoutDayPlan?.workout_id ?? null);
+  const workoutId = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.currentWorkout.id : null));
+  const planWorkoutId = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.currentWorkoutDayPlan?.workout_id ?? null : null));
   useEffect(() => {
     if (workoutId && planWorkoutId !== workoutId) void useAppStore.getState().fetchCurrentWorkoutDayPlan(workoutId);
   }, [workoutId, planWorkoutId]);
@@ -270,24 +272,30 @@ export function useNow(intervalMs = 1000): number {
   return now;
 }
 
+async function startDayWorkout(startWorkout: (dayId: string) => Promise<Workout | null>, dayId: string): Promise<boolean> {
+  try {
+    const workout = await startWorkout(dayId);
+    if (!workout) return false;
+    haptics.success();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Starts a program day's session; the same feedback wherever it is started from. */
 export function useStartSession() {
   const startWorkout = useAppStore((state) => state.startWorkout);
   const [starting, setStarting] = useState<string | null>(null);
   const start = async (dayId: string): Promise<boolean> => {
     setStarting(dayId);
-    try {
-      const workout = await startWorkout(dayId);
-      if (!workout) throw new Error('not started');
-      haptics.success();
-      return true;
-    } catch {
+    const ok = await startDayWorkout(startWorkout, dayId);
+    setStarting(null);
+    if (!ok) {
       haptics.error();
       Alert.alert('Could not start', 'Check your connection and try again.');
-      return false;
-    } finally {
-      setStarting(null);
     }
+    return ok;
   };
   return { starting, start };
 }

@@ -1,5 +1,3 @@
-import type { Session } from '@supabase/supabase-js';
-
 import { supabase } from '@/lib/supabase';
 
 export interface AppleNameParts {
@@ -14,21 +12,6 @@ export function formatAppleFullName(fullName: AppleNameParts | null | undefined)
     .map((part) => (typeof part === 'string' ? part.trim() : ''))
     .filter(Boolean);
   return parts.length > 0 ? parts.join(' ') : null;
-}
-
-/**
- * After a web OAuth Sign in with Apple, hands Apple's refresh token to the
- * server so deleting the account can revoke it. Kept for web/legacy flows;
- * native iOS Sign in with Apple uses exchangeNativeAppleCode below instead.
- */
-export async function rememberAppleRefreshToken(provider: string, session: Session | null | undefined): Promise<void> {
-  const token = session?.provider_refresh_token;
-  if (provider !== 'apple' || !token) return;
-  try {
-    await supabase.rpc('save_apple_refresh_token', { p_refresh_token: token });
-  } catch {
-    // Offline or an older backend without the function: nothing to do.
-  }
 }
 
 /**

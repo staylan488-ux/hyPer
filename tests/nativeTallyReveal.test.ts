@@ -64,9 +64,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+let revealKey = 0;
+
 function reveal(logged: number, total = logged) {
   const marks = Array.from({ length: total }, (_, index) => index < logged);
-  act(() => root.render(createElement(Tally, { marks, current: null, height: 22, drawIn: true, accessibilityLabel: 'sets' })));
+  // Each reveal is a fresh Session complete modal mount.
+  revealKey += 1;
+  act(() => root.render(createElement(Tally, { key: revealKey, marks, current: null, height: 22, drawIn: true, accessibilityLabel: 'sets' })));
   return { spread: Math.max(...delays) - Math.min(...delays), first: Math.min(...delays), last: Math.max(...delays) };
 }
 

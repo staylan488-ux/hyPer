@@ -35,11 +35,11 @@ import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { ChoiceRow, FieldRow, FormNote, type TextField } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { RollingText } from '~/components/RollingText';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
+import { SheetHeader } from '~/components/SheetHeader';
 import { Stepper } from '~/components/Stepper';
 import { speak, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
@@ -76,7 +76,7 @@ export default function TargetsCalculateSheet() {
   if (ready || open) return <Calculator />;
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 48 }}>
-      <SheetHeader />
+      <SheetHeader title="Calculate targets" />
       {profileRead.failed ? (
         <>
           <BlancText variant="footnote" tone="live" style={{ marginHorizontal: 32, marginTop: 24 }} accessibilityRole="alert">
@@ -90,20 +90,6 @@ export default function TargetsCalculateSheet() {
         <ActivityIndicator style={{ marginTop: 48 }} accessibilityLabel="Loading your profile" />
       )}
     </ScrollView>
-  );
-}
-
-function SheetHeader() {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-      <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-      <View style={{ flex: 1, alignItems: 'center' }}>
-        <BlancText variant="headline" accessibilityRole="header">
-          Calculate targets
-        </BlancText>
-      </View>
-      <View style={{ width: 44 }} />
-    </View>
   );
 }
 
@@ -125,7 +111,6 @@ function Calculator() {
   const next = { returnKeyType: 'next' as const, submitBehavior: 'submit' as const };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
   const large = useLargeText();
   const screenReader = useScreenReader();
   const update = (patch: Partial<WizardDraft>) => setDraft((current) => ({ ...current, ...patch }));
@@ -140,11 +125,7 @@ function Calculator() {
   const underAge = draft.age.trim() !== '' && Number.isFinite(typedAge) && typedAge > 0 && typedAge < MIN_AGE;
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
-  useLeaveGuard(dirty && !done, { title: 'Discard these changes?' }, { busy: saving });
-
-  useEffect(() => {
-    if (done) router.replace('/targets-edit');
-  }, [done]);
+  const leave = useLeaveGuard(dirty, { title: 'Discard these changes?' }, { busy: saving });
 
   const save = async () => {
     if (saving || !ready) return;
@@ -173,7 +154,7 @@ function Calculator() {
     }
     haptics.success();
     stageTargets({ ...outcome.targets, source: outcome.source }, { profileSaved: true });
-    setDone(true);
+    leave(() => router.replace('/targets-edit'));
   };
 
   const imperial = draft.unitSystem === 'imperial';
@@ -186,7 +167,7 @@ function Calculator() {
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 48 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-      <SheetHeader />
+      <SheetHeader title="Calculate targets" />
 
       <Section title="You">
         <Label>

@@ -17,39 +17,65 @@ type Style = Record<string, unknown>;
 const flatten = (style: unknown): Style =>
   Array.isArray(style) ? Object.assign({}, ...style.map(flatten)) : style && typeof style === 'object' ? (style as Style) : {};
 
-// Native views drawn as divs carrying what the tally paints: colour, height, width.
-const Host = ({ style, children }: { style?: unknown; children?: ReactNode }) => {
-  const flat = flatten(style);
-  return createElement(
-    'div',
-    {
-      'data-color': flat.backgroundColor as string | undefined,
-      'data-height': flat.height as number | undefined,
-      'data-width': flat.width as number | undefined,
-      'data-closing': flat.position === 'absolute' ? 'true' : undefined,
-    },
-    children,
-  );
-};
+// Native views drawn as divs carrying what the tally paints: colour, effective height, width, and transform metadata.
+function makeHost(animated: boolean) {
+  return function Host({ style, children }: { style?: unknown; children?: ReactNode }) {
+    const flat = flatten(style);
+    const scaleY = Array.isArray(flat.transform)
+      ? (flat.transform.find((entry): entry is { scaleY: number } => typeof entry === 'object' && entry !== null && 'scaleY' in entry)?.scaleY ?? 1)
+      : 1;
+    const height = typeof flat.height === 'number' ? Math.round(flat.height * scaleY * 1e6) / 1e6 : undefined;
+    return createElement(
+      'div',
+      {
+        'data-animated': animated ? 'true' : undefined,
+        'data-color': flat.backgroundColor as string | undefined,
+        'data-height': height,
+        'data-width': flat.width as number | undefined,
+        'data-origin': flat.transformOrigin as string | undefined,
+        'data-closing': flat.position === 'absolute' ? 'true' : undefined,
+      },
+      children,
+    );
+  };
+}
+
+const PlainHost = makeHost(false);
+const AnimatedHost = makeHost(true);
+
+let sharedValueCount = 0;
+let springCount = 0;
+let blancCount = 0;
 
 type TallyProps = { marks: boolean[]; current: number | null; height?: number; compact?: boolean; accessibilityLabel: string };
 
 const { Tally, COMPACT_RISE } = loadNativeModule<{ Tally: (props: TallyProps) => ReactNode; COMPACT_RISE: number }>(
   'components/Tally.tsx',
   {
-    'react-native': { View: Host },
+    'react-native': { View: PlainHost },
     'react-native-reanimated': {
-      default: { View: Host },
+      default: { View: AnimatedHost },
       // Drawn at rest: springs land where they are sent.
       useAnimatedStyle: (style: () => Style) => style(),
-      useSharedValue: (value: number) => ({ value }),
+      useSharedValue: (value: number) => {
+        sharedValueCount += 1;
+        return { value };
+      },
       withDelay: (_ms: number, animation: unknown) => animation,
-      withSpring: (to: number) => to,
+      withSpring: (to: number) => {
+        springCount += 1;
+        return to;
+      },
     },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/haptics': { haptics: { select: () => undefined } },
     // Tokens by name, so a stroke says which one it is drawn in.
-    '~/theme/blanc': { useBlanc: () => ({ ink: 'ink', graphite: 'graphite', mark: 'mark', live: 'live' }) },
+    '~/theme/blanc': {
+      useBlanc: () => {
+        blancCount += 1;
+        return { ink: 'ink', graphite: 'graphite', mark: 'mark', live: 'live' };
+      },
+    },
   },
   { compile: true },
 );
@@ -58,6 +84,9 @@ let root: Root;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  sharedValueCount = 0;
+  springCount = 0;
+  blancCount = 0;
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -109,5 +138,29 @@ describe('the set tally', () => {
     const tally = draw({ marks: [false, false], current: 0, compact: true });
     expect(tally.heights).toEqual([12 + COMPACT_RISE, 12]);
     expect(COMPACT_RISE).toBe(6);
+  });
+
+  it('uses a static View fast-path when current is null without drawIn', () => {
+    const finished = draw({ marks: [true, true, true, true, true, true, false, false], current: null, compact: true });
+    expect(finished.colours).toEqual(['ink', 'ink', 'ink', 'ink', 'ink', 'ink', 'mark', 'mark']);
+    // Only the completed 5-set group has a closing stroke; the 3-set group has none.
+    expect(finished.closings).toEqual(['ink']);
+    expect(host.querySelectorAll('[data-animated="true"]')).toHaveLength(0);
+    expect(sharedValueCount).toBe(0);
+    expect(springCount).toBe(0);
+    expect(blancCount).toBe(1);
+  });
+
+  it('avoids ClosingStroke on partial groups, no-op mount springs, and per-stroke useBlanc calls', () => {
+    const live = draw({ marks: [true, true, false, false], current: 2, compact: true });
+    expect(live.closings).toEqual([]);
+    expect(springCount).toBe(0);
+    expect(blancCount).toBe(1);
+    const strokes = [...host.querySelectorAll<HTMLElement>('[data-color]')];
+    expect(strokes.every((stroke) => stroke.dataset.origin === 'bottom')).toBe(true);
+
+    // Advancing to the next set dispatches springs only for the two strokes whose `next` flipped.
+    act(() => root.render(createElement(Tally, { marks: [true, true, true, false], current: 3, compact: true, accessibilityLabel: 'sets' })));
+    expect(springCount).toBe(2);
   });
 });

@@ -5,15 +5,14 @@
 //   GET  /callback?code&state  — authenticated by the HMAC-signed state
 //   POST {action:'disconnect'} — Supabase JWT required; revokes + deletes tokens
 // Tokens are written only here, with the service role; they never reach the client.
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
+import { corsHeaders, jsonResponse, optionsResponse, requireRequestUser } from '../_shared/http.ts';
 import {
   WHOOP_API_BASE,
   WHOOP_AUTH_URL,
+  WHOOP_FETCH_TIMEOUT_MS,
   WHOOP_SCOPES,
-  corsHeaders,
   exchangeAuthorizationCode,
-  jsonResponse,
   signOAuthState,
   verifyOAuthState,
 } from '../_shared/whoop.ts';
@@ -21,7 +20,6 @@ import { approvalRefusal, isApprovedUser } from '../_shared/approval.ts';
 
 interface OAuthActionRequest {
   action?: 'start' | 'disconnect';
-  returnTo?: string;
 }
 
 function getEnv() {
@@ -47,28 +45,19 @@ function callbackUrl(supabaseUrl: string): string {
 // retired web app's address (APP_BASE_URL) is no longer a destination.
 const APP_RETURN = 'app.hyper.mobile://settings';
 
-function withWhoopStatus(returnTo: string, status: 'connected' | 'error'): string {
-  const url = new URL(returnTo);
-  url.searchParams.set('whoop', status);
-  return url.toString();
-}
-
-async function requireUser(req: Request, supabaseUrl: string, anonKey: string): Promise<string | null> {
-  const authHeader = req.headers.get('Authorization');
-  if (!authHeader) return null;
-
-  const supabase = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) return null;
-  return data.user.id;
+function requireUser(req: Request, supabaseUrl: string, anonKey: string): Promise<string | null> {
+  return requireRequestUser(req, (authHeader) =>
+    createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
+    }),
+  );
 }
 
 async function fetchWhoopUserId(accessToken: string): Promise<string | null> {
   try {
     const response = await fetch(`${WHOOP_API_BASE}/v2/user/profile/basic`, {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(WHOOP_FETCH_TIMEOUT_MS),
     });
     if (!response.ok) return null;
     const profile = (await response.json()) as { user_id?: number | string };
@@ -78,9 +67,9 @@ async function fetchWhoopUserId(accessToken: string): Promise<string | null> {
   }
 }
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return optionsResponse(corsHeaders);
   }
 
   const { env, missing } = getEnv();
@@ -95,7 +84,7 @@ serve(async (req) => {
     const redirectTo = (status: 'connected' | 'error') =>
       new Response(null, {
         status: 302,
-        headers: { ...corsHeaders, Location: withWhoopStatus(APP_RETURN, status) },
+        headers: { ...corsHeaders, Location: `${APP_RETURN}?whoop=${status}` },
       });
 
     try {
@@ -121,16 +110,18 @@ serve(async (req) => {
       const nowIso = new Date().toISOString();
       const expiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString();
 
-      const { error: tokenError } = await service.from('whoop_tokens').upsert({
-        user_id: payload.userId,
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-        expires_at: expiresAt,
-        updated_at: nowIso,
-      });
+      const [{ error: tokenError }, whoopUserId] = await Promise.all([
+        service.from('whoop_tokens').upsert({
+          user_id: payload.userId,
+          access_token: tokens.access_token,
+          refresh_token: tokens.refresh_token,
+          expires_at: expiresAt,
+          updated_at: nowIso,
+        }),
+        fetchWhoopUserId(tokens.access_token),
+      ]);
       if (tokenError) throw tokenError;
 
-      const whoopUserId = await fetchWhoopUserId(tokens.access_token);
       const { error: connectionError } = await service.from('whoop_connections').upsert({
         user_id: payload.userId,
         whoop_user_id: whoopUserId,
@@ -166,7 +157,7 @@ serve(async (req) => {
       'WHOOP connection is temporarily unavailable.',
     );
     if (refusal) return jsonResponse(refusal.body, refusal.status);
-    const state = await signOAuthState(env.stateSecret, userId, 10 * 60 * 1000, APP_RETURN);
+    const state = await signOAuthState(env.stateSecret, userId);
     const authorize = new URL(WHOOP_AUTH_URL);
     authorize.searchParams.set('response_type', 'code');
     authorize.searchParams.set('client_id', env.clientId);
@@ -191,14 +182,17 @@ serve(async (req) => {
         await fetch(`${WHOOP_API_BASE}/v2/user/access`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${tokenRow.access_token}` },
+          signal: AbortSignal.timeout(WHOOP_FETCH_TIMEOUT_MS),
         });
       }
     } catch (error) {
       console.error('whoop revoke failed (continuing with local delete):', error);
     }
 
-    const { error: tokenDeleteError } = await service.from('whoop_tokens').delete().eq('user_id', userId);
-    const { error: connectionDeleteError } = await service.from('whoop_connections').delete().eq('user_id', userId);
+    const [{ error: tokenDeleteError }, { error: connectionDeleteError }] = await Promise.all([
+      service.from('whoop_tokens').delete().eq('user_id', userId),
+      service.from('whoop_connections').delete().eq('user_id', userId),
+    ]);
     if (tokenDeleteError || connectionDeleteError) {
       // Do not report success: the client would show "disconnected" while valid
       // tokens may still be stored, and the next sync would silently resume.

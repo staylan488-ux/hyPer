@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -6,11 +6,11 @@ import { ScrollView, View } from 'react-native';
 import { BAR_CHOICES_LB, describePlates, isBarbellMovement, loadPlates, warmupSteps, type WarmupStep } from '@/lib/warmupPlates';
 import { BlancText } from '~/components/BlancText';
 import { FormNote, MenuRow } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { PlateBar, spokenPlates } from '~/components/PlateBar';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
+import { SheetHeader } from '~/components/SheetHeader';
 import { useLargeText } from '~/lib/accessibility';
 import { formatLoad } from '~/lib/format';
 import { useSessionModel } from '~/lib/session';
@@ -73,20 +73,7 @@ export default function WarmUpSheet() {
 
   const content = (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <BlancText variant="headline" accessibilityRole="header">
-            {title}
-          </BlancText>
-          {movement ? (
-            <BlancText variant="footnote" tone="graphite" numberOfLines={large ? undefined : 1}>
-              {movement.name}
-            </BlancText>
-          ) : null}
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title={title} subtitle={movement?.name} />
 
       {steps.length > 0 ? (
         <Section title="Warm-up sets" style={{ marginTop: 18 }}>

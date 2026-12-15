@@ -15,7 +15,7 @@ vi.mock('@/lib/authDiagnostics', () => ({
 import {
   AUTH_REFRESH_TIMEOUT_MS,
   AUTH_STEP_TIMEOUT_MS,
-  installAuthResume,
+  pauseAuth,
   recoverAuthSession,
   resumeAuth,
 } from '@/lib/authResume';
@@ -111,7 +111,6 @@ describe('resumeAuth', () => {
     await resumeAuth(preview);
     await recoverAuthSession(preview);
     expect(preview.getSession).not.toHaveBeenCalled();
-    expect(installAuthResume(preview)).toBeTypeOf('function');
   });
 });
 
@@ -135,34 +134,11 @@ describe('recoverAuthSession', () => {
   });
 });
 
-describe('installAuthResume', () => {
-  function fakeDocument() {
-    const target = new EventTarget() as EventTarget & { visibilityState: DocumentVisibilityState };
-    target.visibilityState = 'visible';
-    return target;
-  }
-
-  it('pauses on hidden and resumes on visible until disposed', async () => {
-    const doc = fakeDocument();
-    vi.stubGlobal('document', doc);
+describe('pauseAuth', () => {
+  it('stops auto-refresh without throwing', async () => {
     const auth = fakeAuth(20);
-    const dispose = installAuthResume(auth);
-
-    doc.visibilityState = 'hidden';
-    doc.dispatchEvent(new Event('visibilitychange'));
-    await vi.advanceTimersByTimeAsync(0);
+    await pauseAuth(auth, 'background');
     expect(auth.stopAutoRefresh).toHaveBeenCalledTimes(1);
     expect(auth.startAutoRefresh).not.toHaveBeenCalled();
-
-    doc.visibilityState = 'visible';
-    doc.dispatchEvent(new Event('visibilitychange'));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(auth.startAutoRefresh).toHaveBeenCalledTimes(1);
-    expect(auth.refreshSession).toHaveBeenCalledTimes(1);
-
-    dispose();
-    doc.dispatchEvent(new Event('visibilitychange'));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(auth.startAutoRefresh).toHaveBeenCalledTimes(1);
   });
 });

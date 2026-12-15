@@ -21,9 +21,43 @@ import { haptics } from '~/lib/haptics';
 import { space } from '~/theme/blanc';
 
 import { HyperBarcode } from '../../modules/hyper-barcode';
-import { useLogger } from './context';
+import { useLoggerActions, useLoggerState } from './context';
 
 type ScanState = 'starting' | 'idle' | 'looking-up' | 'error';
+
+async function resolveBarcodeSafely(barcode: string, isCurrent: () => boolean) {
+  try {
+    return { ok: true as const, result: await withTimeout(lookupBarcode(barcode, isCurrent), BARCODE_LOOKUP_TIMEOUT_MS, BARCODE_MESSAGES.timeout) };
+  } catch (error) {
+    return { ok: false as const, message: error instanceof Error ? error.message : BARCODE_MESSAGES.failed };
+  }
+}
+
+async function scanWithCameraSafely() {
+  try {
+    const { available } = await withTimeout(
+      HyperBarcode.getAvailability(),
+      BARCODE_AVAILABILITY_TIMEOUT_MS,
+      'The camera did not respond.',
+    );
+    if (!available) return { status: 'unavailable' as const };
+    const scanned = await withTimeout(HyperBarcode.scanBarcode(), BARCODE_SCAN_TIMEOUT_MS, 'The scan timed out.');
+    return { status: 'scanned' as const, rawValue: scanned.rawValue, format: scanned.format };
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'CANCELLED') return { status: 'cancelled' as const };
+    return {
+      status: 'error' as const,
+      cameraBlocked: code === 'SCAN_FAILED',
+      message:
+        code === 'SCAN_FAILED'
+          ? 'The camera stopped. If camera access is off, allow it for hyPer in Settings, then scan again.'
+          : error instanceof Error
+            ? error.message
+            : 'Could not start the scanner.',
+    };
+  }
+}
 
 /**
  * Scan: Scan barcode opens VisionKit's scanner (the camera never opens just
@@ -31,7 +65,8 @@ type ScanState = 'starting' | 'idle' | 'looking-up' | 'error';
  * typed instead. A miss offers to create the product.
  */
 export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string | null) => void }) {
-  const logger = useLogger();
+  const { beginBusy, chooseFood } = useLoggerActions();
+  const { purpose } = useLoggerState();
   const [state, setState] = useState<ScanState>('idle');
   const [message, setMessage] = useState('Scan a barcode or enter its digits.');
   const [available, setAvailable] = useState(true);
@@ -40,7 +75,6 @@ export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string
   const [cameraBlocked, setCameraBlocked] = useState(false);
   // a newer scan, or leaving Scan, drops a late result
   const [gate] = useState(createRequestGate);
-  const { beginBusy, chooseFood } = logger;
   useEffect(() => () => gate.invalidate(), [gate]);
   // Leaving Scan discards its result, so it releases the sheet immediately.
   useEffect(() => {
@@ -64,27 +98,28 @@ export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string
       setState('looking-up');
       setMessage(`Looking up ${barcode}…`);
       const isCurrent = gate.begin();
-      try {
-        const result = await withTimeout(lookupBarcode(barcode, isCurrent), BARCODE_LOOKUP_TIMEOUT_MS, BARCODE_MESSAGES.timeout);
-        if (!isCurrent() || result.status === 'stale') return;
-        if (result.status === 'miss') {
-          haptics.error();
-          setMissed(barcode);
-          setState('error');
-          setMessage(BARCODE_MESSAGES.miss);
-          return;
-        }
-        setState('idle');
-        setMessage(BARCODE_MESSAGES.found);
-        // The review takes this tab's place, so its line is never read.
-        announce(`Found ${result.food.name}`);
-        chooseFood(result.food, { source: 'barcode', barcode, provider: result.provider });
-      } catch (error) {
-        if (!isCurrent()) return;
+      const outcome = await resolveBarcodeSafely(barcode, isCurrent);
+      if (!isCurrent()) return;
+      if (!outcome.ok) {
         haptics.error();
         setState('error');
-        setMessage(error instanceof Error ? error.message : BARCODE_MESSAGES.failed);
+        setMessage(outcome.message);
+        return;
       }
+      const { result } = outcome;
+      if (result.status === 'stale') return;
+      if (result.status === 'miss') {
+        haptics.error();
+        setMissed(barcode);
+        setState('error');
+        setMessage(BARCODE_MESSAGES.miss);
+        return;
+      }
+      setState('idle');
+      setMessage(BARCODE_MESSAGES.found);
+      // The review takes this tab's place, so its line is never read.
+      announce(`Found ${result.food.name}`);
+      chooseFood(result.food, { source: 'barcode', barcode, provider: result.provider });
     },
     [chooseFood, gate],
   );
@@ -93,38 +128,26 @@ export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string
     setCameraBlocked(false);
     setState('starting');
     setMessage('Opening the camera…');
-    try {
-      const { available: ok } = await withTimeout(
-        HyperBarcode.getAvailability(),
-        BARCODE_AVAILABILITY_TIMEOUT_MS,
-        'The camera did not respond.',
-      );
-      if (!ok) {
-        setAvailable(false);
-        setState('idle');
-        setMessage('Barcode scanning is not available on this device. Enter the digits below.');
-        return;
-      }
-      const scanned = await withTimeout(HyperBarcode.scanBarcode(), BARCODE_SCAN_TIMEOUT_MS, 'The scan timed out.');
-      await resolve(scanned.rawValue, scanned.format);
-    } catch (error) {
-      const code = (error as { code?: string } | null)?.code;
-      if (code === 'CANCELLED') {
-        setState('idle');
-        setMessage('Scan a barcode or enter its digits.');
-        return;
-      }
-      haptics.error();
-      setCameraBlocked(code === 'SCAN_FAILED');
-      setState('error');
-      setMessage(
-        code === 'SCAN_FAILED'
-          ? 'The camera stopped. If camera access is off, allow it for hyPer in Settings, then scan again.'
-          : error instanceof Error
-            ? error.message
-            : 'Could not start the scanner.',
-      );
+    const outcome = await scanWithCameraSafely();
+    if (outcome.status === 'unavailable') {
+      setAvailable(false);
+      setState('idle');
+      setMessage('Barcode scanning is not available on this device. Enter the digits below.');
+      return;
     }
+    if (outcome.status === 'cancelled') {
+      setState('idle');
+      setMessage('Scan a barcode or enter its digits.');
+      return;
+    }
+    if (outcome.status === 'error') {
+      haptics.error();
+      setCameraBlocked(outcome.cameraBlocked);
+      setState('error');
+      setMessage(outcome.message);
+      return;
+    }
+    await resolve(outcome.rawValue, outcome.format);
   }, [resolve]);
 
   // Whether this phone can scan at all, asked without opening the camera.
@@ -179,14 +202,14 @@ export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string
       {missed ? (
         <View style={{ paddingHorizontal: space.gutter, marginTop: 18, gap: 12 }}>
           <BlancText variant="secondary">
-            {logger.purpose === 'ingredients'
+            {purpose === 'ingredients'
               ? `No catalog match for barcode ${missed}. Enter the package nutrition to add this ingredient.`
               : `No catalog match for barcode ${missed}. Enter it from the package label once and it will be yours on every future scan.`}
           </BlancText>
           <Capsule
-            title={logger.purpose === 'ingredients' ? 'Enter ingredient manually' : 'Create a saved product'}
+            title={purpose === 'ingredients' ? 'Enter ingredient manually' : 'Create a saved product'}
             variant="quiet"
-            onPress={() => onCreateProduct(logger.purpose === 'ingredients' ? null : missed)}
+            onPress={() => onCreateProduct(purpose === 'ingredients' ? null : missed)}
           />
         </View>
       ) : null}

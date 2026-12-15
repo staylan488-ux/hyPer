@@ -3,7 +3,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMockClient } from '@/preview/mockSupabase';
 import { previewTables } from '@/preview/previewData';
 
-vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => client.from(table) } }));
+const spy = vi.hoisted(() => ({ fromCount: 0 }));
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: {
+    auth: { getSession: () => client.auth.getSession() },
+    from: (table: string) => {
+      spy.fromCount += 1;
+      return client.from(table);
+    },
+  },
+}));
 
 import {
   buildMovementHistory,
@@ -11,6 +21,7 @@ import {
   fetchMovementSets,
   fetchPriorRecords,
   findNewRecords,
+  invalidateMovementHistoryCache,
   type MovementRecords,
   type MovementSetRow,
 } from '@/lib/movementHistory';
@@ -191,6 +202,39 @@ describe('the movement read', () => {
     const records = await fetchPriorRecords([String(someSet.exercise_id), 'never-done'], 'w_current');
     expect(records![String(someSet.exercise_id)].estMax).not.toBeNull();
     expect(records!['never-done']).toEqual({ estMax: null, heaviest: null, mostReps: null });
+  });
+
+  it('filters by the signed-in user via inner workout join and caches per exercise until invalidated', async () => {
+    invalidateMovementHistoryCache();
+    const someSet = previewTables.sets.find((row) => String(row.id).startsWith('wsh'))!;
+    const exerciseId = String(someSet.exercise_id);
+    // Inject another tenant's workout and set for the same shared exercise.
+    previewTables.workouts.push({ id: 'w-other-user', user_id: 'other-user', date: '2026-10-01', completed: true });
+    previewTables.sets.push({ id: 'set-other-user', workout_id: 'w-other-user', exercise_id: exerciseId, set_number: 1, weight: 999, reps: 10, completed: true });
+    try {
+      spy.fromCount = 0;
+      const first = await fetchMovementSets([exerciseId]);
+      expect(first!.some((row) => row.id === 'set-other-user')).toBe(false);
+      expect(spy.fromCount).toBe(1);
+
+      // Repeat and beforeDate subset reads hit the in-memory cache (0 DB reads).
+      const second = await fetchMovementSets([exerciseId]);
+      expect(second).toEqual(first);
+      expect(spy.fromCount).toBe(1);
+
+      const earlier = await fetchMovementSets([exerciseId], { beforeDate: '2000-01-01' });
+      expect(earlier).toEqual([]);
+      expect(spy.fromCount).toBe(1);
+
+      // Invalidating clears the cache so the next read hits the backend.
+      invalidateMovementHistoryCache();
+      await fetchMovementSets([exerciseId]);
+      expect(spy.fromCount).toBe(2);
+    } finally {
+      previewTables.workouts = previewTables.workouts.filter((row) => row.id !== 'w-other-user');
+      previewTables.sets = previewTables.sets.filter((row) => row.id !== 'set-other-user');
+      invalidateMovementHistoryCache();
+    }
   });
 });
 

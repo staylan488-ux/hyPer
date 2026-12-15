@@ -1,8 +1,7 @@
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { accessibilityLabel, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { endOfDay, format, parseISO } from 'date-fns';
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Keyboard, ScrollView, View } from 'react-native';
 
 import { convertWeighInDraft, lastWeighInLabel, parseWeighIn } from '@/lib/bodyWeightSummary';
@@ -11,8 +10,8 @@ import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FigureInput } from '~/components/FigureInput';
 import { PickerRow } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
+import { SheetHeader } from '~/components/SheetHeader';
 import { useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
@@ -39,13 +38,12 @@ export default function LogWeightSheet() {
   const [error, setError] = useState<string | null>(null);
   // A save that failed (not a number to fix) makes the button Retry.
   const [saveFailed, setSaveFailed] = useState(false);
-  const [saved, setSaved] = useState(false);
   const large = useLargeText();
   // A number to fix or a save that failed shows under the figure, away from Save.
   useAnnounce(error);
 
   // A typed number holds the sheet: closing asks before it goes.
-  useLeaveGuard(draft.trim() !== '' && !saved, { title: 'Discard this weigh-in?' }, { busy: saving });
+  const leave = useLeaveGuard(draft.trim() !== '', { title: 'Discard this weigh-in?' }, { busy: saving });
 
   const switchUnit = (next: WeightUnit) => {
     if (next === unit) return;
@@ -74,25 +72,13 @@ export default function LogWeightSheet() {
       return;
     }
     haptics.success();
-    setSaved(true);
+    leave();
   };
-  // Closes once the guard has seen the saved state.
-  useEffect(() => {
-    if (saved) router.back();
-  }, [saved]);
 
   return (
     // The sheet fits its content; at the accessibility text sizes that can pass the screen, so it scrolls.
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 28 }} keyboardShouldPersistTaps="handled" scrollEnabled={large}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <BlancText variant="headline" accessibilityRole="header">
-            Log weight
-          </BlancText>
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title="Log weight" />
 
       <View style={{ paddingHorizontal: space.inset, paddingTop: 18 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>

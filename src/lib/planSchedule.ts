@@ -1,5 +1,7 @@
-import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
+import { addDays, differenceInCalendarDays, parseISO } from 'date-fns';
 
+import { localDateKey } from '@/lib/dates';
+import { isLocalDev } from '@/lib/env';
 import type { SplitDay } from '@/types';
 import { supabase } from '@/lib/supabase';
 
@@ -27,7 +29,7 @@ function keyFor(userId: string, splitId: string): string {
 export function defaultStartDate(): string {
   const now = new Date();
   const start = now.getHours() >= 20 ? addDays(now, 1) : now;
-  return format(start, 'yyyy-MM-dd');
+  return localDateKey(start);
 }
 
 export function defaultWeekdays(daysPerWeek: number): number[] {
@@ -269,7 +271,7 @@ async function writeToDB(userId: string, schedule: PlanSchedule, observed?: Plan
     if (!error && observed !== undefined && !result.data) return 'failed';
     if (!error) return 'saved';
     if (PERMANENT_SAVE_ERRORS.has((error as { code?: string }).code ?? '')) {
-      if (import.meta.env.DEV) console.warn('Plan schedule cannot be saved to the cloud', error);
+      if (isLocalDev()) console.warn('Plan schedule cannot be saved to the cloud', error);
       return 'rejected';
     }
     return 'failed';
@@ -418,6 +420,175 @@ export function buildScheduleCycle(splitDays: SplitDay[], schedule: PlanSchedule
   return cycle;
 }
 
+/** Index of the last sorted item with `date <= dateKey`, or -1 if none. */
+function lastIndexOnOrBefore<T extends { date: string }>(items: readonly T[], dateKey: string): number {
+  let low = 0;
+  let high = items.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    if (items[mid].date <= dateKey) {
+      found = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return found;
+}
+
+/** Count of sorted ISO date strings strictly before `dateKey`. */
+function countBefore(sortedDates: readonly string[], dateKey: string): number {
+  let low = 0;
+  let high = sortedDates.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (sortedDates[mid] < dateKey) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/**
+ * Precomputes split-day lookup maps, sorted completion history, and fixed-cycle
+ * anchor checkpoints so resolving multiple calendar dates does not re-filter,
+ * re-sort, or rebuild the cycle on every date.
+ */
+export function createScheduleResolver(
+  splitDays: SplitDay[],
+  schedule: PlanSchedule,
+  completedWorkoutsSinceStart: number,
+  history: ScheduleWorkout[] = [],
+  adaptiveEnabled = true,
+): (date: Date) => SplitDay | null {
+  if (splitDays.length === 0) return () => null;
+
+  const splitDayIndexById = new Map<string, number>();
+  for (let index = 0; index < splitDays.length; index += 1) {
+    if (!splitDayIndexById.has(splitDays[index].id)) {
+      splitDayIndexById.set(splitDays[index].id, index);
+    }
+  }
+
+  const updatedAtMs = schedule.updatedAt ? Date.parse(schedule.updatedAt) : null;
+  const relevant: Array<{ workout: ScheduleWorkout; date: string; createdAtMs: number }> = [];
+  const legacyDates: string[] = [];
+
+  for (const workout of history) {
+    if (!workout.completed || workout.date < schedule.startDate) continue;
+    const createdAtMs = Date.parse(workout.created_at);
+    if (updatedAtMs === null || createdAtMs < updatedAtMs) {
+      legacyDates.push(workout.date);
+    }
+    if (
+      workout.split_day_id != null
+      && splitDayIndexById.has(workout.split_day_id)
+      // An explicit schedule edit takes precedence over sessions already started.
+      && (updatedAtMs === null || createdAtMs >= updatedAtMs)
+    ) {
+      relevant.push({ workout, date: workout.date, createdAtMs });
+    }
+  }
+
+  relevant.sort((a, b) => a.date.localeCompare(b.date)
+    || (a.createdAtMs - b.createdAtMs)
+    || a.workout.id.localeCompare(b.workout.id));
+
+  if (schedule.mode === 'flex') {
+    legacyDates.sort();
+    const relevantDates = relevant.map((entry) => entry.date);
+    const usesUnboundedLegacyCount = schedule.flexAnchorIndex === undefined && !schedule.updatedAt;
+    const hasHistory = history.length > 0;
+
+    return (date: Date): SplitDay | null => {
+      const dateKey = localDateKey(date);
+      if (dateKey < schedule.startDate) return null;
+
+      if (adaptiveEnabled) {
+        const lastIndex = lastIndexOnOrBefore(relevant, dateKey);
+        if (lastIndex >= 0) {
+          const last = relevant[lastIndex];
+          const index = splitDayIndexById.get(last.workout.split_day_id!)!;
+          // Flexible schedules have no saved rest rhythm and still wait for completion.
+          return splitDays[(index + (last.date < dateKey ? 1 : 0)) % splitDays.length];
+        }
+      }
+
+      // Existing flex saves compensated anchorDay by the completed-session count.
+      // Preserve that representation until the user explicitly edits the schedule.
+      const legacyCount = hasHistory ? countBefore(legacyDates, dateKey) : completedWorkoutsSinceStart;
+      // With adaptation off, each completion advances the saved order by one;
+      // the identity of a manually chosen day does not move the sequence.
+      const completedOffset = adaptiveEnabled || usesUnboundedLegacyCount
+        ? 0
+        : countBefore(relevantDates, dateKey);
+      const index = normalizeBySize(
+        (schedule.flexAnchorIndex ?? ((schedule.anchorDay ?? 0) + legacyCount)) + completedOffset,
+        splitDays.length,
+      );
+      return splitDays[index];
+    };
+  }
+
+  const cycle = buildScheduleCycle(splitDays, schedule);
+  if (!cycle.length) return () => null;
+
+  const cycleIndicesByDayId = new Map<string, number[]>();
+  for (let index = 0; index < cycle.length; index += 1) {
+    const day = cycle[index];
+    if (!day) continue;
+    const indices = cycleIndicesByDayId.get(day.id);
+    if (indices) indices.push(index);
+    else cycleIndicesByDayId.set(day.id, [index]);
+  }
+
+  const start = parseISO(schedule.startDate);
+  // Day 1 is the first saved weekday on/before the plan's start date.
+  const baseAnchorDate = addDays(start, -normalizeBySize(start.getDay() - schedule.weekdays[0], 7));
+  const anchors: Array<{ date: string; anchorDate: Date; anchorIndex: number }> = [];
+
+  if (adaptiveEnabled && relevant.length > 0) {
+    let anchorDate = baseAnchorDate;
+    let anchorIndex = 0;
+    for (const { workout } of relevant) {
+      const performedDate = parseISO(workout.date);
+      const expectedIndex = normalizeBySize(
+        anchorIndex + differenceInCalendarDays(performedDate, anchorDate),
+        cycle.length,
+      );
+      const candidates = cycleIndicesByDayId.get(workout.split_day_id!) ?? [];
+      // A split day can occur more than once in a multiweek cycle. Choose the
+      // nearest occurrence; prefer forward on ties, without reordering the split.
+      let bestIndex = candidates[0];
+      let bestDist = Infinity;
+      let bestForward = Infinity;
+      for (const candidate of candidates) {
+        const forward = normalizeBySize(candidate - expectedIndex, cycle.length);
+        const backward = normalizeBySize(expectedIndex - candidate, cycle.length);
+        const dist = Math.min(forward, backward);
+        if (dist < bestDist || (dist === bestDist && forward < bestForward)) {
+          bestDist = dist;
+          bestForward = forward;
+          bestIndex = candidate;
+        }
+      }
+      anchorIndex = bestIndex;
+      anchorDate = performedDate;
+      anchors.push({ date: workout.date, anchorDate, anchorIndex });
+    }
+  }
+
+  return (date: Date): SplitDay | null => {
+    const dateKey = localDateKey(date);
+    if (dateKey < schedule.startDate) return null;
+    const checkpointIndex = anchors.length > 0 ? lastIndexOnOrBefore(anchors, dateKey) : -1;
+    const anchor = checkpointIndex >= 0 ? anchors[checkpointIndex] : null;
+    const anchorDate = anchor ? anchor.anchorDate : baseAnchorDate;
+    const anchorIndex = anchor ? anchor.anchorIndex : 0;
+    return cycle[normalizeBySize(anchorIndex + differenceInCalendarDays(date, anchorDate), cycle.length)];
+  };
+}
+
 export function plannedDayForDate(
   date: Date,
   splitDays: SplitDay[],
@@ -426,62 +597,7 @@ export function plannedDayForDate(
   history: ScheduleWorkout[] = [],
   adaptiveEnabled = true,
 ): SplitDay | null {
-  if (splitDays.length === 0) return null;
-  const dateKey = format(date, 'yyyy-MM-dd');
-  if (dateKey < schedule.startDate) return null;
-
-  const relevant = history.filter((workout) => (
-    workout.completed && workout.date >= schedule.startDate && workout.date <= dateKey
-    && splitDays.some((day) => day.id === workout.split_day_id)
-    // An explicit schedule edit takes precedence over sessions already started.
-    && (!schedule.updatedAt || Date.parse(workout.created_at) >= Date.parse(schedule.updatedAt))
-  )).sort((a, b) => a.date.localeCompare(b.date)
-    || Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
-
-  if (schedule.mode === 'flex') {
-    const last = relevant.at(-1);
-    if (adaptiveEnabled && last) {
-      const index = splitDays.findIndex((day) => day.id === last.split_day_id);
-      // Flexible schedules have no saved rest rhythm and still wait for completion.
-      return splitDays[(index + (last.date < dateKey ? 1 : 0)) % splitDays.length];
-    }
-    // Existing flex saves compensated anchorDay by the completed-session count.
-    // Preserve that representation until the user explicitly edits the schedule.
-    const legacyCount = history.length ? history.filter((workout) => (
-      workout.completed && workout.date >= schedule.startDate && workout.date < dateKey
-      && (!schedule.updatedAt || Date.parse(workout.created_at) < Date.parse(schedule.updatedAt))
-    )).length : completedWorkoutsSinceStart;
-    // With adaptation off, each completion advances the saved order by one;
-    // the identity of a manually chosen day does not move the sequence.
-    const usesUnboundedLegacyCount = schedule.flexAnchorIndex === undefined && !schedule.updatedAt;
-    const completedOffset = adaptiveEnabled || usesUnboundedLegacyCount
-      ? 0 : relevant.filter((workout) => workout.date < dateKey).length;
-    const index = normalizeBySize((schedule.flexAnchorIndex ?? ((schedule.anchorDay ?? 0) + legacyCount)) + completedOffset, splitDays.length);
-    return splitDays[index];
-  }
-
-  const cycle = buildScheduleCycle(splitDays, schedule);
-  if (!cycle.length) return null;
-  const start = parseISO(schedule.startDate);
-  // Day 1 is the first saved weekday on/before the plan's start date.
-  let anchorDate = addDays(start, -normalizeBySize(start.getDay() - schedule.weekdays[0], 7));
-  let anchorIndex = 0;
-  for (const workout of adaptiveEnabled ? relevant : []) {
-    const performedDate = parseISO(workout.date);
-    const expectedIndex = normalizeBySize(anchorIndex + differenceInCalendarDays(performedDate, anchorDate), cycle.length);
-    const candidates = cycle.flatMap((day, index) => day?.id === workout.split_day_id ? [index] : []);
-    // A split day can occur more than once in a multiweek cycle. Choose the
-    // nearest occurrence; prefer forward on ties, without reordering the split.
-    const distance = (index: number) => Math.min(
-      normalizeBySize(index - expectedIndex, cycle.length),
-      normalizeBySize(expectedIndex - index, cycle.length),
-    );
-    candidates.sort((a, b) => distance(a) - distance(b)
-      || normalizeBySize(a - expectedIndex, cycle.length) - normalizeBySize(b - expectedIndex, cycle.length));
-    anchorIndex = candidates[0];
-    anchorDate = performedDate;
-  }
-  return cycle[normalizeBySize(anchorIndex + differenceInCalendarDays(date, anchorDate), cycle.length)];
+  return createScheduleResolver(splitDays, schedule, completedWorkoutsSinceStart, history, adaptiveEnabled)(date);
 }
 
 /** Read all matching completions, including anchors before the visible week. */

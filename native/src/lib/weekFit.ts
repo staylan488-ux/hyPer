@@ -6,9 +6,6 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 
-import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
-import { usePlanSchedule } from '@/hooks/usePlanSchedule';
-import { useScheduleWorkouts } from '@/hooks/useScheduleWorkouts';
 import type { SessionMovementSets } from '@/lib/addSuggestions';
 import { plannedWeekDays, programVolume, type MuscleSets } from '@/lib/muscleVolume';
 import { readWeekSetsBesides } from '@/lib/weekSetsRead';
@@ -17,7 +14,7 @@ import { useAuthStore } from '@/stores/authStore';
 
 import { useAccountDay, useWorkoutsRevision } from './accountData';
 import type { SessionModel } from './sessionModel';
-import { useScheduleRevision } from './today';
+import { useTodayPlan } from './today';
 
 export type WeekFit = {
   /** Finished sets this week outside the live workout, per muscle. */
@@ -31,11 +28,18 @@ const EMPTY: State = { workoutId: null, elsewhere: null, planned: null, plannedK
 
 export const useWeekFitStore = create<State>(() => EMPTY);
 
+/** Clears the cached live-workout week fit on sign-out. */
+export function resetWeekFit(): void {
+  useWeekFitStore.setState(EMPTY);
+}
+
 const forWorkout = (state: State, workoutId: string): State => (state.workoutId === workoutId ? state : { ...EMPTY, workoutId });
 
 /**
  * Mounted with the live workout (Train): reads the week once, and again when
- * finished workouts change elsewhere (History) or the day turns.
+ * finished workouts change elsewhere (History) or the day turns. Reuses the
+ * shared useTodayPlan() schedule and completions instead of firing duplicate
+ * Supabase reads.
  */
 export function useWeekFitLookup(session: SessionModel): void {
   const workoutId = session.workoutId;
@@ -58,14 +62,10 @@ export function useWeekFitLookup(session: SessionModel): void {
     };
   }, [userId, workoutId, dayKey, workoutsRevision]);
 
-  // The planned week, from the same inputs Progress plans it with.
+  // The planned week, from the same shared plan Progress plans it with.
   const activeSplit = useAppStore((state) => state.activeSplit);
   const workoutMode = useAppStore((state) => state.workoutMode);
-  const currentWorkout = useAppStore((state) => state.currentWorkout);
-  const adaptiveSchedulingEnabled = useAdaptiveSplitScheduling();
-  const scheduleRevision = useScheduleRevision((state) => state.revision);
-  const { schedule, loading: scheduleLoading } = usePlanSchedule(userId ?? undefined, activeSplit?.id, scheduleRevision);
-  const { workouts: scheduleWorkouts, loading: completionsLoading } = useScheduleWorkouts(userId, activeSplit, schedule, currentWorkout, adaptiveSchedulingEnabled, workoutsRevision);
+  const { schedule, scheduleWorkouts, adaptiveSchedulingEnabled, aheadKnown } = useTodayPlan();
   const hasPlan = workoutMode !== 'flexible' && Boolean(activeSplit?.days.length);
   const planned = useMemo(
     () => (hasPlan && activeSplit
@@ -75,7 +75,7 @@ export function useWeekFitLookup(session: SessionModel): void {
       : null),
     [hasPlan, activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey],
   );
-  const settled = !hasPlan || (!scheduleLoading && !completionsLoading);
+  const settled = !hasPlan || aheadKnown;
   useEffect(() => {
     if (settled) useWeekFitStore.setState((state) => ({ ...forWorkout(state, workoutId), planned, plannedKnown: true }));
   }, [workoutId, settled, planned]);

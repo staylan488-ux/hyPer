@@ -16,44 +16,85 @@ import UIKit
 // New here: lap and sprint cues played natively (RunCuePlayer), since the
 // JavaScript keeps running while the screen is locked.
 public final class HyperRunModule: Module {
+  private var recorderWired = false
+
+  /// Main queue. Lazily wires event emission for this module instance and
+  /// restores the persisted run trace on the first run-module call instead of
+  /// initializing CoreLocation / CoreMotion during cold start.
+  private func ensureLoaded() -> RunRecorder {
+    let recorder = RunRecorder.shared
+    if !recorderWired {
+      recorderWired = true
+      recorder.emit = { [weak self] name, body in
+        self?.sendEvent(name, body)
+      }
+    }
+    recorder.load()
+    return recorder
+  }
+
   public func definition() -> ModuleDefinition {
     Name("HyperRun")
 
     Events("locationSample", "locationError", "runControl")
 
-    OnCreate {
-      let recorder = RunRecorder.shared
-      recorder.emit = { [weak self] name, body in
-        self?.sendEvent(name, body)
-      }
-      DispatchQueue.main.async { recorder.load() }
-    }
-
-    AsyncFunction("requestPermissions") { (promise: Promise) in
-      DispatchQueue.main.async { RunRecorder.shared.requestPermissions(promise) }
-    }
-
-    AsyncFunction("startRecording") { (options: [String: Any], promise: Promise) in
-      DispatchQueue.main.async { RunRecorder.shared.startRecording(options, promise) }
-    }
-
-    AsyncFunction("stopRecording") { (options: [String: Any]?, promise: Promise) in
-      DispatchQueue.main.async { RunRecorder.shared.stopRecording(discard: (options?["discard"] as? Bool) ?? false, promise) }
-    }
-
-    AsyncFunction("getStatus") { (promise: Promise) in
-      DispatchQueue.main.async { promise.resolve(RunRecorder.shared.status) }
-    }
-
-    AsyncFunction("drainSamples") { (options: [String: Any], promise: Promise) in
+    AsyncFunction("requestPermissions") { [weak self] (promise: Promise) in
       DispatchQueue.main.async {
-        RunRecorder.shared.drainSamples(after: max(0, (options["afterSequence"] as? NSNumber)?.intValue ?? 0), promise)
+        guard let self else {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+          return
+        }
+        self.ensureLoaded().requestPermissions(promise)
       }
     }
 
-    AsyncFunction("drainControls") { (options: [String: Any], promise: Promise) in
+    AsyncFunction("startRecording") { [weak self] (options: [String: Any], promise: Promise) in
       DispatchQueue.main.async {
-        promise.resolve(RunRecorder.shared.drainControls(after: max(0, (options["afterSequence"] as? NSNumber)?.intValue ?? 0)))
+        guard let self else {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+          return
+        }
+        self.ensureLoaded().startRecording(options, promise)
+      }
+    }
+
+    AsyncFunction("stopRecording") { [weak self] (options: [String: Any]?, promise: Promise) in
+      DispatchQueue.main.async {
+        guard let self else {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+          return
+        }
+        self.ensureLoaded().stopRecording(discard: (options?["discard"] as? Bool) ?? false, promise)
+      }
+    }
+
+    AsyncFunction("getStatus") { [weak self] (promise: Promise) in
+      DispatchQueue.main.async {
+        guard let self else {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+          return
+        }
+        promise.resolve(self.ensureLoaded().status)
+      }
+    }
+
+    AsyncFunction("drainSamples") { [weak self] (options: [String: Any], promise: Promise) in
+      DispatchQueue.main.async {
+        guard let self else {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+          return
+        }
+        self.ensureLoaded().drainSamples(after: max(0, (options["afterSequence"] as? NSNumber)?.intValue ?? 0), promise)
+      }
+    }
+
+    AsyncFunction("drainControls") { [weak self] (options: [String: Any], promise: Promise) in
+      DispatchQueue.main.async {
+        guard let self else {
+          promise.reject("UNAVAILABLE", "Run tracking is unavailable.")
+          return
+        }
+        promise.resolve(self.ensureLoaded().drainControls(after: max(0, (options["afterSequence"] as? NSNumber)?.intValue ?? 0)))
       }
     }
 

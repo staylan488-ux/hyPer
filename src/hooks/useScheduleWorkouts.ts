@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import { loadScheduleWorkouts, type PlanSchedule, type ScheduleWorkout } from '@/lib/planSchedule';
 import type { Split, Workout } from '@/types';
 
@@ -22,18 +22,24 @@ export function useScheduleWorkouts(
   const key = JSON.stringify([userId, split?.days.map((day) => day.id), schedule, currentWorkout?.id, currentWorkout?.completed, revision, adaptiveEnabled]);
   const [result, setResult] = useState<{ key: string; workouts: ScheduleWorkout[]; error: boolean } | null>(null);
   const needsHistory = adaptiveEnabled || schedule?.mode === 'flex';
+  const enabled = Boolean(userId && split && schedule && needsHistory);
+  const readWorkouts = useEffectEvent(() => {
+    if (!userId || !split || !schedule) return null;
+    return loadScheduleWorkouts(userId, split.days, schedule);
+  });
   useEffect(() => {
-    if (!userId || !split || !schedule || !needsHistory) return;
+    if (!enabled) return;
+    const pending = readWorkouts();
+    if (!pending) return;
     let cancelled = false;
-    void loadScheduleWorkouts(userId, split.days, schedule)
+    void pending
       .then((workouts) => { if (!cancelled) setResult({ key, workouts, error: false }); })
       .catch((error: unknown) => {
         console.error('Error loading schedule completions:', error);
         if (!cancelled) setResult((previous) => (previous?.key === key && !previous.error ? previous : { key, workouts: [], error: true }));
       });
     return () => { cancelled = true; };
-  }, [userId, split, schedule, key, needsHistory, refreshKey]);
-  const enabled = Boolean(userId && split && schedule && needsHistory);
+  }, [enabled, key, refreshKey]);
   const current = result?.key === key ? result : null;
   return {
     workouts: enabled ? current?.workouts ?? emptyWorkouts : emptyWorkouts,

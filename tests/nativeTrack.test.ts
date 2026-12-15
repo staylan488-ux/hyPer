@@ -53,12 +53,18 @@ afterEach(() => act(() => root.unmount()));
 const draw = async (progress: number) => {
   await act(async () => { root.render(createElement(Track, { progress })); });
 };
-const fillWidth = () => (JSON.parse(host.querySelectorAll('[data-style]')[1].getAttribute('data-style')!) as { width?: string }).width;
+const fillStyle = () => JSON.parse(host.querySelectorAll('[data-style]')[1].getAttribute('data-style')!) as {
+  width?: string;
+  transformOrigin?: string;
+  transform?: { scaleX?: number }[];
+};
+const fillScale = () => fillStyle().transform?.[0]?.scaleX;
 
 describe('Track', () => {
-  it('appears at its value, with no fill from zero', async () => {
+  it('appears at its value via GPU scaleX anchored on the left, with no fill from zero', async () => {
     await draw(0.6);
-    expect(fillWidth()).toBe('60%');
+    expect(fillStyle()).toMatchObject({ width: '100%', transformOrigin: 'left' });
+    expect(fillScale()).toBe(0.6);
     expect(timings).toHaveLength(0);
   });
 
@@ -78,7 +84,7 @@ describe('Track', () => {
 
   it('holds a value past the target at full, and starts there too', async () => {
     await draw(1.4);
-    expect(fillWidth()).toBe('100%');
+    expect(fillScale()).toBe(1);
     expect(timings).toHaveLength(0);
   });
 });

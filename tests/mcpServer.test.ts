@@ -1,8 +1,31 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { decodeMealComposition } from '@/lib/mealComposition';
+import { normalizeAgentAction } from '@/lib/agentActions';
+import {
+  DEVICE_ONLY_FOOD_NAME as CLIENT_DEVICE_ONLY_FOOD_NAME,
+  deviceFoodStub,
+  isDeviceFoodStub,
+} from '@/lib/deviceFoods';
+import {
+  MEAL_COMPOSITION_PREFIX as CLIENT_MEAL_COMPOSITION_PREFIX,
+  createMealIngredient,
+  decodeMealComposition,
+  encodeMealComposition,
+} from '@/lib/mealComposition';
+import {
+  legacyMealTypeForGroup as clientLegacyMealTypeForGroup,
+  normalizeNutritionGroupOrder,
+  nutritionGroupTitle,
+} from '@/lib/nutritionGroups';
+import type { Food, NutritionGroup } from '@/types';
 import { NOT_APPROVED, approvalRefusal } from '../supabase/functions/_shared/approval';
+import {
+  groupTitle as mcpGroupTitle,
+  isDeviceOnlyFoodStub,
+  legacyMealTypeForGroup as mcpLegacyMealTypeForGroup,
+  normalizeGroupOrder as mcpNormalizeGroupOrder,
+} from '../supabase/functions/mcp/tools';
 import {
   FATSECRET_ATTRIBUTION,
   createFatSecretFoodResolver,
@@ -123,10 +146,17 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
           .slice(0, limit);
       },
       async insertFood(food: NewFoodInsert) {
+        const description = food.description ?? null;
+        if (description !== null) {
+          const maxLen = description.startsWith(MEAL_COMPOSITION_PREFIX) ? 65_536 : 4000;
+          if (description.length > maxLen) {
+            throw Object.assign(new Error('new row for relation "foods" violates check constraint "foods_description_size"'), { code: '23514' });
+          }
+        }
         const row: FoodRow = {
           id: nextId(),
           ...food,
-          description: food.description ?? null,
+          description,
           created_at: FIXED_NOW.toISOString(),
         };
         db.foods.push(row);
@@ -135,6 +165,12 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
       async updateFood(userId: string, foodId: string, patch: FoodPatch) {
         const found = db.foods.find((f) => f.id === foodId && f.user_id === callerUserId && f.user_id === userId);
         if (!found) return null;
+        if (typeof patch.description === 'string') {
+          const maxLen = patch.description.startsWith(MEAL_COMPOSITION_PREFIX) ? 65_536 : 4000;
+          if (patch.description.length > maxLen) {
+            throw Object.assign(new Error('new row for relation "foods" violates check constraint "foods_description_size"'), { code: '23514' });
+          }
+        }
         Object.assign(found, patch);
         return { ...found };
       },
@@ -1703,6 +1739,92 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
     expect(db.logs[0].source).toBe('meal_builder');
   });
 
+  it('allows a 15-ingredient composed meal (> 4000 chars) while rejecting plain descriptions > 4000 and compositions > 65536', async () => {
+    const { db, handler } = makeHarness();
+    const fifteenIngredients = Array.from({ length: 15 }, (_, index) => ({
+      name: `Roasted Mediterranean Ingredient #${index + 1} with olive oil and herbs seasoning`,
+      calories: 60 + index * 5,
+      protein: 4 + (index % 5),
+      carbs: 6 + (index % 7),
+      fat: 2 + (index % 3),
+      servings: 1,
+      serving_size: 50,
+      serving_unit: 'g',
+    }));
+
+    const composedRes = await callTool(handler, 'create_food', {
+      name: '15-Ingredient Harvest Bowl',
+      ingredients: fifteenIngredients,
+    });
+    expect(composedRes.rpc.result?.isError).toBeUndefined();
+    const saved = db.foods[0];
+    expect(saved.description?.startsWith(MEAL_COMPOSITION_PREFIX)).toBe(true);
+    expect(saved.description!.length).toBeGreaterThan(4000);
+    expect(saved.description!.length).toBeLessThanOrEqual(65_536);
+    expect(decodeMealComposition(saved.description)?.ingredients).toHaveLength(15);
+    expect(decodeMealCompositionForMcp(saved.description)).toHaveLength(15);
+
+    // Plain descriptions <= 4000 chars pass; > 4000 chars are rejected cleanly.
+    const okPlain = await callTool(handler, 'create_food', {
+      name: 'Notes at cap',
+      calories: 100,
+      protein: 10,
+      carbs: 10,
+      fat: 2,
+      description: 'x'.repeat(4000),
+    });
+    expect(okPlain.rpc.result?.isError).toBeUndefined();
+
+    const tooLongPlain = await callTool(handler, 'create_food', {
+      name: 'Notes over cap',
+      calories: 100,
+      protein: 10,
+      carbs: 10,
+      fat: 2,
+      description: 'x'.repeat(4001),
+    });
+    expect(tooLongPlain.rpc.result?.isError).toBe(true);
+    expect(tooLongPlain.rpc.result?.content?.[0]?.text).toContain('4000');
+
+    // A composed meal flattened past 65,536 chars is rejected before hitting Postgres.
+    const parentIngredients = Array.from({ length: 50 }, (_, index) => ({
+      name: `Long Ingredient ${index + 1} ${'a'.repeat(250)}`,
+      calories: 10,
+      protein: 1,
+      carbs: 1,
+      fat: 0,
+      servings: 1,
+    }));
+    const parentRes = await callTool(handler, 'create_food', {
+      name: 'Large Base Mix',
+      ingredients: parentIngredients,
+    });
+    expect(parentRes.rpc.result?.isError).toBeUndefined();
+    const parentId = (parentRes.rpc.result?.structuredContent as { food: { id: string } }).food.id;
+
+    const oversizedComposed = await callTool(handler, 'create_food', {
+      name: 'Oversized Nested Meal',
+      ingredients: Array.from({ length: 4 }, () => ({ food_id: parentId, servings: 1 })),
+    });
+    expect(oversizedComposed.rpc.result?.isError).toBe(true);
+    expect(oversizedComposed.rpc.result?.content?.[0]?.text).toContain('too many ingredient details');
+  });
+
+  it('keeps the widened foods_description_size CHECK in sync between migration and schema.sql', () => {
+    const migration = readFileSync(
+      new URL('../supabase/migrations/20261212222000_widen_composed_meal_description_size.sql', import.meta.url),
+      'utf8',
+    );
+    const schema = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+    for (const sql of [migration, schema]) {
+      expect(sql).toContain('DROP CONSTRAINT IF EXISTS foods_description_size');
+      expect(sql).toContain("description LIKE 'hyper:meal-composition:v1:%'");
+      expect(sql).toContain('char_length(description) <= 65536');
+      expect(sql).toContain('char_length(description) <= 4000');
+    }
+    expect(schema).not.toContain("('foods', 'description', 4000)");
+  });
+
   it('hydrates FatSecret device-only stubs live in get_day_summary without persisting FatSecret data', async () => {
     const stubFoodId = 'f8888888-8888-4888-8888-888888888881';
     const regularFoodId = 'f8888888-8888-4888-8888-888888888882';
@@ -2163,6 +2285,360 @@ describe('MCP Edge Function module boundaries & security wiring', () => {
     expect(source).toContain('Authorization: `Bearer ${token}`');
     expect(source).toContain('approvalRefusal(service, userId');
     expect(source).not.toContain('createUserRepository(service)');
+    expect(source).toContain('food:foods(');
+    expect(source).toContain('insertFoods(foods: NewFoodInsert[])');
+  });
+});
+
+describe('MCP P1 batching & PostgREST embed optimizations', () => {
+  it('batches food reads (getFoodsByIds) and bulk inserts (insertFoods) across composed meals and multi-item log_food', async () => {
+    const f1 = 'f7000000-0000-4000-8000-000000000001';
+    const f2 = 'f7000000-0000-4000-8000-000000000002';
+    const f3 = 'f7000000-0000-4000-8000-000000000003';
+    const { db, repositoryFor, nextId } = createMemoryDb({
+      foods: [
+        { id: f1, user_id: USER_ID, name: 'Oats', calories: 150, protein: 5, carbs: 27, fat: 3, serving_size: 40, serving_unit: 'g', source: 'custom' },
+        { id: f2, user_id: USER_ID, name: 'Whey', calories: 120, protein: 24, carbs: 3, fat: 1, serving_size: 30, serving_unit: 'g', source: 'custom' },
+        { id: f3, user_id: USER_ID, name: 'Banana', calories: 105, protein: 1.3, carbs: 27, fat: 0.4, serving_size: 1, serving_unit: 'medium', source: 'usda' },
+      ],
+    });
+    const baseRepo = repositoryFor(USER_ID);
+    const spies = {
+      getFoodById: vi.fn(baseRepo.getFoodById),
+      getFoodsByIds: vi.fn(baseRepo.getFoodsByIds),
+      insertFood: vi.fn(baseRepo.insertFood),
+      insertFoods: vi.fn(async (foods: NewFoodInsert[]) => Promise.all(foods.map((f) => baseRepo.insertFood(f)))),
+      getNutritionLogsForDate: vi.fn(baseRepo.getNutritionLogsForDate),
+    };
+    const handler = createMcpHandler({
+      resourceUrl: RESOURCE_URL,
+      authIssuer: AUTH_ISSUER,
+      authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
+      checkApproval: async () => null,
+      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' }),
+      repositoryFor: () => ({ ...baseRepo, ...spies }),
+      now: () => FIXED_NOW,
+      generateId: nextId,
+    });
+
+    // create_food with 3 existing ingredients -> 1 batched getFoodsByIds, 0 getFoodById calls.
+    const created = await callTool(handler, 'create_food', {
+      name: 'Proats',
+      ingredients: [
+        { food_id: f1, servings: 1 },
+        { food_id: f2, servings: 1 },
+        { food_id: f3, servings: 0.5 },
+      ],
+    });
+    expect(created.rpc.result?.isError).toBeUndefined();
+    expect(spies.getFoodById).not.toHaveBeenCalled();
+    expect(spies.getFoodsByIds).toHaveBeenCalledTimes(1);
+    expect(spies.getFoodsByIds).toHaveBeenCalledWith([f1, f2, f3]);
+
+    vi.clearAllMocks();
+
+    // log_food mixing existing items, multiple inline foods, and a composed meal with existing ingredients:
+    // 1 batched getFoodsByIds, 1 bulk insertFoods, 1 getNutritionLogsForDate, 0 getFoodById, 0 single insertFood.
+    const logged = await callTool(handler, 'log_food', {
+      date: '2026-11-22',
+      meal: 'breakfast',
+      items: [
+        { food_id: f3, servings: 1 },
+        { name: 'Coffee', calories: 5, protein: 0, carbs: 1, fat: 0 },
+        { name: 'Toast', calories: 110, protein: 4, carbs: 20, fat: 1.5 },
+        {
+          name: 'Oat Bowl',
+          ingredients: [
+            { food_id: f1, servings: 1 },
+            { food_id: f2, servings: 1 },
+          ],
+        },
+      ],
+    });
+    expect(logged.rpc.result?.isError).toBeUndefined();
+    expect(spies.getFoodById).not.toHaveBeenCalled();
+    expect(spies.getFoodsByIds).toHaveBeenCalledTimes(1);
+    expect(spies.getFoodsByIds).toHaveBeenCalledWith([f3, f1, f2]);
+    expect(spies.insertFood).not.toHaveBeenCalled();
+    expect(spies.insertFoods).toHaveBeenCalledTimes(1);
+    expect(spies.insertFoods.mock.calls[0][0]).toHaveLength(3);
+    expect(spies.getNutritionLogsForDate).toHaveBeenCalledTimes(1);
+    expect(db.logs).toHaveLength(4);
+    expect(logged.rpc.result?.structuredContent?.day_totals).toEqual({
+      calories: 490,
+      protein: 34.3,
+      carbs: 78,
+      fat: 5.9,
+    });
+  });
+
+  it('uses PostgREST-embedded food rows in get_day_summary, update_food_log, and delete_food_log with zero follow-up food queries', async () => {
+    const foodId = 'f8000000-0000-4000-8000-000000000001';
+    const logId = 'c8000000-0000-4000-8000-000000000001';
+    const foodRow: FoodRow = {
+      id: foodId,
+      user_id: USER_ID,
+      name: 'Skyr',
+      calories: 140,
+      protein: 17,
+      carbs: 9,
+      fat: 3,
+      serving_size: 170,
+      serving_unit: 'g',
+      source: 'custom',
+    };
+    const { repositoryFor, nextId } = createMemoryDb({
+      foods: [foodRow],
+      logs: [{
+        id: logId,
+        user_id: USER_ID,
+        date: '2026-11-22',
+        logged_at: '2026-11-22T09:00:00.000Z',
+        food_id: foodId,
+        servings: 1,
+        meal_type: 'breakfast',
+        group_id: null,
+        sort_order: 0,
+        source: 'manual',
+      }],
+    });
+    const baseRepo = repositoryFor(USER_ID);
+    const foodById = new Map<string, FoodRow>([[foodId, foodRow]]);
+    const spies = {
+      getFoodById: vi.fn(baseRepo.getFoodById),
+      getFoodsByIds: vi.fn(baseRepo.getFoodsByIds),
+      getNutritionLogsForDate: vi.fn(async (userId: string, date: string) =>
+        (await baseRepo.getNutritionLogsForDate(userId, date)).map((log) => ({ ...log, food: foodById.get(log.food_id) ?? null })),
+      ),
+      getNutritionLogById: vi.fn(async (userId: string, id: string) => {
+        const log = await baseRepo.getNutritionLogById(userId, id);
+        return log ? { ...log, food: foodById.get(log.food_id) ?? null } : null;
+      }),
+    };
+    const handler = createMcpHandler({
+      resourceUrl: RESOURCE_URL,
+      authIssuer: AUTH_ISSUER,
+      authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
+      checkApproval: async () => null,
+      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' }),
+      repositoryFor: () => ({ ...baseRepo, ...spies }),
+      now: () => FIXED_NOW,
+      generateId: nextId,
+    });
+
+    const summary = await callTool(handler, 'get_day_summary', { date: '2026-11-22' });
+    expect(summary.rpc.result?.structuredContent?.totals).toEqual({ calories: 140, protein: 17, carbs: 9, fat: 3 });
+
+    const updated = await callTool(handler, 'update_food_log', { log_id: logId, servings: 2 });
+    expect(updated.rpc.result?.structuredContent?.day_totals).toEqual({ calories: 280, protein: 34, carbs: 18, fat: 6 });
+
+    const deleted = await callTool(handler, 'delete_food_log', { log_id: logId });
+    expect(deleted.rpc.result?.structuredContent?.day_totals).toEqual({ calories: 0, protein: 0, carbs: 0, fat: 0 });
+
+    // Embedded food eliminated every follow-up foods table query across all 3 tools!
+    expect(spies.getFoodsByIds).not.toHaveBeenCalled();
+    expect(spies.getFoodById).not.toHaveBeenCalled();
+  });
+});
+
+describe('Cross-layer parity between MCP domain helpers and src/lib', () => {
+  it('matches src/lib/deviceFoods isDeviceFoodStub including FATSECRET_ID validation', () => {
+    expect(DEVICE_ONLY_FOOD_NAME).toBe(CLIENT_DEVICE_ONLY_FOOD_NAME);
+
+    const cases: Array<Pick<FoodRow, 'name' | 'source' | 'external_source' | 'external_id'>> = [
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: 'fatsecret', external_id: '12345:67890' },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: null, external_id: '1:2' },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'custom', external_source: 'fatsecret', external_id: '999:888' },
+      // Missing or malformed external_id must NOT be treated as a FatSecret device-only stub
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: 'fatsecret', external_id: null },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: 'fatsecret', external_id: '' },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: 'fatsecret', external_id: '12345' },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: 'fatsecret', external_id: 'abc:def' },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: 'fatsecret', external_id: `${'1'.repeat(21)}:1` },
+      // Real name or non-FatSecret provider
+      { name: 'Greek Yogurt', source: 'fatsecret', external_source: 'fatsecret', external_id: '12345:67890' },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'usda', external_source: 'usda', external_id: '12345:67890' },
+      { name: DEVICE_ONLY_FOOD_NAME, source: 'fatsecret', external_source: 'usda', external_id: '12345:67890' },
+    ];
+
+    for (const candidate of cases) {
+      expect(isDeviceOnlyFoodStub(candidate), JSON.stringify(candidate)).toBe(isDeviceFoodStub(candidate));
+    }
+  });
+
+  it('matches src/lib/mealComposition encoding, decoding, and rejection rules', () => {
+    expect(MEAL_COMPOSITION_PREFIX).toBe(CLIENT_MEAL_COMPOSITION_PREFIX);
+
+    const plainFood: Food = {
+      id: 'f1000000-0000-4000-8000-000000000001',
+      user_id: USER_ID,
+      name: 'Oats',
+      calories: 150,
+      protein: 5,
+      carbs: 27,
+      fat: 3,
+      serving_size: 40,
+      serving_unit: 'g',
+      source: 'custom',
+      fdc_id: null,
+      serving_label: '1/2 cup',
+    };
+    const stubFood: Food = {
+      id: 'f1000000-0000-4000-8000-000000000002',
+      user_id: USER_ID,
+      ...deviceFoodStub('4411:5522'),
+    };
+    const encoded = encodeMealComposition([
+      createMealIngredient(plainFood, 1.5, 'ing-1'),
+      createMealIngredient(stubFood, 1, 'ing-2'),
+    ]);
+
+    const clientDecoded = decodeMealComposition(encoded);
+    const mcpDecoded = decodeMealCompositionForMcp(encoded);
+    expect(clientDecoded?.ingredients).toHaveLength(2);
+    expect(mcpDecoded).toHaveLength(2);
+    expect(mcpDecoded?.[0]).toMatchObject({
+      food_id: plainFood.id,
+      name: 'Oats',
+      servings: 1.5,
+      calories: 225,
+    });
+    expect(mcpDecoded?.[1]).toMatchObject({
+      food_id: stubFood.id,
+      name: DEVICE_ONLY_FOOD_NAME,
+      device_only_stub: true,
+      calories: 0,
+    });
+
+    const malformedPayloads = [
+      null,
+      undefined,
+      'plain text description',
+      `${MEAL_COMPOSITION_PREFIX}not-json`,
+      `${MEAL_COMPOSITION_PREFIX}${JSON.stringify({ version: 2, ingredients: [] })}`,
+      `${MEAL_COMPOSITION_PREFIX}${JSON.stringify({ version: 1, ingredients: [] })}`,
+      // Invalid optional field type (external_id must be string <= 500)
+      `${MEAL_COMPOSITION_PREFIX}${JSON.stringify({
+        version: 1,
+        ingredients: [{ id: 'a', servings: 1, food: { ...plainFood, external_id: 12345 } }],
+      })}`,
+      // Overflowing calories * servings
+      `${MEAL_COMPOSITION_PREFIX}${JSON.stringify({
+        version: 1,
+        ingredients: [{ id: 'a', servings: 1e308, food: { ...plainFood, calories: 1e308 } }],
+      })}`,
+    ];
+    for (const payload of malformedPayloads) {
+      expect(decodeMealComposition(payload)).toBeNull();
+      expect(decodeMealCompositionForMcp(payload)).toBeNull();
+    }
+  });
+
+  it('matches src/lib/nutritionGroups titles, legacy meal types, and ordering', () => {
+    const groups: NutritionGroup[] = [
+      { id: 'g-din', user_id: USER_ID, date: '2026-11-22', kind: 'meal', label: 'dinner', sort_order: 0, created_at: '2026-11-22T01:00:00Z', updated_at: '2026-11-22T01:00:00Z' },
+      { id: 'g-snk1', user_id: USER_ID, date: '2026-11-22', kind: 'snack', label: null, sort_order: 1, created_at: '2026-11-22T02:00:00Z', updated_at: '2026-11-22T02:00:00Z' },
+      { id: 'g-brk', user_id: USER_ID, date: '2026-11-22', kind: 'meal', label: 'breakfast', sort_order: 2, created_at: '2026-11-22T03:00:00Z', updated_at: '2026-11-22T03:00:00Z' },
+      { id: 'g-meal', user_id: USER_ID, date: '2026-11-22', kind: 'meal', label: null, sort_order: 3, created_at: '2026-11-22T04:00:00Z', updated_at: '2026-11-22T04:00:00Z' },
+      { id: 'g-snk2', user_id: USER_ID, date: '2026-11-22', kind: 'snack', label: null, sort_order: 4, created_at: '2026-11-22T05:00:00Z', updated_at: '2026-11-22T05:00:00Z' },
+    ];
+
+    const normalizedClient = normalizeNutritionGroupOrder(groups);
+    const normalizedMcp = mcpNormalizeGroupOrder(groups);
+    expect(normalizedMcp.map((g) => [g.id, g.sort_order])).toEqual(
+      normalizedClient.map((g) => [g.id, g.sort_order]),
+    );
+
+    for (const group of normalizedClient) {
+      expect(mcpGroupTitle(group, normalizedClient)).toBe(nutritionGroupTitle(group, normalizedClient));
+      expect(mcpLegacyMealTypeForGroup(group)).toBe(clientLegacyMealTypeForGroup(group));
+    }
+    expect(mcpLegacyMealTypeForGroup(null)).toBe(clientLegacyMealTypeForGroup(null));
+
+    const singleSnackOnly = [groups[1]];
+    expect(mcpGroupTitle(singleSnackOnly[0], singleSnackOnly)).toBe(nutritionGroupTitle(singleSnackOnly[0], singleSnackOnly));
+  });
+
+  it('emits agent_actions rows that all normalize cleanly through src/lib/agentActions', async () => {
+    const { db, handler } = makeHarness();
+
+    const created = await callTool(handler, 'create_food', {
+      name: 'Protein Shake',
+      calories: 160,
+      protein: 30,
+      carbs: 4,
+      fat: 2,
+    });
+    const foodId = (created.rpc.result?.structuredContent as { food: { id: string } }).food.id;
+
+    await callTool(handler, 'update_food', { food_id: foodId, calories: 170 });
+    const updatedFoodId = db.foods.at(-1)!.id;
+    await callTool(handler, 'update_food', { food_id: updatedFoodId, calories: 180, update_past_logs: true });
+
+    const logged = await callTool(handler, 'log_food', {
+      date: '2026-11-22',
+      meal: 'breakfast',
+      food_id: updatedFoodId,
+      servings: 1,
+    });
+    const logId = (logged.rpc.result?.structuredContent as { entries: Array<{ id: string }> }).entries[0].id;
+
+    await callTool(handler, 'update_food_log', { log_id: logId, servings: 1.5 });
+    await callTool(handler, 'delete_food_log', { log_id: logId });
+    await callTool(handler, 'log_body_weight', { weight: 180, unit: 'lb' });
+
+    expect(db.agentActions).toHaveLength(7);
+    for (const row of db.agentActions) {
+      const normalized = normalizeAgentAction(row);
+      expect(normalized, `tool=${row.tool_name}`).not.toBeNull();
+      expect(normalized?.tool_name).toBe(row.tool_name);
+    }
+  });
+});
+
+describe('Scale migration (RLS InitPlan + composite indexes) and schema.sql sync', () => {
+  const migration = readFileSync(
+    new URL('../supabase/migrations/20261213000000_rls_initplan_and_scale_indexes.sql', import.meta.url),
+    'utf8',
+  );
+  const schema = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+
+  it('keeps all 4 composite/partial scale indexes in sync between migration and schema.sql', () => {
+    const indexPatterns = [
+      /CREATE INDEX IF NOT EXISTS idx_workouts_user_date\s+ON (?:public\.)?workouts\s*\(user_id,\s*date DESC\);/,
+      /CREATE INDEX IF NOT EXISTS idx_workouts_user_open_created_at\s+ON (?:public\.)?workouts\s*\(user_id,\s*created_at DESC\)\s+WHERE NOT completed;/,
+      /CREATE INDEX IF NOT EXISTS idx_sets_workout_exercise_completed\s+ON (?:public\.)?sets\s*\(workout_id,\s*exercise_id\)\s+WHERE completed;/,
+      /CREATE INDEX IF NOT EXISTS idx_foods_user_created_at\s+ON (?:public\.)?foods\s*\(user_id,\s*created_at DESC\);/,
+    ];
+    for (const pattern of indexPatterns) {
+      expect(migration).toMatch(pattern);
+      expect(schema).toMatch(pattern);
+    }
+  });
+
+  it('wraps every RLS policy auth.uid() call in (SELECT auth.uid()) with idempotent DROP/CREATE pairs', () => {
+    const extractPolicies = (sql: string) => [...sql.matchAll(/CREATE POLICY "([^"]+)" ON (?:public\.)?([a-z_]+)[\s\S]*?;/g)];
+
+    const migrationPolicies = extractPolicies(migration);
+    const schemaPolicies = extractPolicies(schema);
+    expect(migrationPolicies.length).toBeGreaterThanOrEqual(80);
+    expect(schemaPolicies.length).toBeGreaterThanOrEqual(90);
+
+    for (const [statement, policyName, tableName] of migrationPolicies) {
+      expect(statement, `migration policy ${tableName}.${policyName}`).toContain('(SELECT auth.uid())');
+      // Strip (SELECT auth.uid()) and confirm no bare auth.uid() remains.
+      expect(statement.replaceAll('(SELECT auth.uid())', ''), `bare auth.uid() in migration ${tableName}.${policyName}`).not.toContain('auth.uid()');
+      // Idempotency: every CREATE POLICY in the migration has a matching DROP POLICY IF EXISTS.
+      expect(migration).toContain(`DROP POLICY IF EXISTS "${policyName}" ON public.${tableName};`);
+    }
+
+    for (const [statement, policyName, tableName] of schemaPolicies) {
+      expect(statement.replaceAll('(SELECT auth.uid())', ''), `bare auth.uid() in schema.sql ${tableName}.${policyName}`).not.toContain('auth.uid()');
+    }
+  });
+
+  it('keeps save_split_snapshot untouched by the scale migration so 20261212040000 OAuth guard stays intact', () => {
+    expect(migration).not.toContain('CREATE OR REPLACE FUNCTION public.save_split_snapshot');
   });
 });
 

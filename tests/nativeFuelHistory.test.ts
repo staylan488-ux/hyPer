@@ -32,21 +32,82 @@ const daysBefore = (count: number, eaten: (ago: number) => number): DailyNutriti
     protein: eaten(ago) / 20,
   }));
 
-async function openHistory(reads: Read[], firstLogged: string | null | undefined = '2026-10-20') {
+/** Days ending on `lastKey` (inclusive), oldest first. */
+const daysEnding = (lastKey: string, count: number, eaten: (date: string) => number): DailyNutrition[] =>
+  Array.from({ length: count }, (_, index) => count - 1 - index).map((offset) => {
+    const date = dates.format(dates.subDays(dates.parseISO(lastKey), offset), 'yyyy-MM-dd');
+    const calories = eaten(date);
+    return { date, calories, protein: calories / 20 };
+  });
+
+type SectionListProps<T, S extends { data: T[] }> = {
+  sections: S[];
+  keyExtractor: (item: T, index: number) => string;
+  renderSectionHeader?: (info: { section: S }) => ReactNode;
+  renderItem: (info: { item: T; index: number; section: S }) => ReactNode;
+  ListHeaderComponent?: ReactNode;
+  ListEmptyComponent?: ReactNode;
+  ListFooterComponent?: ReactNode;
+  refreshControl?: ReactNode;
+};
+
+function MockSectionList<T, S extends { data: T[] }>({
+  sections,
+  keyExtractor,
+  renderSectionHeader,
+  renderItem,
+  ListHeaderComponent,
+  ListEmptyComponent,
+  ListFooterComponent,
+  refreshControl,
+}: SectionListProps<T, S>) {
+  const empty = sections.length === 0;
+  return createElement(
+    Fragment,
+    null,
+    refreshControl,
+    ListHeaderComponent,
+    empty
+      ? ListEmptyComponent
+      : sections.map((section, sectionIndex) =>
+          createElement(
+            Fragment,
+            { key: sectionIndex },
+            renderSectionHeader?.({ section }),
+            section.data.map((item, index) => createElement(Fragment, { key: keyExtractor(item, index) }, renderItem({ item, index, section }))),
+          ),
+        ),
+    ListFooterComponent,
+  );
+}
+
+async function openHistory(reads: Read[], firstLogged: string | null | undefined = '2026-10-20', options: { compile?: boolean } = {}) {
   // Each read is answered in turn; what it asked for is checked by its arguments.
   const fetchWeeklyNutrition = vi.fn<(last?: string, days?: number) => Promise<Read>>(async () => reads.shift() ?? null);
   const fuel = { select: vi.fn() };
   const back = vi.fn();
+  let triggerRefresh: (() => void) | undefined;
   const Box = ({ children }: PropsWithChildren) => createElement('div', null, children);
   const Screen = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/history.tsx', {
     'date-fns': dates,
     'expo-router': { router: { back }, Stack: { Screen: () => null } },
-    'react-native': { ActivityIndicator: () => createElement('progress'), RefreshControl: () => null, View: Box },
+    'react-native': {
+      ActivityIndicator: () => createElement('progress'),
+      Platform: { OS: 'ios' },
+      RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => {
+        triggerRefresh = onRefresh;
+        return null;
+      },
+      SectionList: MockSectionList,
+      View: Box,
+    },
+    'react-native-safe-area-context': { initialWindowMetrics: { insets: { top: 59, bottom: 34, left: 0, right: 0 } } },
     '@/hooks/useWeeklyNutrition': { averageLoggedDays, fetchWeeklyNutrition },
     '~/components/BlancText': { BlancText: ({ children }: PropsWithChildren) => createElement('span', null, children) },
     '~/components/Capsule': {
       Capsule: ({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) => createElement('button', { onClick: onPress, disabled }, title),
     },
+    '~/components/GlassField': { makeGlassScrollStir: () => () => {} },
     '~/components/Label': { Label: Box },
     '~/components/Row': {
       Hairline: () => null,
@@ -56,14 +117,17 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
       Section: ({ title, note, children }: PropsWithChildren<{ title: string; note?: string }>) =>
         createElement('section', null, createElement('h2', null, note ? `${title} ${note}` : title), children),
     },
-    '~/components/TabScroll': { TabScroll: ({ children }: { children: ReactNode }) => createElement(Fragment, null, children) },
+    '~/components/SwipeRow': { dismissOpenSwipeRow: () => {} },
+    '~/components/TabScroll': { tabBarCover: () => 83 },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/accountData': { useCurrentDayKey: () => TODAY },
     '~/lib/format': { formatWhole: (value: number) => Math.round(value).toLocaleString('en-US') },
     '~/lib/fuel': { useFuelStore: { getState: () => fuel } },
     '~/lib/fuelHistory': { ...fuelHistory, readFirstLoggedDay: async () => firstLogged },
+    '~/lib/scrollRoom': { scrollRoomExtra: () => 0 },
+    '~/lib/workoutBar': { useWorkoutBarShown: () => false },
     '~/theme/blanc': { space: { gutter: 16 }, useBlanc: () => ({ graphite: 'graphite' }) },
-  }).default;
+  }, options).default;
   const container = document.createElement('div');
   root = createRoot(container);
   await act(async () => { root!.render(createElement(Screen)); });
@@ -76,13 +140,18 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
     await act(async () => { button!.click(); });
     await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
   };
-  return { container, headings, rows, press, fetchWeeklyNutrition, fuel, back };
+  const pullRefresh = async () => {
+    expect(triggerRefresh).toBeDefined();
+    await act(async () => { triggerRefresh!(); });
+    await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
+  };
+  return { container, headings, rows, press, pullRefresh, fetchWeeklyNutrition, fuel, back };
 }
 
 describe("Fuel's history", () => {
   it('reads twelve whole weeks ending yesterday, and lists only logged days, newest first, by week', async () => {
     // Nov 9 to 13 (this week) and Nov 2 to 8, with Nov 11 and Nov 5 unlogged; one day in the week of Oct 26.
-    const history = await openHistory([{ weeklyNutrition: daysBefore(82, (ago) => (ago === 3 || ago === 9 ? 0 : ago <= 12 ? 2600 + ago * 10 : ago === 15 ? 2000 : 0)), loading: false, error: null }]);
+    const history = await openHistory([{ weeklyNutrition: daysBefore(82, (ago) => (ago === 3 || ago === 9 ? 0 : ago <= 12 ? 2600 + ago * 10 : ago === 15 ? 2000 : 0)), loading: false, error: null }], '2026-10-20', { compile: true });
     expect(history.fetchWeeklyNutrition).toHaveBeenCalledWith('2026-11-13', 82);
     expect(history.headings()).toEqual([
       // (2610 + 2620 + 2640 + 2650) / 4 and (2660 + 2670 + 2680 + 2700 + 2710 + 2720) / 6
@@ -103,16 +172,51 @@ describe("Fuel's history", () => {
     expect(history.back).toHaveBeenCalled();
   });
 
-  it('offers earlier weeks until the first day ever logged is shown', async () => {
+  it('fetches only the newly requested older slice on Show earlier weeks and appends it until the first logged day', async () => {
     const reads: Read[] = [
       { weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2400 : 0)), loading: false, error: null },
-      { weeklyNutrition: daysBefore(166, (ago) => (ago === 2 || ago === 120 ? 2400 : 0)), loading: false, error: null },
+      { weeklyNutrition: daysEnding('2026-08-23', 84, (date) => (date === '2026-07-17' ? 2400 : 0)), loading: false, error: null },
     ];
     const history = await openHistory(reads, '2026-07-17');
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 82);
+
     await history.press('Show earlier weeks');
-    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 166);
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-08-23', 84);
     expect(history.rows()).toEqual(['Thu, Nov 12 2,400 kcal · 120 g', 'Fri, Jul 17 2,400 kcal · 120 g']);
     expect(history.container.textContent).not.toContain('Show earlier weeks');
+  });
+
+  it('keeps existing days and retries the same older slice if Show earlier weeks fails, and reloads loaded weeks on pull-to-refresh', async () => {
+    const reads: Read[] = [
+      { weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2400 : 0)), loading: false, error: null },
+      null,
+      { weeklyNutrition: daysEnding('2026-08-23', 84, (date) => (date === '2026-07-17' ? 2200 : 0)), loading: false, error: null },
+      { weeklyNutrition: daysEnding('2026-05-31', 84, (date) => (date === '2026-04-10' ? 2100 : 0)), loading: false, error: null },
+      { weeklyNutrition: daysBefore(250, (ago) => (ago === 2 ? 2500 : 0)), loading: false, error: null },
+    ];
+    const history = await openHistory(reads, '2026-04-10');
+
+    // First older slice fails: keeps loaded days and leaves Show earlier weeks available for retry.
+    await history.press('Show earlier weeks');
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-08-23', 84);
+    expect(history.rows()).toEqual(['Thu, Nov 12 2,400 kcal · 120 g']);
+    expect(history.container.textContent).toContain('Show earlier weeks');
+
+    // Retry loads the same slice without re-fetching recent days.
+    await history.press('Show earlier weeks');
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-08-23', 84);
+    expect(history.rows()).toEqual(['Thu, Nov 12 2,400 kcal · 120 g', 'Fri, Jul 17 2,200 kcal · 110 g']);
+
+    // Next page requests only the slice before Jun 1.
+    await history.press('Show earlier weeks');
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-05-31', 84);
+    expect(history.rows()).toEqual(['Thu, Nov 12 2,400 kcal · 120 g', 'Fri, Jul 17 2,200 kcal · 110 g', 'Fri, Apr 10 2,100 kcal · 105 g']);
+    expect(history.container.textContent).not.toContain('Show earlier weeks');
+
+    // Pull-to-refresh refreshes the loaded span cleanly.
+    await history.pullRefresh();
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 250);
+    expect(history.rows()).toEqual(['Thu, Nov 12 2,500 kcal · 125 g']);
   });
 
   it('says when nothing is logged yet, and when the days could not load', async () => {

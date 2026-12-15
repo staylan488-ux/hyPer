@@ -18,21 +18,26 @@ export function Track({ progress, warnOver = true }: { progress: number; warnOve
   const c = useBlanc();
   // A zero target divides to NaN, which is no width at all.
   const clamped = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
-  const width = useSharedValue(clamped);
+  const scale = useSharedValue(clamped);
   // The value the line last went to: the first run of the effect has nothing to move.
   const shown = useRef(clamped);
 
   useEffect(() => {
     if (shown.current === clamped) return;
     shown.current = clamped;
-    width.value = withTiming(clamped, { duration: 650, easing: Easing.out(Easing.cubic) });
-  }, [clamped, width]);
+    scale.value = withTiming(clamped, { duration: 650, easing: Easing.out(Easing.cubic) });
+  }, [clamped, scale]);
 
-  const fill = useAnimatedStyle(() => ({ width: `${width.value * 100}%` }));
+  const fill = useAnimatedStyle(() => ({ transform: [{ scaleX: scale.value }] }));
 
   return (
     <View style={{ height: 3, borderRadius: 2, backgroundColor: c.track, overflow: 'hidden' }}>
-      <Animated.View style={[{ height: 3, borderRadius: 2, backgroundColor: warnOver && progress > 1 ? c.live : c.ink }, fill]} />
+      <Animated.View
+        style={[
+          { width: '100%', height: 3, borderRadius: 2, backgroundColor: warnOver && progress > 1 ? c.live : c.ink, transformOrigin: 'left' },
+          fill,
+        ]}
+      />
     </View>
   );
 }

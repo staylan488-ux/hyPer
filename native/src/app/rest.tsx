@@ -1,12 +1,12 @@
-import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 
-import { parseRestInput } from '@/lib/restTimer';
+import { parseRestInput, type RestTimerSession } from '@/lib/restTimer';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Chip } from '~/components/Chip';
-import { GlassButton } from '~/components/GlassButton';
 import { RollingText } from '~/components/RollingText';
+import { SheetHeader } from '~/components/SheetHeader';
 import { announce, spokenClock, useLargeText } from '~/lib/accessibility';
 import { formatClock } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
@@ -21,7 +21,7 @@ import {
   stopRest,
   useRestStore,
 } from '~/lib/rest';
-import { useNow, useSessionModel } from '~/lib/session';
+import { useSessionModel } from '~/lib/session';
 import { figureLead, restingFigure, space, useBlanc } from '~/theme/blanc';
 
 /**
@@ -57,15 +57,14 @@ function restLeftNow(): number {
 export default function RestSheet() {
   const c = useBlanc();
   const large = useLargeText();
-  const now = useNow(250);
   const session = useSessionModel();
   const rest = useRestStore((state) => state.session);
   const prefs = useRestStore((state) => state.prefs);
   const chosen = useRestStore((state) => state.chosen);
 
-  const left = restLeft(rest, now);
-  const paused = rest?.status === 'paused' && left !== null;
-  const running = rest?.status === 'running' && left !== null && left > 0;
+  const pausedLeft = rest?.status === 'paused' ? restLeft(rest, 0) : null;
+  const paused = pausedLeft !== null;
+  const running = rest?.status === 'running';
   // A rest in progress belongs to the movement it follows; otherwise the next one.
   const exerciseId = running || paused ? (rest?.exerciseId ?? null) : (session?.current?.movement.exerciseId ?? null);
   const movementName = session?.movements.find((movement) => movement.exerciseId === exerciseId)?.name ?? null;
@@ -104,12 +103,6 @@ export default function RestSheet() {
     );
   };
 
-  // No rest under way: the time shown is the length, at rest. Paused keeps the countdown's digits, so Pause and Resume don't reflow it.
-  const idle = !running && !paused;
-  const figure = idle ? length : left;
-  // Stopped, the time is the length and needs no word; the line stays, so starting a rest doesn't resize the sheet.
-  const caption = running ? 'left' : paused ? 'paused' : null;
-
   // The buttons' results, for VoiceOver: the figure changes, or the buttons
   // change under its focus, without a word.
   const start = () => {
@@ -144,47 +137,10 @@ export default function RestSheet() {
 
   const content = (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <BlancText variant="headline" accessibilityRole="header">
-            Rest
-          </BlancText>
-          {movementName ? (
-            <BlancText variant="footnote" tone="graphite" numberOfLines={large ? undefined : 1}>
-              {movementName}
-            </BlancText>
-          ) : null}
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title="Rest" subtitle={movementName} />
 
       {/* The big time only reads: the length, or the rest left. The track below is the one way to change the length. */}
-      <View
-        accessible
-        accessibilityRole="text"
-        accessibilityLabel={
-          running
-            ? `${spokenClock(figure)} of rest left`
-            : paused
-              ? `Rest paused, ${spokenClock(figure)} left`
-              : `Rest length, ${spokenClock(figure)}`
-        }
-        style={{ alignItems: 'center', marginTop: 18 }}>
-        {/* Counts down like the Clock app's timer: each second rolls, on tabular digits so they don't jitter. With
-            no rest under way the length rests in proportional digits, so its "1" leaves no gap ("1 :30"). */}
-        {/* Centred by its ink: a tabular "1" would otherwise sit the time off to the right. */}
-        <RollingText
-          variant="figure"
-          size={84}
-          tone={paused ? 'graphite' : 'ink'}
-          style={{ ...(idle ? restingFigure : null), letterSpacing: -2, textAlign: 'center', marginLeft: figureLead(formatClock(figure), 84, { tabular: !idle }) }}>
-          {formatClock(figure)}
-        </RollingText>
-        <BlancText variant="secondary" tone="graphite" style={caption ? undefined : { opacity: 0 }}>
-          {caption ?? ' '}
-        </BlancText>
-      </View>
+      <RestFigure rest={rest} length={length} />
 
       {/* The lengths share one track, as a segmented control's choices do, so the chosen one reads at a glance;
           Custom, last, types any other and reads as chosen while the length is none of the presets. The track
@@ -277,6 +233,80 @@ export default function RestSheet() {
     // The floating sheet keeps its own inset from the screen's foot: the button needs only its side margin below it.
     <View onMagicTap={magicTap} style={{ backgroundColor: c.ground, paddingBottom: 16 }}>
       {content}
+    </View>
+  );
+}
+
+/**
+ * Whole seconds left while a rest is running: ticks at 4 Hz only while running
+ * and only updates state when the whole second changes.
+ */
+function useRunningRestSeconds(rest: RestTimerSession | null): number | null {
+  const running = rest?.status === 'running';
+  const [ticked, setTicked] = useState<{ session: RestTimerSession; left: number | null } | null>(() =>
+    running && rest ? { session: rest, left: restLeft(rest, Date.now()) } : null,
+  );
+
+  useEffect(() => {
+    if (!running || !rest) return;
+    const sync = () => {
+      const next = restLeft(rest, Date.now());
+      setTicked((prev) => (prev?.session === rest && prev.left === next ? prev : { session: rest, left: next }));
+    };
+    sync();
+    const timer = setInterval(sync, 250);
+    return () => clearInterval(timer);
+  }, [running, rest]);
+
+  if (!running || !rest) return null;
+  if (ticked?.session === rest) return ticked.left;
+  return rest.remainingSeconds ?? null;
+}
+
+/**
+ * The big time: the movement's rest length when idle, the frozen countdown
+ * when paused, or a live countdown that ticks at 4 Hz only while running and
+ * re-renders only when the whole second changes.
+ */
+function RestFigure({ rest, length }: { rest: RestTimerSession | null; length: number }) {
+  const running = rest?.status === 'running';
+  const runningLeft = useRunningRestSeconds(rest);
+  const pausedLeft = rest?.status === 'paused' ? restLeft(rest, 0) : null;
+  const paused = pausedLeft !== null;
+  const left = running ? runningLeft : pausedLeft;
+  // No rest under way: the time shown is the length, at rest. Paused keeps the countdown's digits, so Pause and Resume don't reflow it.
+  const idle = !running && !paused;
+  const figure = idle ? length : (left ?? 0);
+  // Stopped, the time is the length and needs no word; the line stays, so starting a rest doesn't resize the sheet.
+  const caption = running ? 'left' : paused ? 'paused' : null;
+  const text = formatClock(figure);
+
+  return (
+    <View
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={
+        running
+          ? `${spokenClock(figure)} of rest left`
+          : paused
+            ? `Rest paused, ${spokenClock(figure)} left`
+            : `Rest length, ${spokenClock(figure)}`
+      }
+      style={{ alignItems: 'center', marginTop: 18 }}>
+      {/* Counts down like the Clock app's timer: each second rolls, on tabular digits so they don't jitter. With
+          no rest under way the length rests in proportional digits, so its "1" leaves no gap ("1 :30"). */}
+      {/* Centred by its ink: a tabular "1" would otherwise sit the time off to the right. */}
+      <RollingText
+        variant="figure"
+        size={84}
+        tone={paused ? 'graphite' : 'ink'}
+        spoken={false}
+        style={{ ...(idle ? restingFigure : null), letterSpacing: -2, textAlign: 'center', marginLeft: figureLead(text, 84, { tabular: !idle }) }}>
+        {text}
+      </RollingText>
+      <BlancText variant="secondary" tone="graphite" spoken={false} style={caption ? undefined : { opacity: 0 }}>
+        {caption ?? ' '}
+      </BlancText>
     </View>
   );
 }

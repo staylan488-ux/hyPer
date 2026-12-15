@@ -19,7 +19,7 @@ const REFERENCE_FILES = {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
-const defaultOutPath = path.resolve(projectRoot, 'src', 'lib', 'evidence', 'snapshot.ts');
+const defaultOutPath = path.resolve(projectRoot, 'docs', 'evidence', 'snapshot.ts');
 
 function parseArgs(argv) {
   const args = {};

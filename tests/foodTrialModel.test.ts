@@ -75,7 +75,8 @@ describe('Gemini + independent web food pipeline', () => {
     expect(result.items[0].evidence).toBe('label');
     expect(result.researchProvider).toBe('tavily');
     expect(result.sources).toEqual([{ title: source.title, url: source.url }]);
-    expect(result.searchSuggestionsHtml).toBeNull();
+    expect(result).not.toHaveProperty('searchSuggestionsHtml');
+    expect(result).not.toHaveProperty('groundingSupports');
     expect(JSON.stringify(result)).not.toContain('PRIVATE FULL PAGE MARKER');
     expect(JSON.stringify(result)).not.toContain('labelSupport');
     const requests = fetcher.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(init.body) }));

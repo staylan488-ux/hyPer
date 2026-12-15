@@ -155,10 +155,6 @@ const render = async () => {
 const settle = async () => {
   for (let i = 0; i < 5; i += 1) await act(async () => { await mod.fuelReminderSettled(); });
 };
-/** Lets queued steps run without waiting for the whole chain (a step may be held open). */
-const flush = async () => {
-  await act(async () => { for (let i = 0; i < 50; i += 1) await Promise.resolve(); });
-};
 const pendingIds = () => [...ios.pending.keys()].sort();
 const storedHistory = () => JSON.parse(localStorage.getItem('hyper:fuel-reminder-sent:user-1') ?? '{}') as Record<string, number>;
 const seedSettings = (settings: { enabled: boolean; minutes: number }) =>
@@ -279,7 +275,8 @@ describe('handing the reminder to iOS', () => {
     expect(ios.presented).toEqual(['hyper-rest-over']);
   });
 
-  it('skips an unchanged plan and hands everything over again on return to the front', async () => {
+  it('skips an unchanged plan on same-day same-zone foreground return, and hands over again on zone or day change', async () => {
+    const setItem = vi.spyOn(localStorage, 'setItem');
     await render();
     await settle();
     const handed = notifications.scheduleNotificationAsync.mock.calls.length;
@@ -288,11 +285,24 @@ describe('handing the reminder to iOS', () => {
     await settle();
     expect(notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(handed);
 
+    // Same day and time zone: no redundant rescheduling or history writes, while delivered banners still clear.
+    setItem.mockClear();
     ios.presented = [id('2026-11-03'), 'hyper-rest-over'];
     await act(async () => { visible?.(); });
     await settle();
-    expect(notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(handed + 3);
+    expect(notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(handed);
+    expect(setItem).not.toHaveBeenCalled();
     expect(ios.presented).toEqual(['hyper-rest-over']);
+
+    // Time zone shift on the same date: hands the plan over again for the new local instants.
+    try {
+      process.env.TZ = 'America/New_York';
+      await act(async () => { visible?.(); });
+      await settle();
+      expect(notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(handed + 3);
+    } finally {
+      process.env.TZ = 'America/Los_Angeles';
+    }
   });
 
   it('takes every reminder back when switched off, leaving Rest over', async () => {
@@ -348,31 +358,30 @@ describe('handing the reminder to iOS', () => {
     expect(Object.keys(storedHistory())).toEqual(['2026-11-04', '2026-11-05', '2026-11-06']);
   });
 
-  it('notes each day as iOS takes it, so an app closed part-way never sends one twice', async () => {
-    let release!: () => void;
-    const held = async (request: Parameters<typeof schedule>[0]) => {
-      await new Promise<void>((resolve) => { release = resolve; });
-      return schedule(request);
-    };
-    notifications.scheduleNotificationAsync.mockImplementationOnce(schedule).mockImplementationOnce(held);
+  it('writes history at most once per hold when changed, skips unchanged writes, and still saves partial progress on error', async () => {
+    const setItem = vi.spyOn(localStorage, 'setItem');
+    const historyWrites = () => setItem.mock.calls.filter(([key]) => key === 'hyper:fuel-reminder-sent:user-1');
+
     await render();
-    await flush();
-    // Suspended after today's add: the record already has it.
-    expect(pendingIds()).toEqual([id(DAY)]);
-    expect(Object.keys(storedHistory())).toEqual([DAY]);
-    release();
     await settle();
     expect(Object.keys(storedHistory())).toEqual([DAY, '2026-11-05', '2026-11-06']);
+    expect(historyWrites()).toHaveLength(1);
 
-    // Taking today's back is noted before the next add lands too.
-    notifications.scheduleNotificationAsync.mockImplementationOnce(held);
+    // Copy-only update at the same reminder time leaves history timestamps unchanged: zero storage writes.
+    setItem.mockClear();
+    fuel.setState({ todayTotals: totals(2000, 120) });
+    await settle();
+    expect(ios.pending.get(id(DAY))?.content.title).toBe('800 kcal and 40 g protein to go');
+    expect(historyWrites()).toHaveLength(0);
+
+    // Taking today's back before a later schedule failure still records the cancellation once in finally.
+    setItem.mockClear();
+    notifications.scheduleNotificationAsync.mockImplementationOnce(async () => { throw new Error('add failed'); });
     fuel.setState({ todayTotals: totals(2500, 150) });
-    await flush();
+    await settle();
     expect(pendingIds()).toEqual([id('2026-11-05'), id('2026-11-06')]);
     expect(Object.keys(storedHistory())).toEqual(['2026-11-05', '2026-11-06']);
-    release();
-    await settle();
-    expect(Object.keys(storedHistory())).toEqual(['2026-11-05', '2026-11-06']);
+    expect(historyWrites()).toHaveLength(1);
   });
 });
 
@@ -470,6 +479,8 @@ describe('signing out', () => {
     await settle();
     notifications.scheduleNotificationAsync.mockClear();
     notifications.getPermissionsAsync.mockClear();
+    notifications.getAllScheduledNotificationsAsync.mockClear();
+    notifications.getPresentedNotificationsAsync.mockClear();
 
     app.setState({ macroTargetLoadedForUserId: 'user-2', nutritionProfileLoadedForUserId: 'user-2' });
     fuel.setState({ todayLoadedForUserId: 'user-2' });
@@ -481,9 +492,18 @@ describe('signing out', () => {
       settings: { enabled: false, minutes: 1200 },
       permission: 'granted',
     });
-    expect(notifications.getPermissionsAsync).toHaveBeenCalled();
+    expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
+    expect(notifications.getAllScheduledNotificationsAsync).not.toHaveBeenCalled();
+    expect(notifications.getPresentedNotificationsAsync).not.toHaveBeenCalled();
     expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     expect(pendingIds()).toEqual([]);
+
+    // Returning to the front while disabled also skips all notification IPC.
+    await act(async () => { visible?.(); });
+    await settle();
+    expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
+    expect(notifications.getAllScheduledNotificationsAsync).not.toHaveBeenCalled();
+    expect(notifications.getPresentedNotificationsAsync).not.toHaveBeenCalled();
     // The first account keeps its own choice for when it signs in again.
     expect(JSON.parse(localStorage.getItem('hyper:fuel-reminder:user-1')!)).toEqual({ enabled: true, minutes: 1200 });
   });

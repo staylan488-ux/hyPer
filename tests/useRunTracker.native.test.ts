@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NativeRunControl } from '@/lib/nativeBridge';
 import type { NativeRunCursors } from '@/lib/nativeRunSource';
-import { RUN_TRACKER_STORAGE_KEY, restoreTracker, type GpsSample } from '@/lib/runTracker';
+import { RUN_TRACKER_STORAGE_KEY, RUN_TRACKER_TRACE_STORAGE_KEY, restoreTracker, type GpsSample } from '@/lib/runTracker';
 import { playLapCue } from '@/lib/runTrackerCues';
 import { useRunTracker } from '@/hooks/useRunTracker';
 
@@ -95,9 +95,9 @@ vi.mock('@/lib/runTrackerCues', () => ({
 function memoryStorage() {
   const values = new Map<string, string>();
   return {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value); },
-    removeItem: (key: string) => { values.delete(key); },
+    getItem: vi.fn((key: string) => values.get(key) ?? null),
+    setItem: vi.fn((key: string, value: string) => { values.set(key, value); }),
+    removeItem: vi.fn((key: string) => { values.delete(key); }),
   };
 }
 
@@ -316,5 +316,91 @@ describe('useRunTracker cues', () => {
     resumed.onControl!({ sequence: 2, timestampMs: Date.now(), action: 'split' });
     expect(back.render().state!.laps).toHaveLength(3);
     expect(playLapCue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useRunTracker native trace storage, mount parsing, and split return', () => {
+  it('reads recovery storage at most once on mount and never touches the trace key', () => {
+    const run = mount();
+    run.first.start('free', null);
+    for (let seq = 1; seq <= 4; seq++) native.sources[0].onSample!(sample(seq));
+    hooks.unmount();
+
+    storage.getItem.mockClear();
+    const back = mount();
+    expect(back.first.resumable).toBe(true);
+    expect(storage.getItem).toHaveBeenCalledTimes(1);
+    expect(storage.getItem).toHaveBeenCalledWith(RUN_TRACKER_STORAGE_KEY);
+  });
+
+  it('skips synchronous SQLite trace writes when native run recording is active', () => {
+    const run = mount();
+    run.first.start('free', null);
+    storage.setItem.mockClear();
+    const live = native.sources[0];
+    // Feed samples past the 30s trace snapshot throttle.
+    for (let seq = 1; seq <= 40; seq++) live.onSample!(sample(seq, T0 + seq * 1_000));
+    hooks.unmount();
+
+    const writtenKeys = storage.setItem.mock.calls.map(([key]) => key);
+    expect(writtenKeys).toContain(RUN_TRACKER_STORAGE_KEY);
+    expect(writtenKeys).not.toContain(RUN_TRACKER_TRACE_STORAGE_KEY);
+  });
+
+  it('still persists trace snapshots when native run recording is unavailable', () => {
+    native.isNativeIOS.mockReturnValue(false);
+    let now = T0;
+    let emitSample: ((s: GpsSample) => void) | undefined;
+    const customSource = {
+      getNowMs: () => now,
+      start: (onSample: (s: GpsSample) => void) => { emitSample = onSample; },
+      stop: vi.fn(),
+    };
+    const run = mount();
+    run.first.start('free', null, customSource);
+    storage.setItem.mockClear();
+    for (let seq = 1; seq <= 35; seq++) {
+      now = T0 + seq * 1_000;
+      emitSample!(sample(seq, now));
+    }
+    const writtenKeys = storage.setItem.mock.calls.map(([key]) => key);
+    expect(writtenKeys).toContain(RUN_TRACKER_TRACE_STORAGE_KEY);
+  });
+
+  it('returns true from split() only when a manual split is recorded', () => {
+    let now = T0;
+    let emitSample: ((s: GpsSample) => void) | undefined;
+    const customSource = {
+      getNowMs: () => now,
+      start: (onSample: (s: GpsSample) => void) => { emitSample = onSample; },
+      stop: vi.fn(),
+    };
+
+    const run = mount();
+    // Not running yet.
+    expect(run.first.split()).toBe(false);
+
+    // Free mode ignores manual splits.
+    run.first.start('free', null, customSource);
+    expect(run.render().split()).toBe(false);
+    run.render().discard();
+
+    // Intervals mode records a split, then debounces an immediate second tap.
+    run.render().start('intervals', null, customSource);
+    for (let seq = 1; seq <= 5; seq++) {
+      now = T0 + seq * 1_000;
+      emitSample!(sample(seq, now));
+    }
+    now = T0 + 10_000;
+    expect(run.render().split()).toBe(true);
+    expect(run.render().state?.laps).toHaveLength(1);
+    // Inside 700 ms debounce window.
+    now = T0 + 10_200;
+    expect(run.render().split()).toBe(false);
+    expect(run.render().state?.laps).toHaveLength(1);
+    // After debounce window.
+    now = T0 + 12_000;
+    expect(run.render().split()).toBe(true);
+    expect(run.render().state?.laps).toHaveLength(2);
   });
 });

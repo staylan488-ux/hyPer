@@ -1,14 +1,14 @@
 import { DatePicker, Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { accessibilityLabel as swiftAccessibilityLabel, datePickerStyle, disabled as swiftDisabled, labelsHidden, pickerStyle, tag, tint } from '@expo/ui/swift-ui/modifiers';
 import { SymbolView } from 'expo-symbols';
-import { Children, useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { ActionSheetIOS, Pressable, Switch, TextInput, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { fieldLabel, speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
-import { BlancText } from './BlancText';
+import { BlancText, plainText } from './BlancText';
 
 const rowStyle = {
   flexDirection: 'row' as const,
@@ -106,7 +106,7 @@ export function FieldRow({ ref, label, unit, wide, grows, paragraphs, invalid, k
       />
   );
   const unitText = unit ? (
-    <BlancText variant="body" tone="graphite" style={{ minWidth: 30 }} {...spokenByControl}>
+    <BlancText variant="body" tone="graphite" spoken={false} style={{ minWidth: 30 }} {...spokenByControl}>
       {unit}
     </BlancText>
   ) : null;
@@ -117,7 +117,7 @@ export function FieldRow({ ref, label, unit, wide, grows, paragraphs, invalid, k
       disabled={locked}
       // a wrapped value starts on the label's line
       style={large ? stackedRowStyle : wraps ? [rowStyle, { alignItems: 'flex-start', paddingVertical: 15 }] : rowStyle}>
-      <BlancText variant="body" tone={invalid ? 'live' : 'ink'} style={wide || large ? undefined : { flex: 1 }} {...spokenByControl}>
+      <BlancText variant="body" tone={invalid ? 'live' : 'ink'} spoken={false} style={wide || large ? undefined : { flex: 1 }} {...spokenByControl}>
         {label}
       </BlancText>
       {large ? (
@@ -191,9 +191,9 @@ export function ToggleRow({ label, detail, value, onChange, disabled, list }: {
   return (
     <View style={[rowStyle, { paddingVertical: 10 }, list ? { minHeight: detail ? 60 : 52 } : null]}>
       <View style={{ flex: 1 }} {...spokenByControl}>
-        <BlancText variant={list && detail ? 'bodyStrong' : 'body'}>{label}</BlancText>
+        <BlancText variant={list && detail ? 'bodyStrong' : 'body'} spoken={false}>{label}</BlancText>
         {detail ? (
-          <BlancText variant={list ? 'secondary' : 'footnote'} tone="graphite" style={{ marginTop: list ? 1 : 2 }}>
+          <BlancText variant={list ? 'secondary' : 'footnote'} tone="graphite" spoken={false} style={{ marginTop: list ? 1 : 2 }}>
             {detail}
           </BlancText>
         ) : null}
@@ -237,7 +237,7 @@ export function PickerRow({ label, value, mode, min, max, onChange, disabled }: 
     <View
       style={[large ? [stackedRowStyle, { alignItems: 'flex-start' as const }] : rowStyle, { opacity: disabled ? 0.5 : 1 }]}
       pointerEvents={disabled ? 'none' : 'auto'}>
-      <BlancText variant="body" style={large ? undefined : { flex: 1 }} {...spokenByControl}>
+      <BlancText variant="body" spoken={false} style={large ? undefined : { flex: 1 }} {...spokenByControl}>
         {label}
       </BlancText>
       <Host ignoreSafeArea="all" matchContents>
@@ -293,8 +293,8 @@ export function MenuRow({ label, value, options, onChange }: {
         accessibilityHint="Shows the choices"
         onPress={choose}
         style={({ pressed }) => [stackedRowStyle, { backgroundColor: pressed ? c.pressed : 'transparent' }]}>
-        <BlancText variant="body">{label}</BlancText>
-        <BlancText variant="body" tone="graphite">
+        <BlancText variant="body" spoken={false}>{label}</BlancText>
+        <BlancText variant="body" tone="graphite" spoken={false}>
           {current}
         </BlancText>
       </Pressable>
@@ -302,7 +302,7 @@ export function MenuRow({ label, value, options, onChange }: {
   }
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingLeft: 18, paddingRight: 8 }}>
-      <BlancText variant="body" style={{ flex: 1 }} {...spokenByControl}>
+      <BlancText variant="body" spoken={false} style={{ flex: 1 }} {...spokenByControl}>
         {label}
       </BlancText>
       <Host ignoreSafeArea="all" matchContents>
@@ -348,9 +348,9 @@ export function ChoiceRow({ title, detail, checked, onPress }: { title: string; 
         backgroundColor: pressed ? c.pressed : 'transparent',
       })}>
       <View style={{ flex: 1 }}>
-        <BlancText variant="bodyStrong">{title}</BlancText>
+        <BlancText variant="bodyStrong" spoken={false}>{title}</BlancText>
         {detail ? (
-          <BlancText variant="secondary" tone="graphite" style={{ marginTop: 1 }}>
+          <BlancText variant="secondary" tone="graphite" spoken={false} style={{ marginTop: 1 }}>
             {detail}
           </BlancText>
         ) : null}
@@ -358,16 +358,6 @@ export function ChoiceRow({ title, detail, checked, onPress }: { title: string; 
       {checked ? <SymbolView name="checkmark" size={15} weight="semibold" tintColor={c.ink} /> : null}
     </Pressable>
   );
-}
-
-/** Plain text children as one string (null when they hold anything else). */
-function plainText(children: ReactNode): string | null {
-  let text = '';
-  for (const child of Children.toArray(children)) {
-    if (typeof child === 'string' || typeof child === 'number') text += String(child);
-    else return null;
-  }
-  return text;
 }
 
 /**

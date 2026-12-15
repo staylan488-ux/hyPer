@@ -117,8 +117,10 @@ const reanimated = {
   withTiming: (to: unknown, _config?: unknown, done?: (finished: boolean) => void): Animation => ({ animation: true, to, done }),
   withSpring: (to: unknown): Animation => ({ animation: true, to }),
   withDelay: (_ms: number, animation: Animation): Animation => animation,
-  runOnJS: (fn: (...args: unknown[]) => void) => (...args: unknown[]) => { jsJobs.push(() => fn(...args)); },
-  runOnUI: (fn: (...args: unknown[]) => void) => (...args: unknown[]) => { uiJobs.push(() => fn(...args)); },
+};
+const worklets = {
+  scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => { jsJobs.push(() => fn(...args)); },
+  scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => { uiJobs.push(() => fn(...args)); },
 };
 let useState: typeof import('react').useState;
 let useEffect: typeof import('react').useEffect;
@@ -250,16 +252,20 @@ beforeEach(async () => {
     'expo-glass-effect': { GlassView: () => createElement('i', { 'data-glass': '' }), isLiquidGlassAvailable: () => true },
     'react-native': {
       StyleSheet: { hairlineWidth: 1, absoluteFill: {} },
-      useColorScheme: () => 'dark',
       View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
     },
     '~/lib/accessibility': { useReduceMotion: () => false },
     'react-native-gesture-handler': { Gesture, GestureDetector },
     'react-native-reanimated': reanimated,
+    'react-native-worklets': worklets,
     '~/lib/haptics': { haptics: { lift: vi.fn(), land: vi.fn(), select: vi.fn() } },
     '~/lib/liftShadow': { liftShadow: () => undefined },
     '~/lib/motion': { blockExit: {}, rowEnter: {} },
-    '~/theme/blanc': { radius: { label: 10 }, useBlanc: () => ({ label: '#fff', hairline: '#ddd' }) },
+    '~/theme/blanc': {
+      radius: { label: 10 },
+      useBlanc: () => ({ label: '#fff', hairline: '#ddd' }),
+      useBlancTheme: () => ({ c: { label: '#fff', hairline: '#ddd' }, dark: true, contrast: false }),
+    },
     './SwipeRow': { dismissOpenSwipeRow: vi.fn(), holdRowPresses: vi.fn(), releaseRowPresses: vi.fn() },
   }));
   host = document.createElement('div');

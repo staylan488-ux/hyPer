@@ -27,12 +27,67 @@ import { haptics } from '~/lib/haptics';
 import { figureLayout, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
-import { useLogger } from './context';
+import { useLoggerActions, useLoggerDestination, useLoggerSavedMeals } from './context';
 
 const amount = (value: number) => Number(value.toFixed(3));
 /** A macro total to one decimal, as a saved meal's own figures are kept: half of 94.7 g reads 47.4, not 47.35. */
 const macro = (value: number) => Number(value.toFixed(1));
 const AMOUNT_INVALID = 'Enter an amount greater than zero.';
+
+function tryRescaleMeal(draft: MealDraft, next: number): MealIngredient[] | null {
+  try {
+    return rescaleMealIngredients(draft, next);
+  } catch {
+    return null;
+  }
+}
+
+async function runMealSave({
+  draft,
+  userId,
+  savedTarget,
+  saveOnly,
+  editingEntryId,
+  replaces,
+  update,
+}: {
+  draft: MealDraft;
+  userId: string;
+  savedTarget?: Food;
+  saveOnly: boolean;
+  editingEntryId?: string;
+  replaces?: Food;
+  update: (patch: Partial<MealDraft>) => void;
+}): Promise<{ status: 'ok' } | { status: 'group_gone' } | { status: 'error'; message: string }> {
+  try {
+    // A draft can outlive its meal group, or be restored on another day:
+    // check the group still exists before writing.
+    let mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack' | null = null;
+    if (!savedTarget && !saveOnly && draft.groupId) {
+      const destination = await resolveMealDestination(draft.groupId, userId, draft.date);
+      if (!destination.groupId) {
+        update({ groupId: null });
+        return { status: 'group_gone' };
+      }
+      mealType = destination.mealType;
+    }
+    const options = saveOnly
+      ? { saveOnly, editSavedMealId: replaces?.id }
+      : { editEntryId: editingEntryId, editSavedMealId: savedTarget?.id, mealType };
+    // A save that can never go through must not lock the meal: a locked
+    // meal can't be changed or discarded, only saved again.
+    assertComposedMealOptions(options);
+    const locked = { ...draft, name: draft.name.trim(), locked: true };
+    update(locked);
+    await saveComposedMeal(locked, userId, options);
+    return { status: 'ok' };
+  } catch (failure) {
+    return {
+      status: 'error',
+      message: `${failure instanceof Error ? failure.message : 'Could not save the meal.'} Your meal is kept here. Retry to finish saving.`,
+    };
+  }
+}
 
 /**
  * The meal being built: name, ingredients and amounts, when, then log it. With
@@ -61,7 +116,9 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
   const [invalidRows, setInvalidRows] = useState<string[]>([]);
   const totals = getMealTotals(draft.ingredients);
   // Saved meals are one per name: a taken name puts this meal in that one's place.
-  const { savedMeals, beginSave, selectedKey, groups: sheetGroups } = useLogger();
+  const { beginSave } = useLoggerActions();
+  const { selectedKey, groups: sheetGroups } = useLoggerDestination();
+  const savedMeals = useLoggerSavedMeals();
   const groups = draft.date === selectedKey && sheetGroups.length > 0 ? sheetGroups : groupsForDay(draft.date);
   const group = groups.find((candidate) => candidate.id === draft.groupId) ?? null;
   const manualGroup = useRef(Boolean(editingEntryId || groupLocked));
@@ -81,11 +138,9 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
     setAmountText(text);
     const next = mealAmount(Number(normalizeDecimalText(text)));
     if (next === null || next === (draft.amount ?? 1)) return;
-    try {
-      update({ amount: next, ingredients: rescaleMealIngredients(draft, next) });
-    } catch {
-      return;
-    }
+    const ingredients = tryRescaleMeal(draft, next);
+    if (!ingredients) return;
+    update({ amount: next, ingredients });
     // every row now shows a valid amount again
     setInvalidRows([]);
     setRescales((count) => count + 1);
@@ -106,38 +161,19 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
     setBusy(true);
     setError('');
     const release = beginSave();
-    try {
-      // A draft can outlive its meal group, or be restored on another day:
-      // check the group still exists before writing.
-      let mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack' | null = null;
-      if (!savedTarget && !saveOnly && draft.groupId) {
-        const destination = await resolveMealDestination(draft.groupId, userId, draft.date);
-        if (!destination.groupId) {
-          update({ groupId: null });
-          setError('That meal is gone, so this now adds to no meal. Review it and save again.');
-          haptics.error();
-          return;
-        }
-        mealType = destination.mealType;
-      }
-      const options = saveOnly
-        ? { saveOnly, editSavedMealId: replaces?.id }
-        : { editEntryId: editingEntryId, editSavedMealId: savedTarget?.id, mealType };
-      // A save that can never go through must not lock the meal: a locked
-      // meal can't be changed or discarded, only saved again.
-      assertComposedMealOptions(options);
-      const locked = { ...draft, name: draft.name.trim(), locked: true };
-      update(locked);
-      await saveComposedMeal(locked, userId, options);
+    const outcome = await runMealSave({ draft, userId, savedTarget, saveOnly, editingEntryId, replaces, update });
+    if (outcome.status === 'ok') {
       haptics.success();
       onSaved();
-    } catch (failure) {
+    } else if (outcome.status === 'group_gone') {
+      setError('That meal is gone, so this now adds to no meal. Review it and save again.');
       haptics.error();
-      setError(`${failure instanceof Error ? failure.message : 'Could not save the meal.'} Your meal is kept here. Retry to finish saving.`);
-    } finally {
-      setBusy(false);
-      release();
+    } else {
+      haptics.error();
+      setError(outcome.message);
     }
+    setBusy(false);
+    release();
   };
 
   const chooseGroup = () => {
@@ -417,7 +453,7 @@ function IngredientRow({ item, rescales, disabled, onChange, onInvalid, onRemove
   // swipe to remove, like any list on iOS
   return disabled ? content : (
     <SwipeRow name={item.food.name} actions={[{ label: 'Remove', destructive: true, onPress: onRemove }]}>
-      <HoldMenu actions={menu} backdrop={c.label}>
+      <HoldMenu actions={menu}>
         {content}
       </HoldMenu>
     </SwipeRow>

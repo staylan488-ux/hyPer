@@ -1,34 +1,18 @@
-import { addDays, endOfMonth, endOfWeek, startOfMonth, startOfWeek } from 'date-fns';
-
+import { buildCalendarDays } from '@/lib/dates';
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
 import { supabase } from '@/lib/supabase';
-import { getWorkoutStartDate, getWorkoutStartDateKey, resolveEditedSetCompletedAt, resolveWorkoutTitle, TRAINING_WEEK } from '@/lib/workoutSessions';
+import { getWorkoutStartDate, getWorkoutStartDateKey, resolveEditedSetCompletedAt, resolveWorkoutTitle } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import type { ActivitySession, ExerciseSubstitution, FlexiblePlanItem, Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
 
 // History's rules, used by the History screens.
 
+export { buildCalendarDays };
+
 /** A month's workout with the names History titles it by. */
 export interface HistoryWorkout extends Workout {
   split_day?: { day_name: string } | null;
   day_label?: string | null;
-}
-
-/**
- * A month grid starting on Monday (the training week's first day), padded
- * with the neighbouring months' days.
- */
-export function buildCalendarDays(baseDate: Date): Date[] {
-  const monthStart = startOfMonth(baseDate);
-  const endDate = endOfWeek(endOfMonth(baseDate), TRAINING_WEEK);
-
-  const days: Date[] = [];
-  let day = startOfWeek(monthStart, TRAINING_WEEK);
-  while (day <= endDate) {
-    days.push(day);
-    day = addDays(day, 1);
-  }
-  return days;
 }
 
 /** The day a workout belongs to: the local day it started, else its date. */
@@ -178,11 +162,22 @@ export function buildPastSetUpdate(
   };
 }
 
+type EmbeddedHistoryRow = Workout & {
+  split_day?: { day_name?: string | null } | Array<{ day_name?: string | null }> | null;
+  workout_day_plans?: { day_label?: string | null } | Array<{ day_label?: string | null }> | null;
+};
+
+function unwrapEmbedded<T>(value: T | T[] | null | undefined): T | null {
+  if (Array.isArray(value)) return value[0] ?? null;
+  return value ?? null;
+}
+
 /**
  * Loads a History month: its workouts with their program-day or session
  * names, and its activities. The store fetchers return [] when nobody is
- * signed in, and throw when a read fails. Program days the store already
- * holds are named from it, so only days it does not know are read.
+ * signed in, and throw when a read fails. `fetchWorkoutsByMonth` embeds
+ * `split_days` and `workout_day_plans` in one query; separate lookups run
+ * only when a caller/mock returned workouts without those embedded fields.
  */
 export async function fetchHistoryMonth(month: Date): Promise<{ workouts: HistoryWorkout[]; activities: ActivitySession[] }> {
   const store = useAppStore.getState();
@@ -190,21 +185,27 @@ export async function fetchHistoryMonth(month: Date): Promise<{ workouts: Histor
     store.fetchWorkoutsByMonth(month),
     store.fetchActivitySessionsByMonth(month),
   ]);
-  const splitDayIds = [...new Set(workouts.filter((workout) => workout.split_day_id).map((workout) => workout.split_day_id as string))];
-  const flexibleIds = workouts.filter((workout) => workout.split_day_id === null).map((workout) => workout.id);
+  const rows = workouts as EmbeddedHistoryRow[];
   // Every program's days, as read after the month (the programs may have loaded meanwhile).
   const knownDays = new Map(
     useAppStore.getState().splits.flatMap((split) => (split.days ?? []).map((day) => [day.id, day.day_name] as const)),
   );
-  const unknownDayIds = splitDayIds.filter((id) => !knownDays.has(id));
+  const unknownDayIds = [...new Set(
+    rows
+      .filter((workout) => workout.split_day_id && !('split_day' in workout) && !knownDays.has(workout.split_day_id))
+      .map((workout) => workout.split_day_id as string),
+  )];
+  const missingPlanIds = rows
+    .filter((workout) => workout.split_day_id === null && !('workout_day_plans' in workout))
+    .map((workout) => workout.id);
 
-  // The two name lookups are independent; an empty id list makes no request.
+  // The two fallback name lookups are independent; an empty id list makes no request.
   const [splitDayResult, planResult] = await Promise.all([
     unknownDayIds.length > 0
       ? supabase.from('split_days').select('id, day_name').in('id', unknownDayIds)
       : Promise.resolve({ data: null, error: null }),
-    flexibleIds.length > 0
-      ? supabase.from('workout_day_plans').select('workout_id, day_label').in('workout_id', flexibleIds)
+    missingPlanIds.length > 0
+      ? supabase.from('workout_day_plans').select('workout_id, day_label').in('workout_id', missingPlanIds)
       : Promise.resolve({ data: null, error: null }),
   ]);
   // A failed name read is not a missing program: let History keep the last
@@ -218,11 +219,37 @@ export async function fetchHistoryMonth(month: Date): Promise<{ workouts: Histor
   const labels = new Map(((planResult.data || []) as { workout_id: string; day_label: string }[]).map((row) => [row.workout_id, row.day_label]));
 
   return {
-    workouts: workouts.map((workout) => ({
-      ...workout,
-      split_day: workout.split_day_id ? { day_name: splitDays.get(workout.split_day_id) || 'Unknown' } : null,
-      day_label: labels.get(workout.id) || null,
-    })),
+    workouts: rows.map((row) => {
+      const hasEmbeddedSplitDay = 'split_day' in row;
+      const hasEmbeddedPlan = 'workout_day_plans' in row;
+      const { split_day: rawSplitDay, workout_day_plans: rawPlan, ...workout } = row;
+
+      let split_day: { day_name: string } | null = null;
+      if (workout.split_day_id) {
+        if (hasEmbeddedSplitDay) {
+          const embedded = unwrapEmbedded(rawSplitDay);
+          split_day = { day_name: embedded?.day_name || knownDays.get(workout.split_day_id) || 'Unknown' };
+        } else {
+          split_day = { day_name: splitDays.get(workout.split_day_id) || 'Unknown' };
+        }
+      }
+
+      let day_label: string | null = null;
+      if (workout.split_day_id === null) {
+        if (hasEmbeddedPlan) {
+          const embedded = unwrapEmbedded(rawPlan);
+          day_label = embedded?.day_label || null;
+        } else {
+          day_label = labels.get(workout.id) || null;
+        }
+      }
+
+      return {
+        ...workout,
+        split_day,
+        day_label,
+      };
+    }),
     activities,
   };
 }

@@ -78,6 +78,7 @@ const Screen = ({ options }: { options: typeof screenOptions }) => {
   return null;
 };
 let laterMovements: Record<string, unknown>[] = [];
+let dragListRenders = 0;
 const push = vi.fn();
 
 /** Barbell Row, set 3 of 3 (or of `total`): two logged at 80 × 8, the third filled in from them. */
@@ -113,7 +114,7 @@ function liveSession(total = 3) {
   };
 }
 
-const { headingShown } = loadNativeModule<{ headingShown: (scrolled: number, span: unknown) => number }>('lib/barTitle.ts', {});
+const { LARGE_TITLE_FOLD } = loadNativeModule<{ LARGE_TITLE_FOLD: number }>('lib/barTitle.ts', {});
 const showActionSheet = vi.fn();
 const setEntry = loadNativeModule<Record<string, unknown> & { useEffortScaleStore: { setState: (state: { scale: 'rir' | 'rpe' }) => void } }>('lib/setEntry.ts', {
   'react-native': { ActionSheetIOS: { showActionSheetWithOptions: showActionSheet } },
@@ -136,7 +137,7 @@ const { Row } = loadNativeModule<{ Row: (props: Props) => ReactNode }>('componen
 let root: Root;
 let host: HTMLDivElement;
 
-async function open() {
+async function open(options: { compile?: boolean } = {}) {
   session = liveSession(total);
   const { default: TrainScreen } = loadNativeModule<{ default: () => ReactNode }>(
     'app/(tabs)/train/index.tsx',
@@ -160,10 +161,15 @@ async function open() {
         default: { View: AnimatedView },
         FadeIn: { duration: () => ({}) },
         FadeOut: { duration: () => ({}) },
+        useAnimatedScrollHandler: () => () => {},
         useAnimatedStyle: (style: () => Record<string, unknown>) => style(),
         useSharedValue: (value: number) => ({ value, get: () => value, set: () => undefined }),
       },
       'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
+      'react-native-worklets': {
+        scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
+        scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
+      },
       '@/lib/movementOrder': movementOrder,
       '@/lib/setAutofill': setAutofill,
       '@/lib/warmupPlates': warmupPlates,
@@ -175,7 +181,12 @@ async function open() {
         Chip: ({ label, accessibilityLabel, onPress }: Props) =>
           createElement('button', { 'aria-label': accessibilityLabel as string | undefined, onClick: onPress as () => void }, label as string),
       },
-      '~/components/DragList': { DragList: ({ items }: Props) => createElement(Box, null, ...(items as { node: ReactNode }[]).map((item) => item.node)) },
+      '~/components/DragList': {
+        DragList: ({ items }: Props) => {
+          dragListRenders += 1;
+          return createElement(Box, null, ...(items as { node: ReactNode }[]).map((item) => item.node));
+        },
+      },
       '~/components/FigureInput': { FigureInput },
       '~/components/Form': { FormNote: Box },
       '~/components/Label': { Label: Box },
@@ -190,7 +201,7 @@ async function open() {
       '~/lib/accessibility': { ...silentAccessibility, useLargeText: () => largeText },
       '~/lib/accountData': { useAccountDay: () => '2026-11-06', useAccountRefresh: () => ({ refreshing: false, refresh: vi.fn() }) },
       '~/lib/beatLastTime': { gainOnLastTime: () => null },
-      '~/lib/barTitle': { headingShown },
+      '~/lib/barTitle': { LARGE_TITLE_FOLD },
       '~/lib/finishWorkout': { useFinishWorkout: () => ({ finish: vi.fn(), closing: false }) },
       '~/lib/workoutBar': { useWorkoutBarShown: create(() => ({ shown: false })) },
       '~/lib/format': format,
@@ -224,7 +235,7 @@ async function open() {
       '~/platform/devLaunch': { devScrollTrace: { enabled: false } },
       '~/theme/blanc': { space: { gutter: 16, inset: 16, section: 26 }, type: { field: {} }, useBlanc: () => ({}) },
     },
-    // Uncompiled: the React Compiler leaves StartFlexible (a try with finally) to run as written.
+    options,
   );
   await act(async () => {
     root.render(createElement(TrainScreen));
@@ -246,6 +257,7 @@ const textNamed = (words: string) => [...host.querySelectorAll<HTMLElement>('spa
 beforeEach(() => {
   total = 3;
   fresh = false;
+  dragListRenders = 0;
   push.mockClear();
   pairing = {};
   note = null;
@@ -553,5 +565,18 @@ describe('the set card\'s warm-up and plates', () => {
     await type('Weight in pounds', '50');
     // Only 5 lb over the bar: no warm-up, but the plates still help.
     expect(chips()).toEqual(['Add RIR', 'Plates', 'Log set']);
+  });
+});
+
+describe('LiveWorkout isolation and React Compiler', () => {
+  it('compiles cleanly under React Compiler and does not re-render the movement list while typing weight or reps', async () => {
+    await open({ compile: true });
+    expect(dragListRenders).toBe(1);
+    await type('Weight in pounds', '85');
+    await type('Weight in pounds', '85.5');
+    await type('Reps', '10');
+    expect(host.querySelector('[data-field="Weight in pounds"]')?.textContent).toBe('85.5');
+    expect(host.querySelector('[data-field="Reps"]')?.textContent).toBe('10');
+    expect(dragListRenders).toBe(1);
   });
 });

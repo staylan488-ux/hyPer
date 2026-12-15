@@ -17,9 +17,7 @@ function files(dir: string): string[] {
   });
 }
 
-const code = [...files(path.join(root, 'src')), ...files(path.join(root, 'native/src'))]
-  // The imported research notes keep their own wording.
-  .filter((file) => !file.endsWith(path.join('evidence', 'snapshot.ts')));
+const code = [...files(path.join(root, 'src')), ...files(path.join(root, 'native/src'))];
 
 describe('the retired weekly grade', () => {
   it('leaves none of its words in the app', () => {

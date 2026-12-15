@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
@@ -21,10 +21,10 @@ import { useAppStore } from '@/stores/appStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldRow, FormNote, type TextField } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
+import { SheetHeader } from '~/components/SheetHeader';
 import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
@@ -78,7 +78,6 @@ export default function TargetsEditSheet() {
   const follows = followed ? followNote(typed) : null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const changed = targetsChanged(draft, base) || !target;
   const { kcalFromMacros, driftPct } = targetDrift(draft);
 
@@ -86,8 +85,8 @@ export default function TargetsEditSheet() {
     useTargetsStore.setState({ staged: null });
   }, []);
 
-  useLeaveGuard(
-    targetsChanged(draft, base) && !saved,
+  const leave = useLeaveGuard(
+    targetsChanged(draft, base),
     {
       title: 'Discard these targets?',
       message: staged?.profileSaved
@@ -96,10 +95,6 @@ export default function TargetsEditSheet() {
     },
     { busy: saving },
   );
-
-  useEffect(() => {
-    if (saved) router.back();
-  }, [saved]);
 
   // The field asked for was not ready to type when the sheet opened.
   useEffect(() => {
@@ -119,7 +114,7 @@ export default function TargetsEditSheet() {
       haptics.success();
       useTargetsStore.setState({ message: null });
       void loadTargets();
-      setSaved(true);
+      leave();
     } catch {
       haptics.error();
       setError('Could not save daily targets. Your numbers are kept; try again.');
@@ -134,15 +129,7 @@ export default function TargetsEditSheet() {
       contentContainerStyle={{ paddingBottom: 40 }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive">
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16 }}>
-        <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={() => router.back()} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <BlancText variant="headline" accessibilityRole="header">
-            {staged ? 'Review targets' : 'Edit targets'}
-          </BlancText>
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SheetHeader title={staged ? 'Review targets' : 'Edit targets'} />
 
       <Label style={{ marginTop: 20 }}>
         {FIELDS.map((field, index) => (
@@ -172,7 +159,7 @@ export default function TargetsEditSheet() {
                 setEdited((current) => {
                   const next = editTargetField(current ?? base, field.key, text);
                   if (!rebalance) return next;
-                  split.current ??= carbShare(next);
+                  if (split.current === null) split.current = carbShare(next);
                   return rebalanceMacros(next, split.current, typed);
                 });
                 if (rebalance) setFollowed(true);

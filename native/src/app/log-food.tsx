@@ -3,12 +3,14 @@ import { disabled, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { format, isSameDay, startOfDay } from 'date-fns';
 import { router, useFocusEffect, useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ActionSheetIOS, Alert, Keyboard, Pressable, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
 import { toLocalTimeInput } from '@/lib/foodLoggerUtils';
+import { getFoodAnalysisMode } from '@/lib/foodTrial';
 import { getCompatibleMeasurementUnits } from '@/lib/foodUnits';
+import { warmGenericFoods } from '@/lib/genericFoods';
 import {
   clearMealDraft,
   decodeMealComposition,
@@ -21,7 +23,6 @@ import {
   type MealDraft,
   type MealIngredient,
 } from '@/lib/mealComposition';
-import { getFoodAnalysisMode } from '@/lib/foodTrial';
 import { NO_MEAL, nutritionGroupTitle } from '@/lib/nutritionGroups';
 import { readSavedFoodsCache, writeSavedFoodsCache } from '@/lib/savedFoodsCache';
 import { mealFromLoggedFoods } from '@/lib/savedMealFromLog';
@@ -36,9 +37,41 @@ import { Label } from '~/components/Label';
 import { RollingText } from '~/components/RollingText';
 import { Row } from '~/components/Row';
 import { dismissOpenSwipeRow } from '~/components/SwipeRow';
+import { aiHasDraft, AiTab, aiTakesPhoto, emptyAi, type AiDraft } from '~/fuel/AiTab';
+import {
+  LoggerProvider,
+  takeReview,
+  type ChosenMeta,
+  type LoggerActionsValue,
+  type LoggerDestinationValue,
+  type LoggerStateValue,
+  type QuickAddDestination,
+} from '~/fuel/context';
+import { EntryMethods, type EntryMethod } from '~/fuel/EntryMethods';
+import { Empty, SavedTab, SearchField, SearchTab } from '~/fuel/FoodLists';
+import { FoodReview } from '~/fuel/FoodReview';
+import { emptyManual, manualFromFood, manualHasChanges, ManualTab, type ManualDraft } from '~/fuel/ManualTab';
+import { MealReview } from '~/fuel/MealReview';
+import { foodPickerUp } from '~/fuel/photoPicker';
+import type { PhotoDraft } from '~/fuel/PhotoTab';
+import {
+  beginBusyClaim,
+  beginLoggerSession,
+  beginReadClaim,
+  beginSaveClaim,
+  endLoggerSession,
+  getLoggerClaims,
+  hasQuickAddError,
+  isLoggerSaving,
+  useLoggerBusy,
+  useLoggerSaving,
+  useQuickAddHasError,
+} from '~/fuel/quickAddStore';
+import { RecentTab } from '~/fuel/RecentTab';
+import { ScanTab } from '~/fuel/ScanTab';
 import { announce, useLargeText } from '~/lib/accessibility';
-import { formatWhole } from '~/lib/format';
 import { initialWhen, timeAsDate, usesDayGroups, type When } from '~/lib/foodLogger';
+import { formatWhole } from '~/lib/format';
 import { groupsForDay, loadDayGroups, suggestedGroup, today, useFuelStore, useTodayKey, usesLiveClockForDay, type FoodLog } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { refusePress } from '~/lib/launch';
@@ -46,16 +79,6 @@ import { sheetSnap, snapMealDate, useLaunchStore } from '~/lib/launchActions';
 import { holdLogFoodLinks } from '~/lib/launchLink';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { loadYouMeals, useYouMealsStore } from '~/lib/you';
-import { LoggerContext, takeReview, type AddedQuickAdd, type ChosenMeta, type LoggerContextValue, type PendingQuickAdd, type QuickAddDestination, type QuickAddState } from '~/fuel/context';
-import { Empty, SavedTab, SearchField, SearchTab } from '~/fuel/FoodLists';
-import { FoodReview } from '~/fuel/FoodReview';
-import { EntryMethods, type EntryMethod } from '~/fuel/EntryMethods';
-import { emptyManual, manualFromFood, manualHasChanges, ManualTab, type ManualDraft } from '~/fuel/ManualTab';
-import { MealReview } from '~/fuel/MealReview';
-import { aiHasDraft, AiTab, aiTakesPhoto, emptyAi, type AiDraft } from '~/fuel/AiTab';
-import { emptyPhoto, foodPickerUp, PhotoTab, photoTakesPhoto, type PhotoDraft } from '~/fuel/PhotoTab';
-import { RecentTab } from '~/fuel/RecentTab';
-import { ScanTab } from '~/fuel/ScanTab';
 import { useBlanc } from '~/theme/blanc';
 
 type Tab = 'recent' | 'saved' | 'search' | 'scan' | 'manual' | 'photo';
@@ -106,22 +129,500 @@ const sameGroups = (a: NutritionGroup[], b: NutritionGroup[]) =>
     return group.id === other.id && group.date === other.date && group.kind === other.kind && group.label === other.label && group.sort_order === other.sort_order;
   });
 
+/**
+ * Schedules off-frame idle work using React Native 0.88's `requestIdleCallback`
+ * (React Native removed `InteractionManager` in favor of `requestIdleCallback`),
+ * falling back to `setTimeout` when unavailable, and returns a cleanup handle.
+ */
+function scheduleIdle(work: () => void): () => void {
+  if (typeof requestIdleCallback === 'function' && typeof cancelIdleCallback === 'function') {
+    const id = requestIdleCallback(() => work());
+    return () => cancelIdleCallback(id);
+  }
+  const timer = setTimeout(work, 0);
+  return () => clearTimeout(timer);
+}
+
 /** The same saved foods, field for field, in the same order. */
 const sameFoods = (a: Food[], b: Food[]) => a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
 
-/** Claims that owners take and let go of: each cleanup releases only its own claim, once. */
-function useClaims(): [number, () => () => void] {
-  const [claims, setClaims] = useState(0);
-  const begin = useCallback(() => {
-    setClaims((count) => count + 1);
-    let active = true;
-    return () => {
-      if (!active) return;
-      active = false;
-      setClaims((count) => count - 1);
+/** Validates combined meal totals outside the component body so React Compiler compiles addIngredients cleanly. */
+function validateMealTotals(ingredients: MealIngredient[]): { ok: true } | { ok: false; failure: unknown; message: string } {
+  try {
+    getMealTotals(ingredients);
+    return { ok: true };
+  } catch (failure) {
+    return { ok: false, failure, message: failure instanceof Error ? failure.message : 'Could not add ingredient.' };
+  }
+}
+
+type PhotoTabModule = typeof import('~/fuel/PhotoTab');
+let cachedPhotoTabModule: PhotoTabModule | null = null;
+
+/**
+ * Loads the early-access worker PhotoTab lazily so default Gemini users never
+ * evaluate or mount the 659-line worker UI.
+ */
+function loadPhotoTabModule(): PhotoTabModule {
+  if (!cachedPhotoTabModule) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedPhotoTabModule = require('~/fuel/PhotoTab') as PhotoTabModule;
+  }
+  return cachedPhotoTabModule;
+}
+
+function LazyPhotoTab(props: ComponentProps<PhotoTabModule['PhotoTab']>) {
+  const { PhotoTab } = loadPhotoTabModule();
+  return <PhotoTab {...props} />;
+}
+
+/**
+ * Whether a food carries its own serving size or unit (not a plain "1 serving"
+ * manual entry), so editing opens FoodReview rather than overwriting its basis in Manual.
+ */
+function hasOwnServingBasis(food: Food): boolean {
+  if (getCompatibleMeasurementUnits(food.serving_unit).length > 1) return true;
+  const unit = food.serving_unit?.trim().toLowerCase() ?? '';
+  return Boolean((unit && unit !== 'serving') || Number(food.serving_size) !== 1 || food.serving_label?.trim());
+}
+
+/**
+ * Owns the sheet's day groups, auto-slotted meal destination, and quick-add
+ * destination readiness in one consolidated effect with zero dep-less ref mirrors.
+ */
+function useLoggerDestinationState({
+  editing,
+  selectedKey,
+  groupParam,
+  snapAt,
+}: {
+  editing: FoodLog | null;
+  selectedKey: string;
+  groupParam: string | null;
+  snapAt: Date | null;
+}) {
+  const [initialGroups] = useState<NutritionGroup[]>(() => useFuelStore.getState().groups.filter((group) => group.date === selectedKey));
+  const [groups, setGroupsState] = useState<NutritionGroup[]>(initialGroups);
+  const [initialWhenValue] = useState<When>(() =>
+    initialWhen(editing, selectedKey, initialGroups, groupParam ?? suggestFor(selectedKey, initialGroups, snapAt), snapAt),
+  );
+  const [when, setWhenState] = useState<When>(initialWhenValue);
+  const [groupLocked, setGroupLocked] = useState(Boolean(editing || groupParam));
+
+  const groupTouched = useRef(Boolean(editing || groupParam));
+  const timeTouched = useRef(false);
+  const groupsRef = useRef<NutritionGroup[]>(initialGroups);
+  const whenRef = useRef<When>(initialWhenValue);
+  const dayGroupsSettled = useRef(false);
+  const dayGroupsPromise = useRef<Promise<QuickAddDestination> | null>(null);
+  const addingGroup = useRef(false);
+
+  const setWhen = useCallback(
+    (next: When, options?: { keepAutoGroup?: boolean }) => {
+      let resolved = next;
+      if (options?.keepAutoGroup) {
+        if (next.time !== whenRef.current.time) timeTouched.current = true;
+        if (!groupTouched.current) {
+          const groupId = usesDayGroups(next, selectedKey)
+            ? (suggestedGroup(groupsRef.current, timeAsDate(next.date, next.time))?.id ?? null)
+            : null;
+          resolved = { ...next, groupId };
+        }
+      } else {
+        groupTouched.current = true;
+        setGroupLocked(true);
+      }
+      whenRef.current = resolved;
+      setWhenState(resolved);
+    },
+    [selectedKey],
+  );
+
+  // Consolidates initial loadDayGroups and late-arriving Fuel store group updates
+  // into a single subscription/effect without re-rendering on unrelated store changes.
+  useEffect(() => {
+    let current = true;
+    dayGroupsSettled.current = false;
+
+    const applyLoaded = (loaded: NutritionGroup[], onlyFillMissing: boolean): QuickAddDestination => {
+      if (!sameGroups(groupsRef.current, loaded)) {
+        groupsRef.current = loaded;
+        setGroupsState(loaded);
+      }
+      if (groupTouched.current) return { when: whenRef.current, groups: groupsRef.current };
+      const nextGroupId = suggestForWhen(selectedKey, whenRef.current, loaded, snapAt, timeTouched.current);
+      if (onlyFillMissing && (whenRef.current.groupId || whenRef.current.groupId === nextGroupId)) {
+        return { when: whenRef.current, groups: groupsRef.current };
+      }
+      const nextWhen = whenRef.current.groupId === nextGroupId ? whenRef.current : { ...whenRef.current, groupId: nextGroupId };
+      if (nextWhen !== whenRef.current) {
+        whenRef.current = nextWhen;
+        setWhenState(nextWhen);
+      }
+      return { when: nextWhen, groups: groupsRef.current };
     };
+
+    const load = loadDayGroups(selectedKey)
+      .catch(() => groupsRef.current)
+      .then((loaded): QuickAddDestination => {
+        if (!current) return { when: whenRef.current, groups: groupsRef.current };
+        dayGroupsSettled.current = true;
+        return applyLoaded(loaded, false);
+      });
+    dayGroupsPromise.current = load;
+
+    const unsubscribe =
+      typeof useFuelStore.subscribe === 'function'
+        ? useFuelStore.subscribe((state, previous) => {
+            if (!current || state.groups === previous.groups) return;
+            const fromStore = groupsForDay(selectedKey);
+            if (fromStore.length > 0) applyLoaded(fromStore, true);
+          })
+        : undefined;
+
+    return () => {
+      current = false;
+      unsubscribe?.();
+    };
+  }, [selectedKey, snapAt]);
+
+  const getDestination = useCallback((): QuickAddDestination => ({ when: whenRef.current, groups: groupsRef.current }), []);
+
+  const resolveQuickAddDestination = useCallback((): QuickAddDestination | Promise<QuickAddDestination> => {
+    const currentWhen = whenRef.current;
+    const currentGroups = groupsRef.current;
+    if (groupTouched.current || !usesDayGroups(currentWhen, selectedKey) || dayGroupsSettled.current || !dayGroupsPromise.current) {
+      return { when: currentWhen, groups: currentGroups };
+    }
+    return dayGroupsPromise.current;
+  }, [selectedKey]);
+
+  const resetWhenForSnap = useCallback(
+    (at: Date) => {
+      timeTouched.current = false;
+      const next = initialWhen(null, selectedKey, groupsRef.current, suggestFor(selectedKey, groupsRef.current, at), at);
+      whenRef.current = next;
+      setWhenState(next);
+    },
+    [selectedKey],
+  );
+
+  // A new meal or snack, made as Fuel makes one, becomes the destination,
+  // unless another meal or day was chosen while it was made.
+  const addDestination = useCallback(
+    async (kind: 'meal' | 'snack') => {
+      if (addingGroup.current) return;
+      addingGroup.current = true;
+      // Chosen by the person: the day's meals arriving meanwhile pick nothing.
+      groupTouched.current = true;
+      setGroupLocked(true);
+      const before = whenRef.current;
+      const created = await useFuelStore.getState().addGroup(kind).catch(() => null);
+      addingGroup.current = false;
+      if (!created) {
+        haptics.error();
+        Alert.alert('Not added', CHECK_CONNECTION);
+        return;
+      }
+      haptics.success();
+      const list = groupsForDay(selectedKey);
+      groupsRef.current = list;
+      setGroupsState(list);
+      const now = whenRef.current;
+      if (created.date !== selectedKey || now.groupId !== before.groupId || format(now.date, 'yyyy-MM-dd') !== format(before.date, 'yyyy-MM-dd')) return;
+      const next = { ...now, groupId: created.id };
+      whenRef.current = next;
+      setWhenState(next);
+      // The line changes under VoiceOver's focus without a word: say where food now goes.
+      announce(`${editing ? 'In' : 'Adds to'} ${nutritionGroupTitle(created, list)}`);
+    },
+    [selectedKey, editing],
+  );
+
+  const isDestinationUntouched = useCallback(() => !groupTouched.current && !timeTouched.current, []);
+  const isGroupTouched = useCallback(() => groupTouched.current, []);
+
+  return {
+    groups,
+    when,
+    groupLocked,
+    setWhen,
+    getDestination,
+    resolveQuickAddDestination,
+    resetWhenForSnap,
+    addDestination,
+    isDestinationUntouched,
+    isGroupTouched,
+  };
+}
+
+/** Keeps the cached Saved meals list fresh across focus visits without redundant redraws. */
+function useSavedMealsCache(userId: string) {
+  const [initialSavedMeals] = useState<Food[] | null>(() => readSavedFoodsCache(userId));
+  const [savedMeals, setSavedMealsState] = useState<Food[] | null>(initialSavedMeals);
+  const savedMealsRef = useRef<Food[] | null>(initialSavedMeals);
+  const savedMealsRead = useRef(0);
+
+  const reloadSavedMeals = useCallback(async () => {
+    const request = ++savedMealsRead.current;
+    const id = await getSessionUserId();
+    if (!id || request !== savedMealsRead.current) return;
+    const { meals, error } = await loadSavedMeals(id);
+    if (request !== savedMealsRead.current) return;
+    if (error) {
+      if (savedMealsRef.current === null) {
+        savedMealsRef.current = [];
+        setSavedMealsState([]);
+      }
+      return;
+    }
+    // An unchanged list keeps its array, so Saved doesn't redraw on every focus.
+    if (!savedMealsRef.current || !sameFoods(savedMealsRef.current, meals)) {
+      savedMealsRef.current = meals;
+      setSavedMealsState(meals);
+    }
+    writeSavedFoodsCache(id, meals);
   }, []);
-  return [claims, begin];
+
+  useFocusEffect(
+    useCallback(() => {
+      // A separate saved-food editor returns here without remounting the logger.
+      void reloadSavedMeals();
+    }, [reloadSavedMeals]),
+  );
+
+  return { savedMeals, savedMealsRef, reloadSavedMeals };
+}
+
+/** Null-rendering sibling that owns the leave guard so saving/busy/quick-add error changes never re-render LoggerSession. */
+function LoggerLeaveGuard({
+  baseUnsaved,
+  estimate,
+  savingChanged,
+  reviewChanged,
+  editing,
+  closing,
+}: {
+  baseUnsaved: boolean;
+  estimate: boolean;
+  savingChanged: boolean;
+  reviewChanged: boolean;
+  editing: boolean;
+  closing: boolean;
+}) {
+  const saving = useLoggerSaving();
+  const busy = useLoggerBusy();
+  const quickAddFailed = useQuickAddHasError();
+  const unsaved = baseUnsaved || busy || quickAddFailed;
+
+  useLeaveGuard(
+    (unsaved || saving) && !closing,
+    quickAddFailed
+      ? { title: 'Leave without confirming?', message: "A food couldn't be confirmed and may already be in your log. Tap its + to try again." }
+      : busy
+        ? { title: 'Stop the analysis?', message: 'The result is lost if you close now.' }
+        : estimate
+          ? { title: 'Discard this estimate?', message: 'You have not logged it yet.' }
+          : savingChanged
+            ? { title: 'Discard this meal?', message: 'It has not been saved.' }
+            : reviewChanged
+              ? SAVED_MEAL_STAYS
+              : editing
+                ? { title: 'Discard your changes?', message: 'The entry stays as it was.' }
+                : { title: 'Discard this entry?', message: 'It has not been logged yet.' },
+    { busy: saving },
+  );
+  return null;
+}
+
+/** Back button in the sheet header; only this leaf re-renders when saving toggles. */
+function HeaderBackButton({ onPress }: { onPress: () => void }) {
+  const saving = useLoggerSaving();
+  return <GlassButton symbol="chevron.left" accessibilityLabel="Back" disabled={saving} onPress={onPress} />;
+}
+
+/** Discard button in the sheet header; only this leaf re-renders when saving toggles. */
+function HeaderDiscardButton({ onPress }: { onPress: () => void }) {
+  const saving = useLoggerSaving();
+  if (saving) return <View style={{ width: 44 }} />;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      hitSlop={8}
+      onPress={onPress}
+      style={({ pressed }) => ({ width: 64, height: 44, alignItems: 'flex-end', justifyContent: 'center', opacity: pressed ? 0.45 : 1 })}>
+      {/* Capped like a bar button, so the word stays on one line in its 64-point box. */}
+      <BlancText variant="bodyStrong" size={15} maxFontSizeMultiplier={1.2}>
+        Discard
+      </BlancText>
+    </Pressable>
+  );
+}
+
+/** Search field + Cancel action; isolates saving-disabled updates from the rest of the header. */
+function SearchBarControls({
+  query,
+  searching,
+  onChange,
+  onFocus,
+  onCancel,
+}: {
+  query: string;
+  searching: boolean;
+  onChange: (text: string) => void;
+  onFocus: () => void;
+  onCancel: () => void;
+}) {
+  const saving = useLoggerSaving();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <SearchField
+        value={query}
+        onChange={onChange}
+        onFocus={onFocus}
+        // A save holds the tabs still, so the field can't start a search
+        // then; while searching it stays live (a quick add keeps the keyboard up).
+        editable={!saving || searching}
+        placeholder="Search foods"
+        style={{ flex: 1, marginHorizontal: 0, marginTop: 0 }}
+      />
+      {searching ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Ends the search"
+          disabled={saving}
+          hitSlop={8}
+          onPress={onCancel}
+          style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: saving ? 0.4 : pressed ? 0.45 : 1 })}>
+          {/* Capped like a bar button, so the field keeps its room. */}
+          <BlancText variant="body" maxFontSizeMultiplier={1.3} numberOfLines={1}>
+            Cancel
+          </BlancText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** Recent | Saved SwiftUI Picker + entry method buttons; isolates saving-disabled updates. */
+function BrowseControls({
+  tab,
+  door,
+  gemini,
+  photoWaiting,
+  onSelectBrowse,
+  onSelectMethod,
+}: {
+  tab: Tab;
+  door: 'photo' | 'describe';
+  gemini: boolean;
+  photoWaiting: boolean;
+  onSelectBrowse: (value: BrowseTab) => void;
+  onSelectMethod: (method: EntryMethod) => void;
+}) {
+  const saving = useLoggerSaving();
+  return (
+    <>
+      {/* The lists to pick from. While an entry method is on screen no
+          segment is chosen, so the control never claims a list that
+          isn't showing; a tap on one goes back to it. */}
+      <Host ignoreSafeArea="all" matchContents={{ vertical: true }}>
+        {/* Keep a save's result visible on its original tab. */}
+        <Picker
+          selection={isBrowse(tab) ? tab : NO_LIST}
+          onSelectionChange={(value: BrowseTab | typeof NO_LIST) => {
+            if (value !== NO_LIST) onSelectBrowse(value);
+          }}
+          modifiers={[pickerStyle('segmented'), disabled(saving)]}>
+          <SwiftText modifiers={[tag('recent')]}>Recent</SwiftText>
+          <SwiftText modifiers={[tag('saved')]}>Saved</SwiftText>
+        </Picker>
+      </Host>
+      {/* The ways to enter a food that isn't listed. */}
+      <EntryMethods
+        selected={isList(tab) ? null : tab === 'photo' && gemini ? door : tab}
+        gemini={gemini}
+        photoWaiting={photoWaiting}
+        disabled={saving}
+        onSelect={onSelectMethod}
+      />
+    </>
+  );
+}
+
+/** Meal builder progress line; isolates busy-disabled updates from LoggerSession. */
+function MealProgressLine({
+  large,
+  mealCount,
+  emptyIngredients,
+  onReview,
+}: {
+  large: boolean;
+  mealCount: string;
+  emptyIngredients: boolean;
+  onReview: () => void;
+}) {
+  const busy = useLoggerBusy();
+  return (
+    <View
+      style={
+        // At the accessibility sizes Review meal goes under the count instead of squeezing it.
+        large ? { alignItems: 'flex-start', gap: 8, marginHorizontal: 20, marginTop: 12 } : { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 20, marginTop: 12 }
+      }>
+      {/* The total rolls on one line; at the accessibility sizes it wraps instead. */}
+      {large ? (
+        <BlancText variant="secondary" tone="graphite">
+          {mealCount}
+        </BlancText>
+      ) : (
+        <RollingText variant="secondary" tone="graphite" style={{ flex: 1 }}>
+          {mealCount}
+        </RollingText>
+      )}
+      <Capsule title="Review meal" disabled={emptyIngredients || busy} onPress={onReview} />
+    </View>
+  );
+}
+
+/** Action row under a list (Build a meal, New saved meal, Resume pending meal); isolates busy/saving. */
+function ListActionRow({ title, detail, onPress }: { title: string; detail: string; onPress: () => void }) {
+  const busy = useLoggerBusy();
+  const saving = useLoggerSaving();
+  return (
+    <View style={{ marginTop: 14 }}>
+      <Label>
+        <Row title={title} detail={detail} chevron disabled={busy || saving} onPress={onPress} />
+      </Label>
+    </View>
+  );
+}
+
+/** FoodReview wrapper isolating saving-gated onChangeFood from LoggerSession. */
+function FoodReviewSlot({
+  food,
+  meta,
+  servings,
+  onAmountChange,
+  canChangeFood,
+  onChangeFood,
+}: {
+  food: Food;
+  meta: ChosenMeta;
+  servings?: number;
+  onAmountChange?: (servings: number | null) => void;
+  canChangeFood: boolean;
+  onChangeFood: () => void;
+}) {
+  const saving = useLoggerSaving();
+  return (
+    <FoodReview
+      food={food}
+      meta={meta}
+      servings={servings}
+      onAmountChange={onAmountChange}
+      onChangeFood={canChangeFood && !saving ? onChangeFood : undefined}
+    />
+  );
 }
 
 /**
@@ -136,16 +637,6 @@ function useClaims(): [number, () => () => void] {
  * `review=1` (Fuel's close-the-gap pick handed over through `offerReview`: its
  * review at the usual amount, or a built meal's builder).
  */
-/**
- * Whether a food carries its own serving size or unit (not a plain "1 serving"
- * manual entry), so editing opens FoodReview rather than overwriting its basis in Manual.
- */
-function hasOwnServingBasis(food: Food): boolean {
-  if (getCompatibleMeasurementUnits(food.serving_unit).length > 1) return true;
-  const unit = food.serving_unit?.trim().toLowerCase() ?? '';
-  return Boolean((unit && unit !== 'serving') || Number(food.serving_size) !== 1 || food.serving_label?.trim());
-}
-
 export default function LogFoodSheet() {
   const params = useLocalSearchParams<{ entry?: string; day?: string; group?: string; savedMeal?: string; saveEntries?: string; newSavedMeal?: string; start?: string; atMs?: string; review?: string }>();
   const userId = useAuthStore((state) => state.user?.id) ?? '';
@@ -178,7 +669,7 @@ export default function LogFoodSheet() {
   );
   // Snap a meal pressed over this sheet while it holds nothing: start over for now.
   const [snapRestart, setSnapRestart] = useState(0);
-  const [pressedAt, setPressedAt] = useState<Date | null>(() => params.start === 'camera' ? snapMealDate(params.atMs) : null);
+  const [pressedAt, setPressedAt] = useState<Date | null>(() => (params.start === 'camera' ? snapMealDate(params.atMs) : null));
   // Snap a meal (lib/launch.ts): a new entry, straight into the camera.
   const startCamera = !editing && !savedMeal && !saveFrom && (snapRestart > 0 || params.start === 'camera');
   const selectedKey = editing?.date ?? saveFrom?.[0]?.date ?? (pressedAt ? format(pressedAt, 'yyyy-MM-dd') : params.day ?? today());
@@ -205,7 +696,10 @@ export default function LogFoodSheet() {
       startCamera={startCamera}
       pressedAt={pressedAt}
       appeared={appeared}
-      onSnapRestart={(at) => { setPressedAt(at); setSnapRestart((count) => count + 1); }}
+      onSnapRestart={(at) => {
+        setPressedAt(at);
+        setSnapRestart((count) => count + 1);
+      }}
     />
   );
 }
@@ -231,99 +725,45 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
 }) {
   const c = useBlanc();
   const large = useLargeText();
+
+  // Reset scoped quick-add and sheet-claim stores on session mount/unmount.
+  useLayoutEffect(() => {
+    const sessionId = beginLoggerSession();
+    return () => endLoggerSession(sessionId);
+  }, []);
+
+  // Pre-warm the 1.05 MB generic foods index during an idle slice after the
+  // sheet mounts, so keystroke 1 in Search foods pays zero parse/index latency.
+  useEffect(() => scheduleIdle(() => warmGenericFoods()), []);
+
   // Save as meal names the entries' day; read each render so it follows midnight.
   const todayKey = useTodayKey();
   const [snapAt, setSnapAt] = useState(pressedAt);
-  const [groups, setGroups] = useState<NutritionGroup[]>(() => useFuelStore.getState().groups.filter((group) => group.date === selectedKey));
-  const [when, setWhenState] = useState<When>(() =>
-    initialWhen(editing, selectedKey, groups, groupParam ?? suggestFor(selectedKey, groups, snapAt), snapAt),
-  );
-  const [groupLocked, setGroupLocked] = useState(Boolean(editing || groupParam));
-  const groupTouched = useRef(Boolean(editing || groupParam));
-  const timeTouched = useRef(false);
-  const groupsNow = useRef(groups);
-  const whenNow = useRef(when);
-  useLayoutEffect(() => {
-    groupsNow.current = groups;
-    whenNow.current = when;
-  });
-  const dayGroupsSettled = useRef(false);
-  const dayGroupsPromise = useRef<Promise<QuickAddDestination> | null>(null);
-  const setWhen = useCallback((next: When, options?: { keepAutoGroup?: boolean }) => {
-    let resolved = next;
-    if (options?.keepAutoGroup) {
-      if (next.time !== whenNow.current.time) timeTouched.current = true;
-      if (!groupTouched.current) {
-        const groupId = usesDayGroups(next, selectedKey)
-          ? (suggestedGroup(groupsNow.current, timeAsDate(next.date, next.time))?.id ?? null)
-          : null;
-        resolved = { ...next, groupId };
-      }
-    } else {
-      groupTouched.current = true;
-      setGroupLocked(true);
-    }
-    whenNow.current = resolved;
-    setWhenState(resolved);
-  }, [selectedKey]);
 
-  // The day's groups (Breakfast, Lunch and Dinner are created if missing);
-  // a new entry then goes to the meal that fits the time. Groups and a meal
-  // that did not change keep their values, so the lists don't redraw.
-  useEffect(() => {
-    let current = true;
-    dayGroupsSettled.current = false;
-    const load = loadDayGroups(selectedKey)
-      .catch(() => groupsNow.current)
-      .then((loaded): QuickAddDestination => {
-        if (!current) return { when: whenNow.current, groups: groupsNow.current };
-        dayGroupsSettled.current = true;
-        groupsNow.current = loaded;
-        setGroups((existing) => (sameGroups(existing, loaded) ? existing : loaded));
-        if (groupTouched.current) return { when: whenNow.current, groups: loaded };
-        const nextGroupId = suggestForWhen(selectedKey, whenNow.current, loaded, snapAt, timeTouched.current);
-        const nextWhen = whenNow.current.groupId === nextGroupId ? whenNow.current : { ...whenNow.current, groupId: nextGroupId };
-        whenNow.current = nextWhen;
-        setWhenState((value) => {
-          const groupId = suggestForWhen(selectedKey, value, loaded, snapAt, timeTouched.current);
-          return value.groupId === groupId ? value : { ...value, groupId };
-        });
-        return { when: nextWhen, groups: loaded };
-      });
-    dayGroupsPromise.current = load;
-    return () => {
-      current = false;
-    };
-  }, [selectedKey, snapAt]);
+  const {
+    groups,
+    when,
+    groupLocked,
+    setWhen,
+    getDestination,
+    resolveQuickAddDestination,
+    resetWhenForSnap,
+    addDestination,
+    isDestinationUntouched,
+    isGroupTouched,
+  } = useLoggerDestinationState({ editing, selectedKey, groupParam, snapAt });
 
-  // The day's groups can land after the sheet opened (the month was still
-  // loading): pick them up instead of offering only No meal.
-  const storeGroups = useFuelStore((state) => state.groups);
-  useEffect(() => {
-    const fromStore = groupsForDay(selectedKey);
-    if (fromStore.length === 0) return;
-    groupsNow.current = fromStore;
-    setGroups((current) => (current.map((group) => group.id).join() === fromStore.map((group) => group.id).join() ? current : fromStore));
-    if (groupTouched.current) return;
-    setWhenState((value) => {
-      const groupId = suggestForWhen(selectedKey, value, fromStore, snapAt, timeTouched.current);
-      if (value.groupId || value.groupId === groupId) return value;
-      const next = { ...value, groupId };
-      whenNow.current = next;
-      return next;
-    });
-  }, [storeGroups, selectedKey, snapAt]);
+  const { savedMeals, savedMealsRef, reloadSavedMeals } = useSavedMealsCache(userId);
 
-  const resolveQuickAddDestination = useCallback((): QuickAddDestination | Promise<QuickAddDestination> => {
-    const currentWhen = whenNow.current;
-    const currentGroups = groupsNow.current;
-    if (groupTouched.current || !usesDayGroups(currentWhen, selectedKey) || dayGroupsSettled.current || !dayGroupsPromise.current) {
-      return { when: currentWhen, groups: currentGroups };
-    }
-    return dayGroupsPromise.current;
-  }, [selectedKey]);
+  // ── Active tab, search query, and chosen food ──
+  const initialTab: Tab = editing ? 'manual' : startCamera ? 'photo' : 'recent';
+  const [tab, setTabState] = useState<Tab>(initialTab);
+  const tabRef = useRef<Tab>(initialTab);
+  const [query, setQuery] = useState('');
+  // What showed when Search took over (a list or an entry method), for Cancel to return to.
+  const [beforeSearch, setBeforeSearch] = useState<Tab>('recent');
+  const searching = tab === 'search';
 
-  const [tab, setTab] = useState<Tab>(editing ? 'manual' : startCamera ? 'photo' : 'recent');
   const [chosen, setChosen] = useState<{ food: Food; meta: ChosenMeta; servings?: number } | null>(() =>
     editing?.food && !decodeMealComposition(editing.food.description) && hasOwnServingBasis(editing.food)
       ? { food: editing.food, meta: null, servings: editing.servings }
@@ -336,72 +776,81 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   // and Change food (under the name) goes to the lists, where ‹ alone said neither.
   const editingOwnFood = Boolean(editing && chosen && editing.food?.id === chosen.food.id);
   const openedOnFood = editingOwnFood || Boolean(!editing && reviewing && chosen && chosen.food.id === reviewing.food.id);
-  const [manual, setManual] = useState<ManualDraft>(() =>
+
+  // ── Manual & AI / worker Photo drafts ──
+  const [initialManual] = useState<ManualDraft>(() =>
     editing?.food ? { ...emptyManual, fields: manualFromFood(editing.food), servings: String(editing.servings) } : emptyManual,
   );
+  const [manual, setManualState] = useState<ManualDraft>(initialManual);
   // What the sheet itself last put in Manual: typing away from it is work to keep.
-  const [manualBase, setManualBase] = useState(manual);
-  const loadManual = useCallback((next: ManualDraft) => {
-    setManual(next);
-    setManualBase(next);
+  const [manualBase, setManualBaseState] = useState<ManualDraft>(initialManual);
+  const manualRef = useRef<ManualDraft>(initialManual);
+  const manualBaseRef = useRef<ManualDraft>(initialManual);
+
+  const updateManual = useCallback((update: ManualDraft | ((current: ManualDraft) => ManualDraft)) => {
+    const next = typeof update === 'function' ? update(manualRef.current) : update;
+    manualRef.current = next;
+    setManualState(next);
   }, []);
+
+  const loadManual = useCallback((next: ManualDraft) => {
+    manualRef.current = next;
+    manualBaseRef.current = next;
+    setManualState(next);
+    setManualBaseState(next);
+  }, []);
+
   // Text typed in Manual's Describe with AI, which only ManualTab keeps (Snap a meal must not drop it).
   const manualDescribed = useRef(false);
   const describedInManual = useCallback((typed: boolean) => {
     manualDescribed.current = typed;
   }, []);
-  const [photo, setPhoto] = useState<PhotoDraft>(emptyPhoto);
-  // The owner logs food with Gemini; the worker photo flow stays for a device set to it.
+
+  // The owner logs food with Gemini; the worker photo flow stays for a device set to it (lazy-loaded).
   const [analysisMode] = useState(getFoodAnalysisMode);
   const gemini = analysisMode === 'gemini';
   const [ai, setAi] = useState<AiDraft>(() => emptyAi());
-  // A photo, describe or barcode lookup running. Each tab claims the sheet
-  // while its own lookup runs and lets go when it ends, so a tab opening or
-  // finishing never clears another tab's lookup.
-  const [busyClaims, beginBusy] = useClaims();
-  const busy = busyClaims > 0;
-  // A Search result's portion read: it holds Snap a meal off (the review is
-  // about to open), but closing loses nothing, so the sheet closes as before.
-  const [readClaims, beginRead] = useClaims();
-  // A food save running holds the sheet until it lands or fails: a close then
-  // could not stop the entry, and a failure would show nowhere. Saves claim
-  // apart from lookups, so a lookup ending never lets go of a save.
-  const [saveClaims, beginSave] = useClaims();
-  const saving = saveClaims > 0;
-  const [quickAddStates, setQuickAddStates] = useState<Record<string, QuickAddState>>({});
-  const [pendingQuickAdds] = useState(() => new Map<string, PendingQuickAdd>());
-  const [addedQuickAdds] = useState(() => new Map<string, AddedQuickAdd>());
-  const quickAddFailed = Object.values(quickAddStates).some((state) => state === 'error');
+  const [photo, setPhoto] = useState<PhotoDraft | null>(() => (gemini ? null : loadPhotoTabModule().emptyPhoto()));
+  const updatePhoto = useCallback((update: (draft: PhotoDraft) => PhotoDraft) => {
+    setPhoto((current) => update(current ?? loadPhotoTabModule().emptyPhoto()));
+  }, []);
+
   // A confirmed save (or a discarded meal edit) closes the sheet without
   // asking about the work it settled: the guard sees `closing` first, then an
   // effect closes.
   const [closing, setClosing] = useState(false);
-  const photoWaiting = tab !== 'photo' && photo.items.length > 0 && !gemini;
+  const photoWaiting = !gemini && tab !== 'photo' && Boolean(photo && photo.items.length > 0);
 
-  // Saved meals: the last list at once, refetched on open.
-  const [savedMeals, setSavedMeals] = useState<Food[] | null>(() => readSavedFoodsCache(userId));
-  const savedMealsRead = useRef(0);
-  const reloadSavedMeals = useCallback(async () => {
-    const request = ++savedMealsRead.current;
-    const id = await getSessionUserId();
-    if (!id || request !== savedMealsRead.current) return;
-    const { meals, error } = await loadSavedMeals(id);
-    if (request !== savedMealsRead.current) return;
-    if (error) {
-      setSavedMeals((current) => current ?? []);
-      return;
-    }
-    // An unchanged list keeps its array, so Saved doesn't redraw on every focus.
-    setSavedMeals((current) => (current && sameFoods(current, meals) ? current : meals));
-    writeSavedFoodsCache(id, meals);
+  // Declared before enterManually / focusAiFromCard / snapAsked so React Compiler sees a valid declaration order.
+  const setTab = useCallback((next: Tab) => {
+    tabRef.current = next;
+    setTabState(next);
   }, []);
-  useFocusEffect(useCallback(() => {
-    // A separate saved-food editor returns here without remounting the logger.
-    void reloadSavedMeals();
-  }, [reloadSavedMeals]));
+
+  const showTab = useCallback(
+    (next: Tab) => {
+      const previous = tabRef.current;
+      setTab(next);
+      setChosen(null);
+      // Leaving Search by any way (Cancel, Snap a meal) empties its field and puts the keyboard away.
+      if (next !== 'search') {
+        setQuery('');
+        if (previous === 'search') Keyboard.dismiss();
+      }
+      // a barcode binding only survives the guided miss → manual path
+      if (next !== 'manual') updateManual((current) => (current.barcodeBinding ? { ...current, barcodeBinding: null } : current));
+    },
+    [setTab, updateManual],
+  );
 
   // ── Meal builder ──
-  const [savedTarget, setSavedTarget] = useState<Food | undefined>();
+  const [savedTarget, setSavedTargetState] = useState<Food | undefined>();
+  const savedTargetRef = useRef<Food | undefined>(undefined);
+  const setSavedTarget = useCallback((next: Food | undefined) => {
+    savedTargetRef.current = next;
+    setSavedTargetState(next);
+  }, []);
+
   // Saving logged entries as a meal starts from those entries every time:
   // closing it is cancelling, so nothing is kept for next time.
   const saveKey = saveFrom ? `save:${saveFrom.map((log) => log.id).join(',')}` : null;
@@ -410,6 +859,10 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const editingMealEntryId = savedTarget ? undefined : editing?.id;
   const draftKey = savedTarget ? `saved:${savedTarget.id}` : editingMealEntryId ? `edit:${editingMealEntryId}` : saveKey ?? 'new';
   const keepsDraft = draftKey !== saveKey;
+  const draftKeyRef = useRef(draftKey);
+  const keepsDraftRef = useRef(keepsDraft);
+  const logsOnlyRef = useRef(!savedTarget && !editing && !saveFrom);
+
   const makeDraft = useCallback(
     (food?: { name: string; description?: string | null }, servings = 1): MealDraft => {
       // how much of the meal, as a log keeps it (two decimals)
@@ -423,15 +876,16 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
           ? now
           : startOfDay(dayDate);
       const time = toLocalTimeInput(editing?.logged_at ?? null, clockSource);
-      const sameAsSheet = !editing && usesDayGroups(when, day);
+      const { when: currentWhen, groups: currentGroups } = getDestination();
+      const sameAsSheet = !editing && usesDayGroups(currentWhen, day);
       const groupId = editing
         ? (editing.group_id ?? null)
         : sameAsSheet
-          ? (groupLocked
-              ? when.groupId
-              : groups.length > 0
-                ? (suggestedGroup(groups, timeAsDate(dayDate, time))?.id ?? null)
-                : when.groupId)
+          ? (isGroupTouched()
+              ? currentWhen.groupId
+              : currentGroups.length > 0
+                ? (suggestedGroup(currentGroups, timeAsDate(dayDate, time))?.id ?? null)
+                : currentWhen.groupId)
           : null;
       return {
         name: food?.name || '',
@@ -447,9 +901,10 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
         locked: false,
       };
     },
-    [editing, selectedKey, groups, when, groupLocked],
+    [editing, selectedKey, getDestination, isGroupTouched],
   );
-  const [meal, setMeal] = useState<MealDraft | null>(() => {
+
+  const [initialMeal] = useState<MealDraft | null>(() => {
     if (saveFrom) return { ...makeDraft(), ...mealFromLoggedFoods(saveFrom), saveAsReusableMeal: true };
     const kept = loadMealDraft(userId, editing ? `edit:${editing.id}` : 'new');
     // An earlier build kept a saved meal that was only opened to log, so Log
@@ -460,8 +915,10 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
     if (editing?.food && decodeMealComposition(editing.food.description)) return makeDraft(editing.food, editing.servings);
     return null;
   });
+  const [meal, setMealState] = useState<MealDraft | null>(initialMeal);
+  const mealRef = useRef<MealDraft | null>(initialMeal);
   // what Save as meal opened with, so closing asks only once it was changed
-  const [savingFrom] = useState(() => (saveFrom ? meal : null));
+  const [savingFrom] = useState(() => (saveFrom ? initialMeal : null));
   // A saved meal (or one from Recent or Fuel) opened only to log it is a
   // review, as a food's is: ‹ goes back to the lists, there is no Discard, and
   // nothing of it is kept for next time. Only a meal being built is kept.
@@ -471,28 +928,36 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const [openedParts, setOpenedParts] = useState<string | null>(null);
   const reviewChanged = loggingSaved && meal !== null && openedParts !== null && mealPartIds(meal) !== openedParts;
   // A new saved meal opens on its foods to add; anything else with a meal opens on its review.
-  const [mealReview, setMealReview] = useState(Boolean(meal) && !(saveFrom && saveFrom.length === 0));
+  const [mealReview, setMealReview] = useState(Boolean(initialMeal) && !(saveFrom && saveFrom.length === 0));
   // Snap a meal over a meal kept from last time: the meal waits under Resume pending meal.
-  const [paused, setPaused] = useState(() => startCamera && meal !== null);
+  const [paused, setPaused] = useState(() => startCamera && initialMeal !== null);
   const [storageFailed, setStorageFailed] = useState(false);
   const [captureKey, setCaptureKey] = useState(0);
   const [mealError, setMealError] = useState('');
   const settledMealIds = useRef(new Set<string>());
+  const lockedMealIds = useRef(new Set<string>(initialMeal?.locked ? [initialMeal.entryId] : []));
+
+  useEffect(() => {
+    draftKeyRef.current = draftKey;
+    keepsDraftRef.current = keepsDraft;
+    logsOnlyRef.current = logsOnly;
+  }, [draftKey, keepsDraft, logsOnly]);
 
   const updateMeal = useCallback(
     (patch: Partial<MealDraft>) => {
-      setMeal((current) => {
-        if (!current) return current;
-        const next = { ...current, ...patch };
-        // React may run this updater after an immediately successful save or
-        // discard cleared storage. Never recreate a draft that was settled.
-        // A saved meal only being logged is kept once its save is under way, for the retry.
-        const kept = keepsDraft && (next.locked || !(logsOnly && next.method === 'saved'));
-        if (kept && !settledMealIds.current.has(next.entryId)) setStorageFailed(!saveMealDraft(userId, next, draftKey));
-        return next;
-      });
+      const current = mealRef.current;
+      if (!current) return;
+      const next = { ...current, ...patch };
+      mealRef.current = next;
+      if (next.locked) lockedMealIds.current.add(next.entryId);
+      // React may run this updater after an immediately successful save or
+      // discard cleared storage. Never recreate a draft that was settled.
+      // A saved meal only being logged is kept once its save is under way, for the retry.
+      const kept = keepsDraftRef.current && (next.locked || !(logsOnlyRef.current && next.method === 'saved'));
+      if (kept && !settledMealIds.current.has(next.entryId)) setStorageFailed(!saveMealDraft(userId, next, draftKeyRef.current));
+      setMealState(next);
     },
-    [userId, draftKey, keepsDraft, logsOnly],
+    [userId],
   );
 
   const startMeal = useCallback(
@@ -504,8 +969,13 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       const target = editSaved ? food : undefined;
       const targetKey = target ? `saved:${target.id}` : editing ? `edit:${editing.id}` : 'new';
       setSavedTarget(target);
+      draftKeyRef.current = targetKey;
+      keepsDraftRef.current = targetKey !== saveKey;
+      logsOnlyRef.current = !target && !editing && !saveFrom;
       const value = loadMealDraft(userId, targetKey) ?? next;
-      setMeal(value);
+      mealRef.current = value;
+      if (value.locked) lockedMealIds.current.add(value.entryId);
+      setMealState(value);
       // Opened only to log (see loggingSaved): nothing is kept. A meal being built, kept from before, still comes first.
       const review = value === next && Boolean(food) && !target && !editing && !saveFrom;
       setOpenedParts(review ? mealPartIds(next) : null);
@@ -513,8 +983,9 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       setMealReview(Boolean(food) || value !== next);
       setChosen(null);
     },
-    [makeDraft, userId, editing, saveFrom],
+    [makeDraft, userId, editing, saveFrom, saveKey, setSavedTarget],
   );
+
   // Opened from You to change a built meal: straight into its builder.
   const openedSaved = useRef(false);
   useEffect(() => {
@@ -530,137 +1001,133 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
     startMeal(reviewing.food, false, reviewing.servings);
   }, [reviewing, startMeal]);
 
-  // Read when pressed: a Discard alert opened just before a save must not
-  // clear the meal that save is writing.
-  const mealHeld = useRef(false);
-  useLayoutEffect(() => {
-    mealHeld.current = saving || Boolean(meal?.locked);
-  });
-  const discardMeal = () => {
-    if (mealHeld.current) return;
-    if (meal) settledMealIds.current.add(meal.entryId);
-    clearMealDraft(userId, draftKey);
-    setMeal(null);
+  // Checked synchronously when pressed: a Discard alert opened just before a
+  // save must not clear the meal that save is writing.
+  const discardMeal = useCallback(() => {
+    const current = mealRef.current;
+    if (isLoggerSaving() || current?.locked || (current && lockedMealIds.current.has(current.entryId))) return;
+    if (current) settledMealIds.current.add(current.entryId);
+    clearMealDraft(userId, draftKeyRef.current);
+    mealRef.current = null;
+    setMealState(null);
     setSavedTarget(undefined);
     setMealReview(false);
     setMealError('');
     if (editing || savedMeal || saveFrom) setClosing(true);
-  };
+  }, [userId, editing, savedMeal, saveFrom, setSavedTarget]);
 
   const capturing = Boolean(meal) && !mealReview && !paused;
-  const purpose: LoggerContextValue['purpose'] = capturing ? 'ingredients' : 'log';
+  const purpose: LoggerStateValue['purpose'] = capturing ? 'ingredients' : 'log';
 
   const complete = useCallback(() => {
     void useFuelStore.getState().refreshAfterWrite();
     // The sheet closes on a save: VoiceOver says it went through.
-    announce(savedTarget ? 'Saved meal updated' : editing ? 'Changes saved' : 'Logged');
+    announce(savedTargetRef.current ? 'Saved meal updated' : editing ? 'Changes saved' : 'Logged');
     setClosing(true);
-  }, [savedTarget, editing]);
+  }, [editing]);
 
   const addIngredients = useCallback(
     (ingredients: MealIngredient[]) => {
-      if (!meal) return;
+      const current = mealRef.current;
+      if (!current) return;
       const next = expandMealIngredients(ingredients);
-      try {
-        getMealTotals([...meal.ingredients, ...next]);
-      } catch (failure) {
-        setMealError(failure instanceof Error ? failure.message : 'Could not add ingredient.');
-        throw failure;
+      const check = validateMealTotals([...current.ingredients, ...next]);
+      if (!check.ok) {
+        setMealError(check.message);
+        throw check.failure;
       }
       haptics.success();
-      updateMeal({ ingredients: [...meal.ingredients, ...next] });
+      updateMeal({ ingredients: [...current.ingredients, ...next] });
       // The capture starts over below, so VoiceOver loses its place: say what was added.
       announce(next.length === 1 ? `${next[0].food.name} added to the meal` : `${next.length} ingredients added to the meal`);
       // the capture starts fresh for the next ingredient
       setChosen(null);
       loadManual(emptyManual);
-      setPhoto(emptyPhoto());
+      if (!gemini) setPhoto(loadPhotoTabModule().emptyPhoto());
       setAi(emptyAi());
       setCaptureKey((key) => key + 1);
       setMealError('');
     },
-    [meal, updateMeal, loadManual],
+    [gemini, updateMeal, loadManual],
   );
 
-  // Search's "Enter manually": the latest Manual draft decides whether the
-  // name is filled in, read through a ref so the context stays the same.
-  const enterManuallyNow = useRef<(name: string) => void>(() => {});
-  useLayoutEffect(() => {
-    enterManuallyNow.current = (name: string) => {
-      if (saving) return;
-      if (!manualHasChanges(manual, manualBase, savedMeals)) loadManual({ ...emptyManual, fields: { ...emptyManual.fields, name: name.trim().slice(0, 120) } });
+  // Search's "Enter manually": reads latest Manual/Saved refs synchronously so actions stay stable.
+  const enterManually = useCallback(
+    (name: string) => {
+      if (isLoggerSaving()) return;
+      if (!manualHasChanges(manualRef.current, manualBaseRef.current, savedMealsRef.current)) {
+        loadManual({ ...emptyManual, fields: { ...emptyManual.fields, name: name.trim().slice(0, 120) } });
+      }
       showTab('manual');
-    };
-  });
+    },
+    [loadManual, showTab, savedMealsRef],
+  );
 
-  const context = useMemo<LoggerContextValue>(
+  const chooseFood = useCallback((food: Food, meta: ChosenMeta = null, servings?: number) => {
+    if (!isLoggerSaving()) setChosen({ food, meta, servings });
+  }, []);
+
+  const composeMeal = useCallback(
+    (food: Food, editSaved?: boolean, servings?: number) => {
+      if (!isLoggerSaving()) startMeal(food, editSaved, servings);
+    },
+    [startMeal],
+  );
+
+  // ── Split context values: stable actions, structural state, destination, savedMeals ──
+  const loggerActions = useMemo<LoggerActionsValue>(
+    () => ({
+      selectedKey,
+      setWhen,
+      getDestination,
+      resolveQuickAddDestination,
+      reloadSavedMeals,
+      chooseFood,
+      addIngredients,
+      composeMeal,
+      enterManually,
+      complete,
+      beginBusy: beginBusyClaim,
+      beginRead: beginReadClaim,
+      beginSave: beginSaveClaim,
+    }),
+    [selectedKey, setWhen, getDestination, resolveQuickAddDestination, reloadSavedMeals, chooseFood, addIngredients, composeMeal, enterManually, complete],
+  );
+
+  const activeEditing = savedTarget ? null : editing;
+  const loggerState = useMemo<LoggerStateValue>(
     () => ({
       purpose,
-      editing: savedTarget ? null : editing,
+      editing: activeEditing,
+      selectedKey,
+    }),
+    [purpose, activeEditing, selectedKey],
+  );
+
+  const loggerDestination = useMemo<LoggerDestinationValue>(
+    () => ({
       selectedKey,
       groups,
       when,
-      setWhen,
-      resolveQuickAddDestination,
-      savedMeals,
-      reloadSavedMeals,
-      chooseFood: (food, meta = null, servings) => {
-        if (!saving) setChosen({ food, meta, servings });
-      },
-      addIngredients,
-      composeMeal: (food, editSaved, servings) => {
-        if (!saving) startMeal(food, editSaved, servings);
-      },
-      enterManually: (name) => enterManuallyNow.current(name),
-      complete,
-      beginBusy,
-      beginRead,
-      beginSave,
-      quickAddStates,
-      setQuickAddStates,
-      pendingQuickAdds,
-      addedQuickAdds,
     }),
-    [purpose, editing, savedTarget, selectedKey, groups, when, setWhen, resolveQuickAddDestination, savedMeals, reloadSavedMeals, addIngredients, startMeal, complete, beginBusy, beginRead, beginSave, saving, quickAddStates, pendingQuickAdds, addedQuickAdds],
+    [selectedKey, groups, when],
   );
 
-  // Closing (✕, swipe down) with work that is not logged yet asks first: an
-  // analysis running, an estimate, typed or changed Manual fields, a meal
-  // this device could not keep, a changed Save as meal, or a saved meal's
-  // review with an ingredient added or removed. A meal being built is kept
-  // for next time anyway. While a save runs, a close does nothing.
-  const estimate = ai.items.length > 0 || photo.items.length > 0;
+  // Closing (✕, swipe down) with work that is not logged yet asks first.
+  const estimate = ai.items.length > 0 || Boolean(photo && photo.items.length > 0);
   const savingChanged =
     !keepsDraft &&
     meal !== null &&
     savingFrom !== null &&
     (meal.name.trim() !== savingFrom.name.trim() || mealPartsKey(meal) !== mealPartsKey(savingFrom));
-  const unsaved =
+  const baseUnsaved =
     savingChanged ||
     reviewChanged ||
-    quickAddFailed ||
-    busy ||
     aiHasDraft(ai) ||
-    (!gemini && (photo.items.length > 0 || Boolean(photo.photos.top || photo.photos.side))) ||
+    (!gemini && Boolean(photo && (photo.items.length > 0 || photo.photos.top || photo.photos.side))) ||
     manualHasChanges(manual, manualBase, savedMeals) ||
     (Boolean(meal) && storageFailed);
-  useLeaveGuard(
-    (unsaved || saving) && !closing,
-    quickAddFailed
-      ? { title: 'Leave without confirming?', message: "A food couldn't be confirmed and may already be in your log. Tap its + to try again." }
-      : busy
-        ? { title: 'Stop the analysis?', message: 'The result is lost if you close now.' }
-        : estimate
-          ? { title: 'Discard this estimate?', message: 'You have not logged it yet.' }
-          : savingChanged
-            ? { title: 'Discard this meal?', message: 'It has not been saved.' }
-            : reviewChanged
-              ? SAVED_MEAL_STAYS
-              : editing
-                ? { title: 'Discard your changes?', message: 'The entry stays as it was.' }
-                : { title: 'Discard this entry?', message: 'It has not been logged yet.' },
-    { busy: saving },
-  );
+
   // Closes once the guard has seen `closing`, as the other sheets do.
   useEffect(() => {
     if (closing) router.back();
@@ -668,40 +1135,11 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
 
   const sameDay = usesDayGroups(when, selectedKey);
   const destination = sameDay ? groups.find((group) => group.id === when.groupId) ?? null : null;
-  // Fuel's addGroup makes the meal on the day Fuel shows, so New meal and New
-  // snack are offered only for that day.
-  const fuelDay = useFuelStore((state) => state.selected);
-  const canAddGroup = sameDay && selectedKey === fuelDay;
-  const addingGroup = useRef(false);
-  // A new meal or snack, made as Fuel makes one, becomes the destination,
-  // unless another meal or day was chosen while it was made.
-  const addDestination = async (kind: 'meal' | 'snack') => {
-    if (addingGroup.current) return;
-    addingGroup.current = true;
-    // Chosen by the person: the day's meals arriving meanwhile pick nothing.
-    groupTouched.current = true;
-    setGroupLocked(true);
-    const before = whenNow.current;
-    const created = await useFuelStore.getState().addGroup(kind).catch(() => null);
-    addingGroup.current = false;
-    if (!created) {
-      haptics.error();
-      Alert.alert('Not added', CHECK_CONNECTION);
-      return;
-    }
-    haptics.success();
-    const list = groupsForDay(selectedKey);
-    groupsNow.current = list;
-    setGroups(list);
-    const now = whenNow.current;
-    if (created.date !== selectedKey || now.groupId !== before.groupId || format(now.date, 'yyyy-MM-dd') !== format(before.date, 'yyyy-MM-dd')) return;
-    whenNow.current = { ...now, groupId: created.id };
-    setWhenState((value) => ({ ...value, groupId: created.id }));
-    // The line changes under VoiceOver's focus without a word: say where food now goes.
-    announce(`${editing ? 'In' : 'Adds to'} ${nutritionGroupTitle(created, list)}`);
-  };
   const chooseDestination = () => {
     haptics.tap();
+    // Fuel's addGroup makes the meal on the day Fuel shows, so New meal and New
+    // snack are offered only for that day.
+    const canAddGroup = sameDay && selectedKey === useFuelStore.getState().selected;
     const added = canAddGroup ? ['New meal', 'New snack'] : [];
     const options = [NO_MEAL, ...groups.map((group) => nutritionGroupTitle(group, groups)), ...added, 'Cancel'];
     ActionSheetIOS.showActionSheetWithOptions({ title: 'Add to', options, cancelButtonIndex: options.length - 1 }, (index) => {
@@ -749,48 +1187,36 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   // The line says only where food goes; a tap on it changes that.
   const changesDestination = sameDay && !inMeal;
 
-  // ── Search foods: the field above the segments takes the sheet over ──
-  // Its words live here, so a food's review or an ingredient added keeps them.
-  const [query, setQuery] = useState('');
-  // What showed when Search took over (a list or an entry method), for Cancel to return to.
-  const [beforeSearch, setBeforeSearch] = useState<Tab>('recent');
-  const searching = tab === 'search';
-
-  const showTab = (next: Tab) => {
-    setTab(next);
-    setChosen(null);
-    // Leaving Search by any way (Cancel, Snap a meal) empties its field and puts the keyboard away.
-    if (next !== 'search') {
-      setQuery('');
-      if (tab === 'search') Keyboard.dismiss();
-    }
-    // a barcode binding only survives the guided miss → manual path
-    if (next !== 'manual') setManual((current) => (current.barcodeBinding ? { ...current, barcodeBinding: null } : current));
-  };
   // Tapping the meal-analysis Live Activity brings back this open sheet and
   // focuses its AI tab if the person had switched away, never opening a second sheet.
   const focusAiFromCard = useEffectEvent(() => {
-    if (!saving && gemini && !chosen && !(meal && mealReview && !paused) && tab !== 'photo') {
+    if (!isLoggerSaving() && gemini && !chosen && !(meal && mealReview && !paused) && tab !== 'photo') {
       showTab('photo');
     }
   });
   useEffect(() => holdLogFoodLinks(() => focusAiFromCard()), []);
-  const openTab = (next: Tab) => {
-    if (saving) return;
-    haptics.select();
-    showTab(next);
-  };
+
+  const openTab = useCallback(
+    (next: Tab) => {
+      if (isLoggerSaving()) return;
+      haptics.select();
+      showTab(next);
+    },
+    [showTab],
+  );
+
   // Focusing the field (or typing into it) starts a search; a save running holds the tabs still.
-  const startSearch = () => {
-    if (saving || tab === 'search') return;
-    setBeforeSearch(tab);
+  const startSearch = useCallback(() => {
+    if (isLoggerSaving() || tabRef.current === 'search') return;
+    setBeforeSearch(tabRef.current);
     showTab('search');
-  };
-  const cancelSearch = () => {
-    if (saving) return;
+  }, [showTab]);
+
+  const cancelSearch = useCallback(() => {
+    if (isLoggerSaving()) return;
     haptics.tap();
     showTab(beforeSearch);
-  };
+  }, [beforeSearch, showTab]);
 
   // ── Photo and Describe: two doors into the one meal view ──
   // Photo opens the camera and adds what it takes; Describe puts the cursor in
@@ -799,18 +1225,21 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const [door, setDoor] = useState<'photo' | 'describe'>('photo');
   const [addPhotoRequest, setAddPhotoRequest] = useState(0);
   const [focusRequest, setFocusRequest] = useState(0);
-  const chooseMethod = (method: EntryMethod) => {
-    if (saving) return;
-    if (method === 'photo' || method === 'describe') {
-      if (tab !== 'photo') openTab('photo');
-      else haptics.select();
-      setDoor(method);
-      if (method === 'describe') setFocusRequest((count) => count + 1);
-      else if (gemini ? aiTakesPhoto(ai) : photoTakesPhoto(photo)) setAddPhotoRequest((count) => count + 1);
-      return;
-    }
-    if (tab !== method) openTab(method);
-  };
+  const chooseMethod = useCallback(
+    (method: EntryMethod) => {
+      if (isLoggerSaving()) return;
+      if (method === 'photo' || method === 'describe') {
+        if (tabRef.current !== 'photo') openTab('photo');
+        else haptics.select();
+        setDoor(method);
+        if (method === 'describe') setFocusRequest((count) => count + 1);
+        else if (gemini ? aiTakesPhoto(ai) : Boolean(photo && loadPhotoTabModule().photoTakesPhoto(photo))) setAddPhotoRequest((count) => count + 1);
+        return;
+      }
+      if (tabRef.current !== method) openTab(method);
+    },
+    [ai, gemini, openTab, photo],
+  );
 
   // ── Snap a meal (lib/launch.ts) ──
   // The camera comes up once the sheet has (iOS can't present it mid-slide),
@@ -831,16 +1260,29 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const snapAsked = useEffectEvent(() => {
     const at = snapMealDate(useLaunchStore.getState().cameraAtMs);
     const pressDay = format(at, 'yyyy-MM-dd');
+    const claims = getLoggerClaims();
+    const quickAddFailed = hasQuickAddError();
     const answer = sheetSnap({
       newEntry: !editing && !savedMeal && !saveFrom,
       pickerUp: foodPickerUp(),
       // a save running holds the tabs still (Manual would unmount mid-save): refused, never switched
-      occupied: closing || busy || saving || readClaims > 0 || Boolean(chosen) || Boolean(meal && !paused) || tab === 'scan' || manualDescribed.current,
-      holdsWork: unsaved,
+      occupied:
+        closing ||
+        claims.busyClaims > 0 ||
+        claims.saveClaims > 0 ||
+        claims.readClaims > 0 ||
+        Boolean(chosen) ||
+        Boolean(meal && !paused) ||
+        tab === 'scan' ||
+        manualDescribed.current,
+      holdsWork: baseUnsaved || claims.busyClaims > 0 || quickAddFailed,
       // a quick add left unconfirmed is work too: logging the meal would close the sheet past its retry
       analysisDraftOnly:
-        (gemini ? aiTakesPhoto(ai) : photoTakesPhoto(photo)) && !manualHasChanges(manual, manualBase, savedMeals) && !(meal && storageFailed) && !quickAddFailed,
-      forNow: selectedKey === pressDay && !groupTouched.current && !timeTouched.current,
+        (gemini ? aiTakesPhoto(ai) : Boolean(photo && loadPhotoTabModule().photoTakesPhoto(photo))) &&
+        !manualHasChanges(manual, manualBase, savedMeals) &&
+        !(meal && storageFailed) &&
+        !quickAddFailed,
+      forNow: selectedKey === pressDay && isDestinationUntouched(),
     });
     if (answer === 'ignore') return;
     if (answer === 'refuse') {
@@ -853,10 +1295,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
     }
     // Use the press, including its meal, even if opening crossed midnight.
     setSnapAt(at);
-    timeTouched.current = false;
-    const next = initialWhen(null, selectedKey, groups, suggestFor(selectedKey, groups, at), at);
-    whenNow.current = next;
-    setWhenState(next);
+    resetWhenForSnap(at);
     showTab('photo');
     setDoor('photo');
     if (appeared) setCameraRequest((count) => count + 1);
@@ -871,172 +1310,130 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const mealTotals = meal ? getMealTotals(meal.ingredients) : null;
   const mealCount = meal && mealTotals ? `${meal.ingredients.length} ingredient${meal.ingredients.length === 1 ? '' : 's'} · ${formatWhole(mealTotals.calories)} kcal` : '';
 
-  // Each tab is built on its own, so typing in one never rebuilds another.
-  // Each list offers one way to make something, under its foods: Recent builds
-  // a meal from them (several foods logged as one entry), Saved makes a new
-  // saved meal. A pending meal takes Recent's place and shows on every tab.
-  const listRow = (title: string, detail: string, onPress: () => void) => (
-    <View style={{ marginTop: 14 }}>
-      <Label>
-        <Row title={title} detail={detail} chevron disabled={busy || saving} onPress={onPress} />
-      </Label>
-    </View>
-  );
-  const buildMeal = !editing && !meal && tab === 'recent' ? listRow('Build a meal', 'Combine several foods into one entry', () => startMeal()) : null;
-  const newSavedMeal = !editing && purpose === 'log' && tab === 'saved'
-    ? listRow('New saved meal', 'Macros you enter once, to log in a tap', () => {
-        if (saving) return;
-        loadManual({ ...emptyManual, saveAsReusable: true });
-        setTab('manual');
-      })
-    : null;
-  const pendingMeal = !editing && meal && paused ? listRow('Resume pending meal', 'Finish saving the meal you built', () => setPaused(false)) : null;
-  const recentTab = tab === 'recent' ? <RecentTab userId={userId} /> : null;
-  const savedTab = tab === 'saved' ? (
-    <SavedTab
-      onEditSavedMeal={(saved) => {
-        if (saving) return;
-        if (decodeMealComposition(saved.description)) {
-          startMeal(saved, true);
-          return;
-        }
-        // Editing saved macros has its own sheet, as in You. Loading
-        // them into Manual would keep this sheet's logged-entry target.
-        // Seed the selected row because You may not have loaded yet.
-        useYouMealsStore.setState((state) => {
-          const meals = state.meals ?? [];
-          return { meals: meals.some((candidate) => candidate.id === saved.id)
-            ? meals.map((candidate) => candidate.id === saved.id ? saved : candidate)
-            : [...meals, saved] };
-        });
-        router.push({ pathname: '/saved-meal', params: { id: saved.id } });
-      }}
-    />
-  ) : null;
-  const searchTab = tab === 'search' ? <SearchTab query={query} /> : null;
-  const scanTab = tab === 'scan' ? (
-    <ScanTab
-      onCreateProduct={(barcode) => {
-        loadManual({ ...emptyManual, saveAsReusable: true, barcodeBinding: barcode });
-        setTab('manual');
-      }}
-    />
-  ) : null;
-  const manualTab = tab === 'manual' ? (
-    <ManualTab
-      draft={manual}
-      setDraft={(update) => setManual(update)}
-      onDescribeText={describedInManual}
-      onGeminiHandoff={
-        gemini
-          ? (description) => {
-              // the hand-off is a tab switch too
-              if (saving) return;
-              if (busy) {
-                Alert.alert('Analysis still running', 'Wait for the current AI analysis to finish, then try again.');
-                return;
-              }
-              const handOff = () => {
-                setAi(emptyAi(description));
-                setTab('photo');
-                // the words arrive through Describe's door
-                setDoor('describe');
-              };
-              if (!aiHasDraft(ai)) {
-                handOff();
-                return;
-              }
-              Alert.alert('Replace the current AI meal?', 'Unsaved work on the AI tab will be discarded.', [
-                { text: 'Keep', style: 'cancel' },
-                { text: 'Replace', style: 'destructive', onPress: handOff },
-              ]);
-            }
-          : undefined
+  const onEditSavedMeal = useCallback(
+    (saved: Food) => {
+      if (isLoggerSaving()) return;
+      if (decodeMealComposition(saved.description)) {
+        startMeal(saved, true);
+        return;
       }
-    />
-  ) : null;
+      // Editing saved macros has its own sheet, as in You. Loading
+      // them into Manual would keep this sheet's logged-entry target.
+      // Seed the selected row because You may not have loaded yet.
+      useYouMealsStore.setState((state) => {
+        const meals = state.meals ?? [];
+        return {
+          meals: meals.some((candidate) => candidate.id === saved.id)
+            ? meals.map((candidate) => (candidate.id === saved.id ? saved : candidate))
+            : [...meals, saved],
+        };
+      });
+      router.push({ pathname: '/saved-meal', params: { id: saved.id } });
+    },
+    [startMeal],
+  );
+
+  // Each tab is built on its own, so typing in one never rebuilds another.
+  const buildMeal = !editing && !meal && tab === 'recent'
+    ? <ListActionRow title="Build a meal" detail="Combine several foods into one entry" onPress={() => startMeal()} />
+    : null;
+  const newSavedMeal = !editing && purpose === 'log' && tab === 'saved'
+    ? (
+      <ListActionRow
+        title="New saved meal"
+        detail="Macros you enter once, to log in a tap"
+        onPress={() => {
+          if (isLoggerSaving()) return;
+          loadManual({ ...emptyManual, saveAsReusable: true });
+          setTab('manual');
+        }}
+      />
+    )
+    : null;
+  const pendingMeal = !editing && meal && paused
+    ? <ListActionRow title="Resume pending meal" detail="Finish saving the meal you built" onPress={() => setPaused(false)} />
+    : null;
+  const recentTab = tab === 'recent' ? <RecentTab userId={userId} /> : null;
+  const savedTab = tab === 'saved' ? <SavedTab onEditSavedMeal={onEditSavedMeal} /> : null;
+  const searchTab = tab === 'search' ? <SearchTab query={query} /> : null;
+  const scanTab = tab === 'scan'
+    ? (
+      <ScanTab
+        onCreateProduct={(barcode) => {
+          loadManual({ ...emptyManual, saveAsReusable: true, barcodeBinding: barcode });
+          setTab('manual');
+        }}
+      />
+    )
+    : null;
+  const manualTab = tab === 'manual'
+    ? (
+      <ManualTab
+        draft={manual}
+        setDraft={updateManual}
+        onDescribeText={describedInManual}
+        onGeminiHandoff={
+          gemini
+            ? (description) => {
+                // the hand-off is a tab switch too
+                if (isLoggerSaving()) return;
+                if (getLoggerClaims().busyClaims > 0) {
+                  Alert.alert('Analysis still running', 'Wait for the current AI analysis to finish, then try again.');
+                  return;
+                }
+                const handOff = () => {
+                  setAi(emptyAi(description));
+                  setTab('photo');
+                  // the words arrive through Describe's door
+                  setDoor('describe');
+                };
+                if (!aiHasDraft(ai)) {
+                  handOff();
+                  return;
+                }
+                Alert.alert('Replace the current AI meal?', 'Unsaved work on the AI tab will be discarded.', [
+                  { text: 'Keep', style: 'cancel' },
+                  { text: 'Replace', style: 'destructive', onPress: handOff },
+                ]);
+              }
+            : undefined
+        }
+      />
+    )
+    : null;
 
   // ── The sheet's head: Search foods, then the lists and the entry methods ──
-  // Search foods, as iOS's search field: focusing it or typing takes the
-  // sheet over, with Cancel beside it to go back.
   const picking = !chosen && !(meal && mealReview && !paused);
   const searchRow = picking ? (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <SearchField
-        value={query}
-        onChange={(text) => {
-          setQuery(text);
-          startSearch();
-        }}
-        onFocus={startSearch}
-        // A save holds the tabs still, so the field can't start a search
-        // then; while searching it stays live (a quick add keeps the keyboard up).
-        editable={!saving || searching}
-        placeholder="Search foods"
-        style={{ flex: 1, marginHorizontal: 0, marginTop: 0 }}
-      />
-      {searching ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityHint="Ends the search"
-          disabled={saving}
-          hitSlop={8}
-          onPress={cancelSearch}
-          style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: saving ? 0.4 : pressed ? 0.45 : 1 })}>
-          {/* Capped like a bar button, so the field keeps its room. */}
-          <BlancText variant="body" maxFontSizeMultiplier={1.3} numberOfLines={1}>
-            Cancel
-          </BlancText>
-        </Pressable>
-      ) : null}
-    </View>
+    <SearchBarControls
+      query={query}
+      searching={searching}
+      onChange={(text) => {
+        setQuery(text);
+        startSearch();
+      }}
+      onFocus={startSearch}
+      onCancel={cancelSearch}
+    />
   ) : null;
   // While searching, the results sit right under the field.
   const lists = picking && !searching ? (
-    <>
-      {/* The lists to pick from. While an entry method is on screen no
-          segment is chosen, so the control never claims a list that
-          isn't showing; a tap on one goes back to it. */}
-      <Host ignoreSafeArea="all" matchContents={{ vertical: true }}>
-        {/* Keep a save's result visible on its original tab. */}
-        <Picker
-          selection={isBrowse(tab) ? tab : NO_LIST}
-          onSelectionChange={(value: BrowseTab | typeof NO_LIST) => {
-            if (value !== NO_LIST) openTab(value);
-          }}
-          modifiers={[pickerStyle('segmented'), disabled(saving)]}>
-          <SwiftText modifiers={[tag('recent')]}>Recent</SwiftText>
-          <SwiftText modifiers={[tag('saved')]}>Saved</SwiftText>
-        </Picker>
-      </Host>
-      {/* The ways to enter a food that isn't listed. */}
-      <EntryMethods
-        selected={isList(tab) ? null : tab === 'photo' && gemini ? door : tab}
-        gemini={gemini}
-        photoWaiting={photoWaiting}
-        disabled={saving}
-        onSelect={chooseMethod}
-      />
-    </>
+    <BrowseControls
+      tab={tab}
+      door={door}
+      gemini={gemini}
+      photoWaiting={photoWaiting}
+      onSelectBrowse={openTab}
+      onSelectMethod={chooseMethod}
+    />
   ) : null;
   const mealLine = capturing && meal && mealTotals && !chosen ? (
-    <View
-      style={
-        // At the accessibility sizes Review meal goes under the count instead of squeezing it.
-        large ? { alignItems: 'flex-start', gap: 8, marginHorizontal: 20, marginTop: 12 } : { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 20, marginTop: 12 }
-      }>
-      {/* The total rolls on one line; at the accessibility sizes it wraps instead. */}
-      {large ? (
-        <BlancText variant="secondary" tone="graphite">
-          {mealCount}
-        </BlancText>
-      ) : (
-        <RollingText variant="secondary" tone="graphite" style={{ flex: 1 }}>
-          {mealCount}
-        </RollingText>
-      )}
-      <Capsule title="Review meal" disabled={meal.ingredients.length === 0 || busy} onPress={() => setMealReview(true)} />
-    </View>
+    <MealProgressLine
+      large={large}
+      mealCount={mealCount}
+      emptyIngredients={meal.ingredients.length === 0}
+      onReview={() => setMealReview(true)}
+    />
   ) : null;
   const errorLine = mealError ? (
     <BlancText variant="footnote" tone="live" style={{ marginHorizontal: 20, marginTop: 8 }}>
@@ -1048,10 +1445,20 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   // results under the keyboard. Only the title and Search foods stay pinned
   // then; the rest scrolls with what it opens, spaced as when pinned.
   const scrollsWithContent = large && Boolean(lists || mealLine || errorLine);
+  const analysisVisible = !chosen && !(meal && mealReview && !paused) && tab === 'photo';
 
   return (
-    <LoggerContext.Provider value={context}>
-      <KeyboardAwareScrollView showsVerticalScrollIndicator={false}
+    <LoggerProvider actions={loggerActions} state={loggerState} destination={loggerDestination} savedMeals={savedMeals}>
+      <LoggerLeaveGuard
+        baseUnsaved={baseUnsaved}
+        estimate={estimate}
+        savingChanged={savingChanged}
+        reviewChanged={reviewChanged}
+        editing={Boolean(editing)}
+        closing={closing}
+      />
+      <KeyboardAwareScrollView
+        showsVerticalScrollIndicator={false}
         // On Barcode the typed digits' Look up barcode sits under the field:
         // the pad's bar covered it, so the field rises with room for it.
         bottomOffset={tab === 'scan' && !chosen ? 24 + 12 + 54 : 24}
@@ -1065,13 +1472,10 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
         <View style={{ backgroundColor: c.ground, paddingBottom: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16 }}>
             {chosen && !openedOnFood ? (
-              <GlassButton symbol="chevron.left" accessibilityLabel="Back" disabled={saving} onPress={() => setChosen(null)} />
+              <HeaderBackButton onPress={() => setChosen(null)} />
             ) : loggingSaved && mealReview && !paused && !meal?.locked ? (
               // A saved meal's review goes back to the lists, as a food's does.
-              <GlassButton
-                symbol="chevron.left"
-                accessibilityLabel="Back"
-                disabled={saving}
+              <HeaderBackButton
                 onPress={() => {
                   if (!reviewChanged) {
                     discardMeal();
@@ -1116,10 +1520,8 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
               ) : null}
             </View>
             {/* Save as meal has one way out: closing it cancels. */}
-            {inMeal && !meal?.locked && keepsDraft && !loggingSaved && !saving ? (
-              <Pressable
-                accessibilityRole="button"
-                hitSlop={8}
+            {inMeal && !meal?.locked && keepsDraft && !loggingSaved ? (
+              <HeaderDiscardButton
                 onPress={() => {
                   haptics.tap();
                   // A meal with nothing in it has nothing to lose: no question first.
@@ -1132,12 +1534,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
                     { text: 'Discard', style: 'destructive', onPress: discardMeal },
                   ]);
                 }}
-                style={({ pressed }) => ({ width: 64, height: 44, alignItems: 'flex-end', justifyContent: 'center', opacity: pressed ? 0.45 : 1 })}>
-                {/* Capped like a bar button, so the word stays on one line in its 64-point box. */}
-                <BlancText variant="bodyStrong" size={15} maxFontSizeMultiplier={1.2}>
-                  Discard
-                </BlancText>
-              </Pressable>
+              />
             ) : (
               <View style={{ width: 44 }} />
             )}
@@ -1189,14 +1586,17 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
             }}
           />
         ) : chosen ? (
-          <FoodReview
+          <FoodReviewSlot
             food={chosen.food}
             meta={chosen.meta}
             servings={chosen.servings}
-            onAmountChange={editing?.food?.id === chosen.food.id
-              ? (servings) => setManual((draft) => ({ ...draft, servings: servings === null ? '' : String(servings) }))
-              : undefined}
-            onChangeFood={openedOnFood && !saving ? () => setChosen(null) : undefined}
+            onAmountChange={
+              editing?.food?.id === chosen.food.id
+                ? (servings) => updateManual((draft) => ({ ...draft, servings: servings === null ? '' : String(servings) }))
+                : undefined
+            }
+            canChangeFood={openedOnFood}
+            onChangeFood={() => setChosen(null)}
           />
         ) : (
           <View key={captureKey}>
@@ -1211,19 +1611,19 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
             {manualTab}
           </View>
         )}
-        {/* Both analysis tabs stay mounted while hidden: work in flight and
+        {/* The active analysis tab stays mounted while hidden: work in flight and
             retry-safe ids survive a tab switch or a food review. Only starting
             the next ingredient capture drops the old analysis. */}
         {gemini ? (
-          <View key={`ai-${captureKey}`} style={!chosen && !(meal && mealReview && !paused) && tab === 'photo' ? undefined : { display: 'none' }}>
-            <AiTab draft={ai} setDraft={(update) => setAi(update)} cameraRequest={cameraRequest} addPhotoRequest={addPhotoRequest} focusRequest={focusRequest} />
+          <View key={`ai-${captureKey}`} style={analysisVisible ? undefined : { display: 'none' }}>
+            <AiTab draft={ai} setDraft={setAi} cameraRequest={cameraRequest} addPhotoRequest={addPhotoRequest} focusRequest={focusRequest} />
           </View>
-        ) : (
-          <View key={`photo-${captureKey}`} style={!chosen && !(meal && mealReview && !paused) && tab === 'photo' ? undefined : { display: 'none' }}>
-            <PhotoTab draft={photo} setDraft={(update) => setPhoto(update)} cameraRequest={cameraRequest} addPhotoRequest={addPhotoRequest} />
+        ) : photo ? (
+          <View key={`photo-${captureKey}`} style={analysisVisible ? undefined : { display: 'none' }}>
+            <LazyPhotoTab draft={photo} setDraft={updatePhoto} cameraRequest={cameraRequest} addPhotoRequest={addPhotoRequest} />
           </View>
-        )}
+        ) : null}
       </KeyboardAwareScrollView>
-    </LoggerContext.Provider>
+    </LoggerProvider>
   );
 }

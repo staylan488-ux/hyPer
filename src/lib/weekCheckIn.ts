@@ -193,9 +193,13 @@ export function weekRecords(weekSets: WeekSet[], prior: Readonly<Record<string, 
 
 /** Each movement's records from workouts before `before`, from its logged sets. */
 export function priorRecords(rows: MovementSetRow[], exerciseIds: string[], before: DayKey): Record<string, MovementRecords> {
-  const earlier = rows.filter((row) => row.workout && row.workout.date < before);
+  const byExercise = new Map<string, MovementSetRow[]>(exerciseIds.map((id) => [id, []]));
+  for (const row of rows) {
+    if (!row.workout || row.workout.date >= before) continue;
+    byExercise.get(row.exercise_id)?.push(row);
+  }
   return Object.fromEntries(
-    exerciseIds.map((exerciseId) => [exerciseId, buildMovementHistory(earlier.filter((row) => row.exercise_id === exerciseId)).records]),
+    exerciseIds.map((exerciseId) => [exerciseId, buildMovementHistory(byExercise.get(exerciseId) ?? []).records]),
   );
 }
 
@@ -254,13 +258,47 @@ export async function readWeekCheckIn(input: {
   const week = checkInWeek(input.todayKey);
   const nextMonday = format(addDays(parseISO(week.end), 1), 'yyyy-MM-dd');
 
-  const [workoutsRead, weightsRead, nutrition] = await Promise.all([
-    supabase
+  // Start prior-record reads as soon as the week's workouts arrive, overlapping
+  // with body weight and the two-step weekly nutrition read.
+  const workoutsAndPrior = (async () => {
+    const workoutsRead = await supabase
       .from('workouts')
       .select('id, date, created_at, completed, sets(exercise_id, weight, reps, completed, exercise:exercises(name, muscle_group, muscle_group_secondary))')
       .eq('user_id', input.userId)
       .gte('date', week.start)
-      .lte('date', week.end),
+      .lte('date', week.end);
+    if (workoutsRead.error) throw new Error(workoutsRead.error.message);
+
+    const workouts = ((workoutsRead.data ?? []) as unknown as WeekWorkoutRow[]).map((workout) => ({
+      ...workout,
+      sets: (workout.sets ?? []).filter((set) => set.completed),
+    }));
+    // Sets per muscle count every completed set, as Progress does for this week.
+    const volumeRows: WeeklyVolumeWorkoutRow[] = workouts.map((workout) => ({
+      sets: workout.sets.map((set) => ({ exercise: set.exercise, completed: true })),
+    }));
+
+    // Records come from workouts that are over, as the movement's history counts them.
+    const weekSets: WeekSet[] = [];
+    for (const workout of workouts) {
+      if (!countsAsSession(workout)) continue;
+      for (const row of workout.sets) {
+        const figures = setFigures(row);
+        if (figures) weekSets.push({ exercise_id: row.exercise_id, name: row.exercise?.name ?? null, ...figures, date: workout.date });
+      }
+    }
+    const exerciseIds = [...new Set(weekSets.map((set) => set.exercise_id))];
+    let prior: Record<string, MovementRecords> = {};
+    if (exerciseIds.length) {
+      const rows = await fetchMovementSets(exerciseIds, { userId: input.userId, beforeDate: week.start });
+      if (!rows) throw new Error('Couldn’t read the movements’ history.');
+      prior = priorRecords(rows, exerciseIds, week.start);
+    }
+    return { volumeRows, weekSets, prior };
+  })();
+
+  const [{ volumeRows, weekSets, prior }, weightsRead, nutrition] = await Promise.all([
+    workoutsAndPrior,
     supabase
       .from('body_weight_measurements')
       .select('measured_at, kilograms')
@@ -269,35 +307,8 @@ export async function readWeekCheckIn(input: {
       .lt('measured_at', dayStartIso(nextMonday)),
     fetchWeeklyNutrition(week.end),
   ]);
-  if (workoutsRead.error) throw new Error(workoutsRead.error.message);
   if (weightsRead.error) throw new Error(weightsRead.error.message);
   if (!nutrition) throw new Error('Couldn’t read the week’s food.');
-
-  const workouts = ((workoutsRead.data ?? []) as unknown as WeekWorkoutRow[]).map((workout) => ({
-    ...workout,
-    sets: (workout.sets ?? []).filter((set) => set.completed),
-  }));
-  // Sets per muscle count every completed set, as Progress does for this week.
-  const volumeRows: WeeklyVolumeWorkoutRow[] = workouts.map((workout) => ({
-    sets: workout.sets.map((set) => ({ exercise: set.exercise, completed: true })),
-  }));
-
-  // Records come from workouts that are over, as the movement's history counts them.
-  const weekSets: WeekSet[] = [];
-  for (const workout of workouts) {
-    if (!countsAsSession(workout)) continue;
-    for (const row of workout.sets) {
-      const figures = setFigures(row);
-      if (figures) weekSets.push({ exercise_id: row.exercise_id, name: row.exercise?.name ?? null, ...figures, date: workout.date });
-    }
-  }
-  const exerciseIds = [...new Set(weekSets.map((set) => set.exercise_id))];
-  let prior: Record<string, MovementRecords> = {};
-  if (exerciseIds.length) {
-    const rows = await fetchMovementSets(exerciseIds);
-    if (!rows) throw new Error('Couldn’t read the movements’ history.');
-    prior = priorRecords(rows, exerciseIds, week.start);
-  }
 
   return {
     week,

@@ -112,16 +112,43 @@ const SAME_AS: Record<string, string[]> = {
 const PLAIN = new Set(['raw', 'cooked', 'plain', 'fresh', 'whole', 'regular', 'unsweetened', 'skinless', 'boneless']);
 
 let parsed: GenericFood[] | null = null;
+let prefixIndex: Map<string, GenericFood[]> | null = null;
+
+function addPrefixBucket(indexMap: Map<string, GenericFood[]>, token: string, food: GenericFood): void {
+  if (token.length < 2) return;
+  const key = token.slice(0, 2);
+  let bucket = indexMap.get(key);
+  if (!bucket) {
+    bucket = [food];
+    indexMap.set(key, bucket);
+  } else if (bucket[bucket.length - 1] !== food) {
+    // Foods are indexed in order, so checking the tail dedupes in O(1).
+    bucket.push(food);
+  }
+}
+
+function normalizeSearchText(text: string): string {
+  return text.toLowerCase().replace(/[’']/g, '').replace(/(\d)%/g, '$1 percent');
+}
+
+function indexFoodPrefixes(food: GenericFood, normalizedName: string, indexMap: Map<string, GenericFood[]>): void {
+  // Match foodWords(food.name) tokenization; stemFoodWord preserves the first 2 characters.
+  for (const token of normalizedName.split(/[^a-z0-9]+/)) addPrefixBucket(indexMap, token, food);
+  for (const extra of food.extraWords) addPrefixBucket(indexMap, extra, food);
+}
 
 /** Every food, read from the index once. */
 export function genericFoods(): GenericFood[] {
   if (parsed) return parsed;
   const rows = (index as { rows: string }).rows.split('\n');
   const foods: GenericFood[] = [];
+  const indexMap = new Map<string, GenericFood[]>();
   for (const row of rows) {
     const [name, kcal, protein, carbs, fat, grams, label, fdcId, prior, extra] = row.split('\t');
     if (!name || !fdcId) continue;
-    foods.push({
+    const normalizedName = normalizeSearchText(name);
+    const extraWords = extra ? extra.split(' ') : [];
+    const food: GenericFood = {
       name,
       kcal: Number(kcal),
       protein: Number(protein),
@@ -131,11 +158,14 @@ export function genericFoods(): GenericFood[] {
       servingLabel: label ?? '',
       fdcId,
       prior: Number(prior) || 0,
-      extraWords: extra ? extra.split(' ') : [],
-      haystack: `${name} ${extra ?? ''}`.toLowerCase(),
-    });
+      extraWords,
+      haystack: extra ? `${normalizedName} ${extra.toLowerCase()}` : normalizedName,
+    };
+    foods.push(food);
+    indexFoodPrefixes(food, normalizedName, indexMap);
   }
   parsed = foods;
+  prefixIndex = indexMap;
   return foods;
 }
 
@@ -196,7 +226,10 @@ function wordMatch(candidate: string, word: QueryWord): number {
 
 function score(food: GenericFood, query: QueryWord[]): number | null {
   const { words, headLength, kindStart, kindEnd } = shapeOf(food);
-  const matched = new Set<number>();
+  let matchedMask = 0;
+  const matchedSet = words.length > 30 ? new Set<number>() : null;
+  let matchedCount = 0;
+  let maxMatchedAt = -1;
   let total = 0;
   let firstAt = Infinity;
   let inHead = 0;
@@ -206,7 +239,7 @@ function score(food: GenericFood, query: QueryWord[]): number | null {
     let best = 0;
     for (let at = 0; at < words.length; at += 1) {
       // A name word answers one query word: "egg" twice needs two eggs.
-      if (matched.has(at)) continue;
+      if (matchedSet ? matchedSet.has(at) : (matchedMask & (1 << at)) !== 0) continue;
       const match = wordMatch(words[at], word);
       if (match > best) {
         best = match;
@@ -220,8 +253,11 @@ function score(food: GenericFood, query: QueryWord[]): number | null {
       total -= 45;
       continue;
     }
-    matched.add(bestAt);
-    firstAt = Math.min(firstAt, bestAt);
+    if (matchedSet) matchedSet.add(bestAt);
+    else matchedMask |= 1 << bestAt;
+    matchedCount += 1;
+    if (bestAt > maxMatchedAt) maxMatchedAt = bestAt;
+    if (bestAt < firstAt) firstAt = bestAt;
     if (bestAt < headLength) inHead += 1;
     else if (bestAt >= kindStart && bestAt < kindEnd) inKind += 1;
     // The word itself beats a word that only starts with it: "egg" is not "eggplant".
@@ -229,7 +265,7 @@ function score(food: GenericFood, query: QueryWord[]): number | null {
   }
 
   // The name starts with what was typed, in any order: "banana bread" finds "Bread, banana".
-  const leads = matched.size === query.length && [...matched].every((at) => at < query.length);
+  const leads = matchedCount === query.length && maxMatchedAt < query.length;
   if (leads) total += 44;
   else if (inHead === query.length) total += 36;
   // USDA files foods under a category: "mozzarella" is "Cheese, Mozzarella", "fried egg" is "Egg, whole, fried".
@@ -245,9 +281,9 @@ function score(food: GenericFood, query: QueryWord[]): number | null {
   // How much of the whole name it accounts for, not counting words that only say "the ordinary one".
   let counted = 0;
   for (let at = 0; at < words.length; at += 1) {
-    if (matched.has(at) || !(PLAIN.has(words[at]) || STOP.has(words[at]))) counted += 1;
+    if ((matchedSet ? matchedSet.has(at) : (matchedMask & (1 << at)) !== 0) || !(PLAIN.has(words[at]) || STOP.has(words[at]))) counted += 1;
   }
-  total += 14 * (matched.size / Math.max(1, counted));
+  total += 14 * (matchedCount / Math.max(1, counted));
 
   if (Number.isFinite(firstAt)) total -= Math.min(firstAt, 6) * 3;
   total += food.prior * 0.7;
@@ -255,21 +291,140 @@ function score(food: GenericFood, query: QueryWord[]): number | null {
   return total;
 }
 
+interface ScoredFood {
+  food: GenericFood;
+  score: number;
+}
+
+function compareBestFirst(a: ScoredFood, b: ScoredFood): number {
+  return b.score - a.score || a.food.name.length - b.food.name.length || a.food.name.localeCompare(b.food.name);
+}
+
+/**
+ * Picks the smallest 2-char prefix bucket union covering one required query
+ * word (whose forms all have >= 2 chars), avoiding a full-index scan. Returns
+ * null when every query word includes a 1-char form.
+ */
+function selectCandidateBuckets(words: QueryWord[], indexMap: Map<string, GenericFood[]>): GenericFood[][] | null {
+  let bestBuckets: GenericFood[][] | null = null;
+  let bestSize = Infinity;
+  for (const word of words) {
+    if (word.forms.some((form) => form.length < 2)) continue;
+    const buckets: GenericFood[][] = [];
+    let size = 0;
+    if (word.forms.length === 1) {
+      const bucket = indexMap.get(word.forms[0].slice(0, 2));
+      if (bucket) {
+        buckets.push(bucket);
+        size = bucket.length;
+      }
+    } else {
+      const seenPrefixes = new Set<string>();
+      for (const form of word.forms) {
+        const key = form.slice(0, 2);
+        if (seenPrefixes.has(key)) continue;
+        seenPrefixes.add(key);
+        const bucket = indexMap.get(key);
+        if (bucket) {
+          buckets.push(bucket);
+          size += bucket.length;
+        }
+      }
+    }
+    if (size < bestSize) {
+      bestSize = size;
+      bestBuckets = buckets;
+      if (bestSize === 0) break;
+    }
+  }
+  return bestBuckets;
+}
+
 /** The foods matching every word typed, best first. */
 export function rankGenericFoods(query: string, limit = 25): GenericFood[] {
+  if (limit <= 0) return [];
   const words = queryWords(query);
   if (words.length === 0) return [];
+  const allFoods = genericFoods();
+  const buckets = prefixIndex ? selectCandidateBuckets(words, prefixIndex) : null;
+  if (buckets && buckets.length === 0) return [];
+
   // The cheap test first: each word's beginning must appear somewhere in the name or its extra words.
   // ("berr" for berry, as the name may say berries.)
   const roots = words.map((word) => word.forms.map((form) => (form.endsWith('y') ? form.slice(0, -1) : form)));
-  const scored: { food: GenericFood; score: number }[] = [];
-  for (const food of genericFoods()) {
-    if (!roots.every((forms) => forms.some((root) => food.haystack.includes(root)))) continue;
+
+  // Bounded top-K min-heap: heap[0] is the worst entry currently kept, so any
+  // lower-scoring candidate is rejected in O(1) without allocating or sorting all hits.
+  const heap: ScoredFood[] = [];
+  const siftUp = (start: number) => {
+    let i = start;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (compareBestFirst(heap[i], heap[parent]) > 0) {
+        const tmp = heap[i];
+        heap[i] = heap[parent];
+        heap[parent] = tmp;
+        i = parent;
+      } else {
+        break;
+      }
+    }
+  };
+  const siftDown = (start: number) => {
+    let i = start;
+    const len = heap.length;
+    for (;;) {
+      let worst = i;
+      const left = (i << 1) + 1;
+      const right = left + 1;
+      if (left < len && compareBestFirst(heap[left], heap[worst]) > 0) worst = left;
+      if (right < len && compareBestFirst(heap[right], heap[worst]) > 0) worst = right;
+      if (worst === i) break;
+      const tmp = heap[i];
+      heap[i] = heap[worst];
+      heap[worst] = tmp;
+      i = worst;
+    }
+  };
+  const consider = (food: GenericFood) => {
+    if (!roots.every((forms) => forms.some((root) => food.haystack.includes(root)))) return;
     const value = score(food, words);
-    if (value !== null) scored.push({ food, score: value });
+    if (value === null) return;
+    if (heap.length < limit) {
+      heap.push({ food, score: value });
+      siftUp(heap.length - 1);
+      return;
+    }
+    const worst = heap[0];
+    if (value < worst.score) return;
+    if (
+      value === worst.score
+      && (food.name.length > worst.food.name.length
+        || (food.name.length === worst.food.name.length && food.name.localeCompare(worst.food.name) >= 0))
+    ) {
+      return;
+    }
+    heap[0] = { food, score: value };
+    siftDown(0);
+  };
+
+  if (!buckets) {
+    for (const food of allFoods) consider(food);
+  } else if (buckets.length === 1) {
+    for (const food of buckets[0]) consider(food);
+  } else {
+    const seen = new Set<GenericFood>();
+    for (const bucket of buckets) {
+      for (const food of bucket) {
+        if (seen.has(food)) continue;
+        seen.add(food);
+        consider(food);
+      }
+    }
   }
-  scored.sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length || a.food.name.localeCompare(b.food.name));
-  return scored.slice(0, limit).map((entry) => entry.food);
+
+  heap.sort(compareBestFirst);
+  return heap.map((entry) => entry.food);
 }
 
 const roundMacro = (value: number) => Math.round(value * 10) / 10;
@@ -296,6 +451,11 @@ export function genericFoodToFood(food: GenericFood): Food {
 /** Reads the index ahead of the first search, which would otherwise pay for it. */
 export function prepareGenericFoods(): void {
   genericFoods();
+}
+
+/** Idempotently pre-warms the bundled food index and prefix buckets off-frame. */
+export function warmGenericFoods(): void {
+  prepareGenericFoods();
 }
 
 /** Log food's search: the best matches for the words typed, ready to show. */

@@ -208,21 +208,26 @@ describe('startWorkout reads the day while checking for a workout to resume', ()
     id: 'workout-new', user_id: 'user-1', split_day_id: 'day-1', date: '2026-11-04',
     notes: null, completed: false, created_at: '2026-11-04T12:00:00.000Z',
   };
-  const complete: Workout = { ...inserted, sets: [] };
 
-  it('sends the day read before the resume check answers and writes the same rows in order', async () => {
+  it('sends the day read before the resume check answers and writes the same rows in order without refetching the workout', async () => {
+    const insertedSets = [
+      { id: 'set-1', workout_id: 'workout-new', exercise_id: 'squat', set_number: 1, weight: null, reps: null, rpe: null, completed: false, completed_at: null },
+      { id: 'set-2', workout_id: 'workout-new', exercise_id: 'squat', set_number: 2, weight: null, reps: null, rpe: null, completed: false, completed_at: null },
+      { id: 'set-3', workout_id: 'workout-new', exercise_id: 'press', set_number: 1, weight: null, reps: null, rpe: null, completed: false, completed_at: null },
+    ];
     const releaseExisting = hold('workouts');
     answer('workouts', inserted);
-    answer('workouts', complete);
     answer('split_exercises', splitExercises);
+    answer('sets', insertedSets);
 
     const start = useAppStore.getState().startWorkout('day-1');
     await flush();
     expect(backend.sent).toEqual(['workouts.select', 'split_exercises.select']);
     releaseExisting({ data: null, error: null });
 
-    expect(await start).toBe(complete);
-    expect(backend.sent).toEqual(['workouts.select', 'split_exercises.select', 'workouts.insert', 'sets.insert', 'workouts.select']);
+    const expected: Workout = { ...inserted, sets: insertedSets };
+    expect(await start).toEqual(expected);
+    expect(backend.sent).toEqual(['workouts.select', 'split_exercises.select', 'workouts.insert', 'sets.insert']);
     expect(backend.writes.map(({ table, op, payload }) => ({ table, op, payload }))).toEqual([
       { table: 'workouts', op: 'insert', payload: { user_id: 'user-1', split_day_id: 'day-1', date: '2026-11-04', completed: false } },
       {
@@ -233,7 +238,7 @@ describe('startWorkout reads the day while checking for a workout to resume', ()
         })),
       },
     ]);
-    expect(useAppStore.getState().currentWorkout).toBe(complete);
+    expect(useAppStore.getState().currentWorkout).toEqual(expected);
   });
 
   it('discards the started workout when the day read failed', async () => {

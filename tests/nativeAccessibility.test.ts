@@ -90,6 +90,36 @@ describe('VoiceOver words for Blanc shorthand', () => {
     expect(spokenLabel('8–10 reps')).toBe('8 to 10 reps');
   });
 
+  it('preserves fast-path and merged-unit parity across every shorthand trigger and unit', () => {
+    // Fast-bailout triggers alone (without digits or dots).
+    expect(speak('monthly avg')).toBe('monthly average');
+    expect(speak('kcal')).toBe('calories');
+    expect(speak('a\u00a0b')).toBe('a b');
+    expect(speak('↑')).toBe('');
+    expect(speak('8—10 reps')).toBe('8 to 10 reps');
+    expect(speak('Oct 29—Nov 4')).toBe('Oct 29 to Nov 4');
+    expect(speak('0.5 lb/week')).toBe('0.5 pounds a week');
+    expect(speak('4:50 /km')).toBe('4:50 per kilometer');
+    expect(speak('~10')).toBe('about 10');
+
+    // Every unit in singular, plural, spaced and attached forms.
+    expect(speak('1 m/s · 1m/s · 4.2m/s')).toBe('1 meter per second, 1 meter per second, 4.2 meters per second');
+    expect(speak('1 kcal · 1kcal · 100 kcal (kcal)')).toBe('1 calorie, 1 calorie, 100 calories (calories)');
+    expect(speak('1 lb · 1 lbs · 2 lbs · 1lb')).toBe('1 pound, 1 pound, 2 pounds, 1 pound');
+    expect(speak('1 kg · 80 kg · 1g · 2 g')).toBe('1 kilogram, 80 kilograms, 1 gram, 2 grams');
+    expect(speak('1 oz · 8 oz · 1 ml · 250 ml')).toBe('1 ounce, 8 ounces, 1 milliliter, 250 milliliters');
+    expect(speak('1 mi · 1 km · 1 min · 1 sec · 2 sec')).toBe('1 mile, 1 kilometer, 1 minute, 1 second, 2 seconds');
+    expect(speak('1 h · 1 cm · 1 ft · 1 yr · 1 yrs · 34 yr')).toBe('1 hour, 1 centimeter, 1 foot, 1 year, 1 year, 34 years');
+    expect(speak('1 s · 1m · 1 m · 10 g 5 g · 100g/200g · 1m/2m')).toBe('1 second, 1 minute, 1 meter, 10 grams 5 grams, 100 grams/200 grams, 1 minute/2 minutes');
+    expect(speak('100 m/s2')).toBe('100 meters/s2');
+
+    // Non-matching strings remain unchanged and return undefined from spokenLabel.
+    for (const text of ['', '30s', '1990s', 'average', 'avg2', 'kilocalorie', '100 miles', '.5 g', 'v2 g']) {
+      expect(speak(text)).toBe(text);
+      expect(spokenLabel(text)).toBeUndefined();
+    }
+  });
+
   it('names units and fields as VoiceOver should say them', () => {
     expect(spokenUnit('kcal')).toBe('calories');
     expect(spokenUnit('g')).toBe('grams');
@@ -219,7 +249,9 @@ describe('contrast', () => {
   it('draws white swipe labels on a red that reads with Increase Contrast, in both appearances', () => {
     // SwipeRow uses the light contrast red as its fill whenever Increase Contrast is on.
     expect(contrast('#FFFFFF', palette('lightContrast').live)).toBeGreaterThanOrEqual(4.5);
-    expect(readFileSync(path.join(SOURCE, 'components/SwipeRow.tsx'), 'utf8')).toMatch(/useIncreaseContrast\(\) \? palettes\.lightContrast\.live : c\.live/);
+    const swipeRow = readFileSync(path.join(SOURCE, 'components/SwipeRow.tsx'), 'utf8');
+    expect(swipeRow).toContain('useBlancTheme()');
+    expect(swipeRow).toMatch(/contrast \? palettes\.lightContrast\.live : c\.live/);
   });
 });
 

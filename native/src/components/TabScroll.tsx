@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref, type RefObject } from 'react';
 import { Platform, ScrollView, Settings, View, type ScrollViewProps } from 'react-native';
+import Animated, {
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { scrollRoomExtra } from '~/lib/scrollRoom';
 import { useWorkoutBarShown } from '~/lib/workoutBar';
 
-import { glassDemoOn, useDemoScrollTarget } from './GlassDemo';
-import { makeGlassScrollStir } from './GlassField';
+import { DemoScrollTarget, glassDemoOn } from './GlassDemo';
+import { glassStir } from './GlassField';
 import { dismissOpenSwipeRow } from './SwipeRow';
 
 const END_SPACE = 48;
@@ -17,10 +22,12 @@ const NAV_BAR_WITH_LARGE_TITLE = 106;
 const TAB_BAR = 49;
 const WORKOUT_ACCESSORY = 56;
 const windowInsets = initialWindowMetrics?.insets ?? { top: 59, bottom: 34 };
+const REST_SCROLL_OFFSET = windowInsets.top + NAV_BAR_WITH_LARGE_TITLE;
 
 /** How far a tab page has scrolled from rest, under a large title. */
 export function scrolledFromRest(offsetY: number): number {
-  return offsetY + windowInsets.top + NAV_BAR_WITH_LARGE_TITLE;
+  'worklet';
+  return offsetY + REST_SCROLL_OFFSET;
 }
 
 /** How much of a tab page the tab bar (and the workout bar above it) covers at the foot. */
@@ -31,75 +38,114 @@ export function tabBarCover(accessory: boolean): number {
 // Debug builds log the sizing with the launch argument `-hyperTrace 1`.
 const trace = __DEV__ && Settings.get('hyperTrace') === '1';
 
-type TabScrollProps = Omit<ScrollViewProps, 'contentContainerStyle'> & {
+type TabScrollProps = Omit<ScrollViewProps, 'contentContainerStyle' | 'onScroll'> & {
   ref?: Ref<ComponentRef<typeof ScrollView>>;
+  onScrollY?: (y: number) => void;
   children: ReactNode;
 };
+
+function assignRef<T>(target: Ref<T> | undefined, value: T | null) {
+  if (typeof target === 'function') target(value);
+  else if (target) (target as RefObject<T | null>).current = value;
+}
 
 /**
  * The scroll view for a tab's root page. A page that scrolls at all gets enough
  * quiet space at the end for iOS to shrink the tab bar reliably
  * ([scroll room](../lib/scrollRoom.ts)); pages that fit are left alone.
  */
-export function TabScroll({ children, onLayout, ref, ...props }: TabScrollProps) {
-  // Scrolling stirs the glass behind the page a little (one tracker per scroll view).
-  const [stir] = useState(makeGlassScrollStir);
-  // The caller's ref, plus our own for the debug demo (-hyperDemo glass), which scrolls the page on screen.
+export function TabScroll(props: TabScrollProps) {
+  if (__DEV__ && glassDemoOn) return <DemoTabScroll {...props} />;
+  return <TabScrollBase {...props} />;
+}
+
+function DemoTabScroll({ ref, ...props }: TabScrollProps) {
   const own = useRef<ComponentRef<typeof ScrollView> | null>(null);
-  const outer = useRef(ref);
-  outer.current = ref;
-  const [merged] = useState(() => (node: ComponentRef<typeof ScrollView> | null) => {
-    own.current = node;
-    const r = outer.current;
-    if (typeof r === 'function') r(node);
-    else if (r) (r as RefObject<ComponentRef<typeof ScrollView> | null>).current = node;
+  const merged = useCallback(
+    (node: ComponentRef<typeof ScrollView> | null) => {
+      own.current = node;
+      assignRef(ref, node);
+    },
+    [ref],
+  );
+  return (
+    <>
+      <TabScrollBase {...props} ref={merged} scrollToOverflowEnabled />
+      <DemoScrollTarget targetRef={own} />
+    </>
+  );
+}
+
+function TabScrollBase({ children, onLayout, onScrollY, ref, ...props }: TabScrollProps) {
+  // Scrolling stirs the glass behind the page a little (one tracker per scroll view).
+  const lastOffset = useSharedValue<{ x: number; y: number } | null>(null);
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      const { x, y } = event.contentOffset;
+      const prev = lastOffset.get();
+      if (prev) {
+        const dx = x - prev.x;
+        const dy = y - prev.y;
+        if (dx !== 0 || dy !== 0) scheduleOnRN(glassStir, dx, dy);
+      }
+      lastOffset.set({ x, y });
+      if (onScrollY) onScrollY(y);
+    },
   });
-  useDemoScrollTarget(own);
+
   // The workout bar's height counts only while it is showing (it steps aside on Today and Train).
   const accessory = useWorkoutBarShown((state) => state.shown);
-  const [viewport, setViewport] = useState(0);
-  const [content, setContent] = useState(0);
-  const extra =
-    Platform.OS === 'ios'
-      ? scrollRoomExtra({
-          viewport,
-          content,
-          endSpace: END_SPACE,
-          insetTop: windowInsets.top + NAV_BAR_WITH_LARGE_TITLE,
-          insetBottom: tabBarCover(accessory),
-        })
-      : 0;
+  const viewportRef = useRef(0);
+  const contentRef = useRef(0);
+  const [extra, setExtra] = useState(0);
+
+  const syncExtra = useCallback((withAccessory: boolean) => {
+    const next =
+      Platform.OS === 'ios'
+        ? scrollRoomExtra({
+            viewport: viewportRef.current,
+            content: contentRef.current,
+            endSpace: END_SPACE,
+            insetTop: REST_SCROLL_OFFSET,
+            insetBottom: tabBarCover(withAccessory),
+          })
+        : 0;
+    if (trace) console.log(`[room] viewport=${viewportRef.current} content=${contentRef.current} accessory=${withAccessory} extra=${next}`);
+    setExtra((prev) => (prev === next ? prev : next));
+  }, []);
 
   useEffect(() => {
-    if (trace) console.log(`[room] viewport=${viewport} content=${content} accessory=${accessory} extra=${extra}`);
-  }, [viewport, content, accessory, extra]);
+    syncExtra(accessory);
+  }, [accessory, syncExtra]);
 
   return (
-    <ScrollView
+    <Animated.ScrollView
       contentInsetAdjustmentBehavior="automatic"
       scrollEventThrottle={16}
       // No scroll bar: on a page with no cards it reads as a web page's (the large title and the
       // tab bar already answer a scroll). A page that needs one can ask for it.
       showsVerticalScrollIndicator={false}
       {...props}
-      ref={merged}
-      // The demo scrolls back up under the large title, past React Native's clamp at 0.
-      scrollToOverflowEnabled={glassDemoOn || props.scrollToOverflowEnabled}
-      onScroll={(event) => {
-        stir(event);
-        props.onScroll?.(event);
-      }}
+      ref={ref}
+      onScroll={scrollHandler}
       // Scrolling closes a row left swiped open, as iOS lists do.
       onScrollBeginDrag={(event) => {
         dismissOpenSwipeRow();
         props.onScrollBeginDrag?.(event);
       }}
       onLayout={(event) => {
-        setViewport(event.nativeEvent.layout.height);
+        viewportRef.current = event.nativeEvent.layout.height;
+        syncExtra(accessory);
         onLayout?.(event);
       }}
       contentContainerStyle={{ paddingBottom: END_SPACE + extra }}>
-      <View onLayout={(event) => setContent(event.nativeEvent.layout.height)}>{children}</View>
-    </ScrollView>
+      <View
+        onLayout={(event) => {
+          contentRef.current = event.nativeEvent.layout.height;
+          syncExtra(accessory);
+        }}>
+        {children}
+      </View>
+    </Animated.ScrollView>
   );
 }

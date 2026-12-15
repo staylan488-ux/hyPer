@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ActionSheetIOS, Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -36,10 +36,57 @@ import { haptics } from '~/lib/haptics';
 import { figureLayout } from '~/lib/motion';
 import { space, useBlanc } from '~/theme/blanc';
 
-import { useLogger, type ChosenMeta } from './context';
+import { useLoggerActions, useLoggerState, type ChosenMeta, type QuickAddDestination } from './context';
 import { spokenMacros } from './FoodLists';
 import { ServingHelper } from './ServingHelper';
 import { WhenBlock } from './WhenBlock';
+
+function tryAddReviewIngredient(
+  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
+  food: Food,
+  servings: number,
+): string | null {
+  try {
+    addIngredients([createMealIngredient(food, servings)]);
+    return null;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : 'Could not add ingredient.';
+  }
+}
+
+async function persistFoodReview({
+  food,
+  meta,
+  servings,
+  editing,
+  destination,
+  pending,
+}: {
+  food: Food;
+  meta: ChosenMeta;
+  servings: number;
+  editing: ReturnType<typeof useLoggerState>['editing'];
+  destination: QuickAddDestination;
+  pending: ReturnType<typeof createPendingEntryId>;
+}): Promise<boolean> {
+  try {
+    const original = editing?.food?.id === food.id ? editing : null;
+    const foodId = original ? original.food_id : await ensureFoodRow(food);
+    if (!foodId) return false;
+    await saveFoodEntry({
+      foodId,
+      servings,
+      source: original?.source ?? chosenFoodLogSource(food, meta?.provider ?? null),
+      when: destination.when,
+      groups: destination.groups,
+      editingId: editing?.id,
+      pending,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The chosen food: how much, when, then log it (or add it to the meal). A food
@@ -55,7 +102,8 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
   onChangeFood?: () => void;
 }) {
   const c = useBlanc();
-  const logger = useLogger();
+  const actions = useLoggerActions();
+  const { purpose, editing } = useLoggerState();
   const large = useLargeText();
   const units = getCompatibleMeasurementUnits(food.serving_unit);
   const [initial] = useState(() => (usual ? usualAmountInput(food, usual) : { amount: '1', unit: 'serving' as MeasurementUnit }));
@@ -70,7 +118,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
   const [calorieDraft, setCalorieDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   // one retry-safe id until this entry's save is confirmed
-  const pending = useRef(createPendingEntryId()).current;
+  const [pending] = useState(createPendingEntryId);
 
   const canTargetCalories = Number.isFinite(food.calories) && food.calories > 0;
   const calorieDraftInvalid = editingCalories && amountForCalories(food, calorieDraft, unit) === null;
@@ -130,40 +178,34 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
 
   const save = async () => {
     if (servings === null || calorieDraftInvalid || saving) return;
-    if (logger.purpose === 'ingredients') {
-      try {
-        logger.addIngredients([createMealIngredient(food, servings)]);
-      } catch (cause) {
+    if (purpose === 'ingredients') {
+      const failure = tryAddReviewIngredient(actions.addIngredients, food, servings);
+      if (failure) {
         haptics.error();
-        setError(cause instanceof Error ? cause.message : 'Could not add ingredient.');
+        setError(failure);
       }
       return;
     }
     setSaving(true);
     setError(null);
-    const release = logger.beginSave();
-    try {
-      const original = logger.editing?.food?.id === food.id ? logger.editing : null;
-      const foodId = original ? original.food_id : await ensureFoodRow(food);
-      if (!foodId) throw new Error(SAVE_FAILED);
-      await saveFoodEntry({
-        foodId,
-        servings,
-        source: original?.source ?? chosenFoodLogSource(food, meta?.provider ?? null),
-        when: logger.when,
-        groups: logger.groups,
-        editingId: logger.editing?.id,
-        pending,
-      });
+    const release = actions.beginSave();
+    const ok = await persistFoodReview({
+      food,
+      meta,
+      servings,
+      editing,
+      destination: actions.getDestination(),
+      pending,
+    });
+    if (ok) {
       haptics.success();
-      logger.complete();
-    } catch {
+      actions.complete();
+    } else {
       haptics.error();
       setError(SAVE_FAILED);
-    } finally {
-      setSaving(false);
-      release();
     }
+    setSaving(false);
+    release();
   };
 
   return (
@@ -346,7 +388,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
 
       <View style={{ paddingHorizontal: space.inset, marginTop: 20 }}>
         <Capsule
-          title={logger.purpose === 'ingredients' ? 'Add ingredient' : logger.editing ? 'Save changes' : 'Log entry'}
+          title={purpose === 'ingredients' ? 'Add ingredient' : editing ? 'Save changes' : 'Log entry'}
           size="large"
           fill
           onPress={() => void save()}

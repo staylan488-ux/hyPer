@@ -65,6 +65,8 @@ type FuelState = {
   todayLoadedKey: string | null;
   /** A confirmed write changed the log; reminders wait for a new read. */
   totalsNeedRefresh: boolean;
+  /** Monotonic counter bumped on nutrition writes (used by recent-foods cache refresh). */
+  writeRevision: number;
   /** The day whose totals are the phone's copy (launchCache.ts) until a read for it lands; no loaded marker. */
   todayCopyKey: string | null;
   /** Shows a day, loading its month when needed. */
@@ -193,6 +195,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
     todayLoadedKey: null,
     todayCopyKey: null,
     totalsNeedRefresh: false,
+    writeRevision: 0,
 
     select: (key) => {
       set({ selected: key });
@@ -212,7 +215,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
       // A read started before the write must not mark the old totals current.
       monthRequest += 1;
       todayRequest += 1;
-      set({ totalsNeedRefresh: true });
+      set((state) => ({ totalsNeedRefresh: true, writeRevision: state.writeRevision + 1 }));
     },
 
     refreshAfterWrite: async () => {
@@ -277,7 +280,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
       deletedEntries.set(id, deletion);
       // gone at once, back if the delete fails (no confirm);
       // Today and the widgets follow at once too
-      set({ logs: get().logs.filter((log) => log.id !== id) });
+      set((state) => ({ logs: state.logs.filter((log) => log.id !== id), writeRevision: state.writeRevision + 1 }));
       syncTodayTotals();
       const ok = await deletion;
       if (!isCurrent() || deletedEntries.get(id) !== deletion) return ok;
@@ -510,6 +513,6 @@ export function resetFuel() {
   useFuelStore.setState({
     selected: key, loadedMonth: null, logs: [], groups: [], status: 'idle', todayKey: key,
     todayTotals: emptyTotals, todayLoadedForUserId: null, todayLoadedKey: null, todayCopyKey: null,
-    totalsNeedRefresh: false,
+    totalsNeedRefresh: false, writeRevision: 0,
   });
 }

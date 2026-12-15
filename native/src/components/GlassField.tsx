@@ -10,11 +10,9 @@ import type { NativeScrollEvent, NativeSyntheticEvent, GestureResponderEvent, St
 import { useEffect } from 'react';
 import { StyleSheet } from 'react-native';
 
-import { glassNative, hasGlassField, HyperGlassFieldView, type HyperGlassFieldViewProps } from '../../modules/hyper-glass-field';
+import { glassNative, HyperGlassFieldView, type HyperGlassFieldViewProps } from '../../modules/hyper-glass-field';
 import { useReduceMotion } from '~/lib/accessibility';
 import { onGlassPress } from '~/lib/glassPress';
-
-export { hasGlassField };
 
 type GlassFieldProps = {
   style?: StyleProp<ViewStyle>;
@@ -121,19 +119,4 @@ export function makeGlassScrollStir() {
     if (last) glassStir(x - last.x, y - last.y);
     last = { x, y };
   };
-}
-
-/** A raw splat in the reference's units (x, y in 0…1 with y up; colour 0 for none). */
-export function glassSplat(x: number, y: number, dx: number, dy: number, color: [number, number, number] = [0, 0, 0], radius = 0.0022) {
-  glassNative?.splat(x, y, dx, dy, color[0], color[1], color[2], radius);
-}
-
-/** Every field: 'dark', 'light', or null to follow the app's appearance. */
-export function setGlassAppearance(appearance: 'dark' | 'light' | null) {
-  glassNative?.setAppearance(appearance);
-}
-
-/** Every field: force Reduce Motion on or off, or null to follow iOS. */
-export function setGlassReduceMotion(on: boolean | null) {
-  glassNative?.setReduceMotion(on);
 }

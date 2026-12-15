@@ -119,5 +119,20 @@ describe('what the function keeps of FatSecret', () => {
 
   it('answers FatSecret lookups only for builds that keep the details on the phone', () => {
     expect(source).toContain("Deno.env.get('FATSECRET_ENABLED') !== '1' || body.keeps !== 'device'");
+    // Disabled FatSecret exits BEFORE claimLookup so it never burns account quota.
+    const disabledCheckAt = source.indexOf("Deno.env.get('FATSECRET_ENABLED') !== '1' || body.keeps !== 'device'");
+    const claimLookupAt = source.indexOf('store.claimLookup(userId)');
+    expect(disabledCheckAt).toBeGreaterThan(0);
+    expect(claimLookupAt).toBeGreaterThan(disabledCheckAt);
+    // Composite resolve-barcode also enforces FATSECRET_ENABLED && keeps === 'device'.
+    expect(source).toContain("const fatSecretEnabled = Deno.env.get('FATSECRET_ENABLED') === '1' && body.keeps === 'device'");
+  });
+
+  it('uses Deno.serve, supabase-js@2.115.0, and shared HTTP helpers', () => {
+    expect(source).toContain('Deno.serve(');
+    expect(source).toContain('@supabase/supabase-js@2.115.0');
+    expect(source).toContain("../_shared/http.ts");
+    expect(source).not.toContain('deno.land/std@0.224.0');
+    expect(source).not.toContain('@supabase/supabase-js@2.57.4');
   });
 });

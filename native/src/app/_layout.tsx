@@ -1,18 +1,18 @@
 import Constants from 'expo-constants';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useNavigationContainerRef, type NativeStackNavigationOptions } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useState } from 'react';
-import { AppState, useColorScheme } from 'react-native';
+import { AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { ReducedMotionConfig, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
 
-import { maybeSeedPreview } from '@/preview/previewSeed';
 import { useAuthStore } from '@/stores/authStore';
 import { BrandIntro } from '~/components/BrandIntro';
 import { DevLaunchRunner } from '~/components/DevLaunchRunner';
 import { GlassDemo } from '~/components/GlassDemo';
 import { useGlassPressWave } from '~/components/GlassField';
+import { dismissOpenSwipeRow } from '~/components/SwipeRow';
 import { useReduceMotionOverride } from '~/lib/accessibility';
 import { followAppConfig } from '~/lib/appConfig';
 import { useAuthScreen } from '~/lib/auth';
@@ -27,15 +27,18 @@ import { pendingLaunchLink } from '~/lib/launchLink';
 import { followEarlyAccess, restoreAppearance } from '~/lib/you';
 import { readDevLaunch } from '~/platform/devLaunch';
 import { isPreviewActive } from '~/platform/previewFlag';
-import { useBlanc } from '~/theme/blanc';
+import { BlancThemeProvider, useBlancTheme } from '~/theme/blanc';
 
 // Crash reports (off without a DSN in the build), before anything else can fail.
 startCrashReporting();
 // Light or Dark chosen in You applies before anything draws.
 restoreAppearance();
 // Preview mode: fill the shared stores with the sample account before the
-// first screen renders (no-op when preview is off).
-maybeSeedPreview();
+// first screen renders. Lazy-required so production boots never load preview modules.
+if (isPreviewActive()) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  (require('@/preview/previewSeed') as typeof import('@/preview/previewSeed')).maybeSeedPreview();
+}
 // The phone's copy of the last program, targets and today's food fills the
 // screens the moment sign-in is restored; the account load then refreshes it. Never in preview.
 installLaunchCache({
@@ -66,9 +69,18 @@ followEarlyAccess();
 // until it is known whether someone is signed in.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
+type SheetDetents = NativeStackNavigationOptions['sheetAllowedDetents'];
+
 export default function RootLayout() {
-  const dark = useColorScheme() === 'dark';
-  const p = useBlanc();
+  return (
+    <BlancThemeProvider>
+      <RootShell />
+    </BlancThemeProvider>
+  );
+}
+
+function RootShell() {
+  const { c: p, dark } = useBlancTheme();
   const base = dark ? DarkTheme : DefaultTheme;
   const theme = {
     ...base,
@@ -76,6 +88,13 @@ export default function RootLayout() {
     // every sheet and full-screen page below sets its own ground.
     colors: { ...base.colors, primary: p.ink, background: 'transparent', card: 'transparent', text: p.ink, border: p.hairline },
   };
+  const sheet = (detents: SheetDetents, extra?: NativeStackNavigationOptions): NativeStackNavigationOptions => ({
+    presentation: 'formSheet',
+    sheetAllowedDetents: detents,
+    sheetGrabberVisible: true,
+    contentStyle: { backgroundColor: p.ground },
+    ...extra,
+  });
   const screen = useAuthScreen();
   // A workout press sends the warm wave through the glass behind the app.
   useGlassPressWave();
@@ -120,161 +139,25 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: '#000000' },
               }}
             />
-            <Stack.Screen
-              name="log-food"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="close-gap"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="fuel-month"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="movement"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [0.72, 1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="rest"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="warm-up"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="schedule"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="past-set"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="activity"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
+            <Stack.Screen name="log-food" options={sheet([1])} />
+            <Stack.Screen name="close-gap" options={sheet('fitToContents')} />
+            <Stack.Screen name="fuel-month" options={sheet('fitToContents')} />
+            <Stack.Screen name="movement" options={sheet([0.72, 1])} />
+            <Stack.Screen name="rest" options={sheet('fitToContents')} />
+            <Stack.Screen name="warm-up" options={sheet('fitToContents')} />
+            <Stack.Screen name="schedule" options={sheet([1])} />
+            <Stack.Screen name="past-set" options={sheet('fitToContents')} />
+            <Stack.Screen name="activity" options={sheet([1])} />
             {/* The program editor: its own stack (program, then a day) in a page sheet. */}
             <Stack.Screen name="program-edit" options={{ presentation: 'modal', contentStyle: { backgroundColor: p.ground } }} />
-            <Stack.Screen
-              name="program-exercise"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="program-reorder"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [0.72, 1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="log-weight"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="targets-edit"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="targets-calculate"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="targets-coach"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="saved-meal"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: 'fitToContents',
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
-            <Stack.Screen
-              name="swap"
-              options={{
-                presentation: 'formSheet',
-                sheetAllowedDetents: [1],
-                sheetGrabberVisible: true,
-                contentStyle: { backgroundColor: p.ground },
-              }}
-            />
+            <Stack.Screen name="program-exercise" options={sheet('fitToContents')} />
+            <Stack.Screen name="program-reorder" options={sheet([0.72, 1])} />
+            <Stack.Screen name="log-weight" options={sheet('fitToContents')} />
+            <Stack.Screen name="targets-edit" options={sheet([1])} />
+            <Stack.Screen name="targets-calculate" options={sheet([1])} />
+            <Stack.Screen name="targets-coach" options={sheet([1])} />
+            <Stack.Screen name="saved-meal" options={sheet('fitToContents')} />
+            <Stack.Screen name="swap" options={sheet([1])} />
           </Stack.Protected>
           <Stack.Protected guard={screen === 'sign-in'}>
             <Stack.Screen name="sign-in" options={{ contentStyle: { backgroundColor: p.ground } }} />
@@ -299,12 +182,20 @@ export default function RootLayout() {
           <BrandIntro ready={screen !== 'boot'} hurry={hurryIntro} markless={launchedToScreen} onDone={() => setIntroDone(true)} />
         )}
         <ReduceMotionSync />
+        <SwipeRowDismissSync />
         {__DEV__ ? <DevLaunchRunner /> : null}
         {__DEV__ ? <GlassDemo /> : null}
       </ThemeProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>
   );
+}
+
+/** Closes any open swipe row on navigation so it never takes the first tap on the next screen. */
+function SwipeRowDismissSync() {
+  const nav = useNavigationContainerRef();
+  useEffect(() => nav.addListener('state', () => dismissOpenSwipeRow()), [nav]);
+  return null;
 }
 
 /**
