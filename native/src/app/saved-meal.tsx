@@ -2,7 +2,8 @@ import { useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Alert, Keyboard, ScrollView, View } from 'react-native';
 
-import { parseDecimal } from '@/lib/decimalText';
+import { readManualFood, type ManualFoodFields } from '@/lib/foodLoggerUtils';
+import { foodBasisLabel } from '@/lib/foodUnits';
 import { replaceSavedMeal } from '@/lib/savedMeals';
 import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
@@ -11,13 +12,13 @@ import { FieldRow, FormNote, type TextField } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { Hairline } from '~/components/Row';
 import { SheetHeader } from '~/components/SheetHeader';
-import { announce } from '~/lib/accessibility';
+import { announce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { loadYouMeals, useYouMealsStore } from '~/lib/you';
 import { useBlanc } from '~/theme/blanc';
 
-type Draft = { name: string; calories: string; protein: string; carbs: string; fat: string };
+type Draft = ManualFoodFields;
 
 const MACROS: { key: Exclude<keyof Draft, 'name'>; label: string; unit: string }[] = [
   { key: 'calories', label: 'Calories', unit: 'kcal' },
@@ -35,6 +36,7 @@ const oneDecimal = (value: unknown) => String(Math.round((Number(value) || 0) * 
  */
 export default function SavedMealSheet() {
   const c = useBlanc();
+  const large = useLargeText();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [meal] = useState(() => useYouMealsStore.getState().meals?.find((entry) => entry.id === id) ?? null);
   const [initial] = useState<Draft>(() => ({
@@ -53,14 +55,10 @@ export default function SavedMealSheet() {
 
   const leave = useLeaveGuard(changed, undefined, { busy: saving });
 
+  const { values, invalid } = readManualFood(draft);
+  const canSave = changed && Boolean(values.name) && !invalid;
   const save = async () => {
-    if (!meal || saving) return;
-    const name = draft.name.trim();
-    if (!name) {
-      haptics.error();
-      setError('Give the meal a name.');
-      return;
-    }
+    if (!meal || saving || !canSave) return;
     const userId = useAuthStore.getState().user?.id;
     if (!userId) {
       setError('Please sign in again to save meal edits.');
@@ -69,13 +67,7 @@ export default function SavedMealSheet() {
     Keyboard.dismiss();
     setSaving(true);
     setError(null);
-    const { id: replacement, retireFailed } = await replaceSavedMeal(userId, meal.id, {
-      name,
-      calories: parseDecimal(draft.calories) || 0,
-      protein: parseDecimal(draft.protein) || 0,
-      carbs: parseDecimal(draft.carbs) || 0,
-      fat: parseDecimal(draft.fat) || 0,
-    });
+    const { id: replacement, retireFailed } = await replaceSavedMeal(userId, meal.id, values);
     if (!replacement) {
       haptics.error();
       setError('Could not save meal changes. Your edits are kept; try again.');
@@ -95,23 +87,37 @@ export default function SavedMealSheet() {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
+    // The form sheet already moves above the keyboard. A second automatic
+    // inset scrolls the heading and close button behind the grabber.
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      style={{ backgroundColor: c.ground }}
+      contentContainerStyle={{ paddingBottom: 32 }}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets={large}>
       <SheetHeader title="Edit saved meal" />
 
       {meal ? (
         <>
-          <Label style={{ marginTop: 20 }}>
+          <Label style={{ marginTop: 12 }}>
             <FieldRow
               label="Name"
               wide
+              grows
+              autoCorrect={false}
               value={draft.name}
+              invalid={!values.name}
               returnKeyType="next"
               submitBehavior="submit"
               onSubmitEditing={() => fields.current[0]?.focus()}
-              onChangeText={(name) => setDraft((current) => ({ ...current, name }))}
+              onChangeText={(name) => {
+                setError(null);
+                setDraft((current) => ({ ...current, name }));
+              }}
             />
           </Label>
-          <Label style={{ marginTop: 16 }}>
+          <Label style={{ marginTop: 8 }}>
             {MACROS.map((field, index) => (
               <View key={field.key}>
                 {index > 0 ? <Hairline /> : null}
@@ -122,6 +128,7 @@ export default function SavedMealSheet() {
                   label={field.label}
                   unit={field.unit}
                   value={draft[field.key]}
+                  invalid={invalid === field.key}
                   keyboardType="decimal-pad"
                   returnKeyType={index < MACROS.length - 1 ? 'next' : 'done'}
                   submitBehavior={index < MACROS.length - 1 ? 'submit' : 'blurAndSubmit'}
@@ -136,9 +143,12 @@ export default function SavedMealSheet() {
               </View>
             ))}
           </Label>
-          <FormNote alert={Boolean(error)}>{error ?? 'Changes apply to future logs, not past ones.'}</FormNote>
-          <View style={{ marginHorizontal: 16, marginTop: 22 }}>
-            <Capsule title="Save" size="large" fill busy={saving} disabled={!changed} onPress={() => void save()} />
+          <FormNote alert={Boolean(!values.name || invalid || error)}>
+            {!values.name ? 'Give the meal a name.' : invalid ? `Check ${invalid}. Enter a number or leave it blank.`
+              : error ?? `Nutrition ${foodBasisLabel(meal)}. Past logs stay the same.`}
+          </FormNote>
+          <View style={{ marginHorizontal: 16, marginTop: 14 }}>
+            <Capsule title="Save" size="large" fill busy={saving} disabled={!canSave} onPress={() => void save()} />
           </View>
         </>
       ) : (

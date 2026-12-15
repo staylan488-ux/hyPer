@@ -138,6 +138,9 @@ describe('a saved run’s splits in History', () => {
     segments = savedSegments();
     await renderScreen();
 
+    expect(host.textContent).toContain(' · 4:00');
+    expect(host.textContent).toContain('Distance | 800 m');
+    expect(host.textContent).toContain('Pace | 8:03 /mi');
     expect(splitRows()).toEqual([
       { text: '1 | 400 m | 1:30 · 6:02 /mi', label: 'Split 1, 400 meters, 1 minute 30 seconds, 6 minutes 2 seconds per mile' },
       { text: '· | rest | 1:00', label: 'Rest, 1 minute' },

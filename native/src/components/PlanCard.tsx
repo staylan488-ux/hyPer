@@ -37,6 +37,7 @@ const TITLE_LINE = 44;
 export function PlanCard({
   hero,
   next,
+  fixedDays = false,
   place,
   seeded = false,
   top = 18,
@@ -44,6 +45,8 @@ export function PlanCard({
 }: {
   hero: HeroState;
   next: string | null;
+  /** A weekday is meaningful on a fixed schedule. In order promises only the next session. */
+  fixedDays?: boolean;
   place: 'today' | 'train';
   /** The space above it: 18 under a page's first line, none where a list places it (Today's groups). */
   top?: number;
@@ -106,7 +109,7 @@ export function PlanCard({
         detail = next ? `Next: ${next}` : null;
         break;
       }
-      return <FinishedCard record={finished} next={next} top={top} actions={actions} />;
+      return <FinishedCard record={finished} next={next} fixedDays={fixedDays} top={top} actions={actions} />;
     }
     case 'flexible':
       title = 'Flexible mode';
@@ -115,7 +118,7 @@ export function PlanCard({
     case 'no-schedule':
       // Train sets up Day 1 and the rhythm; Today points there.
       title = place === 'train' ? 'Set your schedule' : 'Choose today’s session';
-      detail = place === 'train' ? 'Day 1 and how sessions follow' : null;
+      detail = place === 'train' ? 'Start date and training days' : null;
       action = place === 'train' ? { title: 'Set up', primary: true, onPress: openSchedule } : { title: 'Choose', onPress: toTrain };
       break;
     case 'first-run':
@@ -214,24 +217,26 @@ export function PlanCard({
 function FinishedCard({
   record,
   next,
+  fixedDays,
   top,
   actions,
 }: {
   record: FinishedToday;
   next: string | null;
+  fixedDays: boolean;
   top: number;
   actions?: { label: string; run: () => void }[];
 }) {
   const c = useBlanc();
   // At the accessibility sizes the action slot stacks under the words, where a lone chevron would float.
   const large = useLargeText();
-  // The next session by name only ("Tomorrow · Lower A" → "Lower A"), so the line fits.
-  const at = next ? next.indexOf(' · ') : -1;
-  const nextName = next && at >= 0 ? next.slice(at + 3) : next;
   const total = record.marks.length;
   // Every set logged, the tally says so; a count only for sets left unlogged.
   const outcome = total > 0 && record.sets < total ? `Done · ${record.sets} of ${total} sets` : 'Done';
   const length = record.minutes ? formatMinutes(record.minutes) : null;
+  // A fixed schedule has a date. In order just tells you which session follows.
+  const at = next?.indexOf(' · ') ?? -1;
+  const nextName = !fixedDays && next && at >= 0 ? next.slice(at + 3) : next;
   const line = nextName ? `Next: ${nextName}` : null;
   const counted = total > 0 ? `${record.sets} of ${total} sets logged` : null;
   return (

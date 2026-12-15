@@ -57,6 +57,9 @@ const TODAY = '2026-11-05';
 const noSavedFoods: Food[] = [];
 
 const push = vi.fn();
+const params: { from?: string } = {};
+const setParams = vi.fn((next: typeof params) => { Object.assign(params, next); });
+const expandTabs = vi.fn();
 const pressables: Record<string, Press> = {};
 const capsules: Record<string, CapsuleProps> = {};
 const rows: Record<string, RowProps> = {};
@@ -64,6 +67,25 @@ const rows: Record<string, RowProps> = {};
 const sections: Record<string, SectionProps> = {};
 const shown: { logs: object[] } = { logs: [] };
 const marks: MarkProps[] = [];
+const select = vi.fn();
+type WeekEvent = { nativeEvent: { contentOffset: { x: number }; targetContentOffset: { x: number } } };
+type PagerProps = {
+  scrollEnabled: boolean;
+  contentOffset: { x: number };
+  children: ReactNode[];
+  onScrollEndDrag: (event: WeekEvent) => void;
+  onMomentumScrollEnd: () => void;
+};
+let weeks: PagerProps;
+function WeekPager(props: PagerProps) {
+  weeks = props;
+  // Only the centred week is visible and interactive at rest.
+  return props.children[props.scrollEnabled ? 1 : 0];
+}
+function swipeWeek(release: number, end: number) {
+  act(() => weeks.onScrollEndDrag({ nativeEvent: { contentOffset: { x: release }, targetContentOffset: { x: end } } }));
+  act(() => weeks.onMomentumScrollEnd());
+}
 const undoBar: { props?: UndoBarProps } = {};
 const alert = vi.fn();
 const deleteEntry = vi.fn<(id: string) => Promise<boolean>>();
@@ -71,17 +93,18 @@ const restoreEntry = vi.fn<(log: object) => Promise<boolean>>();
 const deleteGroup = vi.fn<(group: object) => Promise<boolean>>();
 // iOS's action sheet: what it offered last, and its answer.
 const actionSheet = vi.fn<(options: { options: string[] }, answer: (index: number) => void) => void>();
-const screen: { options?: { unstable_headerRightItems?: () => HeaderItem[] } } = {};
+const screen: { options?: { title?: string; unstable_headerRightItems?: () => HeaderItem[]; unstable_headerLeftItems?: () => HeaderItem[] }; scroll?: (y: number) => void } = {};
 let root: Root | undefined;
 let host: HTMLDivElement;
 
-async function renderFuel({ day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, milk = false, shake, copyAgain = false, meal = false, fuelModule, gapRow = Empty }: {
+async function renderFuel({ day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, spoken = false, milk = false, shake, copyAgain = false, meal = false, fuelModule, gapRow = Empty }: {
   day?: string;
   logged?: boolean;
   source?: string;
   target?: Target | null;
   loaded?: boolean;
   fontScale?: number;
+  spoken?: boolean;
   /** A second entry, Milk, after the Oats. */
   milk?: boolean;
   /** A built meal, Shake (milk and oats), logged after them at this amount of it. */
@@ -106,11 +129,15 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
   const ownMeal = { id: 'g-own', user_id: 'user-a', date: day, kind: 'meal', label: null, sort_order: 0 };
   if (meal) for (const entry of logs) entry.group_id = ownMeal.id;
   shown.logs = logs;
-  const fuel = { selected: day, logs, groups: meal ? [ownMeal] : [], deleteEntry, restoreEntry, deleteGroup, copyToToday: vi.fn(async () => true) };
+  const fuel = { selected: day, todayKey: TODAY, select, logs, groups: meal ? [ownMeal] : [], deleteEntry, restoreEntry, deleteGroup, copyToToday: vi.fn(async () => true) };
+  let pastDate = false;
+  const shared = { get: () => pastDate, set: (value: boolean) => { pastDate = value; } };
   const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
     'date-fns': dates,
     'expo-router': {
       router: { push },
+      useNavigation: () => ({ setParams }),
+      useLocalSearchParams: () => params,
       Stack: { Screen: (props: typeof screen) => { screen.options = props.options; return null; } },
     },
     'expo-symbols': { SymbolView: Empty },
@@ -122,15 +149,13 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
         return createElement('div', { 'data-press': props.accessibilityLabel, 'data-hint': props.accessibilityHint }, props.children);
       },
       RefreshControl: Empty,
+      ScrollView: WeekPager,
       StyleSheet: { hairlineWidth: 0.33 },
       useWindowDimensions: () => ({ width: 402, height: 874, fontScale, scale: 3 }),
       View: Wrap,
     },
-    'react-native-gesture-handler': {
-      Gesture: { Pan: () => new Proxy({}, { get: (_target, _key, chain) => () => chain }) },
-      GestureDetector: Wrap,
-    },
-    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
+    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: () => shared },
+    'react-native-worklets': { scheduleOnRN: (set: (value: boolean) => void, value: boolean) => set(value) },
     '@/lib/nutritionLogUtils': logUtils,
     '@/lib/fuelSummary': fuelSummary,
     '@/lib/mealComposition': composition,
@@ -156,9 +181,19 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
       Section: (props: SectionProps) => { sections[props.title] = props; return createElement('div', null, props.accessory, props.children); },
     },
     '~/components/SwipeRow': { SwipeRow: Wrap },
-    '~/components/TabScroll': { TabScroll: Wrap, tabBarCover: () => 0 },
+    '~/components/TabScroll': {
+      TabScroll: ({ children, onScrollY }: PropsWithChildren<{ onScrollY: (y: number) => void }>) => {
+        screen.scroll = onScrollY;
+        return createElement('div', { 'data-diary': true }, children);
+      },
+      scrolledFromRest: (y: number) => y,
+      tabBarCover: () => 0,
+    },
     '~/components/UndoBar': { UndoBar: (props: UndoBarProps) => { undoBar.props = props; return null; } },
-    '~/lib/workoutBar': { useWorkoutBarShown: (select: (state: { shown: boolean }) => unknown) => select({ shown: false }) },
+    '~/lib/workoutBar': {
+      useWorkoutBarShown: (select: (state: { shown: boolean }) => unknown) => select({ shown: false }),
+      useTabBarExpand: { getState: () => ({ expand: expandTabs }) },
+    },
     zustand: { create: zustandCreate },
     '~/components/Track': { Track: ({ progress }: { progress: number }) => createElement('i', { 'data-track': String(progress) }) },
     '~/fuel/GapPicks': { GapRow: gapRow },
@@ -171,7 +206,7 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
       useFuelDay: () => ({ selected: day, loaded, status: loaded ? 'ready' : 'loading', logs: loaded ? fuel.logs : [], groups: fuel.groups }),
       useFuelStore: Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel }),
     },
-    '~/lib/accessibility': silentAccessibility,
+    '~/lib/accessibility': { ...silentAccessibility, useScreenReader: () => spoken },
     '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
     '~/lib/mealFolds': mealFolds,
     '~/lib/motion': {},
@@ -191,8 +226,12 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(`${TODAY}T10:00:00`));
   push.mockClear();
+  delete params.from;
+  setParams.mockClear();
+  expandTabs.mockClear();
   for (const record of [pressables, capsules, rows, sections]) for (const key of Object.keys(record)) delete record[key];
   marks.length = 0;
+  select.mockClear();
   undoBar.props = undefined;
   alert.mockClear();
   deleteEntry.mockReset().mockResolvedValue(true);
@@ -208,6 +247,51 @@ afterEach(async () => {
 });
 
 describe("Fuel's date under the title", () => {
+  it("reveals the widget's totals from a scrolled diary, leaving ordinary visits alone", async () => {
+    const show = await renderFuel({ day: '2026-11-04' });
+    const diary = () => host.querySelector('[data-diary]');
+    const before = diary();
+    expect(before).toBeTruthy();
+    act(() => screen.scroll!(350));
+    await show('2026-11-03');
+    expect(diary()).toBe(before);
+    expect(expandTabs).not.toHaveBeenCalled();
+    params.from = 'widget';
+    await show('2026-11-03');
+    expect(select).toHaveBeenCalledWith(TODAY);
+    expect(diary()).not.toBe(before);
+    expect(expandTabs).toHaveBeenCalledOnce();
+    const after = diary();
+    await show(TODAY);
+    expect(diary()).toBe(after);
+  });
+
+  it('opens today once per widget tap, without undoing a later selection on a tab visit', async () => {
+    const show = await renderFuel({ day: '2026-11-04' });
+    expect(select).not.toHaveBeenCalled();
+    params.from = 'widget';
+    await show('2026-11-04');
+    expect(select).toHaveBeenCalledWith(TODAY);
+    expect(setParams).toHaveBeenCalledWith({ from: undefined });
+    await show(TODAY);
+    await show('2026-10-12');
+    expect(select).toHaveBeenCalledTimes(1);
+    params.from = 'widget';
+    await show('2026-10-12');
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(select).toHaveBeenLastCalledWith(TODAY);
+  });
+
+  it('offers a direct return to today when reviewing an older day', async () => {
+    const show = await renderFuel({ day: '2026-10-17' });
+    const [back] = screen.options!.unstable_headerLeftItems!();
+    expect(back.label).toBe('Today');
+    back.onPress();
+    expect(select).toHaveBeenCalledWith(TODAY);
+    await show(TODAY);
+    expect(screen.options!.unstable_headerLeftItems!()).toEqual([]);
+  });
+
   it('opens the month, as a button named by the date, with History and + in the bar', async () => {
     await renderFuel();
     const date = pressables['Thursday, November 5'];
@@ -227,6 +311,19 @@ describe("Fuel's date under the title", () => {
     await renderFuel({ day: '2026-11-03' });
     await act(async () => { pressables['Tuesday, November 3'].onPress!(); });
     expect(push).toHaveBeenCalledWith('/fuel-month');
+  });
+
+  it('keeps the editing date in view once the day scrolls away and clears it on return to today', async () => {
+    const selectDay = await renderFuel({ day: '2026-11-03' });
+    expect(screen.options?.title).toBe('Fuel');
+    act(() => screen.scroll!(120));
+    expect(screen.options?.title).toBe('Tue, Nov 3');
+    await selectDay(TODAY);
+    expect(screen.options?.title).toBe('Fuel');
+    await selectDay('2025-11-04');
+    expect(screen.options?.title).toBe('Nov 4, 2025');
+    act(() => screen.scroll!(0));
+    expect(screen.options?.title).toBe('Fuel');
   });
 });
 
@@ -374,6 +471,36 @@ describe("Fuel's meals fold", () => {
 });
 
 describe("Fuel's week strip", () => {
+  it('keeps a cancelled swipe in place, carries the weekday across months and stops at today', async () => {
+    const show = await renderFuel();
+    expect(weeks.children).toHaveLength(2);
+    swipeWeek(310, 402);
+    expect(select).not.toHaveBeenCalled();
+    swipeWeek(126, 0);
+    expect(select).toHaveBeenCalledWith('2026-10-29');
+    await show('2026-11-01');
+    expect(weeks.children).toHaveLength(3);
+    swipeWeek(685, 804);
+    expect(select).toHaveBeenLastCalledWith(TODAY);
+    await show('2026-11-02');
+    swipeWeek(462, 402);
+    expect(select).toHaveBeenCalledTimes(3);
+    expect(select).toHaveBeenLastCalledWith(TODAY);
+    await show(TODAY);
+    swipeWeek(488, 402);
+    expect(select).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the focused weekday button across spoken week changes', async () => {
+    const show = await renderFuel({ spoken: true });
+    expect(weeks.children).toHaveLength(1);
+    expect(weeks.contentOffset.x).toBe(0);
+    const monday = host.querySelector('[data-press="Monday, November 2"]');
+    expect(monday).not.toBeNull();
+    await show('2026-10-29');
+    expect(host.querySelector('[data-press="Monday, October 26"]')).toBe(monday);
+  });
+
   it('runs Monday to Sunday, as the training week does', async () => {
     await renderFuel();
     // Thursday, November 5: the week is Monday 2 to Sunday 8, not Sunday 1 to Saturday 7.
@@ -797,11 +924,11 @@ describe('FuelScreen lifted saved-meals lookup & SignIn selector scoping', () =>
     const fuel = { selected: TODAY, logs, groups, deleteEntry, restoreEntry, deleteGroup, copyToToday: vi.fn(async () => true) };
     const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
       'date-fns': dates,
-      'expo-router': { router: { push }, Stack: { Screen: Empty } },
+      'expo-router': { router: { push }, Stack: { Screen: Empty }, useLocalSearchParams: () => ({}), useNavigation: () => ({}) },
       'expo-symbols': { SymbolView: Empty },
-      'react-native': { ActionSheetIOS: { showActionSheetWithOptions: actionSheet }, Alert: { alert }, Pressable: Wrap, RefreshControl: Empty, StyleSheet: { hairlineWidth: 0.33 }, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }), View: Wrap },
-      'react-native-gesture-handler': { Gesture: { Pan: () => new Proxy({}, { get: (_t, _k, chain) => () => chain }) }, GestureDetector: Wrap },
-      'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
+      'react-native': { ActionSheetIOS: { showActionSheetWithOptions: actionSheet }, Alert: { alert }, Pressable: Wrap, ScrollView: Wrap, RefreshControl: Empty, StyleSheet: { hairlineWidth: 0.33 }, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }), View: Wrap },
+      'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: () => ({}) },
+      'react-native-worklets': { scheduleOnRN: noop },
       '@/lib/nutritionLogUtils': logUtils,
       '@/lib/fuelSummary': fuelSummary,
       '@/lib/mealComposition': composition,

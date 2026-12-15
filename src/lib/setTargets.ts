@@ -782,7 +782,7 @@ export function describeTarget(target: SetTarget, scale: EffortWords = 'rir'): s
         ? `${count(why.reps, 'more rep')}, ${pounds(why.nextWeight)} is too big a jump yet`
         : `${count(why.reps, 'more rep')} than last time`;
     case 'repeat':
-      return 'last time fell short, try again';
+      return 'same goal as last time';
     case 'match':
       if (why.cause === 'long_break') return 'ease back in after a break';
       return why.cause === 'break' ? 'match last time after a break' : 'match last time';

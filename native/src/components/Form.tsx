@@ -1,8 +1,11 @@
-import { DatePicker, Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
-import { accessibilityLabel as swiftAccessibilityLabel, datePickerStyle, disabled as swiftDisabled, labelsHidden, pickerStyle, tag, tint } from '@expo/ui/swift-ui/modifiers';
+import { DatePicker, Host, HStack, Image, Menu, Spacer, Text as SwiftText, Toggle } from '@expo/ui/swift-ui';
+import {
+  accessibilityHidden, accessibilityLabel, accessibilityValue, contentShape, datePickerStyle, disabled as swiftDisabled,
+  font, foregroundStyle, frame, labelsHidden, padding, shapes, tint,
+} from '@expo/ui/swift-ui/modifiers';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
-import { ActionSheetIOS, Pressable, Switch, TextInput, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { ActionSheetIOS, Pressable, Switch, TextInput, useWindowDimensions, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { fieldLabel, speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
@@ -54,9 +57,11 @@ type FieldRowProps = Omit<TextInputProps, 'style'> & {
   unit?: string;
   /** Full-width text (a name) instead of a right-aligned number. */
   wide?: boolean;
+  /** Align the values in a group of wide fields. Labels stack at large sizes. */
+  labelWidth?: number;
   /**
-   * With `wide`: a long value wraps onto more lines and the row grows with
-   * it, as the program editor's names do; Return finishes instead of adding a line.
+   * Uses iOS's text view. A long value wraps and the row grows with it.
+   * Return finishes instead of adding a line.
    */
   grows?: boolean;
   /** With grows: Return adds a line and line breaks are kept (notes). */
@@ -71,13 +76,13 @@ type FieldRowProps = Omit<TextInputProps, 'style'> & {
  * with its label and unit ("Protein, grams"); at the accessibility text
  * sizes the label sits over the field.
  */
-export function FieldRow({ ref, label, unit, wide, grows, paragraphs, invalid, keyboardType, returnKeyType, accessibilityLabel, ...input }: FieldRowProps) {
+export function FieldRow({ ref, label, unit, wide, labelWidth, grows, paragraphs, invalid, keyboardType, returnKeyType, accessibilityLabel, ...input }: FieldRowProps) {
   const c = useBlanc();
   const large = useLargeText();
   const field = useRef<TextField>(null);
   useImperativeHandle(ref, () => field.current as TextField);
   const locked = input.editable === false;
-  const wraps = Boolean(wide && grows);
+  const wraps = Boolean(grows);
   const { onChangeText } = input;
   const name = accessibilityLabel ?? fieldLabel(label, unit);
   const textInput = (
@@ -117,7 +122,7 @@ export function FieldRow({ ref, label, unit, wide, grows, paragraphs, invalid, k
       disabled={locked}
       // a wrapped value starts on the label's line
       style={large ? stackedRowStyle : wraps ? [rowStyle, { alignItems: 'flex-start', paddingVertical: 15 }] : rowStyle}>
-      <BlancText variant="body" tone={invalid ? 'live' : 'ink'} spoken={false} style={wide || large ? undefined : { flex: 1 }} {...spokenByControl}>
+      <BlancText variant="body" tone={invalid ? 'live' : 'ink'} spoken={false} style={large ? undefined : wide ? { minWidth: labelWidth } : { flex: 1 }} {...spokenByControl}>
         {label}
       </BlancText>
       {large ? (
@@ -164,7 +169,8 @@ export function NumberFieldRow({ value, onChangeValue, ...props }: Omit<FieldRow
   onChangeValue: (value: number) => void;
 }) {
   const { text, onChangeText } = useDecimalText(value, onChangeValue);
-  return <FieldRow {...props} keyboardType="decimal-pad" value={text} onChangeText={onChangeText} />;
+  // A tap on an estimate starts a correction. Typing 5 over 6 should give 5.
+  return <FieldRow selectTextOnFocus {...props} keyboardType="decimal-pad" value={text} onChangeText={onChangeText} />;
 }
 
 /**
@@ -267,16 +273,18 @@ export function PickerRow({ label, value, mode, min, max, onChange, disabled }: 
  * and a tap lists the choices in an action sheet: iOS's menu button keeps its
  * label on one line, so a long choice ran off the screen.
  */
-export function MenuRow({ label, value, options, onChange }: {
+export function MenuRow<T extends string>({ label, value, options, onChange, settings }: {
   label: string;
-  value: string;
-  options: { value: string; label: string }[];
-  onChange: (value: string) => void;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+  /** Match the taller rows and secondary value in You. */
+  settings?: boolean;
 }) {
   const c = useBlanc();
-  const large = useLargeText();
-  if (large) {
-    const current = options.find((option) => option.value === value)?.label ?? value;
+  const { fontScale } = useWindowDimensions();
+  const current = options.find((option) => option.value === value)?.label ?? value;
+  if (useLargeText()) {
     const choose = () => {
       const labels = [...options.map((option) => option.label), 'Cancel'];
       ActionSheetIOS.showActionSheetWithOptions({ title: label, options: labels, cancelButtonIndex: options.length }, (index) => {
@@ -300,28 +308,39 @@ export function MenuRow({ label, value, options, onChange }: {
       </Pressable>
     );
   }
+  // One native menu, including the title and the gap before the value.
+  // A tap anywhere in the row opens it, while a drag still scrolls.
+  const height = settings ? 60 : 52;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingLeft: 18, paddingRight: 8 }}>
-      <BlancText variant="body" spoken={false} style={{ flex: 1 }} {...spokenByControl}>
-        {label}
-      </BlancText>
-      <Host ignoreSafeArea="all" matchContents>
-        <Picker
-          selection={value}
-          onSelectionChange={(next) => {
-            if (next === value) return;
-            haptics.select();
-            onChange(String(next));
-          }}
-          modifiers={[pickerStyle('menu'), tint(c.graphite), swiftAccessibilityLabel(label)]}>
-          {options.map((option) => (
-            <SwiftText key={option.value} modifiers={[tag(option.value)]}>
-              {option.label}
+    <Host ignoreSafeArea="all" style={{ height }}>
+      <Menu
+        label={
+          <HStack
+            spacing={10}
+            modifiers={[padding({ leading: 18, trailing: 16 }), frame({ height }), contentShape(shapes.rectangle())]}>
+            <SwiftText modifiers={[font({ size: typeScale.body.fontSize * fontScale }), foregroundStyle(c.ink)]}>{label}</SwiftText>
+            <Spacer minLength={0} />
+            <SwiftText modifiers={[font({ size: (settings ? typeScale.secondary : typeScale.body).fontSize * fontScale }), foregroundStyle(c.graphite)]}>
+              {current}
             </SwiftText>
-          ))}
-        </Picker>
-      </Host>
-    </View>
+            <Image systemName="chevron.up.chevron.down" color={c.upcoming} modifiers={[font({ size: 13, weight: 'semibold' }), accessibilityHidden(true)]} />
+          </HStack>
+        }
+        modifiers={[accessibilityLabel(label), accessibilityValue(current)]}>
+        {options.map((option) => (
+          <Toggle
+            key={option.value}
+            label={option.label}
+            isOn={option.value === value}
+            onIsOnChange={(on) => {
+              if (!on || option.value === value) return;
+              haptics.select();
+              onChange(option.value);
+            }}
+          />
+        ))}
+      </Menu>
+    </Host>
   );
 }
 

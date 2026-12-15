@@ -100,7 +100,10 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
   const session = pastId ? null : live;
   const past = useHistoryStore((state) => (pastId ? state.workouts.find((entry) => entry.id === pastId) ?? null : null));
   const pastBase = past?.sets.find((set) => set.exercise_id === params.id);
-  const movement = session?.movements.find((entry) => entry.exerciseId === params.id) ?? null;
+  // Saving updates the workout before the picker slides away. Keep the
+  // tapped row and its neighbours in place through that transition.
+  const [swapping, setSwapping] = useState<{ id: string; exclude: Set<string>; movement: Movement | null } | null>(null);
+  const movement = swapping?.movement ?? session?.movements.find((entry) => entry.exerciseId === params.id) ?? null;
   const baseName = movement?.name ?? (pastBase?.exercise as { name?: string } | undefined)?.name ?? null;
   const sourceMuscle = mode === 'swap' ? movement?.sets[0]?.exercise?.muscle_group : undefined;
 
@@ -127,7 +130,6 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
     };
   });
 
-  const [swapping, setSwapping] = useState<string | null>(null);
   const [created, setCreated] = useState<Exercise[]>([]);
   // While a pick saves, the sheet holds still: closing it then would leave the
   // save to close whatever screen is showing. After the save it steps aside.
@@ -147,7 +149,7 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
   const choosePast = async (exercise: Exercise) => {
     if (!past || swapping || (mode === 'superset' && !params.id)) return;
     rememberCustom(exercise);
-    setSwapping(exercise.id);
+    setSwapping({ id: exercise.id, exclude: inWorkout, movement });
     const store = useAppStore.getState();
     const saved = await editPastWorkout(past.id, async () => {
       const ready = await ensureLibraryExercise(exercise);
@@ -173,7 +175,7 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
     if (pastId) return choosePast(exercise);
     if (!session || swapping || (mode !== 'add' && !movement)) return;
     rememberCustom(exercise);
-    setSwapping(exercise.id);
+    setSwapping({ id: exercise.id, exclude: inWorkout, movement });
     // Back to the workout, past the movement sheet a swap or superset opened
     // from (a swipe on Train's row opens this sheet straight from Train).
     const exitTo = mode === 'add' || params.from === 'train' ? 'back' : 'dismiss';
@@ -211,10 +213,10 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
       initialMuscle={sourceMuscle}
       replacing={mode === 'swap' ? movement?.sets[0]?.exercise ?? null : null}
       lead={lead}
-      exclude={inWorkout}
+      exclude={swapping?.exclude ?? inWorkout}
       extras={created}
       allowCustom
-      busyId={swapping}
+      busyId={swapping?.id ?? null}
       onPick={(exercise) => void choose(exercise)}
       accessory={
         programDayId && session ? (

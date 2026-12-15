@@ -1,5 +1,6 @@
 import { format } from 'date-fns';
 import { buildLoggedAt } from '@/lib/foodLoggerUtils';
+import { servingsToLog } from '@/lib/foodUnits';
 import { legacyMealTypeForGroup } from '@/lib/nutritionGroups';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
@@ -65,7 +66,7 @@ export function buildEntryPayload(input: {
 }): NutritionEntryPayload {
   return {
     food_id: input.foodId,
-    servings: input.servings,
+    servings: servingsToLog(input.servings),
     meal_type: legacyMealTypeForGroup(input.group),
     group_id: input.group?.id ?? null,
     source: input.source,

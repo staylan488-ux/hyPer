@@ -79,6 +79,9 @@ export function dismissOpenSwipeRow(): boolean {
 }
 
 const ACTION_WIDTH = 84;
+// Leave the leading edge to iOS's Back gesture, including over a set or
+// diary row. Only the horizontal pan is inset, taps still use the whole row.
+const SWIPE_BOUNDS = { left: -24 };
 // After a full swipe the red takes the whole row before the row leaves.
 const FILL_MS = 140;
 // Past this much of the row, letting go runs the destructive action, as in Mail.
@@ -172,6 +175,7 @@ export function SwipeRow({ actions, name, children }: { actions: SwipeAction[]; 
       }}>
       <ReanimatedSwipeable
         ref={swipeable}
+        hitSlop={SWIPE_BOUNDS}
         // A row whose actions run out (a movement's last set logged) stays mounted with the
         // swipe turned off, so what it holds (a tally mid-spring) doesn't remount.
         enabled={actions.length > 0}

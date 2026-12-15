@@ -37,11 +37,12 @@ export function LoggedSetRow({ number, set, gain, rpeColumn, onPress, menu, disa
   // At the accessibility text sizes the numbers wrap under "Set 2" instead of crowding it.
   const large = useLargeText();
   const scale = useEffortScaleStore((state) => state.scale);
-  const effort = set.rpe ? effortLabel(set.rpe, scale) : null;
-  const logged = set.weight !== null && set.reps !== null;
+  // Suggestions can fill all three numbers before a set is logged. The
+  // completion flag is the same source of truth as History's tally.
+  const logged = set.completed && set.weight !== null && set.reps !== null;
+  const effort = logged && set.rpe ? effortLabel(set.rpe, scale) : null;
   const numbers = logged ? formatSet(set.weight, set.reps) : 'Not logged';
-  // Graphite numbers on an unfinished set say "not done" by sight only.
-  const label = `Set ${number}, ${numbers}${set.rpe ? `, ${effortSpoken(set.rpe, scale)}` : ''}${logged && !set.completed ? ', not done' : ''}${gain ? `, beat last time, ${gain}` : ''}. Edit`;
+  const label = `Set ${number}, ${numbers}${logged && set.rpe ? `, ${effortSpoken(set.rpe, scale)}` : ''}${gain ? `, beat last time, ${gain}` : ''}. Edit`;
   if (large) {
     return (
       <Row
@@ -72,7 +73,7 @@ export function LoggedSetRow({ number, set, gain, rpeColumn, onPress, menu, disa
               {numbers}
             </BlancText>
           </View>
-          {set.rpe || rpeColumn ? (
+          {effort || rpeColumn ? (
             <BlancText variant="secondary" tone="graphite" style={{ minWidth: 58, textAlign: 'right', fontVariant: ['tabular-nums'] }}>
               {effort ?? ''}
             </BlancText>

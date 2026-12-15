@@ -164,15 +164,23 @@ describe('suggestions', () => {
 });
 
 describe('applying suggestions', () => {
-  it('is pure: the draft passed in is untouched', () => {
+  it('keeps fixed sets fixed and leaves the original draft untouched', () => {
     const before = JSON.stringify(PUSH_PULL);
     const [first] = volumeSuggestions(PUSH_PULL, library);
     const after = applyVolumeSuggestion(PUSH_PULL, first);
     expect(JSON.stringify(PUSH_PULL)).toBe(before);
     expect(after).not.toBe(PUSH_PULL);
-    expect(after.days[0].exercises[1]).toMatchObject({ target_sets: 5, target_sets_min: 2, target_sets_max: 5 });
+    expect(after.days[0].exercises[1]).toMatchObject({ target_sets: 5, target_sets_min: 5, target_sets_max: 5 });
     expect(after.days[1]).toBe(PUSH_PULL.days[1]);
     expect(volumeSuggestions(after, library)).toEqual([]);
+  });
+
+  it.each([3, 7])('keeps a chosen range, extending a maximum of %i only as needed', (max) => {
+    const program = structuredClone(PUSH_PULL);
+    program.days[0].exercises[1].target_sets_max = max;
+    const [first] = volumeSuggestions(program, library);
+    const after = applyVolumeSuggestion(program, first);
+    expect(after.days[0].exercises[1]).toMatchObject({ target_sets: 5, target_sets_min: 2, target_sets_max: Math.max(max, 5) });
   });
 
   it('adds a new movement at the end of its day', () => {

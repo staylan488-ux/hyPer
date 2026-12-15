@@ -16,15 +16,16 @@ import { today } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 
-import { useLoggerActions, useLoggerState } from './context';
+import { useLoggerActions, useLoggerSavedMeals, useLoggerState } from './context';
 import { Empty, FoodRow, foodLine, quickAddMenu } from './FoodLists';
 import { useQuickAddRowState } from './quickAddStore';
 import { useHiddenRecentFoods, useRecentLogs } from './recent';
 import { useQuickAdd } from './useQuickAdd';
 
 /** "150 g · 31 g protein": what + logs (its kcal sits on the right). */
-function usualLine(recent: RecentFood, amount: string): string {
-  return foodLine(recent.food, recent.servings, amount);
+function usualLine(recent: RecentFood, amount: string, saved: boolean): string {
+  const line = foodLine(recent.food, recent.servings, amount);
+  return saved ? `${line} · Saved` : line;
 }
 
 /**
@@ -40,6 +41,10 @@ export function RecentTab({ userId }: { userId: string }) {
   const { logs, failed, version, settle, retry } = useRecentLogs(userId);
   const { hidden, hide } = useHiddenRecentFoods(userId);
   const foods = useMemo(() => (logs ? rankRecentFoods(logs, today(), { hidden }) : null), [logs, hidden]);
+  // A recipe correction leaves earlier logs intact. Two rows can have
+  // exactly the same name. Mark only the version in Saved.
+  const savedMeals = useLoggerSavedMeals();
+  const savedIds = useMemo(() => new Set(savedMeals?.map((meal) => meal.id)), [savedMeals]);
   useAnnounce(!foods && failed ? 'Recent foods could not load.' : null);
 
   const add = useCallback(
@@ -97,6 +102,7 @@ export function RecentTab({ userId }: { userId: string }) {
               <RecentRow
                 key={recent.key}
                 recent={recent}
+                saved={savedIds.has(recent.food.id)}
                 divided={index > 0}
                 destinationPrefix={destinationPrefix}
                 purpose={purpose}
@@ -128,8 +134,9 @@ export function RecentTab({ userId }: { userId: string }) {
 }
 
 /** One recent food; drawn again only when its own food or quick-add state, or the sheet's purpose, changes. */
-const RecentRow = memo(function RecentRow({ recent, divided, destinationPrefix, purpose, quickAdd, onAdd, onTakeOut, onOpen, onHide }: {
+const RecentRow = memo(function RecentRow({ recent, saved, divided, destinationPrefix, purpose, quickAdd, onAdd, onTakeOut, onOpen, onHide }: {
   recent: RecentFood;
+  saved: boolean;
   divided: boolean;
   destinationPrefix: string;
   purpose: 'log' | 'ingredients';
@@ -157,7 +164,7 @@ const RecentRow = memo(function RecentRow({ recent, divided, destinationPrefix, 
     <FoodRow
       food={recent.food}
       state={state}
-      detail={usualLine(recent, amount)}
+      detail={usualLine(recent, amount, saved)}
       servings={recent.servings}
       onOpen={() => onOpen(recent)}
       onAdd={canQuickAdd ? () => onAdd(recent) : undefined}

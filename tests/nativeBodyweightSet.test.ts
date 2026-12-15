@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import * as decimalText from '@/lib/decimalText';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
 // Train's Log set (native/src/app/(tabs)/train/index.tsx) needs a weight. A
@@ -7,10 +8,12 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 // carries no load, so an empty weight logs as 0 there. A loaded movement still
 // needs its weight.
 
-const { isBodyweight, weightToLog } = loadNativeModule<{
+const { isBodyweight, weightToLog, setNumbers } = loadNativeModule<{
   isBodyweight: (exercise: { equipment: string | null } | null | undefined) => boolean;
+  setNumbers: (weight: string, reps: string, bodyweight?: boolean) => { issue: string | null };
   weightToLog: (text: string, bodyweight: boolean) => number | null;
 }>('lib/setEntry.ts', {
+  '@/lib/decimalText': decimalText,
   'react-native': { ActionSheetIOS: { showActionSheetWithOptions: vi.fn() } },
   './haptics': { haptics: { tap: vi.fn(), select: vi.fn() } },
   zustand: { create: () => () => undefined },
@@ -30,6 +33,14 @@ describe('the weight a set logs', () => {
   it('is still needed on a loaded movement', () => {
     expect(weightToLog('', false)).toBeNull();
     expect(weightToLog('135', false)).toBe(135);
+  });
+
+  it('keeps typos out of live and past sets without blocking deliberate clears', () => {
+    expect(setNumbers('8.0.5', '9').issue).toContain('weight');
+    expect(setNumbers('81,5', '8.5').issue).toContain('reps');
+    expect(setNumbers('81,5', '8')).toEqual({ weight: 81.5, reps: 8, issue: null });
+    expect(setNumbers('', '')).toEqual({ weight: null, reps: null, issue: null });
+    expect(setNumbers('', '10', true)).toEqual({ weight: 0, reps: 10, issue: null });
   });
 
   it('knows a bodyweight movement by its equipment, however it is written', () => {

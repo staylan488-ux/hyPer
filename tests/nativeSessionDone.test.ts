@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
+import { estimatedMax } from '../src/lib/movementHistory';
 import { weekSessionTarget } from '../src/lib/todayModel';
 import type { PlanSchedule } from '../src/lib/planSchedule';
 import { savedLine, type FinishedSummary } from '../native/src/lib/finished';
@@ -86,6 +87,7 @@ async function open() {
       'react-native': { ScrollView: View, View },
       'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
       '@/lib/planSchedule': { loadPlanSchedule: () => schedule },
+      '@/lib/movementHistory': { estimatedMax },
       '@/lib/supabase': { supabase: weekRead },
       '@/lib/todayModel': { weekSessionTarget },
       '@/stores/appStore': { useAppStore: create(() => ({ activeSplit: { id: 'split-1', days_per_week: 4 }, workoutMode: 'split' })) },
@@ -226,12 +228,14 @@ describe('Session complete\'s records', () => {
     };
     await open();
     const heading = spanNamed('2 new records')!;
+    expect(spanNamed('Est. max · 222 lb')).toBeDefined();
+    expect(spanNamed('From 185 lb × 6')).toBeDefined();
     expect({ variant: heading.dataset.variant, tone: heading.dataset.tone }).toEqual({ variant: 'body', tone: 'ink' });
     expect(voiceOver()).toEqual([
       'Upper A. Session complete, Friday, November 6, 1:17 AM',
       '9 of 9 sets logged',
       '4 sets beat last time',
-      'New record, Bench Press, est. max, 185 pounds × 6',
+      'New record, Bench Press, estimated max 222 pounds from 185 pounds × 6',
       'New record, Pull-up, most reps, 14 reps',
       'Volume, 12,400 pounds',
       'Time, 52 minutes',

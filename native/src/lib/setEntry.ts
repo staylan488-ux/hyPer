@@ -2,6 +2,8 @@
 import { ActionSheetIOS } from 'react-native';
 import { create } from 'zustand';
 
+import { parseDecimalField } from '@/lib/decimalText';
+
 import { haptics } from './haptics';
 
 export const RPE_CHOICES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
@@ -63,7 +65,7 @@ export function effortChip(rpe: number | null | undefined, scale: EffortScale): 
 
 /** A typed weight or rep count: zero or more, with a comma read as a decimal point. */
 export const parseNumber = (text: string) => {
-  const value = Number.parseFloat(text.replace(',', '.'));
+  const value = parseDecimalField(text);
   return Number.isFinite(value) && value >= 0 ? value : null;
 };
 
@@ -71,9 +73,26 @@ export const parseNumber = (text: string) => {
 export const isBodyweight = (exercise: { equipment: string | null } | null | undefined) =>
   exercise?.equipment?.trim().toLowerCase() === 'bodyweight';
 
+/** For bodyweight work the field only holds extra load. Reopening a set
+ * should look the same as logging it with the weight left empty. */
+export function setWeightText(weight: number | string | null | undefined, bodyweight: boolean): string {
+  if (weight == null || (bodyweight && Number(weight) === 0)) return '';
+  return String(weight);
+}
+
 /** The weight a set logs: as typed, or 0 when left empty on a bodyweight movement. */
 export const weightToLog = (text: string, bodyweight: boolean) =>
   bodyweight && text.trim() === '' ? 0 : parseNumber(text);
+
+/** A blank may be intentional when clearing a past set. A typo never is. */
+export function setNumbers(weightText: string, repsText: string, bodyweight = false) {
+  const weight = weightToLog(weightText, bodyweight);
+  const reps = parseNumber(repsText);
+  const issue = weightText.trim() && weight === null
+    ? 'Check the weight. Use one decimal point or comma.'
+    : repsText.trim() && !Number.isInteger(reps) ? 'Enter a whole number of reps.' : null;
+  return { weight, reps, issue };
+}
 
 /**
  * Asks how hard the set was, on the person's scale: reps in reserve from 0 to

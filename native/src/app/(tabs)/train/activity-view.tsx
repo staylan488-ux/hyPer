@@ -12,7 +12,7 @@ import {
   paceSecondsPerMile,
 } from '@/lib/activityMetrics';
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle } from '@/lib/activitySessions';
-import { isRestSegment } from '@/lib/runDisplay';
+import { formatRunDistance, isRestSegment } from '@/lib/runDisplay';
 import { useAppStore } from '@/stores/appStore';
 import type { ActivitySegment } from '@/types';
 import { BlancText } from '~/components/BlancText';
@@ -91,16 +91,22 @@ export default function ActivityViewScreen() {
 
   const title = resolveActivityTitle(activity);
   const typeLabel = activityTypeLabel(activity);
-  const duration = activity.duration_seconds && activity.duration_seconds > 0 ? formatMinutes(Math.max(1, Math.round(activity.duration_seconds / 60))) : null;
-  const paceSeconds = activity.activity_type === 'run' ? paceSecondsPerMile(activity.distance_m, activity.duration_seconds) : null;
-  const pace = activity.activity_type === 'run' ? formatPace(paceSeconds) : null;
+  const seconds = activity.duration_seconds;
+  const recorded = activity.source === 'gps' && seconds != null && seconds > 0;
+  const duration = recorded ? formatClockDuration(seconds) : seconds && seconds > 0 ? formatMinutes(Math.max(1, Math.round(seconds / 60))) : null;
+  const distance = activity.source === 'gps' && activity.distance_m
+    ? formatRunDistance(activity.distance_m)
+    : formatDistanceMi(activity.distance_m);
+  const run = activity.activity_type === 'run' || activity.activity_type === 'interval_run';
+  const paceSeconds = run ? paceSecondsPerMile(activity.distance_m, seconds) : null;
+  const pace = formatPace(paceSeconds);
   // The head the past workout has: the day, when it started and how long it ran.
   const day = parseISO(getActivitySessionDateKey(activity));
   const startedAt = formatActivityStartTime(activity.started_at);
   const meta = [isValid(day) ? format(day, 'EEE · MMM d') : null, startedAt, duration].filter(Boolean).join(' · ');
   // VoiceOver hears the day and month in full and the length in words:
   // "Tuesday, October 27, 7:00 AM, 45 minutes".
-  const spokenMeta = speak([isValid(day) ? format(day, 'EEEE, MMMM d') : null, startedAt, duration].filter(Boolean).join(', '));
+  const spokenMeta = speak([isValid(day) ? format(day, 'EEEE, MMMM d') : null, startedAt, recorded ? spokenClock(seconds) : duration].filter(Boolean).join(', '));
   // What VoiceOver says for a row whose value is shorthand ("7:32 /mi", "bpm").
   const spokenValues: Record<string, string | null> = {
     Pace: spokenPace(paceSeconds),
@@ -109,7 +115,7 @@ export default function ActivityViewScreen() {
   };
   const rows: [string, string][] = [
     ...(typeLabel !== title ? [['Activity', typeLabel] as [string, string]] : []),
-    ...(formatDistanceMi(activity.distance_m) ? [['Distance', formatDistanceMi(activity.distance_m) as string] as [string, string]] : []),
+    ...(distance ? [['Distance', distance] as [string, string]] : []),
     ...(pace ? [['Pace', pace] as [string, string]] : []),
     ...(activity.strain != null ? [['Strain', activity.strain.toFixed(1)] as [string, string]] : []),
     ...(activity.avg_hr != null ? [['Average heart rate', `${activity.avg_hr} bpm`] as [string, string]] : []),

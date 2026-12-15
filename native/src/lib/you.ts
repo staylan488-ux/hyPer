@@ -26,10 +26,8 @@ import {
   type BodyWeightMeasurement,
 } from '@/lib/healthWeights';
 import { decodeMealComposition } from '@/lib/mealComposition';
-import type { CoachRecommendation } from '@/lib/nutritionCoach';
 import { getNutritionProfile } from '@/lib/nutritionProfile';
 import { loadSavedMeals } from '@/lib/savedMeals';
-import type { TargetDraft } from '@/lib/settingsUx';
 import { supabase } from '@/lib/supabase';
 import { getPreferredWeightUnit, setPreferredWeightUnit, type WeightUnit } from '@/lib/weightDisplayCore';
 import { mergeWeightHistory } from '@/lib/weightHistory';
@@ -283,15 +281,10 @@ export function stopHealthSync() {
 
 type TargetsState = {
   status: 'loading' | 'ready' | 'error';
-  /**
-   * Targets handed to the edit sheet by the calculator or the coach. The sheet
-   * takes them when it opens; nothing is saved until Save there.
-   */
-  staged: { draft: TargetDraft; coach: CoachRecommendation | null; profileSaved: boolean } | null;
   message: { text: string; alert?: boolean } | null;
 };
 
-export const useTargetsStore = create<TargetsState>(() => ({ status: 'loading', staged: null, message: null }));
+export const useTargetsStore = create<TargetsState>(() => ({ status: 'loading', message: null }));
 
 /**
  * Reads the saved targets and nutrition profile together. A successful empty
@@ -356,12 +349,6 @@ export function useTargetsLoaded(what: 'targets' | 'profile'): { loaded: boolean
     setAttempt((count) => count + 1);
   };
   return { loaded, failed: !loaded && failed, retry };
-}
-
-export function stageTargets(draft: TargetDraft, extra: { coach?: CoachRecommendation; profileSaved?: boolean } = {}) {
-  useTargetsStore.setState({
-    staged: { draft, coach: extra.coach ?? null, profileSaved: extra.profileSaved ?? false },
-  });
 }
 
 // ── Saved meals ──────────────────────────────────────────────────────────
@@ -696,7 +683,7 @@ export async function undoRecentAgentAction(action: AgentAction): Promise<{ ok: 
 /** Leaves nothing of this account in You's screens. */
 export function resetYou() {
   useWeightStore.setState({ history: [], historySince: null, loading: true, failed: false, all: null, allFailed: false });
-  useTargetsStore.setState({ status: 'loading', staged: null, message: null });
+  useTargetsStore.setState({ status: 'loading', message: null });
   useYouMealsStore.setState({ meals: null, failed: false });
   useHealthStore.setState({ busy: false, message: null });
   revokingAgents.clear();

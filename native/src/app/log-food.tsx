@@ -4,8 +4,8 @@ import { format, isSameDay, startOfDay } from 'date-fns';
 import { router, useFocusEffect, useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ActionSheetIOS, Alert, Keyboard, Pressable, View } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { ActionSheetIOS, Alert, Keyboard, Pressable, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { KeyboardAwareScrollView, KeyboardStickyView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
 import { toLocalTimeInput } from '@/lib/foodLoggerUtils';
 import { getFoodAnalysisMode } from '@/lib/foodTrial';
@@ -725,6 +725,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
 }) {
   const c = useBlanc();
   const large = useLargeText();
+  const short = useWindowDimensions().height < 740;
 
   // Reset scoped quick-add and sheet-claim stores on session mount/unmount.
   useLayoutEffect(() => {
@@ -1153,7 +1154,10 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
     });
   };
   /** "today", or the day as "Nov 3". */
-  const dayWords = (date: Date) => (format(date, 'yyyy-MM-dd') === todayKey ? 'today' : format(date, 'MMM d'));
+  const dayWords = format(when.date, 'yyyy-MM-dd') === todayKey
+    ? 'today'
+    : format(when.date, format(when.date, 'yyyy') === todayKey.slice(0, 4) ? 'MMM d' : 'MMM d, yyyy');
+  const daySuffix = dayWords === 'today' ? '' : ` · ${dayWords}`;
 
   const inMeal = Boolean(meal) && !paused;
   const title = inMeal
@@ -1178,12 +1182,12 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
     : // Where the food goes, said positively: the meal set (suggestFor's, or
       // the one chosen), else the day itself; the line adds no guess of its own.
       !sameDay
-      ? `${editing ? 'Moves to' : 'Adds to'} ${dayWords(when.date)}`
+      ? `${editing ? 'Moves to' : 'Adds to'} ${dayWords}`
       : destination
-        ? `${editing ? 'In' : 'Adds to'} ${nutritionGroupTitle(destination, groups)}`
+        ? `${editing ? 'In' : 'Adds to'} ${nutritionGroupTitle(destination, groups)}${daySuffix}`
         : editing
-          ? NO_MEAL
-          : `Adds to ${dayWords(when.date)}`;
+          ? `${NO_MEAL}${daySuffix}`
+          : `Adds to ${dayWords}`;
   // The line says only where food goes; a tap on it changes that.
   const changesDestination = sameDay && !inMeal;
 
@@ -1359,6 +1363,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const scanTab = tab === 'scan'
     ? (
       <ScanTab
+        key={captureKey}
         onCreateProduct={(barcode) => {
           loadManual({ ...emptyManual, saveAsReusable: true, barcodeBinding: barcode });
           setTab('manual');
@@ -1369,6 +1374,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const manualTab = tab === 'manual'
     ? (
       <ManualTab
+        key={captureKey}
         draft={manual}
         setDraft={updateManual}
         onDescribeText={describedInManual}
@@ -1404,6 +1410,34 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
 
   // ── The sheet's head: Search foods, then the lists and the entry methods ──
   const picking = !chosen && !(meal && mealReview && !paused);
+  // The lists and the forms share one scroll view. Don't carry the keyboard's
+  // scroll offset from a form into a list, or bury a title under the pinned
+  // controls. Back from a food review returns to the list where it was opened.
+  const scroll = useRef<KeyboardAwareScrollViewRef>(null);
+  const listOffset = useRef(0);
+  const page = picking ? `${purpose}:${tab}` : chosen ? 'review' : 'meal';
+  const previousPage = useRef(page);
+  const rememberListPosition = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (picking && isList(tab)) listOffset.current = Math.max(0, event.nativeEvent.contentOffset.y);
+  };
+  useLayoutEffect(() => {
+    const previous = previousPage.current;
+    if (previous === page) return;
+    previousPage.current = page;
+    if (previous !== 'review' && page !== 'review') listOffset.current = 0;
+    const y = previous === 'review' && isList(tab) && picking ? listOffset.current : 0;
+    scroll.current?.scrollTo({ y, animated: false });
+  }, [page, picking, tab]);
+  // iOS can leave the top of an estimate just under the pinned controls
+  // after Done. Finish revealing the total without moving a longer edit.
+  useEffect(() => {
+    if (!picking || tab !== 'photo' || !estimate || large) return;
+    const hidden = Keyboard.addListener('keyboardDidHide', () => {
+      const y = scroll.current?.getNativeScrollRef()?.scrollTop ?? 0;
+      if (y > 0 && y < 72) scroll.current?.scrollTo({ y: 0, animated: true });
+    });
+    return () => hidden.remove();
+  }, [picking, tab, estimate, large]);
   const searchRow = picking ? (
     <SearchBarControls
       query={query}
@@ -1440,11 +1474,13 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       {mealError}
     </BlancText>
   ) : null;
-  // At the accessibility sizes the segments and the four methods (stacked as
-  // rows) would pin most of the sheet, leaving little for a list, a meal or
-  // results under the keyboard. Only the title and Search foods stay pinned
-  // then; the rest scrolls with what it opens, spaced as when pinned.
-  const scrollsWithContent = large && Boolean(lists || mealLine || errorLine);
+  // Leave room for fields above the keyboard on short phones and for
+  // stacked controls at large text sizes. Keep the title and Search pinned.
+  const scrollsWithContent = (large || (short && (!isList(tab) || capturing))) && Boolean(lists || mealLine || errorLine);
+  // Reveal the next row without pushing the name behind the pinned controls.
+  // Manual uses centred 22 pt text views in its 52 pt rows.
+  const formOffset = 52 + (short ? 8 : tab === 'manual' ? 12 : 24);
+  const showNextField = picking && (tab === 'manual' || (tab === 'photo' && estimate));
   const analysisVisible = !chosen && !(meal && mealReview && !paused) && tab === 'photo';
 
   return (
@@ -1458,17 +1494,19 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
         closing={closing}
       />
       <KeyboardAwareScrollView
+        ref={scroll}
         showsVerticalScrollIndicator={false}
-        // On Barcode the typed digits' Look up barcode sits under the field:
-        // the pad's bar covered it, so the field rises with room for it.
-        bottomOffset={tab === 'scan' && !chosen ? 24 + 12 + 54 : 24}
+        // Keep Look up barcode, or the next nutrition row, above the pad's toolbar.
+        bottomOffset={picking && tab === 'scan' ? 24 + 12 + 54 : showNextField ? formOffset : 24}
         style={{ flex: 1, backgroundColor: c.ground }}
         contentContainerStyle={{ paddingBottom: 48 }}
         stickyHeaderIndices={[0]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         // Scrolling closes a row left swiped open, as iOS lists do.
-        onScrollBeginDrag={() => dismissOpenSwipeRow()}>
+        onScrollBeginDrag={() => dismissOpenSwipeRow()}
+        onScrollEndDrag={rememberListPosition}
+        onMomentumScrollEnd={rememberListPosition}>
         <View style={{ backgroundColor: c.ground, paddingBottom: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16 }}>
             {chosen && !openedOnFood ? (
@@ -1543,14 +1581,13 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
           {searchRow ? (
             <View style={{ marginHorizontal: 16, marginTop: 14, gap: 10 }}>
               {searchRow}
-              {large ? null : lists}
+              {scrollsWithContent ? null : lists}
             </View>
           ) : null}
-          {large ? null : mealLine}
-          {large ? null : errorLine}
+          {scrollsWithContent ? null : mealLine}
+          {scrollsWithContent ? null : errorLine}
         </View>
-        {/* Unpinned at the accessibility sizes. The negative margin gives back
-            the pinned head's 8-point foot, so each part keeps its pinned spacing. */}
+        {/* Give back the pinned head's 8-point foot to keep the same spacing. */}
         {scrollsWithContent ? (
           <View style={{ marginTop: -8, paddingBottom: 8 }}>
             {lists ? <View style={{ marginHorizontal: 16, marginTop: 10, gap: 10 }}>{lists}</View> : null}
@@ -1599,7 +1636,9 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
             onChangeFood={() => setChosen(null)}
           />
         ) : (
-          <View key={captureKey}>
+          <View>
+            {/* Only the entry forms need fresh state after adding an ingredient.
+                Remounting the lists replays the row animations over themselves. */}
             {/* The foods to repeat come first; the list's way to make something follows them. */}
             {recentTab}
             {savedTab}
@@ -1624,6 +1663,12 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
           </View>
         ) : null}
       </KeyboardAwareScrollView>
+      {/* The native number pad floats Next or Done above the keys on iOS 26.
+          Keep fields from showing through the toolbar behind that button. */}
+      <KeyboardStickyView
+        accessible={false}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: -50, height: 50, backgroundColor: c.ground }}
+      />
     </LoggerProvider>
   );
 }

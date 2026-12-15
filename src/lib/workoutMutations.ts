@@ -448,6 +448,8 @@ function workoutSetAddKey(workoutId: string, exerciseId: string): string {
   return JSON.stringify([getAccountScopeGeneration(), workoutId, exerciseId]);
 }
 
+export type SetLog = Pick<WorkoutSet, 'weight' | 'reps' | 'rpe' | 'completed' | 'completed_at'>;
+
 /**
  * Shared single-set append for both `addWorkoutSet` (live) and `addSetToWorkout`
  * (history). Patches `currentWorkout` whenever `workoutId === currentWorkout?.id`.
@@ -460,10 +462,12 @@ export async function addSingleSetForWorkout(
     access: CurrentWorkoutStoreAccess;
     /** When provided (live session), derives next set number in memory without an extra SELECT. */
     knownSets?: WorkoutSet[];
+    /** History can insert the recorded set in one write, without a blank row first. */
+    log?: SetLog;
     errorLog: string;
   },
 ): Promise<WorkoutSet | null> {
-  const { isAccountCurrent, access, knownSets, errorLog } = options;
+  const { isAccountCurrent, access, knownSets, log, errorLog } = options;
 
   return workoutSetAddFlight.run(workoutSetAddKey(workoutId, exerciseId), async () => {
     let nextSetNumber: number;
@@ -490,13 +494,15 @@ export async function addSingleSetForWorkout(
         : 1;
     }
 
+    if (!isAccountCurrent()) return null;
     const { data: createdSet, error } = await supabase
       .from('sets')
       .insert({
         workout_id: workoutId,
         exercise_id: exerciseId,
         set_number: nextSetNumber,
-        completed: false,
+        completed: log?.completed ?? false,
+        ...(log && { weight: log.weight, reps: log.reps, rpe: log.rpe, completed_at: log.completed_at }),
       })
       .select('*, exercise:exercises!exercise_id(*)')
       .single();

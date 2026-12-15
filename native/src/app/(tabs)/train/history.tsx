@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { formatDistanceMi } from '@/lib/activityMetrics';
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle, sortActivitySessionsByStart } from '@/lib/activitySessions';
 import { historyDayKey, historyWorkoutTitle, progressFromSets, type HistoryWorkout } from '@/lib/historyMonth';
 import { getWorkoutDurationMs } from '@/lib/workoutSessions';
@@ -35,7 +34,7 @@ import {
   useHistoryStore,
   workoutsOnDay,
 } from '~/lib/history';
-import { dayEntries } from '~/lib/historyDay';
+import { activityDetail, activityMergeMessage, dayEntries } from '~/lib/historyDay';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { useSessionModel, type SessionModel } from '~/lib/session';
 import { isPreviewActive } from '~/platform/previewFlag';
@@ -384,15 +383,23 @@ function LiveDot({ c }: { c: Palette }) {
   return <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.live }} />;
 }
 
-/** "7:05 AM · 45 min · 3.10 mi"; Row speaks it in words. Strain and the rest are on the activity's own screen. */
-function activityDetail(activity: ActivitySession): string {
-  return [
-    formatActivityStartTime(activity.started_at),
-    lengthOf((activity.duration_seconds ?? 0) * 1000),
-    formatDistanceMi(activity.distance_m),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+function confirmMerge(first: ActivitySession, second: ActivitySession) {
+  const message = activityMergeMessage(first, second);
+  if (!message) return;
+  Alert.alert('Merge activities?', message, [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Merge',
+      style: 'destructive',
+      onPress: async () => {
+        if (await mergeActivities([first, second])) haptics.success();
+        else {
+          haptics.error();
+          Alert.alert('Not merged', 'Check your connection and try again.');
+        }
+      },
+    },
+  ]);
 }
 
 /** An activity: tap to open it; swipe to merge or delete (asks first); hold for the menu. */
@@ -406,14 +413,7 @@ function ActivityRow({ activity, sameDay }: { activity: ActivitySession; sameDay
   const mergeChoices: MenuAction[] = others.map((entry) => ({
     title: resolveActivityTitle(entry),
     subtitle: (entry.started_at && formatActivityStartTime(entry.started_at)) || undefined,
-    run: () =>
-      void mergeActivities([activity, entry]).then((ok) => {
-        if (ok) haptics.success();
-        else {
-          haptics.error();
-          Alert.alert('Not merged', 'Check your connection and try again.');
-        }
-      }),
+    run: () => confirmMerge(activity, entry),
   }));
   const merge = () =>
     showActionSheet(

@@ -113,6 +113,12 @@ describe('buildPastSetUpdate', () => {
     expect(fallback.completed_at).toBe('2026-10-20T19:00:00.000Z');
   });
 
+  it('adds a forgotten set at the original workout finish without a placeholder', () => {
+    const finish = '2026-10-20T19:00:00.000Z';
+    expect(buildPastSetUpdate(null, { weight: 97.5, reps: 7, rpe: null }, pastWorkout(finish)))
+      .toEqual({ weight: 97.5, reps: 7, rpe: null, completed: true, completed_at: finish });
+  });
+
   it('dates a forgotten set in an unfinished workout by its last logged set, never now', () => {
     const workout = pastWorkout(null, [
       { id: 's1', completed: true, completed_at: '2026-10-20T18:05:00.000Z' },

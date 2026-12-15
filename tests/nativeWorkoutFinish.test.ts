@@ -28,6 +28,7 @@ let currentSession: SessionModel | null;
 let useFinishWorkout: (value: SessionModel | null) => { finish: () => void; closing: boolean };
 const push = vi.fn();
 const showSummary = vi.fn();
+const deletePastWorkout = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
 const flushNotes = vi.fn<() => Promise<boolean>>();
 const store = {
   currentWorkout: { id: 'workout-A' } as { id: string } | null,
@@ -56,6 +57,7 @@ describe('Finish keeps the confirmed workout and account', () => {
     store.currentWorkout = { id: 'workout-A' };
     push.mockReset();
     showSummary.mockReset();
+    deletePastWorkout.mockClear();
     flushNotes.mockReset().mockResolvedValue(true);
     store.saveFlexibleTemplateFromCurrentWorkout.mockReset().mockResolvedValue();
     store.completeWorkout.mockReset().mockImplementation(async () => { store.currentWorkout = null; currentSession = null; });
@@ -70,6 +72,7 @@ describe('Finish keeps the confirmed workout and account', () => {
       '@/lib/workoutFinish': finishRules,
       './finished': { summarize: (value: SessionModel) => ({ workoutId: value.workoutId }), useFinishedStore: { getState: () => ({ set: showSummary }) } },
       './haptics': { haptics: { error: vi.fn(), success: vi.fn() } },
+      './history': { deletePastWorkout },
       './notes': { flushNotes },
       './rest': { stopRest: vi.fn() },
       './session': { liveSessionModel: () => currentSession, previousHistoryFor: () => ({}), previousStartsFor: () => ({}), previousTargetsFor: () => ({}) },
@@ -89,8 +92,38 @@ describe('Finish keeps the confirmed workout and account', () => {
   it('still completes the confirmed session and shows its summary after the template saves', async () => {
     await confirm();
     expect(store.completeWorkout).toHaveBeenCalledTimes(1);
-    expect(showSummary).toHaveBeenCalledWith({ workoutId: 'workout-A' });
+    expect(showSummary).toHaveBeenCalledWith({ workoutId: 'workout-A', savedQuickStart: true });
     expect(push).toHaveBeenCalledWith('/session-done');
+  });
+
+  it('offers a way out of a mistaken start without counting a workout', async () => {
+    await act(async () => host.querySelector('button')!.click());
+    expect(buttons.some((button) => button.text === 'Discard workout')).toBe(false);
+    currentSession = { ...session('workout-A'), doneCount: 0, sets: [], movements: [] };
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => host.querySelector('button')!.click());
+    const discard = buttons.find((button) => button.text === 'Discard workout')!;
+    expect(deletePastWorkout).not.toHaveBeenCalled();
+    await act(async () => discard.onPress?.());
+    expect(deletePastWorkout).toHaveBeenCalledWith('workout-A');
+    expect(store.completeWorkout).not.toHaveBeenCalled();
+    expect(showSummary).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('will not discard when the first set lands while the question is up', async () => {
+    currentSession = { ...session('workout-A'), doneCount: 0 };
+    await act(async () => root.render(createElement(Probe)));
+    const saving = deferred();
+    void finishRules.trackWorkoutSetSave('workout-A', saving.promise);
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => buttons.find((button) => button.text === 'Discard workout')!.onPress?.());
+    expect(deletePastWorkout).not.toHaveBeenCalled();
+    currentSession = session('workout-A');
+    await act(async () => saving.resolve());
+    expect(deletePastWorkout).not.toHaveBeenCalled();
+    expect(store.completeWorkout).not.toHaveBeenCalled();
+    expect(host.querySelector('button')!.disabled).toBe(false);
   });
 
   it('takes out the skipped movements’ unlogged sets before closing, and stays open to try again when that fails', async () => {

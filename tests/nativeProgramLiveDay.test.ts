@@ -26,7 +26,7 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 // the editor refuses to remove that day, as it refuses to delete the program.
 
 type MenuItem = { title: string; removes?: boolean; run?: () => void };
-type HeaderItem = { label: string; onPress: () => void };
+type HeaderItem = { label: string; disabled: boolean; onPress: () => void };
 
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 const Empty = () => null;
@@ -39,6 +39,8 @@ const program = { id: 'split-1', name: 'Push Pull', days: [push, pull] } as unkn
 const draftOf = (days: DraftDay[]): DraftSplit => ({ id: 'split-1', name: 'Push Pull', description: null, days_per_week: 2, days });
 
 const alert = vi.fn();
+const prompt = vi.fn();
+const renameDay = vi.fn();
 const saveSplitEdit = vi.fn();
 const removeDay = vi.fn();
 const app = create(() => ({
@@ -52,6 +54,7 @@ const splitEdit = create(() => ({
   draft: draftOf([push, pull]) as DraftSplit | null,
   isDirty: true, saving: false, error: null, undo: null, restorable: null, baseSignature: null,
   removeDay,
+  renameDay,
 }));
 
 let root: Root;
@@ -62,7 +65,7 @@ const menus = new Map<string, MenuItem[]>();
 function load() {
   const program = loadNativeModule<Record<string, unknown>>('lib/program.ts', {
     'expo-router': { router: { push: noop } },
-    'react-native': { Alert: { alert } },
+    'react-native': { Alert: { alert, prompt } },
     zustand: { create },
     '@/lib/planSchedule': { dismissPlanStartPrompt: noop, shouldPromptPlanStart: async () => false },
     '@/lib/programSummary': programSummary,
@@ -72,7 +75,7 @@ function load() {
     '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'user-1' } })) },
     '@/stores/splitEditStore': { useSplitEditStore: splitEdit },
     './format': format,
-    './haptics': { haptics: { error: noop, success: noop } },
+    './haptics': { haptics: { error: noop, success: noop, select: noop } },
   });
   return loadNativeModule<{ default: () => ReactNode }>('app/program-edit/index.tsx', {
     '@expo/ui/swift-ui': { Host: Wrap, Picker: Wrap, Text: Wrap },
@@ -105,7 +108,7 @@ function load() {
     '@/stores/splitEditStore': { useSplitEditStore: splitEdit },
     '~/components/BlancText': { BlancText: Wrap },
     '~/components/Capsule': { Capsule: Empty },
-    '~/components/Form': { FormNote: Wrap },
+    '~/components/Form': { FieldRow: Empty, FormNote: Wrap },
     '~/components/Label': { Label: Wrap },
     '~/components/Row': {
       Hairline: Empty,
@@ -138,6 +141,8 @@ const save = () => act(async () => { header.find((item) => item.label === 'Save'
 
 beforeEach(() => {
   alert.mockClear();
+  prompt.mockClear();
+  renameDay.mockClear();
   saveSplitEdit.mockClear();
   removeDay.mockClear();
   menus.clear();
@@ -151,6 +156,42 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+});
+
+describe('building a program', () => {
+  it('requires a name and at least one day before creating, including on a stale tap', async () => {
+    const draft = { ...draftOf([pull]), _isNew: true };
+    splitEdit.setState({ draft: { ...draft, name: '  ' } });
+    await open();
+    expect(header[0]).toMatchObject({ label: 'Create', disabled: true });
+    await save();
+    expect(saveSplitEdit).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+    act(() => splitEdit.setState({ draft }));
+    expect(header[0].disabled).toBe(false);
+    const tap = header[0].onPress;
+    act(() => splitEdit.setState({ draft: { ...draft, days: [] } }));
+    expect(header[0].disabled).toBe(true);
+    expect(host.textContent).toContain('Add at least one training day.');
+    tap();
+    expect(saveSplitEdit).not.toHaveBeenCalled();
+  });
+
+  it('starts typing over a generated name and keeps a custom name editable', async () => {
+    splitEdit.setState({ draft: draftOf([{ ...push, day_name: 'Day 1' }, pull]) });
+    await open();
+    const rename = (label: string) => menus.get(label)?.find((item) => item.title === 'Rename')?.run?.();
+    rename('Day 1');
+    expect(prompt.mock.calls[0][0]).toBe('Rename Day 1');
+    expect(prompt.mock.calls[0][4]).toBe('');
+    const submit = prompt.mock.calls[0][2][1].onPress;
+    submit('');
+    expect(renameDay).not.toHaveBeenCalled();
+    submit('Upper ');
+    expect(renameDay).toHaveBeenCalledWith('day-push', 'Upper');
+    rename('Pull');
+    expect(prompt.mock.calls[1][4]).toBe('Pull');
+  });
 });
 
 describe('editing the program of a workout in progress', () => {

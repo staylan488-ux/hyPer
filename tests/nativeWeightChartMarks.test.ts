@@ -12,6 +12,7 @@ import * as weightHistory from '@/lib/weightHistory';
 import type { WeightTrendPoint } from '@/lib/weightTrend';
 import * as weightChartScale from '../native/src/lib/weightChartScale';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { nativeGestures } from './helpers/nativeGestures';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -58,7 +59,7 @@ const Circle = ({ fill, stroke, opacity }: { fill?: string; stroke?: string; opa
 const Text = ({ children }: PropsWithChildren) => createElement('span', null, children);
 const gesture = () => {
   const chain: Record<string, () => typeof chain> = {};
-  for (const name of ['activateAfterLongPress', 'runOnJS', 'onStart', 'onUpdate', 'onEnd']) chain[name] = () => chain;
+  for (const name of ['minDistance', 'activateAfterLongPress', 'runOnJS', 'onStart', 'onUpdate', 'onEnd']) chain[name] = () => chain;
   return chain;
 };
 
@@ -85,7 +86,7 @@ async function draw(look: (typeof LOOKS)[number], props: Record<string, unknown>
   const { WeightChart } = loadNativeModule<{ WeightChart: (props: Record<string, unknown>) => ReactNode }>('components/WeightChart.tsx', {
     'date-fns': dates,
     'react-native': { View, useWindowDimensions: () => ({ fontScale }) },
-    'react-native-gesture-handler': { Gesture: { Exclusive: () => ({}), Pan: gesture, Tap: gesture }, GestureDetector: Wrap },
+    ...nativeGestures({ Gesture: { Exclusive: () => ({}), Pan: gesture, Tap: gesture }, GestureDetector: Wrap }),
     'react-native-svg': { default: Wrap, Circle, Line: () => null, Path: () => null },
     '@/lib/chartGeometry': chartGeometry,
     '@/lib/weightDisplayCore': weightDisplayCore,
@@ -184,6 +185,7 @@ describe('Chart scrub isolation', () => {
     };
     const makePan = () => {
       const chain: Record<string, (arg?: unknown) => typeof chain> = {
+        minDistance: () => chain,
         activateAfterLongPress: () => chain,
         runOnJS: () => chain,
         onStart: (fn) => {
@@ -207,7 +209,7 @@ describe('Chart scrub isolation', () => {
       {
         'date-fns': dates,
         'react-native': { View, useWindowDimensions: () => ({ fontScale: 1 }) },
-        'react-native-gesture-handler': {
+        ...nativeGestures({
           Gesture: {
             Exclusive: () => {
               exclusiveCalls += 1;
@@ -217,7 +219,7 @@ describe('Chart scrub isolation', () => {
             Tap: gesture,
           },
           GestureDetector: Wrap,
-        },
+        }),
         'react-native-svg': { default: Wrap, Circle: CountedCircle, Line: () => null, Path: () => null },
         '@/lib/chartGeometry': chartGeometry,
         '@/lib/weightDisplayCore': weightDisplayCore,
@@ -280,6 +282,7 @@ describe('Chart scrub isolation', () => {
     };
     const makePan = () => {
       const chain: Record<string, (arg?: unknown) => typeof chain> = {
+        minDistance: () => chain,
         activateAfterLongPress: () => chain,
         runOnJS: () => chain,
         onStart: (fn) => {
@@ -303,7 +306,7 @@ describe('Chart scrub isolation', () => {
       {
         'date-fns': dates,
         'react-native': { View, useWindowDimensions: () => ({ fontScale: 1 }) },
-        'react-native-gesture-handler': {
+        ...nativeGestures({
           Gesture: {
             Exclusive: () => {
               exclusiveCalls += 1;
@@ -313,7 +316,7 @@ describe('Chart scrub isolation', () => {
             Tap: gesture,
           },
           GestureDetector: Wrap,
-        },
+        }),
         'react-native-svg': { default: Wrap, Circle: CountedCircle, Line: () => null, Path: () => null },
         '@/lib/chartGeometry': chartGeometry,
         '~/lib/accessibility': silentAccessibility,

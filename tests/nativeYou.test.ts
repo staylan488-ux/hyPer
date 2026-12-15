@@ -35,7 +35,6 @@ type YouModule = {
   connectOrSyncHealth: () => Promise<boolean>;
   useHealthStore: { getState: () => { enabled: boolean; message: { text: string; alert?: boolean } | null } };
   useTargetsLoaded: (what: 'targets' | 'profile') => { loaded: boolean; failed: boolean; retry: () => void };
-  stageTargets: (draft: settingsUx.TargetDraft) => void;
   loadTargets: () => Promise<boolean>;
   loadYou: (options?: { force?: boolean }) => Promise<void>;
   useTargetsStore: { getState: () => { status: 'loading' | 'ready' | 'error' } };
@@ -140,6 +139,7 @@ function youHarness() {
     },
     '@/stores/appStore': { useAppStore, macroTargetSaves: saves.target, nutritionProfileSaves: saves.profile },
     '@/stores/authStore': { useAuthStore },
+    '~/lib/aiConsent': { useAiConsentStore: create(() => ({ granted: false })) },
     '~/lib/fuel': { useFuelStore: { getState: () => ({ refreshAfterWrite }) } },
     '~/platform/previewFlag': { isPreviewActive: () => preview.active },
   };
@@ -238,22 +238,31 @@ describe('Targets saved while an older read runs', () => {
 });
 
 describe('Edit targets opened before the targets are read', () => {
-  type FieldProps = { label: string; value: string; editable?: boolean; autoFocus?: boolean; onChangeText: (text: string) => void; ref?: (node: unknown) => void };
+  type FieldProps = {
+    label: string;
+    value: string;
+    editable?: boolean;
+    autoFocus?: boolean;
+    onFocus: () => void;
+    onBlur: () => void;
+    onChangeText: (text: string) => void;
+    ref?: (node: unknown) => void;
+  };
   type ButtonProps = { title: string; busy?: boolean; disabled?: boolean; onPress: () => void };
 
-  function sheetHarness(focus?: string) {
+  function sheetHarness(focus?: string, review?: { draft: settingsUx.TargetDraft; weighInFailed?: boolean }) {
     const harness = youHarness();
     const fields: Record<string, FieldProps> = {};
     const buttons: Record<string, ButtonProps> = {};
     const focused: string[] = [];
     const text = ({ children }: PropsWithChildren) => createElement('span', null, children);
-    const Sheet = loadNativeModule<{ default: ComponentType }>('app/targets-edit.tsx', {
-      'expo-router': { router: { back: vi.fn() }, useLocalSearchParams: () => ({ focus }) },
+    const { TargetsEditor } = loadNativeModule<{ TargetsEditor: ComponentType<{ review?: typeof review; focus?: string }> }>('components/TargetsEditor.tsx', {
       'react-native': { Keyboard: { dismiss: vi.fn() }, View: Wrap },
       'react-native-keyboard-controller': { KeyboardAwareScrollView: Wrap },
+      'react-native-reanimated': { default: { View: Wrap } },
+      '~/lib/motion': { rowEnter: undefined },
       '@/lib/settingsUx': settingsUx,
-      '@/lib/agentGrants': agentGrants,
-    '@/stores/appStore': { useAppStore: harness.useAppStore },
+      '@/stores/appStore': { useAppStore: harness.useAppStore },
       '~/components/BlancText': { BlancText: text },
       '~/components/Capsule': { Capsule: (props: ButtonProps) => { buttons[props.title] = props; return null; } },
       '~/components/Form': {
@@ -274,7 +283,12 @@ describe('Edit targets opened before the targets are read', () => {
       '~/lib/leaveGuard': { useLeaveGuard: vi.fn(() => (run: () => void = () => {}) => run()) },
       '~/lib/you': harness.you,
       '~/theme/blanc': { useBlanc: () => ({ ground: '#fff' }) },
-    }).default;
+    });
+    const { default: Route } = loadNativeModule<{ default: ComponentType }>('app/targets-edit.tsx', {
+      'expo-router': { useLocalSearchParams: () => ({ focus }) },
+      '~/components/TargetsEditor': { TargetsEditor },
+    });
+    const Sheet = review ? () => createElement(TargetsEditor, { review }) : Route;
     return { ...harness, Sheet, fields, buttons, focused };
   }
 
@@ -316,7 +330,42 @@ describe('Edit targets opened before the targets are read', () => {
     expect(useAppStore.getState().updateMacroTarget).toHaveBeenCalledWith(expect.objectContaining({ calories: 2300 }));
   });
 
-  it('still saves a 0 that was typed', async () => {
+  it('keeps the last split while calories are incomplete and holds invalid edits until corrected', async () => {
+    const { Sheet, reads, fields, buttons, useAppStore } = sheetHarness();
+    const page = await mount(createElement(Sheet));
+    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
+    for (const text of ['', '24g50', '2,4', '999999', '0']) {
+      await act(async () => { fields.Calories.onChangeText(text); });
+      expect(fields.Calories.value).toBe(text);
+      expect([fields.Carbs.value, fields.Fat.value]).toEqual(['250', '70']);
+      expect(buttons['Save targets'].disabled).toBe(true);
+      await act(async () => { buttons['Save targets'].onPress(); });
+      expect(useAppStore.getState().updateMacroTarget).not.toHaveBeenCalled();
+    }
+    expect(page.textContent).toContain('above zero');
+    await act(async () => { fields.Calories.onChangeText('2'); });
+    expect([fields.Carbs.value, fields.Fat.value]).toEqual(['250', '70']);
+    await act(async () => { fields.Calories.onChangeText('2800'); });
+    expect([fields.Carbs.value, fields.Fat.value]).toEqual(['319', '89']);
+    expect(buttons['Save targets'].disabled).toBe(false);
+  });
+
+  it('keeps Save disabled while the calorie field is hiding its mismatch warning', async () => {
+    const { Sheet, reads, fields, buttons, useAppStore } = sheetHarness();
+    const page = await mount(createElement(Sheet));
+    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
+    await act(async () => { fields.Calories.onFocus(); fields.Calories.onChangeText('24'); });
+    expect(page.textContent).not.toContain('add up to');
+    expect(buttons['Save targets'].disabled).toBe(true);
+    await act(async () => { buttons['Save targets'].onPress(); });
+    expect(useAppStore.getState().updateMacroTarget).not.toHaveBeenCalled();
+    await act(async () => { fields.Calories.onBlur(); });
+    expect(page.textContent).toContain('Check your 24 kcal target');
+    await act(async () => { fields.Calories.onFocus(); fields.Calories.onChangeText('2450'); });
+    expect(buttons['Save targets'].disabled).toBe(false);
+  });
+
+  it('still saves a 0 gram macro that was typed', async () => {
     const { Sheet, reads, fields, buttons, useAppStore } = sheetHarness();
     await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
@@ -379,12 +428,24 @@ describe('Edit targets opened before the targets are read', () => {
   });
 
   it('opens at once with numbers the calculator or coach suggested', async () => {
-    const { Sheet, fields, buttons, you } = sheetHarness();
-    you.stageTargets({ calories: 2600, protein: 190, carbs: 280, fat: 75, source: 'calculated' });
+    const { Sheet, fields, buttons } = sheetHarness(undefined, {
+      draft: { calories: 2600, protein: 190, carbs: 280, fat: 75, source: 'calculated' },
+    });
     await mount(createElement(Sheet));
 
     expect(fields.Calories).toMatchObject({ value: '2600', editable: true });
     expect(buttons['Save targets'].busy).toBe(false);
+  });
+
+  it('offers Done for an unchanged review and reports a failed weigh-in separately', async () => {
+    const { Sheet, reads, buttons } = sheetHarness(undefined, {
+      draft: { calories: 2400, protein: 180, carbs: 250, fat: 70, source: 'manual' },
+      weighInFailed: true,
+    });
+    const page = await mount(createElement(Sheet));
+    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
+    expect(buttons.Done).toBeDefined();
+    expect(page.textContent).toContain('weigh-in failed');
   });
 });
 
@@ -403,6 +464,7 @@ describe('Calculate targets opened before the profile is read', () => {
     const fields: Record<string, FieldProps> = {};
     const buttons: Record<string, ButtonProps> = {};
     const spinner = vi.fn();
+    const review = vi.fn(() => null);
     const recordManualBodyWeight = vi.fn<(userId: string, kilograms: number) => Promise<void>>(async () => {});
     const text = ({ children }: PropsWithChildren) => createElement('span', null, children);
     const Sheet = loadNativeModule<{ default: ComponentType }>('app/targets-calculate.tsx', {
@@ -422,8 +484,7 @@ describe('Calculate targets opened before the profile is read', () => {
       '@/lib/healthWeights': { recordManualBodyWeight },
       '@/lib/nutritionCalculator': nutritionCalculator,
       '@/lib/nutritionWizard': nutritionWizard,
-      '@/lib/agentGrants': agentGrants,
-    '@/stores/appStore': { useAppStore: harness.useAppStore },
+      '@/stores/appStore': { useAppStore: harness.useAppStore },
       '@/stores/authStore': { useAuthStore: harness.useAuthStore },
       '~/components/BlancText': { BlancText: text },
       '~/components/Capsule': { Capsule: (props: ButtonProps) => { buttons[props.title] = props; return null; } },
@@ -434,6 +495,7 @@ describe('Calculate targets opened before the profile is read', () => {
       '~/components/Section': { Section: Wrap },
       '~/components/SheetHeader': { SheetHeader: () => null },
       '~/components/Stepper': { Stepper: () => null },
+      '~/components/TargetsEditor': { TargetsEditor: review },
       '~/lib/format': { formatWhole: (value: number) => String(Math.round(value)) },
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn(), select: vi.fn() } },
@@ -442,7 +504,7 @@ describe('Calculate targets opened before the profile is read', () => {
       '~/lib/you': harness.you,
       '~/theme/blanc': { type: { field: {} }, useBlanc: () => ({ ground: '#fff', ink: '#000', pressed: '#eee', fill: '#ddd' }) },
     }).default;
-    return { ...harness, Sheet, fields, buttons, spinner, recordManualBodyWeight };
+    return { ...harness, Sheet, fields, buttons, spinner, recordManualBodyWeight, review };
   }
 
   it('waits for the saved profile, then keeps its learned burn when saved', async () => {
@@ -503,6 +565,24 @@ describe('Calculate targets opened before the profile is read', () => {
     await act(async () => { (fields.Weight as FieldProps & { onChangeText: (text: string) => void }).onChangeText('79.5'); });
     await act(async () => { buttons['Save profile and review'].onPress(); });
     expect(recordManualBodyWeight).toHaveBeenCalledWith('user-1', 79.5);
+  });
+
+  it('holds an invalid measurement and reviews targets in place even if a corrected weigh-in fails', async () => {
+    const { Sheet, reads, fields, buttons, getNutritionProfile, recordManualBodyWeight, review } = calculatorHarness();
+    getNutritionProfile.mockResolvedValue(profile);
+    recordManualBodyWeight.mockRejectedValue(new Error('offline'));
+    const page = await mount(createElement(Sheet));
+    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
+    const weight = (text: string) => (fields.Weight as FieldProps & { onChangeText: (text: string) => void }).onChangeText(text);
+    await act(async () => { weight('17..4'); });
+    expect(buttons['Save profile and review'].disabled).toBe(true);
+    expect(page.textContent).toContain('Enter a weight');
+    await act(async () => { weight('79.5'); });
+    await act(async () => { buttons['Save profile and review'].onPress(); });
+    expect(recordManualBodyWeight).toHaveBeenCalledWith('user-1', 79.5);
+    expect(review.mock.calls.at(-1)).toContainEqual(expect.objectContaining({
+      review: expect.objectContaining({ profileSaved: true, weighInFailed: true }),
+    }));
   });
 
   it('records no made-up weigh-in when the weights did not load and the default weight is left alone', async () => {
@@ -911,14 +991,7 @@ function loadWeightScreen(you: YouModule, seen: Seen, options: { compile?: boole
 function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof youHarness>, pressed: string[], options: { compile?: boolean } = {}) {
   const imports = {
     ...weightScreenImports(you, seen),
-    '@expo/ui/swift-ui': { HStack: Wrap, Host: Wrap, Image: () => null, Menu: () => null, Text: Wrap, Toggle: () => null },
-    '@expo/ui/swift-ui/modifiers': {
-      accessibilityHidden: () => null,
-      accessibilityLabel: () => null,
-      accessibilityValue: () => null,
-      font: () => null,
-      foregroundStyle: () => null,
-    },
+    '~/components/Form': { MenuRow: ({ label }: { label: string }) => createElement('span', null, label) },
     'expo-symbols': { SymbolView: () => null },
     'react-native': {
       Pressable: (props: PropsWithChildren<{ accessibilityLabel?: string }>) => {
@@ -932,7 +1005,8 @@ function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof yo
     '@/lib/agentGrants': agentGrants,
     '@/stores/appStore': { useAppStore: harness.useAppStore },
     '@/stores/authStore': { useAuthStore: harness.useAuthStore },
-    '~/components/FuelReminderSetting': { FuelReminderSetting: () => null },
+    '~/components/FuelReminderSetting': { FuelReminderSetting: ({ rows }: { rows: ReactElement }) => rows },
+    '~/lib/aiConsent': harness.imports['~/lib/aiConsent'],
     '~/lib/earlyAccess': { useEarlyAccess: () => false },
     '~/lib/format': { formatWhole: String },
     '~/lib/fuel': { dayKey: (date: Date) => dateFns.format(date, 'yyyy-MM-dd') },
@@ -1322,6 +1396,19 @@ describe("Body weight's latest weigh-in", () => {
     expect(seen.holds!.at(-1)).toEqual([]);
     expect(hero().accessibilityActions).toBeUndefined();
   });
+});
+
+it('shows that food analysis will ask first until this account has allowed it', async () => {
+  const { harness, you } = youWeights();
+  const rows: RowSeen[] = [];
+  await mount(createElement(loadYouScreen(you, { rows }, harness, [])));
+  const summary = () => rows.filter((row) => row.title === 'Food analysis').at(-1)?.value;
+  const { useAiConsentStore } = harness.imports['~/lib/aiConsent'];
+  expect(summary()).toBe('Ask first');
+  await act(async () => { useAiConsentStore.setState({ granted: true }); });
+  expect(summary()).toBe('Gemini');
+  await act(async () => { useAiConsentStore.setState({ granted: false }); });
+  expect(summary()).toBe('Ask first');
 });
 
 describe("You's weight card", () => {
@@ -1873,3 +1960,47 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps the typed weigh-in through unit switches until a new number is entered', async () => {
+  const { you } = youHarness();
+  const logWeighIn = vi.fn(async () => null);
+  const leave = vi.fn();
+  let field!: { value: string; onChangeText: (text: string) => void };
+  let toggle!: (unit: 'lb' | 'kg') => void;
+  let save!: () => void;
+  const Sheet = loadNativeModule<{ default: ComponentType }>('app/log-weight.tsx', {
+    'date-fns': dateFns,
+    'react-native': { Keyboard: { dismiss: vi.fn() }, View: Wrap, ScrollView: Wrap },
+    '@expo/ui/swift-ui': {
+      Text: Wrap, Host: Wrap,
+      Picker: (props: { onSelectionChange: typeof toggle }) => { toggle = props.onSelectionChange; return null; },
+    },
+    '@expo/ui/swift-ui/modifiers': { tag: vi.fn(), accessibilityLabel: vi.fn(), pickerStyle: vi.fn() },
+    '@/lib/bodyWeightSummary': bodyWeightSummary,
+    '@/lib/weightDisplayCore': weightDisplayCore,
+    '~/components/BlancText': { BlancText: Wrap },
+    '~/components/Capsule': { Capsule: (props: { onPress: typeof save }) => { save = props.onPress; return null; } },
+    '~/components/FigureInput': { FigureInput: (props: typeof field) => { field = props; return null; } },
+    '~/components/Form': { PickerRow: () => null },
+    '~/components/Label': { Label: Wrap },
+    '~/components/SheetHeader': { SheetHeader: () => null },
+    '~/lib/accessibility': silentAccessibility,
+    '~/lib/accountData': { useCurrentDayKey: () => '2026-12-14' },
+    '~/lib/haptics': { haptics: { select: vi.fn(), success: vi.fn(), error: vi.fn() } },
+    '~/lib/leaveGuard': { useLeaveGuard: () => leave },
+    '~/lib/you': { ...you, logWeighIn },
+    '~/theme/blanc': { useBlanc: () => ({}), space: {} },
+  }).default;
+  await mount(createElement(Sheet));
+  await act(async () => field.onChangeText('173.4'));
+  await act(async () => toggle('kg'));
+  expect(field.value).toBe('78.7');
+  await act(async () => toggle('lb'));
+  expect(field.value).toBe('173.4');
+  await act(async () => toggle('kg'));
+  await act(async () => field.onChangeText('78,21'));
+  await act(async () => toggle('lb'));
+  await act(async () => save());
+  expect(logWeighIn).toHaveBeenCalledWith(78.21, expect.any(Date));
+  expect(leave).toHaveBeenCalledTimes(1);
+});

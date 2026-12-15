@@ -5,7 +5,7 @@ import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { loadPlanSchedule } from '@/lib/planSchedule';
-import type { NewRecord } from '@/lib/movementHistory';
+import { estimatedMax, type NewRecord } from '@/lib/movementHistory';
 import { supabase } from '@/lib/supabase';
 import { weekSessionTarget } from '@/lib/todayModel';
 import { useAppStore } from '@/stores/appStore';
@@ -183,21 +183,29 @@ export default function SessionDone() {
                 </BlancText>
                 {records.map((record) => {
                   const set = formatSet(record.set.weight, record.set.reps);
-                  // Which record, in the words the movement's Records use: "Heaviest · 102.5 lb × 6".
-                  const value = `${RECORD_KIND[record.kind]} · ${set}`;
+                  const max = record.kind === 'max' ? estimatedMax(record.set) : null;
+                  const value = max === null ? `${RECORD_KIND[record.kind]} · ${set}` : `Est. max · ${formatWhole(max)} lb`;
+                  const spoken = max === null ? `${RECORD_KIND[record.kind].toLowerCase()}, ${set}` : `estimated max ${formatWhole(max)} lb from ${set}`;
                   return (
                     // One fact for VoiceOver: "New record, Bench Press, heaviest, 102.5 pounds × 6".
                     <View
                       key={record.exerciseId}
                       accessible
-                      accessibilityLabel={speak(`New record, ${record.name}, ${RECORD_KIND[record.kind].toLowerCase()}, ${set}`)}
-                      style={{ flexDirection: 'row', justifyContent: 'space-between', paddingTop: 6, ...(large ? { flexWrap: 'wrap', columnGap: 12 } : { gap: 12 }) }}>
-                      <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 1} style={large ? undefined : { flexShrink: 1 }}>
+                      accessibilityLabel={speak(`New record, ${record.name}, ${spoken}`)}
+                      style={{ flexDirection: large ? 'column' : 'row', justifyContent: 'space-between', paddingTop: 6, gap: large ? 2 : 12 }}>
+                      <BlancText variant="secondary" tone="graphite" style={large ? undefined : { flexShrink: 1 }}>
                         {record.name}
                       </BlancText>
-                      <BlancText variant="secondary" weight="500" style={{ fontVariant: ['tabular-nums'] }}>
-                        {value}
-                      </BlancText>
+                      <View style={{ alignItems: large ? 'flex-start' : 'flex-end' }}>
+                        <BlancText variant="secondary" weight="500" style={{ fontVariant: ['tabular-nums'] }}>
+                          {value}
+                        </BlancText>
+                        {max !== null && record.set.reps > 1 ? (
+                          <BlancText variant="footnote" tone="graphite" style={{ marginTop: 2, fontVariant: ['tabular-nums'] }}>
+                            From {set}
+                          </BlancText>
+                        ) : null}
+                      </View>
                     </View>
                   );
                 })}
@@ -237,7 +245,7 @@ export default function SessionDone() {
             </View>
             <View style={{ height: 0.5, backgroundColor: c.hairline }} />
             <BlancText variant="footnote" tone="graphite" style={{ marginTop: 14 }}>
-              {savedLine(weekCount, planned)}
+              {savedLine(weekCount, planned, summary.savedQuickStart)}
             </BlancText>
           </Label>
         </View>

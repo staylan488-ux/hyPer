@@ -1,11 +1,12 @@
 import { differenceInCalendarDays, format, parseISO } from 'date-fns';
 import { memo, useMemo, useState } from 'react';
 import { useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 
 import { linearScale, monotonePath } from '@/lib/chartGeometry';
 import { speak, useLargeText } from '~/lib/accessibility';
+import { chartGesture } from '~/lib/gestures';
 import { haptics } from '~/lib/haptics';
 import { weightScale } from '~/lib/weightChartScale';
 import { useBlanc, type Palette } from '~/theme/blanc';
@@ -112,17 +113,7 @@ export function TrendChart({
       haptics.select();
       setActive((current) => (current === index ? null : index));
     };
-    return Gesture.Exclusive(
-      Gesture.Pan()
-        .activateAfterLongPress(160)
-        .runOnJS(true)
-        .onStart((event) => select(event.x))
-        .onUpdate((event) => select(event.x))
-        .onEnd(() => setActive(null)),
-      Gesture.Tap()
-        .runOnJS(true)
-        .onEnd((event) => tap(event.x)),
-    );
+    return chartGesture(select, tap, () => setActive(null));
   }, [geometry]);
 
   if (points.length < 2) return null;

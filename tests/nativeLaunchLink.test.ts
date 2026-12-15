@@ -56,11 +56,12 @@ describe('launch link store', () => {
       .flatMap((file) => readFileSync(join(widgets, file), 'utf8').split('\n'))
       .filter((line) => line.includes('.widgetURL(appURL('))
       .flatMap((line) => [...line.matchAll(/"([^"]+)"/g)].map((match) => match[1]));
-    expect(new Set(links)).toEqual(new Set(['fuel', 'you/targets', 'train', 'run', 'log-food']));
+    expect(new Set(links)).toEqual(new Set(['fuel?from=widget', 'you/targets', 'train', 'run', 'log-food']));
     for (const link of links) {
+      const [route] = link.split('?');
       const path = launchLink.launchPath(`app.hyper.mobile://${link}`);
-      expect(path, link).toBe(`/${link}`);
-      const files = [`${link}.tsx`, `${link}/index.tsx`, `(tabs)/${link}.tsx`, `(tabs)/${link}/index.tsx`];
+      expect(path, link).toBe(`/${route}`);
+      const files = [`${route}.tsx`, `${route}/index.tsx`, `(tabs)/${route}.tsx`, `(tabs)/${route}/index.tsx`];
       expect(files.some((file) => existsSync(join(native, 'src/app', file))), link).toBe(true);
     }
   });
@@ -129,13 +130,15 @@ describe('links that launch the app', () => {
 
   it('leaves a link to the running app to the router', () => {
     expect(redirectSystemPath({ path: 'app.hyper.mobile://train', initial: false })).toBe('app.hyper.mobile://train');
+    const widget = 'app.hyper.mobile://fuel?from=widget';
+    expect(redirectSystemPath({ path: widget, initial: false })).toBe(widget);
     expect(launchLink.pendingLaunchLink()).toBeNull();
   });
 
   it('keeps widget and card taps from closing an open run or a sheet above it', () => {
     const release = launchLink.holdRunLinks();
     try {
-      for (const path of ['/train', '/fuel', '/you/targets', '/run']) {
+      for (const path of ['/train', '/fuel', '/fuel?from=widget', '/you/targets', '/run']) {
         expect(redirectSystemPath({ path: `app.hyper.mobile://${path.slice(1)}`, initial: false })).toBe('');
       }
       expect(launchLink.pendingLaunchLink()).toBeNull();

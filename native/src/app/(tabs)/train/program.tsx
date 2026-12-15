@@ -7,7 +7,7 @@ import Animated from 'react-native-reanimated';
 
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
 import { saveAdaptiveSplitScheduling } from '@/lib/adaptiveSplitScheduling';
-import { exerciseTotal, plural, shownActiveProgram, visibleTemplateItems } from '@/lib/programSummary';
+import { exerciseTotal, plural, quickStartLine, shownActiveProgram, visibleTemplateItems } from '@/lib/programSummary';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import type { FlexDayTemplate, Split } from '@/types';
@@ -92,12 +92,6 @@ export default function ProgramScreen() {
     <>
       <Stack.Screen options={options} />
       <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
-        {subtitle ? (
-          <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 2 }}>
-            {subtitle}
-          </BlancText>
-        ) : null}
-
         {live ? null : (
           <Host ignoreSafeArea="all" matchContents={{ vertical: true }} style={{ marginHorizontal: space.inset, marginTop: 18 }}>
             <Picker
@@ -109,6 +103,13 @@ export default function ProgramScreen() {
             </Picker>
           </Host>
         )}
+
+        {/* Keep the switch under the finger as the mode's help appears. */}
+        {subtitle ? (
+          <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: live ? 2 : 8 }}>
+            {subtitle}
+          </BlancText>
+        ) : null}
 
         {flexible ? <QuickStarts /> : <Programs splits={splits} />}
 
@@ -308,7 +309,6 @@ function QuickStarts() {
     <Section title="Quick starts">
       <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
         {shown.map((template, index) => {
-          const items = visibleTemplateItems(template);
           const startButton = (
             <Capsule
               title="Start"
@@ -332,7 +332,7 @@ function QuickStarts() {
                 <View>
                   <Row
                     title={template.label}
-                    detail={items.map((item) => item.exercise_name || 'Exercise').join(' · ') || 'No movements'}
+                    detail={quickStartLine(template)}
                     trailing={large ? undefined : startButton}
                     onPress={() => details(template)}
                     menu={menu(template)}

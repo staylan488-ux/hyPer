@@ -1,0 +1,188 @@
+// @vitest-environment happy-dom
+import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { create } from 'zustand';
+
+import * as decimalText from '@/lib/decimalText';
+import { buildPastSetUpdate } from '@/lib/historyMonth';
+import { loadNativeModule } from './helpers/loadNativeModule';
+import { silentAccessibility } from './helpers/silentAccessibility';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
+const Empty = () => null;
+const last = { id: 'first', exercise_id: 'bench', set_number: 1, weight: 100, reps: 8, rpe: 9, completed: true, completed_at: '2026-10-20T18:50:00Z' };
+const workout = { id: 'past', date: '2026-10-20', completed_at: '2026-10-20T19:00:00Z', sets: [last] };
+const insert = vi.fn(async () => ({ ...last, id: 'added', completed_at: workout.completed_at }));
+const update = vi.fn();
+const leave = vi.fn();
+const setEntry = loadNativeModule('lib/setEntry.ts', {
+  '@/lib/decimalText': decimalText,
+  'react-native': { ActionSheetIOS: {} },
+  './haptics': { haptics: {} },
+  zustand: { create },
+});
+type Field = { value: string; autoFocus?: boolean; onChangeText: (text: string) => void };
+let fields: Record<string, Field>;
+let button: { title: string; onPress: () => void; disabled: boolean };
+let effort: string;
+let root: Root;
+let host: HTMLDivElement;
+let refreshed: boolean;
+
+async function open(edit = false, bodyweight = false, completed = true) {
+  const past = {
+    ...workout,
+    sets: [{
+      ...last,
+      ...(bodyweight ? { weight: 0, exercise: { equipment: 'Bodyweight', name: 'Pull-Up' } } : {}),
+      ...(completed ? {} : { completed: false, completed_at: null }),
+    }],
+  };
+  const { default: Sheet } = loadNativeModule<{ default: () => ReactNode }>('app/past-set.tsx', {
+    'expo-router': { useLocalSearchParams: () => ({ workout: 'past', ...(edit ? { set: 'first' } : { exercise: 'bench', number: '2' }) }) },
+    'react-native': { Keyboard: { dismiss: vi.fn() }, View: Wrap, ScrollView: Wrap },
+    '@/lib/historyMonth': { buildPastSetUpdate },
+    '@/stores/appStore': { useAppStore: create(() => ({ addSetToWorkout: insert, updateSet: update })) },
+    '~/components/BlancText': { BlancText: Wrap },
+    '~/components/Capsule': { Capsule: (props: typeof button) => { button = props; return null; } },
+    '~/components/Chip': { Chip: ({ label }: { label: string }) => { effort = label; return null; } },
+    '~/components/FigureInput': {
+      FigureInput: (props: Field & { accessibilityLabel: string }) => { fields[props.accessibilityLabel] = props; return null; },
+    },
+    '~/components/SheetHeader': { SheetHeader: Empty },
+    '~/lib/accessibility': silentAccessibility,
+    '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn() } },
+    '~/lib/history': {
+      useHistoryStore: create(() => ({ workouts: [past] })),
+      editPastWorkout: async (_id: string, write: () => Promise<void>) => { await write(); return refreshed; },
+    },
+    '~/lib/leaveGuard': { useLeaveGuard: () => leave },
+    '~/lib/setEntry': setEntry,
+    '~/theme/blanc': { useBlanc: () => ({}), space: { inset: 16 } },
+  });
+  await act(async () => root.render(createElement(Sheet)));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  host = document.createElement('div');
+  root = createRoot(host);
+  fields = {};
+  refreshed = true;
+});
+afterEach(() => { act(() => root.unmount()); });
+
+it('offers the last figures without effort, writing only when a complete set is saved', async () => {
+  await open();
+  expect(fields['Weight in pounds'].value).toBe('100');
+  expect(fields.Reps.value).toBe('8');
+  expect(effort).toBe('Add RIR');
+  await act(async () => fields.Reps.onChangeText(''));
+  expect(button.disabled).toBe(true);
+  await act(async () => button.onPress());
+  expect(insert).not.toHaveBeenCalled();
+  await act(async () => fields.Reps.onChangeText('7'));
+  await act(async () => button.onPress());
+  expect(insert).toHaveBeenCalledWith('past', 'bench', { weight: 100, reps: 7, rpe: null, completed: true, completed_at: workout.completed_at });
+  expect(leave).toHaveBeenCalledOnce();
+});
+
+it('retries a failed refresh on the row just created, without adding a second one', async () => {
+  refreshed = false;
+  await open();
+  await act(async () => button.onPress());
+  expect(leave).not.toHaveBeenCalled();
+  expect(button.title).toBe('Retry');
+  refreshed = true;
+  await act(async () => fields.Reps.onChangeText('9'));
+  await act(async () => button.onPress());
+  expect(insert).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledWith('added', expect.objectContaining({ reps: 9, completed_at: workout.completed_at }));
+  expect(leave).toHaveBeenCalledOnce();
+});
+
+it('takes rapid Save taps as one insertion and one dismissal', async () => {
+  await open();
+  await act(async () => {
+    button.onPress();
+    button.onPress();
+  });
+  expect(insert).toHaveBeenCalledOnce();
+  expect(leave).toHaveBeenCalledOnce();
+});
+
+it('writes the figures before confirming a shared placeholder as saved', async () => {
+  insert.mockResolvedValueOnce({ ...last, id: 'pending', completed: false });
+  await open();
+  await act(async () => button.onPress());
+  expect(update).toHaveBeenCalledWith('pending', expect.objectContaining({ weight: 100, reps: 8, rpe: null, completed: true }));
+  expect(leave).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('shows suggested figures as unlogged in History until the set is actually recorded (large text %s)', async (large) => {
+  let spoken = '';
+  const row = loadNativeModule<{ LoggedSetRow: (props: { number: number; set: typeof last }) => ReactNode }>('components/LoggedSetRow.tsx', {
+    'expo-symbols': { SymbolView: Empty },
+    'react-native': { View: Wrap },
+    './BlancText': { BlancText: Wrap },
+    './Row': {
+      Row: (props: { accessibilityLabel: string; detail?: string; trailing?: ReactNode }) => {
+        spoken = props.accessibilityLabel;
+        return createElement(Fragment, null, props.detail, props.trailing);
+      },
+    },
+    '~/lib/accessibility': { useLargeText: () => large },
+    '~/lib/format': { formatSet: () => '100 lb × 8' },
+    '~/lib/setEntry': setEntry,
+    '~/theme/blanc': { useBlanc: () => ({}) },
+  });
+  const render = async (completed: boolean) => {
+    await act(async () => root.render(createElement(row.LoggedSetRow, { number: 1, set: { ...last, completed } })));
+  };
+  await render(false);
+  expect(host.textContent).toBe('Not logged');
+  expect(spoken).toContain('Not logged');
+  expect(spoken).not.toContain('100 lb');
+  await render(true);
+  expect(host.textContent).toContain('100 lb × 8');
+  expect(host.textContent).toContain('RIR 1');
+});
+
+it('requires complete numbers to log an unfinished set, even if it came with suggestions', async () => {
+  await open(true, false, false);
+  expect(fields.Reps.value).toBe('8');
+  expect(button.title).toBe('Log set');
+  await act(async () => fields.Reps.onChangeText(''));
+  expect(button.disabled).toBe(true);
+  await act(async () => button.onPress());
+  expect(update).not.toHaveBeenCalled();
+  await act(async () => fields.Reps.onChangeText('10'));
+  await act(async () => button.onPress());
+  expect(update).toHaveBeenCalledWith('first', expect.objectContaining({ weight: 100, reps: 10, completed: true }));
+  expect(insert).not.toHaveBeenCalled();
+});
+
+it('names the effect of clearing an existing set and updates it in place', async () => {
+  await open(true);
+  expect(effort).toBe('RIR 1');
+  await act(async () => fields['Weight in pounds'].onChangeText(''));
+  expect(button.title).toBe('Mark as not logged');
+  await act(async () => button.onPress());
+  expect(insert).not.toHaveBeenCalled();
+  expect(update).toHaveBeenCalledWith('first', expect.objectContaining({ completed: false, completed_at: null }));
+});
+
+it('starts on reps for a bodyweight correction and keeps a blank load logged', async () => {
+  await open(true, true);
+  expect(fields['Added weight in pounds, optional']).toMatchObject({ value: '', autoFocus: false });
+  expect(fields.Reps).toMatchObject({ value: '8', autoFocus: true });
+  await act(async () => fields.Reps.onChangeText(''));
+  expect(button.title).toBe('Mark as not logged');
+  await act(async () => fields.Reps.onChangeText('9'));
+  expect(button.title).toBe('Save');
+  await act(async () => button.onPress());
+  expect(update).toHaveBeenCalledWith('first', expect.objectContaining({ weight: 0, reps: 9, completed: true }));
+});

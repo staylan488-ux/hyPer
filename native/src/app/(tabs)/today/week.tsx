@@ -61,7 +61,7 @@ export default function LastWeekScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Last week' }} />
-      <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <TabScroll restoreTabsOnExit refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         {!checkIn ? (
           <View style={{ marginTop: 24 }}>
             {failed ? <Failed onRetry={() => void loadWeekCheckIn(todayKey)} /> : loading ? <Waiting /> : null}

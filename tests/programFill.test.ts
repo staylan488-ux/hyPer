@@ -8,6 +8,7 @@ import {
   BEGINNER_STARTING_SETS,
   SESSION_SET_CAPS,
   fillByMuscle,
+  fitsDumbbellsOnly,
   fitToLibrary,
   keepCurrentMovements,
   keptExerciseCount,
@@ -98,6 +99,12 @@ describe('every guided plan', () => {
   it('leaves nothing out against the seeded library and offers no retired movement', () => {
     expect(plans.filter(({ notice }) => notice).map(({ answers, notice }) => `${key(answers)}: ${notice}`)).toEqual([]);
     expect(plans.flatMap(({ draft }) => draft.days.flatMap((day) => day.exercises)).filter((exercise) => exercise.exercise.retired_at)).toEqual([]);
+  });
+
+  it('recognizes both dumbbell spellings in a mixed library', () => {
+    expect(fitsDumbbellsOnly({ equipment: 'Dumbbell' })).toBe(true);
+    expect(fitsDumbbellsOnly({ equipment: 'dumbbells' })).toBe(true);
+    expect(fitsDumbbellsOnly({ equipment: 'Cable' })).toBe(false);
   });
 
   it('fills dumbbells-only plans with dumbbell and bodyweight movements only', () => {

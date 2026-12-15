@@ -4,7 +4,7 @@ import { format, parseISO, startOfWeek } from 'date-fns';
 import { Stack } from 'expo-router';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import Svg, { Line } from 'react-native-svg';
 import { create } from 'zustand';
@@ -41,6 +41,7 @@ import { TabScroll } from '~/components/TabScroll';
 import { useAccountDay, useCurrentDayKey } from '~/lib/accountData';
 import { speak, spokenClock, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { formatMinutes, formatWhole } from '~/lib/format';
+import { chartGesture } from '~/lib/gestures';
 import { haptics } from '~/lib/haptics';
 import { useBlanc } from '~/theme/blanc';
 import { openTrain } from '~/lib/openTrain';
@@ -176,12 +177,15 @@ export default function ProgressScreen() {
   const chosen = open ? rows.find((row) => row.muscle === open) ?? null : null;
   // What is done and what is next; never what was missed.
   const line = weekLine({ done: plan.weekDone, target: plan.weekTarget, next: plan.upNext?.day_name });
-  const caption = chosen ? `${chosen.label} · ${doneOfPlanned(chosen.done, chosen.planned)}` : line ?? 'Nothing logged yet this week';
+  // Sets count immediately, even before the first session is finished.
+  const trained = rows.filter((row) => row.done > 0).length;
+  const summary = trained ? `${trained} muscle ${trained === 1 ? 'group' : 'groups'} trained` : 'Nothing logged yet this week';
+  const caption = chosen ? `${chosen.label} · ${doneOfPlanned(chosen.done, chosen.planned)}` : line ?? summary;
 
   return (
     <>
       <Stack.Screen options={{ title: 'Progress' }} />
-      <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <TabScroll restoreTabsOnExit refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         <Section title="Muscles" note={`Week of ${format(startOfWeek(parseISO(dayKey), TRAINING_WEEK), 'MMMM d')}`} style={{ marginTop: 6 }}>
           {!volumeRead ? (
             // In the figure card's place, with its padding: a spinner while the week is read, or what happened and a way to try again.
@@ -363,7 +367,7 @@ function FigureWithUnits({ text }: { text: string }) {
 }
 
 /** Training time as VoiceOver says it: "1 hour 20 minutes", or "no training", as a week read says it. */
-const spokenMinutes = (minutes: number) => (minutes > 0 ? spokenClock(minutes * 60) : 'no training');
+const spokenMinutes = (minutes: number) => (minutes > 0 ? spokenClock(minutes * 60) : 'no time logged');
 
 /** Between a scale figure and the line it names, as the body-weight chart leaves it. */
 const SCALE_GAP = 8;
@@ -545,23 +549,7 @@ function useBarReading(keys: string[], gap: number) {
     if (next !== index) haptics.select();
     setReading(keys[next]);
   };
-  const gesture = useMemo(
-    () =>
-      Gesture.Exclusive(
-        Gesture.Pan()
-          .activateAfterLongPress(160)
-          .runOnJS(true)
-          .onStart((event) => select(event.x))
-          .onUpdate((event) => select(event.x))
-          // End, not finalize: finalize also runs when a plain tap fails the
-          // hold, and would clear the bar the tap just chose.
-          .onEnd(() => setReading(null)),
-        Gesture.Tap()
-          .runOnJS(true)
-          .onEnd((event) => tap(event.x)),
-      ),
-    [select, tap],
-  );
+  const gesture = useMemo(() => chartGesture(select, tap, () => setReading(null)), [select, tap]);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     const next = event.nativeEvent.layout.width;
     setWidth((current) => (current === next ? current : next));
@@ -665,7 +653,7 @@ function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
           {chosen ? `Week of ${chosen.label}` : 'Week to date'}
         </BlancText>
         <BlancText variant="secondary" tone="graphite" style={[{ fontVariant: ['tabular-nums'] }, right]}>
-          {(headed?.totalMinutes ?? 0) <= 0 ? 'No training' : <FigureWithUnits text={formatMinutes(headed?.totalMinutes ?? 0)} />}
+          {(headed?.totalMinutes ?? 0) <= 0 ? 'No time logged' : <FigureWithUnits text={formatMinutes(headed?.totalMinutes ?? 0)} />}
         </BlancText>
       </View>
       <GestureDetector gesture={read.gesture}>

@@ -84,15 +84,27 @@ export function moveNutritionGroup(
   groups: NutritionGroup[],
   groupId: string,
   direction: -1 | 1,
+  visible?: ReadonlySet<string>,
 ): NutritionGroup[] | null {
   const ordered = sortNutritionGroups(groups);
   const currentIndex = ordered.findIndex((group) => group.id === groupId);
-  const destinationIndex = currentIndex + direction;
-  if (currentIndex < 0 || destinationIndex < 0 || destinationIndex >= ordered.length) return null;
-
-  const moved = [...ordered];
-  [moved[currentIndex], moved[destinationIndex]] = [moved[destinationIndex], moved[currentIndex]];
-  const normalized = moved.map((group, sortOrder) => ({ ...group, sort_order: sortOrder }));
+  if (currentIndex < 0 || (visible && !visible.has(groupId))) return null;
+  let destinationIndex = currentIndex + direction;
+  // Empty named meals are hidden in the diary. A tap crosses the next
+  // visible meal, keeping Breakfast, Lunch and Dinner in order for later.
+  while (ordered[destinationIndex] && visible && !visible.has(ordered[destinationIndex].id)) {
+    destinationIndex += direction;
+  }
+  if (!ordered[destinationIndex]) return null;
+  const named = Boolean(ordered[currentIndex].label);
+  if (named && ordered[destinationIndex].label) return null;
+  // Always move the custom group around the named meals. Moving Dinner
+  // itself over a snack and an empty Lunch would put it before Lunch.
+  const from = named ? destinationIndex : currentIndex;
+  const to = named ? currentIndex : destinationIndex;
+  const [moved] = ordered.splice(from, 1);
+  ordered.splice(to, 0, moved);
+  const normalized = ordered.map((group, sortOrder) => ({ ...group, sort_order: sortOrder }));
 
   return hasValidNamedMealOrder(normalized) ? normalized : null;
 }

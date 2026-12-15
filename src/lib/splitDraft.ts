@@ -195,6 +195,13 @@ export function newDraftDay(dayName: string, order: number, exercises: DraftExer
   return { id: createTempId(), day_name: dayName, day_order: order, exercises, _isNew: true };
 }
 
+/** Shared by the editor's Save button and the final check in the store. */
+export function splitDraftError(draft: DraftSplit): string | null {
+  if (!draft.name.trim()) return 'Give the program a name.';
+  if (draft.days.length === 0) return 'Add at least one training day.';
+  return null;
+}
+
 // ═══════════════════════════════════
 // LABELS AND PICKER
 // ═══════════════════════════════════

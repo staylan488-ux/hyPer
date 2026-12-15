@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 import { create } from 'zustand';
+import { format } from 'date-fns';
 
 const mocks = vi.hoisted(() => ({
   loadPlanSchedule: vi.fn(),
@@ -52,6 +53,7 @@ type TodayPlan = {
 
 type TodayModule = {
   useTodayPlan: () => TodayPlan;
+  useFinishedToday: (done: boolean) => unknown;
   useScheduleRevision: { getState: () => { revision: number; bump: () => void } };
   useTodayPlanStore: { getState: () => { driverId: string | null; userId: string | null; plan: TodayPlan | null } };
   refreshTodayPlan: () => void;
@@ -153,6 +155,7 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
   const hint = create<{ seed: TodaySeed | null; holdPlan: boolean }>(() => ({ seed: null, holdPlan: false }));
   const readTodayDone = vi.fn<(userId: string, dayKey: string) => Promise<{ title: string } | null>>();
   const noteTodayPlan = vi.fn<(seed: TodaySeed) => void>();
+  const loadHistoryMonth = vi.fn(async () => {});
 
   let mod: TodayModule;
   let root: Root;
@@ -193,6 +196,7 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
     mocks.readWeekSessionDates.mockReset().mockResolvedValue(['2026-11-02']);
     readTodayDone.mockReset().mockResolvedValue(null);
     noteTodayPlan.mockReset();
+    loadHistoryMonth.mockClear();
 
     mod = loadNativeModule<TodayModule>(
       'lib/today.ts',
@@ -209,10 +213,13 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
         './accountData': { useAccountDay: accountDay, useWorkoutsRevision: workoutsRevision },
         './launchCache': { useLaunchHint: hint, noteTodayPlan },
         './launchSnapshot': launchSnapshot,
-        'date-fns': {},
+        'date-fns': { format },
         '@/lib/historyMonth': {},
         '@/lib/workoutSessions': {},
-        './history': {},
+        './history': {
+          loadHistoryMonth,
+          useHistoryStore: create(() => ({ month: new Date(2026, 10, 1), workouts: [], plans: {} })),
+        },
       },
       { compile: true },
     );
@@ -225,6 +232,24 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+  });
+
+  it('reads the latest workout once when the finished cards return after a second session today', async () => {
+    readTodayDone.mockResolvedValue({ title: 'Upper A' });
+    function RecordCard() {
+      mod.useFinishedToday(true);
+      return null;
+    }
+    function Cards() {
+      const plan = mod.useTodayPlan();
+      return plan.hero.kind === 'done' ? createElement(Fragment, null, createElement(RecordCard), createElement(RecordCard)) : null;
+    }
+    await act(async () => root.render(createElement(Cards)));
+    expect(loadHistoryMonth).toHaveBeenCalledTimes(1);
+    await act(async () => app.setState({ currentWorkout: liveWorkout('second') }));
+    expect(loadHistoryMonth).toHaveBeenCalledTimes(1);
+    await act(async () => app.setState({ currentWorkout: null }));
+    expect(loadHistoryMonth).toHaveBeenCalledTimes(2);
   });
 
   it('triggers only 1 fetch per data source and 1 noteTodayPlan write across 4+ mounted consumers', async () => {

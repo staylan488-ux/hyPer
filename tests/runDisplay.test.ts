@@ -12,12 +12,14 @@ import {
   isRestSegment,
   isRunResting,
   livePaceSecPerMile,
+  runActivityPace,
   runLocationBlock,
   runSaveErrorMessage,
   runStatus,
   splitFigure,
+  splitPaceSecPerMile,
 } from '@/lib/runDisplay';
-import { createTracker, defaultTrackerConfig, finishedRunToActivity, pauseTracker, type FinishedRun } from '@/lib/runTracker';
+import { createTracker, defaultTrackerConfig, finishedRunToActivity, manualSplit, pauseTracker, type FinishedRun } from '@/lib/runTracker';
 
 // The run tracker's wording and choices.
 
@@ -50,12 +52,46 @@ describe('run display', () => {
     expect(isAutoLapValid('custom', '10')).toBe(true);
     expect(isAutoLapValid('custom', '100001')).toBe(false);
     expect(isAutoLapValid('custom', 'abc')).toBe(false);
+    expect(isAutoLapValid('custom', '20.5')).toBe(false);
+    expect(isAutoLapValid('custom', '2e2')).toBe(false);
+    expect(isAutoLapValid('custom', ' 200 ')).toBe(true);
     expect(autoLapDistanceM('off', '300')).toBeNull();
     expect(autoLapDistanceM('custom', '1250')).toBe(1250);
     expect(autoLapDistanceM('1600', '300')).toBe(1600);
     expect(autoLapPhrase('off', '300')).toBe('manual splits');
     expect(autoLapPhrase('custom', '1250')).toBe('every 1,250 m');
     expect(autoLapPhrase('400', '300')).toBe('every 400 m');
+  });
+
+  it('hides stale live pace when GPS goes weak', () => {
+    const running = {
+      ...createTracker(defaultTrackerConfig('free'), 0),
+      hasGpsLock: true, warmupCount: 12, totalDistanceM: 100, lastSampleMs: 30_000, lastAcceptedMs: 30_000,
+    };
+    expect(livePaceSecPerMile(running, 30_000)).not.toBeNull();
+    expect(runStatus(running, 42_000)).toBe('weak');
+    expect(livePaceSecPerMile(running, 42_000)).toBeNull();
+  });
+
+  it('confirms a split on the lock screen even at an unchanged pace', () => {
+    const initial = createTracker(defaultTrackerConfig('intervals'), 0);
+    expect(runActivityPace(initial, 0)).toBe('Lap 1 · Acquiring GPS');
+    const running = {
+      ...initial,
+      hasGpsLock: true, warmupCount: 12, totalDistanceM: 100, lastSampleMs: 30_000, lastAcceptedMs: 30_000,
+    };
+    const split = manualSplit(running, 30_000).state;
+    const duplicate = manualSplit(split, 30_050).state;
+    expect(runActivityPace(running, 30_000)).toBe('Lap 1 · 8:03 /mi');
+    expect(runActivityPace(split, 30_000)).toBe('Lap 2 · 8:03 /mi');
+    expect(runActivityPace(duplicate, 30_050)).toBe('Lap 2 · 8:03 /mi');
+    expect(runActivityPace(split, 42_000)).toBe('Lap 2 · Weak GPS');
+    expect(runActivityPace({ ...split, lapKind: 'rest' }, 30_000)).toBe('—');
+  });
+
+  it('uses the same whole metres for a short split as History', () => {
+    const split = { key: 1, distanceM: 10.47, durationS: 4, isRest: false };
+    expect(formatRunPace(splitPaceSecPerMile(split))).toBe('10:44 /mi');
   });
 
   it('reads a long run paused as resting, with no live pace', () => {

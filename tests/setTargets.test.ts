@@ -123,7 +123,7 @@ describe('set targets: bad days, breaks and stalls', () => {
     const history = newestFirst(session('2026-10-01', 100, [10, 9, 8]), session('2026-10-04', 100, [10, 8, 8]));
     const result = planMovementTargets({ history, today: '2026-10-07', setCount: 3, range: RANGE });
     expect(figures(result)).toEqual(['100×11', '100×9', '100×8']);
-    expect(describeTarget(result!.sets[0]!)).toBe('last time fell short, try again');
+    expect(describeTarget(result!.sets[0]!)).toBe('same goal as last time');
   });
 
   it('two sessions below target in a row match what was done, with no extra rep', () => {

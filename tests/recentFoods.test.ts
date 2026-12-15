@@ -156,6 +156,9 @@ describe('Recent foods', () => {
 describe('usual amount in the food review', () => {
   it('reads a weighed food in its own unit', () => {
     expect(usualAmountInput({ serving_size: 100, serving_unit: 'g' }, 1.5)).toEqual({ amount: '150', unit: 'g' });
+    // An entry can still carry the precise amount while the write settles.
+    expect(usualAmountInput({ serving_size: 150, serving_unit: 'g' }, 1.13)).toEqual({ amount: '170', unit: 'g' });
+    expect(usualAmountInput({ serving_size: 200, serving_unit: 'g' }, 0.675)).toEqual({ amount: '135', unit: 'g' });
     expect(usualAmountInput({ serving_size: 240, serving_unit: 'ml' }, 2)).toEqual({ amount: '480', unit: 'ml' });
   });
 

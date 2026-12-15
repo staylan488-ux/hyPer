@@ -1,8 +1,8 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { format, parseISO } from 'date-fns';
-import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, Keyboard, StyleSheet, TextInput, useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, Keyboard, StyleSheet, TextInput, useWindowDimensions, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { useAppStore } from '@/stores/appStore';
@@ -11,7 +11,7 @@ import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Chip } from '~/components/Chip';
 import { FigureInput } from '~/components/FigureInput';
-import { FieldArea, FormNote } from '~/components/Form';
+import { FieldArea, FormNote, type TextField } from '~/components/Form';
 import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { LoggedSetRow } from '~/components/LoggedSetRow';
@@ -30,7 +30,7 @@ import { editNote, NOTE_LIMIT, saveNoteNow, useMovementNote } from '~/lib/notes'
 import { usePriorRecordsStore } from '~/lib/records';
 import { usePreviousNotesStore, usePreviousTargets, useSessionModel, type Movement } from '~/lib/session';
 import { movementLine } from '~/lib/sessionModel';
-import { chooseRpe, effortChip, parseNumber, useEffortScaleStore } from '~/lib/setEntry';
+import { chooseRpe, effortChip, isBodyweight, setNumbers, setWeightText, useEffortScaleStore } from '~/lib/setEntry';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 /**
@@ -51,11 +51,22 @@ export default function MovementSheet() {
   const [last, setLast] = useState(live);
   if (live && live !== last) setLast(live);
   const movement = live ?? last;
+  const scroll = useRef<KeyboardAwareScrollViewRef>(null);
+  // A correction expands in place. Bring its Save and Cancel into view
+  // without focusing a field or moving an editor that already fits.
+  const revealEditor = useCallback(({ currentTarget }: LayoutChangeEvent) => {
+    const sheet = scroll.current?.getNativeScrollRef();
+    if (!sheet || typeof currentTarget === 'number') return;
+    const bounds = sheet.getBoundingClientRect();
+    const editor = currentTarget.getBoundingClientRect();
+    const overlap = editor.bottom + 12 - bounds.bottom;
+    if (overlap > 1) scroll.current?.scrollTo({ y: sheet.scrollTop + overlap, animated: true });
+  }, []);
 
   // A native sheet expects its scroll view as the screen's own view, so the
   // header rides in the list as a sticky first item.
   return (
-    <KeyboardAwareScrollView showsVerticalScrollIndicator={false}
+    <KeyboardAwareScrollView ref={scroll} showsVerticalScrollIndicator={false}
       // Room under a set being corrected for its Cancel and Save.
       bottomOffset={96}
       style={{ flex: 1, backgroundColor: c.ground }}
@@ -87,6 +98,7 @@ export default function MovementSheet() {
           isCurrent={session.current?.movement.exerciseId === movement.exerciseId}
           inWorkout={live !== null}
           flexible={session.flexible}
+          onEditorLayout={revealEditor}
         />
       ) : (
         <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 24 }}>
@@ -113,6 +125,7 @@ function MovementDetail({
   isCurrent,
   inWorkout,
   flexible,
+  onEditorLayout,
 }: {
   workoutId: string;
   movement: Movement;
@@ -121,6 +134,7 @@ function MovementDetail({
   inWorkout: boolean;
   /** A flexible session: pair, unpair and remove movements. */
   flexible: boolean;
+  onEditorLayout: (event: LayoutChangeEvent) => void;
 }) {
   const c = useBlanc();
   const large = useLargeText();
@@ -200,7 +214,10 @@ function MovementDetail({
 
   const setCount = `${movement.sets.length} ${movement.sets.length === 1 ? 'set' : 'sets'}`;
   // "Plan: 3–4 sets" under the count. The logged sets show above; the plan's count is for reference.
-  const countLine = rangeLine(movement);
+  // In a flexible session the count itself is the plan. A second line
+  // repeating the same number would follow every tap on the stepper.
+  const countLine = flexible ? null : rangeLine(movement);
+  const removable = inWorkout && (flexible || movement.added);
 
   const confirmRemove = () =>
     confirmRemoveMovement(workoutId, movement, {
@@ -228,7 +245,7 @@ function MovementDetail({
           {/* Logged sets, to correct one; the count row below covers the rest. */}
           {movement.sets.map((set, index) =>
             set.completed ? (
-              <View key={set.id}>
+              <View key={set.id} onLayout={editing === set.id ? onEditorLayout : undefined}>
                 {editing === set.id ? (
                   <SetEditor set={set} number={index + 1} onClose={() => setEditing(null)} />
                 ) : (
@@ -285,7 +302,7 @@ function MovementDetail({
         </Label>
       </Section>
 
-      <Section title="Note">
+      <Section title="Note" accessory={<NoteStatus status={note.status} length={note.text.length} />}>
         <FieldArea style={{ marginHorizontal: space.gutter }}>
           <TextInput
             value={note.text}
@@ -301,7 +318,7 @@ function MovementDetail({
             style={[typeScale.fieldLines, { color: c.ink, minHeight: 66, padding: 0 }]}
           />
         </FieldArea>
-        <NoteFooter status={note.status} length={note.text.length} />
+        {note.status === 'failed' ? <FormNote alert>Not saved yet. It will try again.</FormNote> : null}
         {lastNote ? (
           <FormNote>
             Last note, {format(parseISO(lastNote.date), 'MMM d')}: {lastNote.note}
@@ -322,10 +339,10 @@ function MovementDetail({
         />
       </Label>
 
-      {hasUnfinished ? (
+      {hasUnfinished || removable ? (
         <Section title="This workout">
           <Label>
-            {movement.substitutesFor ? (
+            {hasUnfinished && movement.substitutesFor ? (
               <>
                 <Row
                   title={`Switch back to ${movement.substitutesFor.exercise_name ?? 'the planned movement'}`}
@@ -335,44 +352,16 @@ function MovementDetail({
                 <Hairline />
               </>
             ) : null}
-            <Row
-              title="Swap"
-              chevron
-              onPress={() => router.push({ pathname: '/swap', params: { id: movement.exerciseId } })}
-            />
-            <Hairline />
-            {/* Shows the change at once; the save follows, and says so if it fails. */}
-            {/* With a set logged, skipping ends the movement early and keeps those sets. */}
-            <Row
-              title={movement.skipped ? 'Bring back' : movement.done > 0 ? 'End early' : 'Skip'}
-              accessibilityLabel={
-                movement.skipped
-                  ? `Bring back ${movement.name}`
-                  : movement.done > 0
-                    ? `End ${movement.name} early for this workout, keeping ${movement.done} of ${movement.sets.length} sets`
-                    : `Skip ${movement.name} for this workout`
-              }
-              onPress={() => {
-                void setSkipped(workoutId, movement, !movement.skipped);
-                // The row's words change under VoiceOver's focus.
-                announce(
-                  movement.skipped
-                    ? `${movement.name} brought back`
-                    : movement.done > 0
-                      ? `${movement.name} ended early for this workout`
-                      : `${movement.name} skipped for this workout`,
-                );
-              }}
-            />
-          </Label>
-          <FormNote>Your program stays the same.</FormNote>
-        </Section>
-      ) : null}
-
-      {(flexible || movement.added) && inWorkout ? (
-        <Section title="Session">
-          <Label>
-            {/* Pairs belong to flexible sessions; an added movement can only come out again. */}
+            {hasUnfinished ? (
+              <>
+                <Row
+                  title="Swap"
+                  chevron
+                  onPress={() => router.push({ pathname: '/swap', params: { id: movement.exerciseId } })}
+                />
+                <Hairline />
+              </>
+            ) : null}
             {flexible ? (
               <>
                 {movement.superset ? (
@@ -393,13 +382,44 @@ function MovementDetail({
                 <Hairline />
               </>
             ) : null}
-            <Row
-              title="Remove from workout"
-              destructive
-              trailing={editingPlan === 'remove' ? <ActivityIndicator /> : undefined}
-              onPress={editingPlan ? undefined : confirmRemove}
-            />
+            {/* Shows the change at once; the save follows, and says so if it fails. */}
+            {/* With a set logged, skipping ends the movement early and keeps those sets. */}
+            {hasUnfinished ? (
+              <Row
+                title={movement.skipped ? 'Bring back' : movement.done > 0 ? 'End early' : 'Skip'}
+                accessibilityLabel={
+                  movement.skipped
+                    ? `Bring back ${movement.name}`
+                    : movement.done > 0
+                      ? `End ${movement.name} early for this workout, keeping ${movement.done} of ${movement.sets.length} sets`
+                      : `Skip ${movement.name} for this workout`
+                }
+                onPress={() => {
+                  void setSkipped(workoutId, movement, !movement.skipped);
+                  // The row's words change under VoiceOver's focus.
+                  announce(
+                    movement.skipped
+                      ? `${movement.name} brought back`
+                      : movement.done > 0
+                        ? `${movement.name} ended early for this workout`
+                        : `${movement.name} skipped for this workout`,
+                  );
+                }}
+              />
+            ) : null}
+            {removable ? (
+              <>
+                {hasUnfinished ? <Hairline /> : null}
+                <Row
+                  title="Remove from workout"
+                  destructive
+                  trailing={editingPlan === 'remove' ? <ActivityIndicator /> : undefined}
+                  onPress={editingPlan ? undefined : confirmRemove}
+                />
+              </>
+            ) : null}
           </Label>
+          {!removable ? <FormNote>Your program stays the same.</FormNote> : null}
         </Section>
       ) : null}
     </>
@@ -427,22 +447,24 @@ function HowLine({ label, text, quiet }: { label: string; text: string; quiet?: 
 /** Corrects a logged set. Saving never starts rest. */
 function SetEditor({ set, number, onClose }: { set: WorkoutSet; number: number; onClose: () => void }) {
   const logSet = useAppStore((state) => state.logSet);
-  const [weight, setWeight] = useState(set.weight === null ? '' : String(set.weight));
+  const bodyweight = isBodyweight(set.exercise);
+  const originalWeight = setWeightText(set.weight, bodyweight);
+  const [weight, setWeight] = useState(originalWeight);
+  const repsField = useRef<TextField>(null);
   const [reps, setReps] = useState(set.reps === null ? '' : String(set.reps));
   const [rpe, setRpe] = useState<number | null>(set.rpe);
   const effortScale = useEffortScaleStore((state) => state.scale);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const weightValue = parseNumber(weight);
-  const repsValue = parseNumber(reps);
-  const ready = weightValue !== null && repsValue !== null;
+  const { weight: weightValue, reps: repsValue, issue } = setNumbers(weight, reps, bodyweight);
+  const ready = !issue && weightValue !== null && repsValue !== null;
   // Closing the sheet with a correction typed asks first; Save or Cancel closes the editor.
   const dirty =
-    weight !== (set.weight === null ? '' : String(set.weight)) || reps !== (set.reps === null ? '' : String(set.reps)) || rpe !== set.rpe;
+    weight !== originalWeight || reps !== (set.reps === null ? '' : String(set.reps)) || rpe !== set.rpe;
   useLeaveGuard(dirty, { title: 'Discard this correction?' }, { busy: saving });
 
   const save = async () => {
-    if (weightValue === null || repsValue === null || saving) return;
+    if (!ready || saving) return;
     Keyboard.dismiss();
     setSaving(true);
     setFailed(false);
@@ -479,16 +501,20 @@ function SetEditor({ set, number, onClose }: { set: WorkoutSet; number: number; 
               keyboardType="decimal-pad"
               selectTextOnFocus
               maxLength={6}
-              accessibilityLabel={`Set ${number} weight in pounds`}
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => repsField.current?.focus()}
+              accessibilityLabel={bodyweight ? `Set ${number} added weight in pounds, optional` : `Set ${number} weight in pounds`}
             />
             <BlancText variant="secondary" tone="graphite" accessibilityElementsHidden importantForAccessibility="no">
-              lb
+              {bodyweight ? 'lb added' : 'lb'}
             </BlancText>
           </View>
         }
         reps={
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 5 }}>
             <FigureInput
+              ref={repsField}
               value={reps}
               fontSize={48}
               onChangeText={setReps}
@@ -504,9 +530,9 @@ function SetEditor({ set, number, onClose }: { set: WorkoutSet; number: number; 
         }
       />
 
-      {failed ? (
+      {issue || failed ? (
         <BlancText variant="footnote" tone="live" style={{ marginTop: 10 }}>
-          Not saved. Your numbers are kept; try again.
+          {issue ?? 'Not saved. Your numbers are kept. Try again.'}
         </BlancText>
       ) : null}
 
@@ -551,22 +577,12 @@ function SetFigures({ weight, reps }: { weight: ReactNode; reps: ReactNode }) {
   );
 }
 
-function NoteFooter({ status, length }: { status: 'saving' | 'saved' | 'failed' | null; length: number }) {
-  const text =
-    status === 'failed'
-      ? 'Not saved yet. It will try again.'
-      : status === 'saving'
-        ? 'Saving…'
-        : status === 'saved'
-          ? 'Saved'
-          : length >= 160
-            ? `${length} of ${NOTE_LIMIT}`
-            : null;
+/** Keep transient save feedback beside the heading. A new row below the
+ * field would move History on every pause in typing. */
+function NoteStatus({ status, length }: { status: 'saving' | 'saved' | 'failed' | null; length: number }) {
+  const text = status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : length >= 160 ? `${length} of ${NOTE_LIMIT}` : null;
   if (!text) return null;
-  // Only a failed save is announced (FormNote announces an alert): the note
-  // saves on every pause in typing, and "Saving…", "Saved" or the count each
-  // time would talk over it.
-  return <FormNote alert={status === 'failed'}>{text}</FormNote>;
+  return <BlancText variant="footnote" tone="graphite">{text}</BlancText>;
 }
 
 const styles = StyleSheet.create({

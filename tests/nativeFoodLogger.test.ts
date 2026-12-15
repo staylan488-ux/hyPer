@@ -84,7 +84,15 @@ type Press = {
 type SwipeAction = { label: string; destructive?: boolean; onPress: () => void };
 type SectionProps = PropsWithChildren<{ title: string; action?: { title: string; onPress: () => void } }>;
 type AlertButton = { text: string; onPress?: () => void };
-type Input = { accessibilityLabel?: string; value?: string; editable?: boolean; onChangeText?: (text: string) => void; onFocus?: () => void; onSubmitEditing?: () => void };
+type Input = {
+  ref?: { current: { focus: () => void } | null };
+  accessibilityLabel?: string;
+  value?: string;
+  editable?: boolean;
+  onChangeText?: (text: string) => void;
+  onFocus?: () => void;
+  onSubmitEditing?: () => void;
+};
 type PickerRowProps = { label: string; value: Date; disabled?: boolean; onChange: (date: Date) => void };
 type Context = { beginBusy: () => () => void; beginRead: () => () => void; beginSave: () => () => void; addIngredients: (parts: composition.MealIngredient[]) => void; composeMeal: (food: Food, editSaved?: boolean, servings?: number) => void; chooseFood: (food: Food) => void; editing: unknown; savedMeals: Food[] | null; selectedKey: string; when: { date: Date; time: string; groupId: string | null }; setWhen: (next: { date: Date; time: string; groupId: string | null }, options?: { keepAutoGroup?: boolean }) => void };
 type ReviewProps = {
@@ -130,7 +138,7 @@ afterEach(async () => {
 /** What Fuel's close-the-gap card hands Log food to review (context.ts offerReview). */
 let reviewHandoff: { food: Food; servings: number } | null = null;
 
-function loggerHarness({ editing = false, entry = loggedMilk, worker = false, savedMeal = false, params = {}, device = true, clockGroup = null, realReview = false, realAi = false, realLists = false, realClock = false, realWhen = false, compile = false, omitPhotoTab = false, fuelActions, readRecent, readDayGroups, dayGroups = [], fuelDay = '2026-11-03', sameDay = true, large = false, rowActions = false }: {
+function loggerHarness({ editing = false, entry = loggedMilk, worker = false, savedMeal = false, params = {}, device = true, clockGroup = null, realReview = false, realAi = false, realLists = false, realClock = false, realWhen = false, compile = false, omitPhotoTab = false, fuelActions, readRecent, readDayGroups, dayGroups = [], fuelDay = '2026-11-03', sameDay = true, large = false, height = 874, rowActions = false }: {
   editing?: boolean;
   entry?: typeof loggedMilk;
   worker?: boolean;
@@ -166,6 +174,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
   sameDay?: boolean;
   /** The accessibility text sizes. */
   large?: boolean;
+  height?: number;
   /** Rows offer their swipe and hold actions to VoiceOver: SwipeRow hands its actions to the row inside, and the real HoldMenu names the menu's. */
   rowActions?: boolean;
 } = {}) {
@@ -341,6 +350,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
     'expo-image-picker': imagePicker,
     'expo-device': { isDevice: device },
     'react-native': {
+      useWindowDimensions: () => ({ height }),
       ActionSheetIOS: { showActionSheetWithOptions: (options: Choices['options'], callback: Choices['callback']) => { captured.choices = { options, callback }; } },
       Alert: { alert },
       View: Wrap,
@@ -359,12 +369,13 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       ScrollView: Wrap,
       Text: Wrap,
       TextInput: (props: Input) => { if (props.accessibilityLabel) captured.inputs[props.accessibilityLabel] = props; return null; },
-      Keyboard: { dismiss: dismissKeyboard },
+      Keyboard: { dismiss: dismissKeyboard, addListener: () => ({ remove: noop }) },
       ActivityIndicator: Empty,
       Linking: { openSettings },
       Image: {},
     },
     'react-native-keyboard-controller': {
+      KeyboardStickyView: Empty,
       KeyboardAwareScrollView: (props: NonNullable<typeof captured.scroll>) => {
         captured.scroll = props;
         return createElement(
@@ -375,7 +386,7 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
       },
     },
     'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
-    '@/lib/foodLoggerUtils': { toLocalTimeInput: () => '10:00' },
+    '@/lib/foodLoggerUtils': { ...loggerUtils, toLocalTimeInput: () => '10:00' },
     '@/lib/decimalText': decimalText,
     '@/lib/mealComposition': composition,
     '@/lib/foodTrial': { getFoodAnalysisMode: () => worker ? 'worker' : 'gemini' },
@@ -752,10 +763,12 @@ function loggerHarness({ editing = false, entry = loggedMilk, worker = false, sa
     expect(route.pathname).toBe('/saved-meal');
     const editorImports = { ...imports, 'expo-router': { router: { back }, useLocalSearchParams: () => route.params } };
     const Editor = loadNativeModule<{ default: ComponentType }>('app/saved-meal.tsx', editorImports).default;
-    const editorRoot = createRoot(document.createElement('div'));
+    const editorHost = document.createElement('div');
+    const editorRoot = createRoot(editorHost);
     const closeEditor = async () => { await act(async () => { editorRoot.unmount(); }); };
     active.push(closeEditor);
     await act(async () => { editorRoot.render(createElement(Editor)); });
+    return editorHost;
   };
   // A lookup holds the sheet: closing then asks to stop the analysis (Build a meal shows on Recent and Saved only).
   const busy = () => captured.guard!.message.title === 'Stop the analysis?';
@@ -879,6 +892,23 @@ describe('editing measured food entries', () => {
     expect(h.text()).toContain('Enter a valid calorie target greater than zero.');
   });
 
+  it('never logs a partial calorie target after an invalid edit loses focus', async () => {
+    const h = loggerHarness({ editing: true, realReview: true });
+    await h.render();
+    const target = Object.keys(h.captured.pressables).find((label) => label.includes('This entry'))!;
+    await h.press(target);
+    await act(async () => { h.captured.fields['Target calories'].onChangeText('20445'); });
+    await act(async () => { h.captured.fields['Target calories'].onChangeText('204450'); });
+    await act(async () => { h.captured.fields['Target calories'].onBlur?.(); });
+    expect(h.captured.fields.Amount.value).toBe('240');
+    expect(h.captured.buttons['Save changes'].disabled).toBe(true);
+    await act(async () => { h.captured.fields['Target calories'].onChangeText('60'); });
+    await act(async () => { h.captured.fields['Target calories'].onBlur?.(); });
+    expect(h.captured.fields.Amount.value).toBe('120');
+    await h.click('Save changes');
+    expect(h.saveFood).toHaveBeenCalledWith(expect.objectContaining({ servings: 0.5 }));
+  });
+
   it('keeps typed amounts in ServingHelper, converts 100 g and 500 ml, and applies the adjusted serving size', async () => {
     const helperLabel = 'Or type an amount, like 250 g or 500 cal';
     const h = loggerHarness({ realReview: true });
@@ -917,6 +947,23 @@ describe('editing measured food entries', () => {
     expect(edited.captured.fields.Amount.value).toBe('100');
     expect(edited.captured.inputs[helperLabel].value).toBe('');
     expect(edited.captured.buttons['Save changes'].disabled).toBe(false);
+  });
+
+  it('uses the original ounces for the gram field and the saved serving count for calories', async () => {
+    const food = { ...milk, name: 'Chicken breast', serving_size: 150, serving_unit: 'g', calories: 248, protein: 47 };
+    const h = loggerHarness({ editing: true, realReview: true, entry: { ...loggedMilk, food, servings: 1.5 } });
+    await h.render();
+    const helper = h.captured.inputs['Or type an amount, like 250 g or 500 cal'];
+    await act(async () => { helper.onChangeText!('6 oz'); });
+    await h.press('Convert');
+    await h.flush();
+    expect(h.text()).toContain('280.24');
+    await h.click('Use this amount');
+    expect(h.captured.fields.Amount.value).toBe('170');
+    expect(h.text()).toContain('280');
+    await act(async () => { h.captured.fields.Amount.onChangeText('0.1'); });
+    expect(h.captured.buttons['Save changes'].disabled).toBe(true);
+    expect(h.text()).toContain('too small to log');
   });
 
   it('clears ServingHelper when focusing Amount or tapping Target calories, and closes Target calories when typing in ServingHelper', async () => {
@@ -1177,7 +1224,7 @@ describe('native food logger transitions', () => {
     await h.click('Build a meal');
     await act(async () => { h.captured.context!.addIngredients([composition.createMealIngredient(milk, 1, 'milk-part')]); });
     await h.click('Review meal');
-    expect(h.captured.fields.Name).toBeDefined();
+    expect(h.captured.fields.Name).toMatchObject({ grows: true, autoCorrect: false });
     expect(h.captured.fields.Amount).toBeUndefined();
 
     const edit = loggerHarness({ savedMeal: true });
@@ -1244,7 +1291,11 @@ describe('native food logger transitions', () => {
     expect(h.push).toHaveBeenCalledWith({ pathname: '/saved-meal', params: { id: savedMilk.id } });
     expect(h.mealsState.meals?.find((food) => food.id === savedMilk.id)).toEqual(savedMilk);
     expect(h.captured.manual!.draft.fields.name).toBe('My milk entry');
-    await h.openSavedEditor();
+    const editor = await h.openSavedEditor();
+    expect(editor.textContent).toContain('Nutrition per 240 ml');
+    await act(async () => { h.captured.fields.Name.onChangeText('  '); });
+    expect(h.captured.buttons.Save.disabled).toBe(true);
+    expect(editor.textContent).toContain('Give the meal a name.');
     await act(async () => { h.captured.fields.Name.onChangeText('Saved milk corrected'); });
     await h.click('Save');
     expect(h.replaceSimple).toHaveBeenCalledWith('user-a', savedMilk.id, expect.objectContaining({ name: 'Saved milk corrected' }));
@@ -1332,7 +1383,9 @@ describe('native food logger transitions', () => {
     await act(async () => { h.captured.fields['Barcode'].onSubmitEditing?.(); });
     expect(h.tap).toHaveBeenCalledTimes(1);
     await h.tab('manual');
-    expect(h.captured.scroll!.bottomOffset).toBe(24);
+    // Reveal the next 52 pt row. With a centred text view, 12 pt keeps
+    // the long name visible too on a standard-size phone.
+    expect(h.captured.scroll!.bottomOffset).toBe(12 + 52);
   });
 
   it('releases an abandoned scan before its response, allowing another input method', async () => {
@@ -1652,6 +1705,7 @@ describe('Log food: where the food goes', () => {
   it.each([
     ['today with no meal', {}, null, 'Adds to today'],
     ['another day with no meal', { params: { day: '2026-11-02' } }, nov2, 'Adds to Nov 2'],
+    ['a past meal', { dayGroups: [{ ...lunch, date: '2026-11-02' }], params: { day: '2026-11-02', group: 'lunch' } }, { ...nov2, groupId: 'lunch' }, 'Adds to Lunch · Nov 2'],
     ['a meal', { dayGroups: [lunch], params: { group: 'lunch' } }, { date: new Date('2026-11-03T10:00:00'), time: '10:00', groupId: 'lunch' }, 'Adds to Lunch'],
   ] as const)('says it positively for %s, as a button that changes it', async (_case, options, when, line) => {
     const h = loggerHarness('dayGroups' in options ? { ...options, dayGroups: [...options.dayGroups] } : options);
@@ -1669,6 +1723,25 @@ describe('Log food: where the food goes', () => {
     await h.press('No meal. Change');
     await act(async () => { await h.captured.choices!.callback(1); });
     expect(h.text()).toContain('In Lunch');
+  });
+
+  it.each([
+    [null, null, 'No meal', null],
+    ['snack', null, 'In Snack', 'snack'],
+    [null, 'lunch', 'In Lunch', 'lunch'],
+  ] as const)('keeps the meal and time when editing an amount (id %s, label %s)', async (group_id, meal_type, title, expected) => {
+    const dayGroups: NutritionGroup[] = [lunch, { ...lunch, id: 'snack', kind: 'snack', label: null, sort_order: 2 }];
+    const entry = { ...loggedMilk, logged_at: '2026-11-03T03:40:00', group_id, meal_type };
+    const h = loggerHarness({
+      editing: true, entry, realClock: true, realReview: true, dayGroups, readDayGroups: async () => dayGroups,
+    });
+    await h.render();
+    expect(h.text()).toContain(title);
+    await act(async () => { h.captured.fields.Amount.onChangeText('300'); });
+    await h.click('Save changes');
+    expect(h.saveFood).toHaveBeenCalledWith(expect.objectContaining({
+      editingId: entry.id, servings: 1.25, when: expect.objectContaining({ groupId: expected, time: '03:40' }),
+    }));
   });
 
   it('names the day, not a meal, once When has left the sheet’s day', async () => {
@@ -2332,6 +2405,90 @@ describe('native food logger: Snap a meal', () => {
 });
 
 describe('native food logger amounts and replacements', () => {
+  it('keeps quick decimal-pad edits through Next and selects only a filled value on return', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await h.tab('manual');
+    const fields = h.captured.fields;
+    await act(async () => { fields.Name.onChangeText('Oats and yogurt'); });
+    for (const [label, text] of [['Calories', '280'], ['Protein', '24'], ['Carbs', '43'], ['Fat', '4.5']]) {
+      const field = fields[label];
+      expect(field).toMatchObject({
+        grows: true, selectTextOnFocus: false, keyboardType: 'decimal-pad',
+        returnKeyType: label === 'Fat' ? 'done' : 'next',
+      });
+      await act(async () => {
+        // iOS can emit a selection change with the same text before the second digit.
+        field.onChangeText(text[0]);
+        field.onChangeText(text[0]);
+        field.onChangeText(text);
+      });
+      expect(fields[label]).toMatchObject({ value: text, selectTextOnFocus: true });
+    }
+    await h.click('Log entry');
+    expect(h.resolveFood).toHaveBeenCalledWith(expect.objectContaining({
+      values: expect.objectContaining({ calories: 280, protein: 24, carbs: 43, fat: 4.5 }),
+    }));
+  });
+
+  it('opens exact entry from the Servings label without stepping the portion', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await h.tab('manual');
+    const focus = vi.fn();
+    h.captured.inputs['Exact servings'].ref!.current = { focus };
+    await h.press('Servings');
+    expect(focus).toHaveBeenCalledOnce();
+    expect(h.captured.inputs['Exact servings'].value).toBe('1');
+  });
+
+  it('prevents a blank or invalid amount from logging a whole serving and previews the corrected portion', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await h.tab('manual');
+    await act(async () => {
+      h.captured.fields.Name.onChangeText('Toast');
+      h.captured.fields.Calories.onChangeText('160');
+      h.captured.fields.Protein.onChangeText('8');
+    });
+    for (const amount of ['', '0', '0.001', '1.2.3', '-1']) {
+      await act(async () => { h.captured.inputs['Exact servings'].onChangeText!(amount); });
+      expect(h.captured.buttons['Log entry'].disabled).toBe(true);
+      expect(h.text()).toContain('Enter at least 0.01 servings.');
+    }
+    await act(async () => { h.captured.inputs['Exact servings'].onChangeText!('1,25'); });
+    expect(h.text()).toContain('This entry · 200 kcal · 10 g protein');
+    await h.click('Log entry');
+    expect(h.saveFood).toHaveBeenCalledWith(expect.objectContaining({ servings: 1.25 }));
+  });
+
+  it('shows the whole product name and keeps the spelling supplied when advancing to calories', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await h.tab('manual');
+    expect(h.captured.fields.Name).toMatchObject({ grows: true, autoCorrect: false, returnKeyType: 'next' });
+    const name = 'OatLY blueberry oatmeal with chia and Greek yogurt';
+    await act(async () => { h.captured.fields.Name.onChangeText(name); });
+    await act(async () => { h.captured.fields.Calories.onChangeText('220'); });
+    await h.click('Log entry');
+    expect(h.resolveFood).toHaveBeenCalledWith(expect.objectContaining({ values: expect.objectContaining({ name }) }));
+  });
+
+  it('keeps a malformed macro from logging a partial number', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await h.tab('manual');
+    await act(async () => {
+      h.captured.fields.Name.onChangeText('Oats');
+      h.captured.fields.Calories.onChangeText('1.6.0');
+    });
+    expect(h.captured.fields.Calories.invalid).toBe(true);
+    expect(h.captured.buttons['Log entry'].disabled).toBe(true);
+    expect(h.text()).toContain('Check calories');
+    await act(async () => { h.captured.fields.Calories.onChangeText('160'); });
+    expect(h.captured.buttons['Log entry'].disabled).toBe(false);
+  });
+
   it('logs comma decimals in Manual as typed, as the iOS decimal pad types them in many regions', async () => {
     const h = loggerHarness();
     await h.render();
@@ -2362,6 +2519,8 @@ describe('native food logger amounts and replacements', () => {
     await h.tab('saved');
     await act(async () => { h.captured.saved!.onEditSavedMeal(savedMilk); });
     await h.openSavedEditor();
+    await act(async () => { h.captured.fields.Calories.onChangeText('130,5.0'); });
+    expect(h.captured.buttons.Save.disabled).toBe(true);
     await act(async () => { h.captured.fields.Calories.onChangeText('130,5'); });
     await h.click('Save');
     expect(h.replaceSimple).toHaveBeenCalledWith('user-a', savedMilk.id, expect.objectContaining({ calories: 130.5 }));
@@ -2652,6 +2811,17 @@ describe('Snap a meal over a quick add that was not confirmed', () => {
 });
 
 describe('real Recent and Saved quick-add', () => {
+  it('marks the current saved version among earlier logs with the same name', async () => {
+    const previous = { ...loggedMilk, food: { ...milk, calories: 110, protein: 7 } };
+    const current = { ...loggedMilk, id: 'new', food_id: savedMilk.id, food: savedMilk, servings: 0.5 };
+    const readRecent = vi.fn<typeof recentFoods.loadRecentLogs>().mockResolvedValue({ logs: [previous, current], error: null });
+    const h = loggerHarness({ realLists: true, readRecent });
+    await h.render();
+    expect(h.text()).toContain('120 ml · 4 g protein · Saved');
+    expect(h.text()).toContain('240 ml · 7 g protein');
+    expect(h.text()).not.toContain('240 ml · 7 g protein · Saved');
+  });
+
   it('refreshes the shown food and quick-add after its nutrition changes without a log changing', async () => {
     const oldLog = { ...loggedMilk, food_id: milk.id };
     const editedFood = { ...milk, calories: 180, protein: 12, carbs: 18, fat: 7 };
@@ -2983,6 +3153,17 @@ describe('Log food: the pinned head', () => {
     expect(next).toEqual({ search: false, segments: false, methods: false, reviewMeal: false });
     await h.click('Build a meal');
     expect(head(h).pinned).toEqual({ search: true, segments: true, methods: true, reviewMeal: true });
+  });
+
+  it('leaves room for manual entry above the keyboard on a short phone', async () => {
+    const h = loggerHarness({ height: 667 });
+    await h.render();
+    expect(head(h).pinned.methods).toBe(true);
+    await h.tab('manual');
+    expect(h.captured.scroll!.bottomOffset).toBe(60);
+    expect(h.captured.manual).toBeDefined();
+    expect(head(h).pinned).toEqual({ search: true, segments: false, methods: false, reviewMeal: false });
+    expect(head(h).next).toEqual({ search: false, segments: true, methods: true, reviewMeal: false });
   });
 
   it('pins only the title and Search foods at the accessibility sizes; the lists, methods and meal line scroll', async () => {

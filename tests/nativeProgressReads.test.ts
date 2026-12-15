@@ -16,6 +16,7 @@ import * as workoutSessions from '@/lib/workoutSessions';
 import type { MuscleVolume, Split, SplitDay } from '@/types';
 import { formatMinutes } from '../native/src/lib/format';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { nativeGestures } from './helpers/nativeGestures';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,6 +82,7 @@ const chain = () => {
   const handlers: Handlers = {};
   const self = {
     handlers,
+    minDistance: (distance: number) => { expect(distance).toBeGreaterThan(10); return self; },
     activateAfterLongPress: () => self,
     runOnJS: () => self,
     onStart: (fn: Handlers['start']) => ((handlers.start = fn), self),
@@ -173,7 +175,7 @@ async function open(options: { compile?: boolean } = {}) {
       },
       View,
     },
-    'react-native-gesture-handler': { Gesture: { Exclusive: (pan: unknown, tap: unknown) => ({ pan, tap }), Pan: chain, Tap: chain }, GestureDetector },
+    ...nativeGestures({ Gesture: { Exclusive: (pan: unknown, tap: unknown) => ({ pan, tap }), Pan: chain, Tap: chain }, GestureDetector }),
     'react-native-svg': { default: Wrap, Line: Empty },
     'react-native-reanimated': {
       default: { View: Wrap },
@@ -580,8 +582,8 @@ describe("Progress's chart marks", () => {
     expect(hours.querySelectorAll('[data-edge]').length).toBe(0);
     expect(hours.textContent).not.toContain('No entry');
     // This week so far says so in words, not "0 min".
-    expect(hours.textContent).toContain('Week to dateNo training');
-    expect(hours.getAttribute('data-value')).toBe('Week to date, no training');
+    expect(hours.textContent).toContain('Week to dateNo time logged');
+    expect(hours.getAttribute('data-value')).toBe('Week to date, no time logged');
   });
 
   it('draws every one of the seven days in mark, red only past target where that warns', async () => {
@@ -620,6 +622,17 @@ describe("Progress's muscles, done of planned", () => {
     plan = { ...plan, weekDone: 3, upNext: pushA };
     await open();
     expect(shown()).toContain('All 3 sessions done.');
+  });
+
+  it.each([
+    [[], 'Nothing logged yet this week'],
+    [[{ muscle_group: 'chest', weekly_sets: 1 }], '1 muscle group trained'],
+    [[{ muscle_group: 'chest', weekly_sets: 1 }, { muscle_group: 'triceps', weekly_sets: 0.5 }], '2 muscle groups trained'],
+  ] as const)('accounts for live sets before the first session is done (%j)', async (volume, caption) => {
+    plan = { ...plan, weekDone: 0, upNext: null };
+    appStore.setState({ weeklyVolume: [...volume] });
+    await open();
+    expect(shown()).toContain(caption);
   });
 
   it('shows each muscle as done of planned with a track that never warns', async () => {
@@ -798,7 +811,7 @@ describe("Progress's charts, one bar at a time", () => {
     expect(fills(hours, 'mark')).toBe(7);
     // Sliding on to a week without training says so, and its zero bar goes ink.
     await act(async () => { pan.handlers.update!({ x: middle(0, 8, 6) }); });
-    expect(hours.textContent).toContain(`Week of ${points[0].label}No training`);
+    expect(hours.textContent).toContain(`Week of ${points[0].label}No time logged`);
     expect(hours.querySelectorAll('[data-fill="ink"][data-height="2"]').length).toBe(1);
     expect(fills(hours, 'ink')).toBe(1);
     expect(hours.querySelectorAll('[data-edge]').length).toBe(0);
@@ -848,7 +861,7 @@ describe("Progress's charts, one bar at a time", () => {
     await step(name, 'decrement');
     expect(chart(name).dataset.value).toBe(`Week of ${dates.format(dates.parseISO(points[7].weekStart), 'MMMM d')}, 1 hour 30 minutes`);
     await step(name, 'decrement');
-    expect(chart(name).dataset.value).toBe(`Week of ${dates.format(dates.parseISO(points[6].weekStart), 'MMMM d')}, no training`);
+    expect(chart(name).dataset.value).toBe(`Week of ${dates.format(dates.parseISO(points[6].weekStart), 'MMMM d')}, no time logged`);
     await step(name, 'increment');
     await step(name, 'increment');
     // It stops at this week.

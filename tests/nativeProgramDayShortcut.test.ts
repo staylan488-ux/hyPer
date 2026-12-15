@@ -99,7 +99,7 @@ function load() {
     '@/stores/splitEditStore': { useSplitEditStore: splitEdit },
     '~/components/BlancText': { BlancText: Wrap },
     '~/components/Capsule': { Capsule: ({ title }: { title: string }) => { capsules.push(title); return null; } },
-    '~/components/Form': { FormNote: Wrap },
+    '~/components/Form': { FieldRow: Empty, FormNote: Wrap },
     '~/components/Label': { Label: Wrap },
     '~/components/Row': { Hairline: Empty, Row: Empty },
     '~/components/Section': { Section: Wrap },

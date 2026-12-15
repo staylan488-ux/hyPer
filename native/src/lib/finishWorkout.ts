@@ -9,6 +9,7 @@ import { prepareWorkoutFinish } from '@/lib/workoutFinish';
 
 import { summarize, useFinishedStore } from './finished';
 import { haptics } from './haptics';
+import { deletePastWorkout } from './history';
 import { flushNotes } from './notes';
 import { stopRest } from './rest';
 import { priorRecordsFor } from './records';
@@ -19,6 +20,7 @@ import { skippedLine, type SessionModel } from './sessionModel';
 // mounted): a second tap anywhere while it saves does nothing.
 let finishing = false;
 const useClosing = create<{ closing: boolean }>(() => ({ closing: false }));
+type FinishChoice = 'finish' | 'template' | 'discard';
 
 /**
  * Finishing the live workout, wherever Finish is tapped (Train's header, its
@@ -39,7 +41,7 @@ export function useFinishWorkout(session: SessionModel | null) {
     const isCurrentWorkout = () => isCurrentAccount() && useAppStore.getState().currentWorkout?.id === current.workoutId;
     const prepare = prepareWorkoutFinish(current.workoutId, liveSessionModel);
 
-    const closeWorkout = async (saveTemplate: boolean) => {
+    const closeWorkout = async (choice: FinishChoice) => {
       if (!isCurrentWorkout()) return;
       // Notes typed during the workout land before it closes.
       const notesSaved = await flushNotes();
@@ -60,6 +62,25 @@ export function useFinishWorkout(session: SessionModel | null) {
       }
       if (prepared.kind === 'changed') return;
       const finished = prepared.session;
+      if (choice === 'discard') {
+        // The question was about an empty session. A pending log can
+        // land while it's open. Never apply that choice to a saved set.
+        if (finished.doneCount > 0 || finished.sets.some((set) => set.completed)) {
+          Alert.alert('Set saved', 'The workout is still open with your logged sets.');
+          return;
+        }
+        const removed = await deletePastWorkout(finished.workoutId);
+        if (!isCurrentAccount()) return;
+        if (!removed) {
+          haptics.error();
+          Alert.alert('Couldn’t discard workout', 'The workout is still open. Check your connection and try again.');
+        } else if (!useAppStore.getState().currentWorkout) {
+          stopRest();
+          haptics.success();
+        }
+        return;
+      }
+      const saveTemplate = choice === 'template';
       const summary = summarize(finished, previousTargetsFor(finished.workoutId), new Date(), priorRecordsFor(finished.workoutId), previousHistoryFor(finished.workoutId), previousStartsFor(finished.workoutId));
       const skipped = finished.movements.filter((movement) => movement.skipped).map((movement) => movement.exerciseId);
       const store = useAppStore.getState();
@@ -77,7 +98,7 @@ export function useFinishWorkout(session: SessionModel | null) {
         await store.completeWorkout();
         if (!isCurrentAccount() || useAppStore.getState().currentWorkout) return;
         if (saveTemplate) void useAppStore.getState().fetchFlexTemplates({ force: true });
-        useFinishedStore.getState().set(summary);
+        useFinishedStore.getState().set(saveTemplate ? { ...summary, savedQuickStart: true } : summary);
         stopRest();
         haptics.success();
         router.push('/session-done');
@@ -87,13 +108,13 @@ export function useFinishWorkout(session: SessionModel | null) {
         Alert.alert('Not saved', 'The workout is still open. Check your connection and try again.');
       }
     };
-    const close = async (saveTemplate: boolean) => {
+    const close = async (choice: FinishChoice) => {
       if (finishing) return;
       finishing = true;
       useClosing.setState({ closing: true });
       Keyboard.dismiss();
       try {
-        await closeWorkout(saveTemplate);
+        await closeWorkout(choice);
       } finally {
         finishing = false;
         useClosing.setState({ closing: false });
@@ -104,7 +125,7 @@ export function useFinishWorkout(session: SessionModel | null) {
     // to warn about or choose: Finish finishes, without asking first.
     const skipped = skippedLine(current);
     if (!current.flexible && current.sets.length > 0 && current.doneCount >= current.sets.length && !skipped) {
-      void close(false);
+      void close('finish');
       return;
     }
 
@@ -112,12 +133,16 @@ export function useFinishWorkout(session: SessionModel | null) {
     const state = useAppStore.getState();
     const label = state.currentWorkoutDayPlan?.day_label.trim() ?? '';
     const replaces = current.flexible && label !== '' && state.flexTemplates.some((template) => template.label === label);
-    const counted = [`${current.doneCount} of ${current.sets.length} sets logged.`, skipped].filter(Boolean).join(' ');
+    const empty = current.doneCount === 0;
+    const counted = empty
+      ? 'No sets logged. Finish to save this workout to History, or discard it along with any notes.'
+      : [`${current.doneCount} of ${current.sets.length} sets logged.`, skipped].filter(Boolean).join(' ');
     Alert.alert('Finish workout?', replaces ? `${counted} Saving as a quick start replaces your “${current.dayName}” quick start.` : counted, [
       ...(current.flexible && current.movements.length > 0
-        ? [{ text: 'Finish and save as quick start', onPress: () => void close(true) }]
+        ? [{ text: 'Finish and save as quick start', onPress: () => void close('template') }]
         : []),
-      { text: 'Finish', onPress: () => void close(false) },
+      { text: 'Finish', onPress: () => void close('finish') },
+      ...(empty ? [{ text: 'Discard workout', style: 'destructive' as const, onPress: () => void close('discard') }] : []),
       { text: 'Keep going', style: 'cancel' as const },
     ]);
   }, []);

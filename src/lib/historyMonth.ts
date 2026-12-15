@@ -131,19 +131,19 @@ export function moveHistoryMovement(orderedIds: string[], exerciseId: string, di
 }
 
 /**
- * The update for a corrected past set: complete only with both weight and
+ * The update for a new or corrected past set: complete only with both weight and
  * reps. Its completion time keeps the set's own, else the workout's finish,
  * else the workout's last logged set, else when it started: never now, which
  * would stretch a week-old workout (and its finish) to today.
  */
 export function buildPastSetUpdate(
-  set: Pick<WorkoutSet, 'id' | 'completed_at'>,
+  set: Pick<WorkoutSet, 'id' | 'completed_at'> | null,
   values: { weight: number | null; reps: number | null; rpe: number | null },
   workout: Pick<Workout, 'completed_at' | 'created_at' | 'date' | 'sets'>,
-): Partial<WorkoutSet> {
+) {
   const completed = values.weight !== null && values.reps !== null;
   const lastLogged = workout.sets
-    .filter((other) => other.id !== set.id && other.completed && other.completed_at)
+    .filter((other) => other.id !== set?.id && other.completed && other.completed_at)
     .map((other) => new Date(other.completed_at as string).getTime())
     .filter(Number.isFinite)
     .sort((a, b) => b - a)[0];
@@ -154,7 +154,7 @@ export function buildPastSetUpdate(
     completed,
     completed_at: resolveEditedSetCompletedAt({
       completed,
-      existingSetCompletedAt: set.completed_at,
+      existingSetCompletedAt: set?.completed_at,
       workoutCompletedAt: workout.completed_at,
       otherSetsCompletedAt: lastLogged === undefined ? null : new Date(lastLogged).toISOString(),
       workoutStartedAt: getWorkoutStartDate(workout)?.toISOString() ?? null,

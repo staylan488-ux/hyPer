@@ -163,7 +163,8 @@ export function usualAmountInput(food: Pick<Food, 'serving_size' | 'serving_unit
   const units = getCompatibleMeasurementUnits(food.serving_unit);
   if (units.length > 1) {
     const own = units.find((candidate) => candidate === food.serving_unit?.trim().toLowerCase()) ?? units[1];
-    const amount = amountForUnit(food, inServings, 'serving', own);
+    // Convert the actual portion before rounding the displayed amount.
+    const amount = amountForUnit(food, String(servings), 'serving', own);
     const back = servingsForAmount(food, amount, own);
     if (back !== null && Math.abs(back - servings) <= servings * 0.01) {
       const shown = roundestAmount(Number(amount), servings, (value) => servingsForAmount(food, String(value), own));

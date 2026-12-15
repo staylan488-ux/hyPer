@@ -1,7 +1,42 @@
 // The chosen day's list in History: its workouts and activities as one log,
 // in the order they happened.
+import { activityTypeLabel, formatDistanceMi } from '@/lib/activityMetrics';
+import { formatActivityStartTime, resolveActivityTitle } from '@/lib/activitySessions';
+import { planActivityMerge } from '@/lib/mergeActivities';
 import { getWorkoutStartDate } from '@/lib/workoutSessions';
 import type { ActivitySession, Workout } from '@/types';
+
+import { formatMinutes } from './format';
+
+/** The same short record in History and in its merge preview. */
+export function activityDetail(activity: ActivitySession): string {
+  const seconds = activity.duration_seconds;
+  return [
+    formatActivityStartTime(activity.started_at),
+    seconds && seconds > 0 ? formatMinutes(Math.max(1, Math.round(seconds / 60))) : null,
+    formatDistanceMi(activity.distance_m),
+  ].filter(Boolean).join(' · ');
+}
+
+/** A merge removes an entry for good. Use the actual plan, since overlapping
+ * recordings of one run have a different total than two parts of a swim. */
+export function activityMergeMessage(first: ActivitySession, second: ActivitySession): string | null {
+  if (first.id === second.id) return null;
+  const plan = planActivityMerge([first, second]);
+  if (!plan) return null;
+  const [kept, removed] = plan.keepId === first.id ? [first, second] : [second, first];
+  const merged = { ...kept, ...plan.patch };
+  const describe = (entry: ActivitySession) =>
+    [resolveActivityTitle(entry), formatActivityStartTime(entry.started_at) ?? activityDetail(entry)].filter(Boolean).join(' · ');
+  const name = resolveActivityTitle(merged);
+  const type = activityTypeLabel(merged);
+  const result = [name, name === type ? null : type, activityDetail(merged)].filter(Boolean).join(' · ');
+  return [
+    [describe(first), describe(second)].join('\n'),
+    `History will keep one entry.\n${result}`,
+    removed.notes?.trim() ? `Notes from “${describe(removed)}” will be lost. This can’t be undone.` : 'This can’t be undone.',
+  ].join('\n\n');
+}
 
 export type DayEntry<W, A> = { kind: 'workout'; workout: W } | { kind: 'activity'; activity: A };
 

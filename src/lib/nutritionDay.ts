@@ -100,23 +100,24 @@ export async function createNutritionGroup(
 }
 
 /**
- * Moves a group one place up or down. Null when the move is not allowed
+ * Moves a group one visible place up or down. Null when the move is not allowed
  * (an edge, or it would break Breakfast < Lunch < Dinner).
  */
 export async function reorderNutritionGroup(
   dayGroups: NutritionGroup[],
   groupId: string,
   direction: -1 | 1,
+  visible?: ReadonlySet<string>,
 ): Promise<GroupsResult | null> {
-  const reordered = moveNutritionGroup(dayGroups, groupId, direction);
+  const reordered = moveNutritionGroup(dayGroups, groupId, direction, visible);
   if (!reordered) return null;
   if (!await persistGroupOrder(changedGroupOrders(dayGroups, reordered))) return { ok: false, inserted: false };
   return { ok: true, groups: reordered };
 }
 
 /** True when a group can move that way. */
-export function canReorderNutritionGroup(dayGroups: NutritionGroup[], groupId: string, direction: -1 | 1): boolean {
-  return moveNutritionGroup(dayGroups, groupId, direction) !== null;
+export function canReorderNutritionGroup(dayGroups: NutritionGroup[], groupId: string, direction: -1 | 1, visible?: ReadonlySet<string>): boolean {
+  return moveNutritionGroup(dayGroups, groupId, direction, visible) !== null;
 }
 
 /** Deletes a custom group after moving its entries to Unassigned. Named meals stay. */

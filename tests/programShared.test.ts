@@ -18,6 +18,7 @@ import { discardSplitEdit } from '@/lib/discardSplitEdit';
 import { dismissPlanStartPrompt, shouldPromptPlanStart } from '@/lib/planSchedule';
 import {
   exerciseTotal,
+  quickStartLine,
   renameTemplateWithConfirm,
   setRepLabel,
   shownActiveProgram,
@@ -72,8 +73,15 @@ describe('program summary', () => {
       { exercise_id: 'z', order: 2, target_sets: null },
     ];
     expect(visibleTemplateItems({ items }).map((item) => item.exercise_id)).toEqual(['x', 'z']);
+    expect(quickStartLine({ items })).toBe('2 movements');
     expect(templateItemLabel(items[0])).toBe('3×8–10');
     expect(templateItemLabel(items[2])).toBe('—×—');
+  });
+
+  it('counts only complete pairs and visible sets in the quick start preview', () => {
+    const items = ['a', 'b'].map((exercise_id, order) => ({ exercise_id, order, target_sets: 2, superset_group_id: 'pair' }));
+    expect(quickStartLine({ items })).toBe('2 movements · 4 sets · 1 superset');
+    expect(quickStartLine({ items: [items[0], { ...items[1], hidden: true }] })).toBe('1 movement · 2 sets');
   });
 });
 

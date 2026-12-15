@@ -59,14 +59,11 @@ async function renderFuel({ compile = false } = {}) {
   const fuel = { logs: [log], groups: [] };
   const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
     'date-fns': dates,
-    'expo-router': { router: { push: noop }, Stack: { Screen: Empty } },
+    'expo-router': { router: { push: noop }, Stack: { Screen: Empty }, useLocalSearchParams: () => ({}), useNavigation: () => ({}) },
     'expo-symbols': { SymbolView: Empty },
-    'react-native': { ActionSheetIOS: {}, Alert: {}, Pressable: Wrap, RefreshControl: Empty, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }), View: Wrap },
-    'react-native-gesture-handler': {
-      Gesture: { Pan: () => new Proxy({}, { get: (_target, _key, chain) => () => chain }) },
-      GestureDetector: Wrap,
-    },
-    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
+    'react-native': { ActionSheetIOS: {}, Alert: {}, Pressable: Wrap, ScrollView: Wrap, RefreshControl: Empty, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }), View: Wrap },
+    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: () => ({}) },
+    'react-native-worklets': { scheduleOnRN: vi.fn() },
     '@/lib/nutritionLogUtils': logUtils,
     '@/lib/fuelSummary': fuelSummary,
     '@/lib/mealComposition': composition,

@@ -40,6 +40,7 @@ const library: Exercise[] = [
 
 type PickerProps = {
   title: string;
+  allowCustom?: boolean;
   initialMuscle?: MuscleGroup;
   replacing?: Exercise | null;
   lead?: { title: string; pick: (offered: Exercise[]) => Array<{ exercise: Exercise; line: string }> } | null;
@@ -210,6 +211,19 @@ describe('closest matches on a swap', () => {
     expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps']);
   });
 
+  it('searches beyond the starting muscle on a swap or superset and honors a filter picked by hand', async () => {
+    await open({ allowCustom: true });
+    await act(async () => { typeSearch('bench'); });
+    expect(rows()).toEqual(['Flat Barbell Bench Press, Chest', 'Create bench']);
+    await act(async () => { typeSearch(''); });
+    expect(headers()).toContain('Closest matches');
+    await act(async () => { host.querySelector<HTMLElement>('[data-chip="Chest"]')!.click(); });
+    await act(async () => { typeSearch('leg'); });
+    expect(rows()).toEqual(['Create leg']);
+    await act(async () => { host.querySelector<HTMLElement>('[data-chip="All"]')!.click(); });
+    expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps', 'Create leg']);
+  });
+
   it('never offers what the workout already holds', async () => {
     await open({ exclude: new Set([squat.id, 'Hack Squat']) });
     expect(rows().join('|')).not.toContain('Hack Squat');
@@ -237,6 +251,16 @@ describe('what fits on an add', () => {
         .map((exercise) => ({ exercise, line: 'Quadriceps · 4 of 9 sets so far this week' })),
   };
   const add = (props: Partial<PickerProps> = {}) => open({ title: 'Add a movement', initialMuscle: undefined, replacing: null, lead, ...props });
+
+  it('places creation after matching movements and keeps it available for a new name', async () => {
+    await add({ allowCustom: true });
+    await act(async () => { typeSearch('leg'); });
+    expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps', 'Create leg']);
+    await act(async () => { typeSearch('Leg Press'); });
+    expect(rows()).toEqual(['Leg Press, Quadriceps']);
+    await act(async () => { typeSearch('Zottman Curl'); });
+    expect(rows()).toEqual(['Create Zottman Curl']);
+  });
 
   it('leads with what fits under its own heading, from the movements on offer, then the rest once', async () => {
     await add();

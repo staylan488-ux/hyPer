@@ -40,6 +40,7 @@ import {
   updateDayPlanItemsRow,
   type CurrentWorkoutStoreAccess,
   type PlaceholderSetSpec,
+  type SetLog,
 } from '@/lib/workoutMutations';
 import type {
   ActivitySegment,
@@ -179,7 +180,7 @@ export interface WorkoutSlice {
   fetchWorkoutsByMonth: (month: Date) => Promise<Workout[]>;
   fetchWorkoutById: (workoutId: string) => Promise<Workout | null>;
   deleteWorkout: (workoutId: string) => Promise<void>;
-  addSetToWorkout: (workoutId: string, exerciseId: string) => Promise<WorkoutSet | null>;
+  addSetToWorkout: (workoutId: string, exerciseId: string, log?: SetLog) => Promise<WorkoutSet | null>;
   removeSetFromWorkout: (workoutId: string, exerciseId: string, setId: string) => Promise<void>;
   addExerciseToWorkout: (workoutId: string, exercise: Exercise) => Promise<WorkoutSet | null>;
   removeExerciseFromWorkout: (workoutId: string, exerciseId: string) => Promise<void>;
@@ -1157,11 +1158,12 @@ export function createWorkoutSlice(
       return updated;
     }),
 
-    addSetToWorkout: writesWorkout(async (workoutId, exerciseId) => {
+    addSetToWorkout: writesWorkout(async (workoutId, exerciseId, log?: SetLog) => {
       const isAccountCurrent = captureAccountScope();
       return addSingleSetForWorkout(workoutId, exerciseId, {
         isAccountCurrent,
         access,
+        log,
         errorLog: 'Error adding set to workout:',
       });
     }),

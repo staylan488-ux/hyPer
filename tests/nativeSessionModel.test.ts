@@ -293,6 +293,14 @@ describe('buildSessionModel with supersets and flexible sessions', () => {
   const paired = flexPlan([item(bench, 0, { superset_group_id: 'g1' }), item(row, 1, { superset_group_id: 'g1' }), item(curl, 2)]);
   const flexWorkout = (sets: WorkoutSet[]) => workout(sets, { split_day_id: null });
 
+  it('shows the quick start cue without set metadata and lets a workout edit take priority', () => {
+    const plan = flexPlan([item(row, 0, { notes: 'Seat at 4\n[set-range]{"min":1,"max":4}' })]);
+    const current = flexWorkout([set(row, 1, false)]);
+    expect(buildSessionModel(current, { split, plan }, null)?.current?.movement.note).toBe('Seat at 4');
+    const edited = { ...current, notes: JSON.stringify({ movementNotes: { row: 'Seat at 6' } }) };
+    expect(buildSessionModel(edited, { split, plan }, null)?.current?.movement.note).toBe('Seat at 6');
+  });
+
   it('marks a flexible session and its superset pair', () => {
     const model = buildSessionModel(flexWorkout([set(bench, 1, false), set(row, 1, false), set(curl, 1, false)]), { split, plan: paired }, null);
     expect(model?.flexible).toBe(true);

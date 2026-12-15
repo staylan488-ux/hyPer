@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { nativeGestures } from './helpers/nativeGestures';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -171,6 +172,7 @@ const Gesture = {
     const pan = {
       handlers,
       enabled: () => pan,
+      minDistance: (distance: number) => { expect(distance).toBeGreaterThan(10); return pan; },
       activateAfterLongPress: () => pan,
       onStart: (fn: Handlers['onStart']) => { handlers.onStart = fn; return pan; },
       onUpdate: (fn: Handlers['onUpdate']) => { handlers.onUpdate = fn; return pan; },
@@ -255,7 +257,7 @@ beforeEach(async () => {
       View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
     },
     '~/lib/accessibility': { useReduceMotion: () => false },
-    'react-native-gesture-handler': { Gesture, GestureDetector },
+    ...nativeGestures({ Gesture, GestureDetector }),
     'react-native-reanimated': reanimated,
     'react-native-worklets': worklets,
     '~/lib/haptics': { haptics: { lift: vi.fn(), land: vi.fn(), select: vi.fn() } },
@@ -378,8 +380,14 @@ describe('DragList as a page’s groups', () => {
     layOutOneByOne(heights);
   }
 
-  it('sets the groups apart by the gap', () => {
+  it('lets the page lay groups out together at rest and preserves the gap on lift', () => {
     open();
+    expect(tops()).toEqual({ training: 0, fuel: 0, progress: 0 });
+    const placement = () => (rows.get('fuel')!.style[1] as { style: () => { position: string } }).style().position;
+    expect(placement()).toBe('relative');
+    act(() => ui(() => gestures.get('fuel')!.onStart()));
+    flushJS();
+    expect(placement()).toBe('absolute');
     expect(tops()).toEqual({ training: 0, fuel: 124, progress: 344 });
   });
 
@@ -450,6 +458,7 @@ describe('DragList as a page’s groups', () => {
     expect(glass()).toBe(3);
     act(() => { vi.advanceTimersByTime(2000); });
     expect(glass()).toBe(0);
+    expect(tops()).toEqual({ training: 0, fuel: 0, progress: 0 });
   });
 
   it('keeps the cards when a group is held again before they have gone', () => {

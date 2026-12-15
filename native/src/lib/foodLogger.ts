@@ -37,9 +37,12 @@ export function initialWhen(entry: FoodLog | null, selectedKey: string, groups: 
       : usesLiveClockForDay(date, now)
         ? now
         : startOfDay(date);
-  const groupId = entry
-    ? entry.group_id || groups.find((group) => group.label === entry.meal_type)?.id || null
-    : fallbackGroupId;
+  let groupId = entry ? entry.group_id ?? null : fallbackGroupId;
+  // Older entries can name a meal without an id. A null label also belongs
+  // to unnamed meals and snacks, so it must never match a No meal entry.
+  if (entry?.meal_type && !groupId) {
+    groupId = groups.find((group) => group.label === entry.meal_type)?.id ?? null;
+  }
   return { date, time: toLocalTimeInput(entry?.logged_at ?? null, clockSource), groupId };
 }
 

@@ -137,6 +137,14 @@ afterEach(() => {
 });
 
 describe('useRunTracker native resume wiring', () => {
+  it('uses the latest fix with its distance even before the next clock tick', () => {
+    const run = mount();
+    run.first.start('intervals', 200);
+    const last = Date.now() + 12_000;
+    for (let seq = 1; seq <= 12; seq++) native.sources[0].onSample!(sample(seq, last - (12 - seq) * 1000));
+    expect(run.render().nowMs).toBe(last);
+  });
+
   it('checkpoints represented legacy controls before replaying later controls', () => {
     const run = mount();
     run.first.start('free', null);

@@ -12,3 +12,9 @@ export function normalizeDecimalText(text: string): string {
 export function parseDecimal(text: string): number {
   return Number.parseFloat(normalizeDecimalText(text));
 }
+
+/** A whole input field. Never save just the numeric prefix of a mistyped value. */
+export function parseDecimalField(text: string): number {
+  const normalized = normalizeDecimalText(text);
+  return /^(?:\d+\.?\d*|\.\d+)$/.test(normalized) ? Number(normalized) : Number.NaN;
+}

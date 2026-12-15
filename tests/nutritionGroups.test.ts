@@ -154,6 +154,20 @@ describe('nutrition group order writes', () => {
     ]);
   });
 
+  it('moves past the next visible meal in one tap without changing the order of hidden named meals', () => {
+    const day = [named('breakfast', 0), { ...groups[2], sort_order: 1 }, named('lunch', 2), named('dinner', 3)];
+    const visible = new Set(['snack-a', 'dinner']);
+    expect(moveNutritionGroup(day, 'snack-a', -1, visible)).toBeNull();
+    expect(moveNutritionGroup(day, 'dinner', 1, visible)).toBeNull();
+    for (const moved of [
+      moveNutritionGroup(day, 'snack-a', 1, visible),
+      moveNutritionGroup(day, 'dinner', -1, visible),
+    ]) {
+      expect(moved?.map((group) => group.id)).toEqual(['breakfast', 'lunch', 'dinner', 'snack-a']);
+    }
+    expect(moveNutritionGroup(day, 'breakfast', 1, new Set(['breakfast', 'dinner']))).toBeNull();
+  });
+
   it('writes only the new group and the groups after it when a meal is added', () => {
     const defaults = [named('breakfast', 0), named('lunch', 1), named('dinner', 2)];
     const created: NutritionGroup = { ...groups[1], id: 'new', sort_order: 3 };

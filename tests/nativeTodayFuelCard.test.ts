@@ -97,7 +97,8 @@ const DAY = '2026-11-04';
 // Today's corner P's scroll fade (lib/brand.ts).
 const markAtRest = { value: 1 };
 const totals = { calories: 1200, protein: 90, carbs: 0, fat: 0 };
-const fuelStore = create(() => ({ todayKey: DAY, todayLoadedKey: DAY as string | null, todayTotals: totals }));
+const selectDay = vi.fn();
+const fuelStore = create(() => ({ selected: DAY, select: selectDay, todayKey: DAY, todayLoadedKey: DAY as string | null, todayTotals: totals }));
 
 let root: Root;
 let host: HTMLDivElement;
@@ -186,7 +187,8 @@ beforeEach(() => {
   router.push.mockClear();
   haptics.tap.mockClear();
   appStore.setState({ macroTarget: null, macroTargetLoadedForUserId: null, macroTargetLoadFailed: false, weeklyVolume: [] });
-  fuelStore.setState({ todayKey: DAY, todayLoadedKey: DAY, todayTotals: totals });
+  selectDay.mockClear();
+  fuelStore.setState({ selected: DAY, todayKey: DAY, todayLoadedKey: DAY, todayTotals: totals });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -249,6 +251,19 @@ describe('Today’s Fuel card', () => {
     expect(shown()).toContain(ASK);
   });
 
+  it('keeps the diary and its totals in reach after a first food without targets', async () => {
+    appStore.setState({ macroTargetLoadedForUserId: 'user-1' });
+    await open();
+    expect(shown()).toContain('1200kcal · 90 g protein');
+    expect(shown()).toContain(ASK);
+    const food = presses.find((press) => press.accessibilityHint === 'Opens Fuel');
+    await act(async () => { food!.onPress!(); });
+    expect(router.navigate).toHaveBeenCalledWith('/fuel', { __internal__popToNavigator: true });
+    await act(async () => { fuelStore.setState({ todayTotals: { calories: 0, protein: 0, carbs: 0, fat: 0 } }); });
+    expect(shown()).not.toContain('kcal ·');
+    expect(shown()).toContain(ASK);
+  });
+
   it('does not ask on another account’s read', async () => {
     appStore.setState({ macroTargetLoadedForUserId: 'user-2' });
     await open();
@@ -298,8 +313,19 @@ describe('Today’s Fuel group, a heading over one block', () => {
     expect(press.style!({ pressed: true })).toMatchObject({ backgroundColor: '#E7E6E1' });
     expect(press.style!({ pressed: false })).toMatchObject({ backgroundColor: 'transparent' });
     await act(async () => { press.onPress!(); });
-    expect(router.navigate).toHaveBeenCalledWith('/fuel');
+    expect(router.navigate).toHaveBeenCalledWith('/fuel', { __internal__popToNavigator: true });
+    expect(selectDay).not.toHaveBeenCalled();
     expect(haptics.tap).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the diary for today after browsing another date in Fuel', async () => {
+    appStore.setState({ macroTarget: TARGET, macroTargetLoadedForUserId: 'user-1' });
+    fuelStore.setState({ selected: '2026-11-03' });
+    await open();
+    const press = presses.filter((props) => props.accessibilityLabel === SPOKEN).at(-1)!;
+    await act(async () => { press.onPress!(); });
+    expect(selectDay).toHaveBeenCalledWith(DAY);
+    expect(router.navigate).toHaveBeenCalledWith('/fuel', { __internal__popToNavigator: true });
   });
 
   it('does nothing on the touch that lifted its group', async () => {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as analysisProgress from '@/lib/analysisProgress';
 import * as foodAnalysisActivitySync from '@/lib/foodAnalysisActivitySync';
 import * as foodTrialReview from '@/lib/foodTrialReview';
+import * as foodUnits from '@/lib/foodUnits';
 import * as pendingEntry from '@/lib/pendingEntryId';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
@@ -106,6 +107,7 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
   },
   '@/lib/foodAnalysisActivitySync': foodAnalysisActivitySync,
   '@/lib/foodTrialReview': foodTrialReview,
+  '@/lib/foodUnits': foodUnits,
   '@/lib/foodPersistence': {},
   '@/lib/foodTrial': {
     aiLimitOf: (error: unknown) => (error instanceof Refusal ? error.limit : null),

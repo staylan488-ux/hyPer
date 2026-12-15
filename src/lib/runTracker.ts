@@ -1004,7 +1004,9 @@ export function rollingPaceSecPerMile(state: TrackerState, nowMs: number): numbe
 
 function paceReferenceNow(state: TrackerState, nowMs: number): number {
   const frozenNow = clockNow(state, nowMs);
-  if (state.pausedAtMs != null) return frozenNow;
+  // If callbacks stop altogether, the run clock still counts. Keep the
+  // average consistent with finishing now until the next fix comes in.
+  if (state.pausedAtMs != null || isGpsWeak(state, nowMs)) return frozenNow;
   // Resuming re-anchors lastAcceptedMs but no fix has arrived yet; the older
   // lastSampleMs would take the pause off the active time a second time.
   const sampleNow = Math.max(state.lastSampleMs ?? -Infinity, state.lastAcceptedMs ?? -Infinity);

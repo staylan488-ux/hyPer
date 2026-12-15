@@ -195,6 +195,7 @@ export function buildSessionModel(
   const movements: Movement[] = order.map((exerciseId) => {
     const sets = byExercise.get(exerciseId) ?? [];
     const flow = pairings.get(exerciseId);
+    const range = ranges.get(exerciseId);
     return {
       exerciseId,
       name: names.get(exerciseId) ?? 'Exercise',
@@ -202,10 +203,12 @@ export function buildSessionModel(
       done: sets.filter((set) => set.completed).length,
       plan: plans.get(exerciseId) ?? null,
       substitutesFor: substitutions.get(exerciseId) ?? null,
-      range: ranges.get(exerciseId) ?? null,
+      range: range ?? null,
       canAddSet: sets.length < MAX_SETS,
       canRemoveSet: sets.length > 1 && sets.some((set) => !set.completed),
-      note: notes[exerciseId] ?? '',
+      // A quick start copies its notes into the session plan. Read the
+      // same clean text as History until this workout supplies its own.
+      note: notes[exerciseId] ?? (flexible ? range?.baseNotes ?? '' : ''),
       superset: flow
         ? { groupId: flow.groupId, role: flow.role, partnerId: flow.partnerExerciseId, partnerName: names.get(flow.partnerExerciseId) ?? 'Exercise' }
         : null,
