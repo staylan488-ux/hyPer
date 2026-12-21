@@ -507,7 +507,7 @@ export function servingNeedsAi(food: ServingFoodWithCalories, text: string): boo
 }
 
 /** Interpret only the amount. Nutrition and division stay in application code. */
-export async function interpretFoodServing(food: ServingFoodWithCalories, text: string, accessToken: string): Promise<ServingInterpretation> {
+export async function interpretFoodServing(food: ServingFoodWithCalories, text: string, accessToken: string | (() => Promise<string>)): Promise<ServingInterpretation> {
   const input = normalizeServingInput({ action: 'interpret-serving', food, text });
   // "500 cal", "500 kcal": deterministic calorie-target math stays on the phone.
   const calorieTarget = resolveCaloriesLocally(food, input.text);
@@ -522,8 +522,10 @@ export async function interpretFoodServing(food: ServingFoodWithCalories, text: 
     return resolveServingInterpretation(food, option ? { status: 'resolved', quantity: Number(match![1]), optionId: option.id, message: '' }
       : { status: 'clarification', message: 'Preview accepts a number and a defined unit, such as “I ate 6 pieces.”' });
   }
+  // A local serving conversion also works while the phone is offline.
+  const token = typeof accessToken === 'function' ? await accessToken() : accessToken;
   try {
-    const payload = await post(input, accessToken);
+    const payload = await post(input, token);
     if (payload.provider !== 'gemini' || payload.model !== FOOD_TRIAL_MODEL || !payload.interpretation) {
       throw new Error('Serving interpretation needs a service update. Enter the amount manually.');
     }

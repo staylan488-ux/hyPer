@@ -25,6 +25,7 @@ export function normalizeServingInput(body: Record<string, unknown>): ServingInp
 }
 
 const aliases: Record<string, string> = {
+  glasses: 'glass',
   gram: 'g', grams: 'g', gr: 'g', kilogram: 'kg', kilograms: 'kg', kgs: 'kg', milligram: 'mg', milligrams: 'mg',
   milliliter: 'ml', milliliters: 'ml', millilitre: 'ml', millilitres: 'ml', mls: 'ml', cc: 'ml',
   liter: 'l', liters: 'l', litre: 'l', litres: 'l', ltr: 'l',
@@ -62,33 +63,44 @@ function equivalent(a: ServingOption, b: ServingOption, tolerance = 1e-6): boole
   return same && Math.abs(left - right) <= Math.max(left, right) * tolerance;
 }
 
+// Only a complete household measure can define a second way to count the
+// serving. Never extract a number from a range, package total or description.
+const servingLabelPattern = new RegExp(`^(${numberPattern})\\s+([a-zA-Z. ]+?)(?:\\s*\\((${numberPattern})\\s*([a-zA-Z. ]+?)\\))?$`);
+function readServingLabel(label: string) {
+  const match = label.match(servingLabelPattern);
+  if (!match) return null;
+  const count = { id: 'label', quantity: amount(match[1]), unit: canonicalUnit(match[2]) };
+  if (!household.has(count.unit) || !positive(count.quantity)) return null;
+  if (!match[3]) return { count };
+  const metric = { id: 'label-metric', quantity: amount(match[3]), unit: canonicalUnit(match[4]) };
+  // "1 cup (8 oz)" uses fluid ounces. A glass alone has no standard volume.
+  if (metric.unit === 'oz' && dimension(count.unit) === 'volume') metric.unit = 'fl oz';
+  if (!positive(metric.quantity) || !dimension(metric.unit)) return null;
+  if (dimension(count.unit) === dimension(metric.unit) && !equivalent(count, metric, 0.03)) return null;
+  return { count, metric };
+}
+
 export function getServingOptions(food: ServingFood): ServingOption[] {
   const options: ServingOption[] = [{ id: 'serving', quantity: 1, unit: 'serving' }];
   if (!positive(food.serving_size) || !cleanText(food.serving_unit, 80)) return options;
-  const defined = { id: 'defined', quantity: food.serving_size, unit: canonicalUnit(food.serving_unit) };
+  // Saved foods may put the measure in the unit itself, e.g. size 1,
+  // unit "glass (8 fl oz)". The parenthesis describes the whole serving.
+  const label = food.serving_label?.trim();
+  const inline = !label && food.serving_unit.includes('(')
+    ? readServingLabel(`${food.serving_size} ${food.serving_unit.trim()}`) : null;
+  const defined = { id: 'defined', quantity: food.serving_size, unit: inline?.count.unit ?? canonicalUnit(food.serving_unit) };
   // "Serving" always refers to one existing nutrition serving, never a second scale.
   if (defined.unit !== 'serving') options.push(defined);
   const add = (option: ServingOption) => {
     if (positive(option.quantity) && !options.some(existing => existing.unit === option.unit)) options.push(option);
   };
-  const label = food.serving_label?.trim() || '';
-  // A whole explicit label is required: do not reinterpret "about", ranges, package
-  // totals, "servings per container", or food descriptions as count equivalences.
-  const match = label.match(new RegExp(`^(${numberPattern})\\s+([a-zA-Z. ]+?)(?:\\s*\\((${numberPattern})\\s*([a-zA-Z. ]+?)\\))?$`));
-  if (match) {
-    const count = { id: 'label', quantity: amount(match[1]), unit: canonicalUnit(match[2]) };
-    let metric = match[3] ? { id: 'label-metric', quantity: amount(match[3]), unit: canonicalUnit(match[4]) } : undefined;
-    // "1 cup (8 oz)": ounces beside a volume are fluid ounces.
-    if (metric?.unit === 'oz' && dimension(count.unit) === 'volume') metric = { ...metric, unit: 'fl oz' };
-    const isMetric = !!metric && !!dimension(metric.unit);
-    if (household.has(count.unit) && positive(count.quantity)) {
-      if (defined.unit === 'serving') {
-        // The label is the serving itself ("1 cup (240 ml)"); skip it if its two amounts disagree.
-        const conflict = metric && isMetric && dimension(count.unit) === dimension(metric.unit) && !equivalent(count, metric, 0.03);
-        if (!conflict) { add(count); if (metric && isMetric) add(metric); }
-      } else if (!metric || (isMetric && equivalent(defined, metric))) add(count);
-      else if (isMetric && equivalent(defined, count)) { add(count); add(metric!); }
-    }
+  const description = inline ?? (label ? readServingLabel(label) : null);
+  if (description) {
+    const { count, metric } = description;
+    if (defined.unit === 'serving' || equivalent(defined, count)) {
+      add(count);
+      if (metric) add(metric);
+    } else if (!metric || equivalent(defined, metric)) add(count);
   }
   // Every weight or volume converts to the others of its kind.
   for (const option of [...options]) {
