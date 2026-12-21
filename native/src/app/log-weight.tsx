@@ -6,6 +6,7 @@ import { Keyboard, ScrollView, View } from 'react-native';
 
 import { convertWeighInDraft, lastWeighInLabel, parseWeighIn } from '@/lib/bodyWeightSummary';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
+import { adaptive } from '~/lib/adaptive';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FigureInput } from '~/components/FigureInput';
@@ -79,14 +80,14 @@ export default function LogWeightSheet() {
 
   return (
     // The sheet fits its content; at the accessibility text sizes that can pass the screen, so it scrolls.
-    <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 28 }} keyboardShouldPersistTaps="handled" scrollEnabled={large}>
+    <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 28 }} keyboardShouldPersistTaps="handled" scrollEnabled={adaptive || large} automaticallyAdjustKeyboardInsets={adaptive}>
       <SheetHeader title="Log weight" />
 
-      <View style={{ paddingHorizontal: space.inset, paddingTop: 18 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>
+      <View style={{ paddingHorizontal: space.inset, paddingTop: adaptive ? 40 : 18 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: adaptive ? 'center' : undefined, gap: 6, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>
           <FigureInput
             value={draft}
-            fontSize={64}
+            fontSize={adaptive ? 38 : 64}
             autoFocus
             onChangeText={(text) => {
               setError(null);
@@ -143,7 +144,7 @@ export default function LogWeightSheet() {
 
       {/* The sheet's action, as large and at the same inset as the other sheets'. */}
       <View style={{ marginHorizontal: space.inset, marginTop: 22 }}>
-        <Capsule title={saveFailed ? 'Retry' : 'Save'} size="large" fill busy={saving} disabled={draft.trim() === ''} onPress={() => void save()} />
+        <Capsule title={saveFailed ? 'Retry' : 'Save'} size={adaptive ? 'regular' : 'large'} fill={!adaptive} style={adaptive ? { alignSelf: 'center' } : undefined} busy={saving} disabled={draft.trim() === ''} onPress={() => void save()} />
       </View>
     </ScrollView>
   );

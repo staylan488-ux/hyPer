@@ -1,5 +1,6 @@
+import { presentChoices } from '~/lib/choices';
 import type { ReactNode } from 'react';
-import { ActionSheetIOS, View, type StyleProp, type ViewStyle } from 'react-native';
+import { View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { HyperMenuView, hasHyperMenu } from '../../modules/hyper-menu';
 import { menuItems, sheetChoices, type MenuAction } from '~/lib/menu';
@@ -57,7 +58,7 @@ export function showActionSheet(title: string | undefined, actions: MenuAction[]
   const choices = sheetChoices(actions);
   if (choices.length === 0) return;
   const destructive = choices.flatMap((action, index) => (action.destructive ? [index] : []));
-  ActionSheetIOS.showActionSheetWithOptions(
+  presentChoices(
     {
       title,
       message,

@@ -1,3 +1,5 @@
+import { adaptive } from '~/lib/adaptive';
+import { screenReaderRunning } from '~/lib/accessibility';
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
@@ -169,7 +171,7 @@ export function TargetsEditor({ focus, review }: { focus?: string; review?: Targ
                 if (selectedOnOpen.current || field.key !== focus) return;
                 selectedOnOpen.current = true;
                 const length = String(draft[field.key]).length;
-                requestAnimationFrame(() => fields.current[index]?.setSelection(0, length));
+                if (!adaptive || screenReaderRunning()) requestAnimationFrame(() => fields.current[index]?.setSelection(0, length));
               }}
               onBlur={() => setTypingCalories(false)}
               maxLength={12}

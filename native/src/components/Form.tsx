@@ -1,3 +1,4 @@
+import { presentChoices } from '~/lib/choices';
 import { DatePicker, Host, HStack, Image, Menu, Spacer, Text as SwiftText, Toggle } from '@expo/ui/swift-ui';
 import {
   accessibilityHidden, accessibilityLabel, accessibilityValue, contentShape, datePickerStyle, disabled as swiftDisabled,
@@ -5,13 +6,14 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
-import { ActionSheetIOS, Pressable, Switch, TextInput, useWindowDimensions, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { Pressable, Switch, TextInput, useWindowDimensions, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { fieldLabel, speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 import { BlancText, plainText } from './BlancText';
+import { useNumberEntry } from './useNumberEntry';
 
 const rowStyle = {
   flexDirection: 'row' as const,
@@ -39,6 +41,22 @@ const spokenByControl = { accessibilityElementsHidden: true, importantForAccessi
 
 /** The instance a TextInput's ref holds. */
 export type TextField = ComponentRef<typeof TextInput>;
+
+/** A compact number beside a unit or stepper, outside the standard form row. */
+export function NumericInput({ ref, style, ...input }: TextInputProps & { ref?: Ref<TextField>; accessibilityLabel: string }) {
+  const c = useBlanc();
+  const entry = useNumberEntry(input);
+  return (
+    <TextInput
+      ref={ref}
+      selectionColor={c.ink}
+      lineBreakModeIOS="tail"
+      {...input}
+      {...entry.props}
+      style={[typeScale.field, style, entry.focused && { fontWeight: '600' }]}
+    />
+  );
+}
 
 const NUMBER_PADS = new Set<KeyboardTypeOptions>(['number-pad', 'decimal-pad', 'numeric', 'phone-pad']);
 
@@ -84,6 +102,8 @@ export function FieldRow({ ref, label, unit, wide, labelWidth, grows, paragraphs
   const locked = input.editable === false;
   const wraps = Boolean(grows);
   const { onChangeText } = input;
+  const changed = wraps && !paragraphs && onChangeText ? (text: string) => onChangeText(text.replace(/\n/g, ' ')) : onChangeText;
+  const entry = useNumberEntry({ ...input, keyboardType, onChangeText: changed });
   const name = accessibilityLabel ?? fieldLabel(label, unit);
   const textInput = (
       <TextInput
@@ -98,7 +118,8 @@ export function FieldRow({ ref, label, unit, wide, labelWidth, grows, paragraphs
         // Tail truncation is for one line only: in a wrapping field it would cut each paragraph short.
         lineBreakModeIOS={wraps ? undefined : 'tail'}
         {...input}
-        onChangeText={wraps && !paragraphs && onChangeText ? (text) => onChangeText(text.replace(/\n/g, ' ')) : onChangeText}
+        onChangeText={changed}
+        {...entry.props}
         style={[
           // Wrapped lines keep body's line height; one line takes none (see type.field).
           wraps ? typeScale.fieldLines : typeScale.field,
@@ -107,6 +128,10 @@ export function FieldRow({ ref, label, unit, wide, labelWidth, grows, paragraphs
           wide ? { flex: 1 } : { minWidth: 72, fontVariant: ['tabular-nums'] },
           // Stacked under its label, a number starts at the left like a name.
           large ? { flex: 1, textAlign: 'left' } : null,
+          // Reserve room for the digits. A long unit like "glass (8 fl oz)"
+          // can take its own line instead of clipping a fractional amount.
+          large && unit ? { flexBasis: '50%' } : null,
+          entry.focused && { fontWeight: '600' },
         ]}
       />
   );
@@ -122,11 +147,11 @@ export function FieldRow({ ref, label, unit, wide, labelWidth, grows, paragraphs
       disabled={locked}
       // a wrapped value starts on the label's line
       style={large ? stackedRowStyle : wraps ? [rowStyle, { alignItems: 'flex-start', paddingVertical: 15 }] : rowStyle}>
-      <BlancText variant="body" tone={invalid ? 'live' : 'ink'} spoken={false} style={large ? undefined : wide ? { minWidth: labelWidth } : { flex: 1 }} {...spokenByControl}>
+      <BlancText variant="body" tone={invalid ? 'live' : 'ink'} weight={entry.focused ? '600' : undefined} spoken={false} style={large ? undefined : wide ? { minWidth: labelWidth } : { flex: 1 }} {...spokenByControl}>
         {label}
       </BlancText>
       {large ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           {textInput}
           {unitText}
         </View>
@@ -287,7 +312,7 @@ export function MenuRow<T extends string>({ label, value, options, onChange, set
   if (useLargeText()) {
     const choose = () => {
       const labels = [...options.map((option) => option.label), 'Cancel'];
-      ActionSheetIOS.showActionSheetWithOptions({ title: label, options: labels, cancelButtonIndex: options.length }, (index) => {
+      presentChoices({ title: label, options: labels, cancelButtonIndex: options.length }, (index) => {
         const next = options[index];
         if (!next || next.value === value) return;
         haptics.select();

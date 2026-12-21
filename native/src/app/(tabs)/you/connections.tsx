@@ -1,6 +1,7 @@
+import { presentChoices } from '~/lib/choices';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, RefreshControl, Share, View } from 'react-native';
+import { Alert, RefreshControl, Share, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import {
@@ -122,7 +123,7 @@ function Agents() {
   };
 
   const confirmDisconnect = (grant: AgentGrant) => {
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         title: `Disconnect ${grant.name}?`,
         message: 'It will no longer be able to read or log to hyPer. Anything already logged stays.',
@@ -245,7 +246,7 @@ function AgentPermissions({ grant, disconnect }: { grant: AgentGrant; disconnect
   if (!access) return null;
   const choose = (option: typeof ACCESS_OPTIONS[number]) => {
     const { choices, field, title, message } = option;
-    ActionSheetIOS.showActionSheetWithOptions({
+    presentChoices({
       title: `${grant.name} · ${title}`,
       message,
       options: [...choices.map(([, label]) => label), 'Cancel'],
@@ -447,7 +448,7 @@ function Whoop() {
   const disconnect = async () => {
     if (action) return;
     const sure = await new Promise<boolean>((resolve) =>
-      ActionSheetIOS.showActionSheetWithOptions(
+      presentChoices(
         {
           title: 'Disconnect WHOOP?',
           message: 'Activities already imported stay in History.',

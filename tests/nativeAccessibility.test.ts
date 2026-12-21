@@ -262,7 +262,7 @@ describe('native accessibility', () => {
   });
 
   it('names every text field for VoiceOver', () => {
-    const fields = elements('TextInput');
+    const fields = [...elements('TextInput'), ...elements('NumericInput')];
     expect(fields.length).toBeGreaterThan(15);
     // A field that spreads its props (FigureInput, sign-in's Field) takes its caller's label.
     const wrong = fields.filter(({ tag }) => !hasProp(tag, 'accessibilityLabel') && !tag.includes('{...')).map(({ where }) => where);
@@ -307,7 +307,7 @@ describe('native accessibility', () => {
   });
 
   it("draws every text field's caret and selection in ink: Blanc has no blue", () => {
-    const fields = elements('TextInput');
+    const fields = [...elements('TextInput'), ...elements('NumericInput')];
     expect(fields.length).toBeGreaterThan(15);
     const wrong = fields.filter(({ tag }) => !/selectionColor=\{c\.ink\}/.test(tag) && !/\scaretHidden/.test(tag)).map(({ where }) => where);
     expect(wrong).toEqual([]);

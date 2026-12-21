@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from 'react';
 import { Animated, View } from 'react-native';
 import { useTransitionProgress } from 'react-native-screens';
 
+import { adaptive } from '~/lib/adaptive';
 import { useBlanc } from '~/theme/blanc';
 
 import { GlassField, glassTouchHandlers } from './GlassField';
@@ -24,8 +25,11 @@ export function TabStack() {
           headerTintColor: c.ink,
           headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: 'transparent' },
-        }}
-      />
+        }}>
+        {/* The first tab mounts before a route can change its header. Keep
+            iOS from reserving a collapsing large title on that first frame. */}
+        <Stack.Screen name="index" options={adaptive ? { headerShown: false, headerLargeTitleEnabled: false } : {}} />
+      </Stack>
     </View>
   );
 }

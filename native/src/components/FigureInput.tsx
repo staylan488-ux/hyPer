@@ -5,6 +5,7 @@ import { figureLead, type as typeScale, useBlanc } from '~/theme/blanc';
 import { FIGURE_MAX_SCALE } from '~/theme/textSize';
 
 import { numberPadReturnKey, type TextField } from './Form';
+import { useNumberEntry } from './useNumberEntry';
 
 type FigureInputProps = Omit<TextInputProps, 'style'> & { ref?: Ref<TextField>; value: string; fontSize: number };
 
@@ -20,6 +21,7 @@ type FigureInputProps = Omit<TextInputProps, 'style'> & { ref?: Ref<TextField>; 
  */
 export function FigureInput({ ref, value, fontSize, placeholder = '–', keyboardType, returnKeyType, ...rest }: FigureInputProps) {
   const c = useBlanc();
+  const entry = useNumberEntry({ ...rest, value, keyboardType });
   const text = value || placeholder;
   // Estimate initial width before onLayout lands so frame 1 never collapses to 2 pt.
   const [measured, setMeasured] = useState<number | null>(null);
@@ -30,6 +32,7 @@ export function FigureInput({ ref, value, fontSize, placeholder = '–', keyboar
     typeScale.figure,
     { fontSize, lineHeight: Math.round(fontSize * 1.1), letterSpacing: -fontSize * 0.026, color: c.ink, padding: 0 },
   ];
+  if (entry.focused) style.push({ fontWeight: '400' });
 
   return (
     // Pulled left by the first digit's side bearing, so the ink (not the box) starts on the gutter.
@@ -57,6 +60,7 @@ export function FigureInput({ ref, value, fontSize, placeholder = '–', keyboar
         placeholderTextColor={c.upcoming}
         hitSlop={{ left: slop, right: slop }}
         style={[...style, { width: fieldWidth }]}
+        {...entry.props}
       />
     </View>
   );

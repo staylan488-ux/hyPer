@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref, type RefObject } from 'react';
-import { Platform, ScrollView, Settings, View, type ScrollViewProps } from 'react-native';
+import { SymbolView } from 'expo-symbols';
+import { createContext, useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref, type RefObject } from 'react';
+import { Platform, RefreshControl, ScrollView, Settings, View, type ScrollViewProps } from 'react-native';
 import Animated, {
   useAnimatedScrollHandler,
+  useAnimatedStyle,
+  type SharedValue,
   useSharedValue,
 } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { useScreenReader } from '~/lib/accessibility';
+import { useBlanc } from '~/theme/blanc';
 import { scrollRoomExtra } from '~/lib/scrollRoom';
 import { useTabBarExpand, useWorkoutBarShown } from '~/lib/workoutBar';
 
@@ -14,6 +19,8 @@ import { DemoScrollTarget, glassDemoOn } from './GlassDemo';
 import { glassStir } from './GlassField';
 import { dismissOpenSwipeRow } from './SwipeRow';
 
+export const TabRefreshing = createContext(false);
+const PULL_DISTANCE = 84;
 const END_SPACE = 48;
 // What iOS 26 covers beyond the window's safe area on a tab page, measured
 // from scroll offsets on iPhone 17 Pro. The safe-area hooks can't be used:
@@ -39,6 +46,9 @@ export function tabBarCover(accessory: boolean): number {
 const trace = __DEV__ && Settings.get('hyperTrace') === '1';
 
 type TabScrollProps = Omit<ScrollViewProps, 'contentContainerStyle' | 'onScroll'> & {
+  /** The page supplies its own title, with no large native title to fold. */
+  masthead?: boolean;
+  refresh?: { refreshing: boolean; refresh: () => void };
   ref?: Ref<ComponentRef<typeof ScrollView>>;
   onScrollY?: (y: number) => void;
   /** A short page underneath may have no room to scroll the tabs back out. */
@@ -52,9 +62,8 @@ function assignRef<T>(target: Ref<T> | undefined, value: T | null) {
 }
 
 /**
- * The scroll view for a tab's root page. A page that scrolls at all gets enough
- * quiet space at the end for iOS to shrink the tab bar reliably
- * ([scroll room](../lib/scrollRoom.ts)); pages that fit are left alone.
+ * Native large titles need room to fold. A page with its own heading scrolls
+ * just as far as its content, with no artificial travel on a short day.
  */
 export function TabScroll(props: TabScrollProps) {
   if (__DEV__ && glassDemoOn) return <DemoTabScroll {...props} />;
@@ -78,7 +87,31 @@ function DemoTabScroll({ ref, ...props }: TabScrollProps) {
   );
 }
 
-function TabScrollBase({ children, onLayout, onScrollY, restoreTabsOnExit, ref, ...props }: TabScrollProps) {
+// UIRefreshControl reserves a strip above the scroll view until the request
+// ends. On a short page iOS 26 can leave that strip open even after a fast
+// refresh. Keep the native bounce independent of the request on those pages.
+function PullIndicator({ distance }: { distance: SharedValue<number> }) {
+  const c = useBlanc();
+  const style = useAnimatedStyle(() => {
+    const fraction = Math.min(1, distance.get() / PULL_DISTANCE);
+    return {
+      opacity: fraction * fraction,
+      transform: [{ rotate: String(Math.round(-210 * (1 - fraction))) + 'deg' }],
+    };
+  });
+  return (
+    <Animated.View pointerEvents="none" accessibilityElementsHidden style={[
+      { position: 'absolute', top: -54, alignSelf: 'center' }, style,
+    ]}>
+      <SymbolView name="arrow.clockwise" size={18} tintColor={c.graphite} />
+    </Animated.View>
+  );
+}
+
+function TabScrollBase({ children, masthead, refresh, onLayout, onScrollY, restoreTabsOnExit, ref, ...props }: TabScrollProps) {
+  const screenReader = useScreenReader();
+  const pull = useSharedValue(0);
+  const inlineRefresh = !!(masthead && refresh && !screenReader && Platform.OS === 'ios');
   const dragged = useRef(false);
   useEffect(() => () => {
     if (restoreTabsOnExit && dragged.current) useTabBarExpand.getState().expand();
@@ -89,6 +122,7 @@ function TabScrollBase({ children, onLayout, onScrollY, restoreTabsOnExit, ref, 
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
       const { x, y } = event.contentOffset;
+      if (inlineRefresh && (y < 0 || pull.get() !== 0)) pull.set(Math.max(0, -y));
       const prev = lastOffset.get();
       if (prev) {
         const dx = x - prev.x;
@@ -108,7 +142,7 @@ function TabScrollBase({ children, onLayout, onScrollY, restoreTabsOnExit, ref, 
 
   const syncExtra = useCallback((withAccessory: boolean) => {
     const next =
-      Platform.OS === 'ios'
+      !masthead && Platform.OS === 'ios'
         ? scrollRoomExtra({
             viewport: viewportRef.current,
             content: contentRef.current,
@@ -119,7 +153,7 @@ function TabScrollBase({ children, onLayout, onScrollY, restoreTabsOnExit, ref, 
         : 0;
     if (trace) console.log(`[room] viewport=${viewportRef.current} content=${contentRef.current} accessory=${withAccessory} extra=${next}`);
     setExtra((prev) => (prev === next ? prev : next));
-  }, []);
+  }, [masthead]);
 
   useEffect(() => {
     syncExtra(accessory);
@@ -133,8 +167,21 @@ function TabScrollBase({ children, onLayout, onScrollY, restoreTabsOnExit, ref, 
       // tab bar already answer a scroll). A page that needs one can ask for it.
       showsVerticalScrollIndicator={false}
       {...props}
+      // Keep the first row clear of the clock, including when iOS changes
+      // its insets after a scroll has collapsed the native tab bar.
+      style={masthead ? [{ marginTop: windowInsets.top }, props.style] : props.style}
       ref={ref}
       onScroll={scrollHandler}
+      refreshControl={refresh && !inlineRefresh
+        ? <RefreshControl refreshing={refresh.refreshing} onRefresh={refresh.refresh} />
+        : props.refreshControl}
+      onScrollEndDrag={(event) => {
+        if (inlineRefresh && refresh && !refresh.refreshing && event.nativeEvent.contentOffset.y <= -PULL_DISTANCE) {
+          if (trace) console.log('[room] pull refresh');
+          refresh.refresh();
+        }
+        props.onScrollEndDrag?.(event);
+      }}
       // Scrolling closes a row left swiped open, as iOS lists do.
       onScrollBeginDrag={(event) => {
         dragged.current = true;
@@ -146,13 +193,14 @@ function TabScrollBase({ children, onLayout, onScrollY, restoreTabsOnExit, ref, 
         syncExtra(accessory);
         onLayout?.(event);
       }}
-      contentContainerStyle={{ paddingBottom: END_SPACE + extra }}>
+      contentContainerStyle={{ paddingBottom: (masthead ? 12 : END_SPACE) + extra }}>
       <View
         onLayout={(event) => {
           contentRef.current = event.nativeEvent.layout.height;
           syncExtra(accessory);
         }}>
-        {children}
+        {inlineRefresh ? <PullIndicator distance={pull} /> : null}
+        <TabRefreshing value={inlineRefresh && !!refresh?.refreshing}>{children}</TabRefreshing>
       </View>
     </Animated.ScrollView>
   );

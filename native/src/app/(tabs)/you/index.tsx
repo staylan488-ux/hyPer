@@ -1,8 +1,8 @@
 import { format } from 'date-fns';
 import { router, Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo } from 'react';
-import { Pressable, RefreshControl, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { connectionsSummaryLabel } from '@/lib/agentGrants';
@@ -10,6 +10,8 @@ import { formatWeight } from '@/lib/weightDisplayCore';
 import { DEFAULT_WEIGHT_RANGE, weightLatestRunDays, weightRange } from '@/lib/weightHistory';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
+import { ActionLine, DailyLink, MainAction, Masthead, pageInset, row, tap } from '~/components/DailyPage';
+import { adaptive } from '~/lib/adaptive';
 import { BlancText } from '~/components/BlancText';
 import { MenuRow } from '~/components/Form';
 import { FuelReminderSetting } from '~/components/FuelReminderSetting';
@@ -27,7 +29,7 @@ import { dayKey } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { useEarlyAccess } from '~/lib/earlyAccess';
 import { chooseEffortScale, EFFORT_SCALE_LABELS, useEffortScaleStore } from '~/lib/setEntry';
-import { figureLayout, rowLayout } from '~/lib/motion';
+import { blockExit, figureLayout, rowEnter, rowLayout } from '~/lib/motion';
 import {
   APPEARANCE_LABELS,
   chooseAppearance,
@@ -49,6 +51,7 @@ import { figureLead, restingFigure, useBlanc } from '~/theme/blanc';
  * the rest of the app. Each row says where it stands in a word or two.
  */
 export default function YouScreen() {
+  const [preferences, setPreferences] = useState(false);
   const user = useAuthStore((state) => state.user);
   const profile = useAuthStore((state) => state.profile);
   const target = useAppStore((state) => state.macroTarget);
@@ -80,8 +83,19 @@ export default function YouScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'You' }} />
-      <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <Stack.Screen options={{ title: 'You', headerShown: !adaptive }} />
+      <TabScroll masthead={adaptive} restoreTabsOnExit={adaptive} refresh={{ refreshing, refresh }}>
+        {adaptive ? (
+          <Masthead title="You">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={name + ', account'}
+              onPress={() => tap(() => router.push('/you/account'))}
+              style={[row, { minHeight: 44, flexShrink: 1 }]}>
+              <BlancText variant="secondary" tone="graphite" style={{ flexShrink: 1 }}>{name} ›</BlancText>
+            </Pressable>
+          </Masthead>
+        ) : (
         <Label style={{ marginTop: 8 }}>
           <Row
             title={name}
@@ -93,7 +107,21 @@ export default function YouScreen() {
           />
         </Label>
 
+        )}
         <WeightCard />
+        {adaptive ? (
+          <Animated.View layout={rowLayout}>
+            <DailyLink
+              title="Nutrition targets"
+              value={targetsFailed ? 'Not loaded' : target ? formatWhole(target.calories) + ' kcal' : targetKnown ? 'Not set' : undefined}
+              onPress={() => router.push('/you/targets')}
+            />
+            <DailyLink title="This week" onPress={() => router.push('/today/progress')} />
+            <DailyLink title="Preferences" expanded={preferences} onPress={() => setPreferences(!preferences)} />
+          </Animated.View>
+        ) : null}
+        {!adaptive || preferences ? (
+          <Animated.View entering={adaptive ? rowEnter : undefined} exiting={adaptive ? blockExit : undefined} layout={rowLayout}>
 
         {/* Food: targets, saved meals, analysis and the evening reminder, one group under
             the same section header as Body weight's. Header and card move as one with the cards around them. */}
@@ -103,6 +131,7 @@ export default function YouScreen() {
               top={0}
               rows={
                 <>
+                  {!adaptive ? <>
                   <Row
                     title="Targets"
                     value={targetsFailed ? 'Not loaded' : target ? `${formatWhole(target.calories)} kcal` : targetKnown ? 'Not set' : undefined}
@@ -110,6 +139,7 @@ export default function YouScreen() {
                     onPress={() => router.push('/you/targets')}
                   />
                   <Hairline />
+                  </> : null}
                   <Row
                     title="Saved meals"
                     chevron
@@ -142,6 +172,8 @@ export default function YouScreen() {
             </Label>
           </Section>
         </Animated.View>
+          </Animated.View>
+        ) : null}
       </TabScroll>
     </>
   );
@@ -197,8 +229,45 @@ function WeightCard() {
           : format(latestDate, 'MMM d')
         : null);
 
+  if (adaptive) {
+    const open = () => router.push(!latest && !loading && !failed ? '/log-weight' : '/you/weight');
+    return (
+      <View style={[pageInset, { paddingVertical: 36, gap: 24 }]}>
+        <ActionLine action={<MainAction title="Log weight" onPress={() => router.push('/log-weight')} />}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityHint={latest || failed ? 'Opens weight history' : 'Log a weigh-in'}
+            onPress={() => tap(open)}
+            style={({ pressed }) => ({ minHeight: 44, gap: 7, opacity: pressed ? 0.6 : 1 })}>
+            <BlancText variant="secondary" tone="graphite">Body weight</BlancText>
+            {latest ? (
+              <View style={row}>
+                <BlancText variant="title" size={29} weight="400" style={{ lineHeight: 36, letterSpacing: -0.8, flexShrink: 1 }}>
+                  {formatWeight(Number(latest.kilograms), unit)} {unit}
+                </BlancText>
+                <SymbolView name="chevron.right" size={13} tintColor={c.graphite} />
+              </View>
+            ) : null}
+            {line || !latest ? (
+              <BlancText variant="secondary" tone="graphite">{line ?? (loading ? 'Loading…' : failed ? 'Try again' : 'No weigh-ins yet')}</BlancText>
+            ) : null}
+          </Pressable>
+        </ActionLine>
+        {trend.fittedDayCount >= 2 && calendar.series.length >= 2 ? (
+          <Pressable
+            accessible={false}
+            onPress={() => tap(open)}
+            style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}>
+            <View pointerEvents="none" accessibilityElementsHidden>
+              <WeightChart points={calendar.series} unit={unit} height={62} compact />
+            </View>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
   return (
-    <Section title="Body weight" action={{ title: 'Log', symbol: 'plus', onPress: () => router.push('/log-weight') }}>
+    <Section title="Body weight"  action={{ title: 'Log', symbol: 'plus', onPress: () => router.push('/log-weight') }}>
       <Label layout={rowLayout} style={{ overflow: 'hidden' }}>
         <Pressable
           accessibilityRole="button"
