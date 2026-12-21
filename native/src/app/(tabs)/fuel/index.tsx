@@ -2,7 +2,7 @@ import { presentChoices } from '~/lib/choices';
 import { addWeeks, format, isAfter, isSameDay, startOfDay } from 'date-fns';
 import { router, Stack, useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { Alert, Pressable, ScrollView, useWindowDimensions, View, type AlertButton } from 'react-native';
 import { create } from 'zustand';
 import Animated, { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
@@ -39,7 +39,7 @@ import { UndoBar } from '~/components/UndoBar';
 import { Track } from '~/components/Track';
 import { DayMark } from '~/fuel/DayMark';
 import { GapRow } from '~/fuel/GapPicks';
-import { announce, screenReaderRunning, speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
+import { announce, screenReaderRunning, speak, useAnnounce, useLargeText, useReduceMotion, useScreenReader } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
 import { dayKey, todayLogsInMatchingMeal, useFuelDay, useFuelStore, useTodayKey, type FoodLog } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
@@ -298,7 +298,20 @@ export default function FuelScreen() {
   const lateNight = useLateNight(live, logs);
   // The capped figure and the words beside it outgrow one line from the larger
   // standard sizes on; then the words go under the figure.
-  const grown = useWindowDimensions().fontScale > 1;
+  const { height, fontScale } = useWindowDimensions();
+  const grown = fontScale > 1;
+  const reduceMotion = useReduceMotion();
+  const diaryScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const mastheadHeight = useRef(0);
+  const scrollOffset = useSharedValue(0);
+  // Leave a visible editor alone. If the floating bars cover it, reveal
+  // its bottom padding without stopping halfway through the title.
+  const revealPortion = useCallback((bottom: number) => {
+    const overlap = bottom - (height - tabBarCover(workoutBar));
+    if (overlap <= 0) return;
+    const y = Math.max(mastheadHeight.current, scrollOffset.get() + overlap);
+    diaryScroll.current?.scrollTo({ y, animated: !reduceMotion });
+  }, [height, workoutBar, scrollOffset, reduceMotion]);
   const loadFailed = status === 'error' && !loaded;
   useAnnounce(loadFailed ? "This day's food could not load." : null);
   const c = useBlanc();
@@ -330,6 +343,10 @@ export default function FuelScreen() {
   }, [from, navigation, todayKey, pastDate]);
   const onScrollY = (y: number) => {
     'worklet';
+    if (adaptive) {
+      scrollOffset.set(y);
+      return;
+    }
     const hidden = scrolledFromRest(y) > 84;
     if (pastDate.get() === hidden) return;
     pastDate.set(hidden);
@@ -397,11 +414,22 @@ export default function FuelScreen() {
           ],
         }}
       />
-      <TabScroll key={widgetVisit} masthead={adaptive} automaticallyAdjustKeyboardInsets={adaptive} keyboardShouldPersistTaps={adaptive ? 'handled' : undefined} restoreTabsOnExit={adaptive} onScrollY={adaptive ? undefined : onScrollY} refresh={{ refreshing, refresh }}>
+      {/* iOS includes the floating bars in its adjusted inset. Allow scrollTo
+          to use that space even when the content itself fits the viewport. */}
+      <TabScroll
+        key={widgetVisit}
+        ref={diaryScroll}
+        masthead={adaptive}
+        scrollToOverflowEnabled={adaptive}
+        automaticallyAdjustKeyboardInsets={adaptive}
+        keyboardShouldPersistTaps={adaptive ? 'handled' : undefined}
+        restoreTabsOnExit={adaptive}
+        onScrollY={onScrollY}
+        refresh={{ refreshing, refresh }}>
         <View>
         {adaptive ? (
           <>
-            <Masthead title="Fuel">
+            <Masthead title="Fuel" onLayout={(event) => { mastheadHeight.current = event.nativeEvent.layout.height; }}>
               <View style={[row, { flexWrap: 'wrap', flexShrink: 1, justifyContent: 'flex-end' }]}>
                 {!live ? <TextAction label="Today" onPress={() => useFuelStore.getState().select(todayKey)} /> : null}
                 <Pressable onPress={openMonth} accessibilityLabel={dayLine} accessibilityHint="Opens calendar" accessibilityRole="button" style={[row, { minHeight: 44 }]}>
@@ -530,6 +558,7 @@ export default function FuelScreen() {
             live={live}
             meals={diary}
             hasGroups={sections.length > 0}
+            revealPortion={revealPortion}
             showMeals={(show) => setDiaryDay(show ? selected : null)}
             renderEntry={(entry, adjust, adjusting) => (
               <EntryRow key={entry.id} compact adjust={adjust} adjusting={adjusting} log={entry} groups={groups} lateNight={lateNight} todayKey={todayKey} savedMealsByName={savedMealsByName} />

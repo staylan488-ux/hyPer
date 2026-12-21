@@ -1,6 +1,6 @@
 import { useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown, LinearTransition } from 'react-native-reanimated';
 
@@ -103,17 +103,28 @@ export function FuelOverview({ scope, totals, target, protein, goal, live, expan
   );
 }
 
-export function WholeDay({ logs, live, meals, showMeals, renderEntry, hasGroups }: {
+export function WholeDay({ logs, live, meals, showMeals, renderEntry, hasGroups, revealPortion }: {
   logs: FoodLog[];
   live: boolean;
   meals: boolean;
   showMeals: (show: boolean) => void;
   renderEntry: (log: FoodLog, adjust: (() => void) | undefined, adjusting: boolean) => ReactNode;
   hasGroups: boolean;
+  revealPortion: (bottom: number) => void;
 }) {
   const { c } = useBlancTheme();
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const editor = useRef<ComponentRef<typeof View>>(null);
+  // Measure once on opening, before typing can move the keyboard or
+  // change the editor's height. Ignore a row closed during measurement.
+  useLayoutEffect(() => {
+    const view = editor.current;
+    if (!editing || meals || !view) return;
+    view.measureInWindow((_x, y, _width, height) => {
+      if (editor.current === view && height > 0) revealPortion(y + height);
+    });
+  }, [editing, meals, revealPortion]);
   const periods = dayPeriods(logs);
   const large = useLargeText();
   return (
@@ -183,7 +194,7 @@ export function WholeDay({ logs, live, meals, showMeals, renderEntry, hasGroups 
                         <Animated.View key={entry.id} layout={shift}>
                           <Label style={{ paddingLeft: large ? 0 : 43 }}>{renderEntry(entry, adjust, adjusting)}</Label>
                           {adjusting && entry.food ? (
-                            <Animated.View entering={appear} exiting={blockExit}>
+                            <Animated.View ref={editor} entering={appear} exiting={blockExit}>
                               <QuickPortion
                                 key={entry.food_id + ':' + entry.servings}
                                 entry={entry}

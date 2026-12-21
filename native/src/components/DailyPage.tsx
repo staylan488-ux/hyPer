@@ -34,12 +34,16 @@ export function usePageHeight(withWorkoutBar = false) {
   return useWindowDimensions().height - pageTop - tabBarCover(accessory);
 }
 
-export function Masthead({ title, children }: { title: 'Today' | 'Train' | 'Fuel' | 'You'; children?: ReactNode }) {
+export function Masthead({ title, children, onLayout }: {
+  title: 'Today' | 'Train' | 'Fuel' | 'You';
+  children?: ReactNode;
+  onLayout?: ComponentProps<typeof View>['onLayout'];
+}) {
   const large = useLargeText();
   const day = useCurrentDayKey();
   const refreshing = useContext(TabRefreshing);
   return (
-    <View style={[pageInset, between, { minHeight: 60 }, large && { flexWrap: 'wrap', paddingVertical: 10 }]}>
+    <View onLayout={onLayout} style={[pageInset, between, { minHeight: 60 }, large && { flexWrap: 'wrap', paddingVertical: 10 }]}>
       <View style={row}>
         <BrandMark size={HEADER_MARK_SIZE} tight anchor={title === 'Today'} />
         <BlancText variant="section" accessibilityRole="header" style={editorial.masthead}>{title}</BlancText>

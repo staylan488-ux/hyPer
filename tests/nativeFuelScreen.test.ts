@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
-import { act, createElement, Fragment, type ComponentType, type PropsWithChildren, type ReactNode } from 'react';
+import { act, createElement, Fragment, useImperativeHandle, useLayoutEffect, type ComponentType, type PropsWithChildren, type ReactNode, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -97,7 +97,8 @@ const screen: { options?: { title?: string; unstable_headerRightItems?: () => He
 let root: Root | undefined;
 let host: HTMLDivElement;
 
-async function renderFuel({ adaptive = false, day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, spoken = false, milk = false, shake, coffee = false, copyAgain = false, meal = false, fuelModule, gapRow = Empty }: {
+async function renderFuel({ adaptive = false, day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, spoken = false, milk = false, shake, coffee = false, copyAgain = false, meal = false, fuelModule, gapRow = Empty, portion }: {
+  portion?: { bottom: number; workout: boolean; reduced: boolean; scrollTo: (position: { y: number; animated: boolean }) => void };
   adaptive?: boolean;
   day?: string;
   logged?: boolean;
@@ -139,10 +140,16 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
   const fuel = { selected: day, todayKey: TODAY, select, logs, groups: meal ? [ownMeal] : [], deleteEntry, restoreEntry, deleteGroup, copyToToday: vi.fn(async () => true) };
   let pastDate = false;
   const shared = { get: () => pastDate, set: (value: boolean) => { pastDate = value; } };
+  let offset = 0;
+  const scrollOffset = { get: () => offset, set: (value: number) => { offset = value; } };
   const dependencies = {
     '~/lib/adaptive': { adaptive },
     '~/components/DailyPage': {
-      Masthead: Wrap, Rule: Empty, pageInset: { marginHorizontal: 16 }, tap: (run: () => void) => run(),
+      Masthead: ({ children, onLayout }: PropsWithChildren<{ onLayout: (event: object) => void }>) => {
+        useLayoutEffect(() => { onLayout({ nativeEvent: { layout: { height: 60 } } }); }, [onLayout]);
+        return children;
+      },
+      Rule: Empty, pageInset: { marginHorizontal: 16 }, tap: (run: () => void) => run(),
       TextAction: (props: { label: string; onPress: () => void }) => { pressables[props.label] = props; return null; },
       MainAction: (props: CapsuleProps) => { capsules[props.title] = props; return null; },
     },
@@ -168,7 +175,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
       useWindowDimensions: () => ({ width: 402, height: 874, fontScale, scale: 3 }),
       View: Wrap,
     },
-    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: () => shared },
+    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: (initial: unknown) => initial === 0 ? scrollOffset : shared },
     'react-native-worklets': { scheduleOnRN: (set: (value: boolean) => void, value: boolean) => set(value) },
     '@/lib/nutritionLogUtils': logUtils,
     '@/lib/fuelSummary': fuelSummary,
@@ -196,16 +203,21 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     },
     '~/components/SwipeRow': { SwipeRow: Wrap },
     '~/components/TabScroll': {
-      TabScroll: ({ children, onScrollY }: PropsWithChildren<{ onScrollY: (y: number) => void }>) => {
+      TabScroll: ({ children, onScrollY, ref, scrollToOverflowEnabled }: PropsWithChildren<{
+        onScrollY: (y: number) => void;
+        ref?: Ref<unknown>;
+        scrollToOverflowEnabled?: boolean;
+      }>) => {
+        useImperativeHandle(ref, () => ({ scrollTo: portion?.scrollTo }));
         screen.scroll = onScrollY;
-        return createElement('div', { 'data-diary': true }, children);
+        return createElement('div', { 'data-diary': true, 'data-overflow': scrollToOverflowEnabled }, children);
       },
       scrolledFromRest: (y: number) => y,
-      tabBarCover: () => 0,
+      tabBarCover: (workout: boolean) => workout ? 139 : 83,
     },
     '~/components/UndoBar': { UndoBar: (props: UndoBarProps) => { undoBar.props = props; return null; } },
     '~/lib/workoutBar': {
-      useWorkoutBarShown: (select: (state: { shown: boolean }) => unknown) => select({ shown: false }),
+      useWorkoutBarShown: (select: (state: { shown: boolean }) => unknown) => select({ shown: !!portion?.workout }),
       useTabBarExpand: { getState: () => ({ expand: expandTabs }) },
     },
     zustand: { create: zustandCreate },
@@ -220,7 +232,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
       useFuelDay: () => ({ selected: day, loaded, status: loaded ? 'ready' : 'loading', logs: loaded ? fuel.logs : [], groups: fuel.groups }),
       useFuelStore: Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel }),
     },
-    '~/lib/accessibility': { ...silentAccessibility, useScreenReader: () => spoken },
+    '~/lib/accessibility': { ...silentAccessibility, useScreenReader: () => spoken, useReduceMotion: () => !!portion?.reduced },
     '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
     '~/lib/mealFolds': mealFolds,
     '~/lib/meals': meals,
@@ -239,6 +251,15 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     'expo-router': { ...dependencies['expo-router'], useIsFocused: () => true },
     'react-native-reanimated': {
       ...dependencies['react-native-reanimated'],
+      default: {
+        View: ({ children, ref }: PropsWithChildren<{ ref?: Ref<unknown> }>) => {
+          useImperativeHandle(ref, () => ({
+            measureInWindow: (measure: (x: number, y: number, width: number, height: number) => void) =>
+              measure(0, (portion?.bottom ?? 400) - 90, 330, 90),
+          }));
+          return children;
+        },
+      },
       LinearTransition: { duration: noop },
       FadeInDown: { duration: () => ({ withInitialValues: noop }) },
     },
@@ -287,6 +308,25 @@ describe('Adaptive diary', () => {
     dayPeriods: (logs: object[]) => { title: string; entries: object[] }[];
   }>('fuel/dayPeriods.ts', {
     'date-fns': dates, '@/lib/nutritionLogUtils': logUtils, '@/lib/nutritionMacros': macros, '~/lib/meals': meals,
+  });
+
+  it.each([
+    { workout: true, bottom: 768, reduced: false, offset: 0, target: 60 },
+    { workout: true, bottom: 768, reduced: false, offset: 112, target: 145 },
+    { workout: false, bottom: 768, reduced: false, offset: 0, target: null },
+    { workout: true, bottom: 735, reduced: false, offset: 112, target: null },
+    { workout: false, bottom: 820, reduced: true, offset: 112, target: 141 },
+  ])('reveals a covered editor at $bottom from offset $offset with workout=$workout', async ({ offset, target, ...layout }) => {
+    const scrollTo = vi.fn();
+    await renderFuel({ adaptive: true, portion: { ...layout, scrollTo } });
+    expect(host.querySelector('[data-diary]')?.getAttribute('data-overflow')).toBe('true');
+    act(() => screen.scroll!(offset));
+    const morning = Object.keys(pressables).find((label) => label.startsWith('Morning'))!;
+    await act(async () => pressables[morning].onPress!());
+    expect(host.querySelector('[data-portion]')).toBeTruthy();
+    await act(async () => pressables[morning].onPress!());
+    if (target !== null) expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: target, animated: !layout.reduced });
+    else expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it('opens the entire period in place, keeps entry edits and logs to the selected date', async () => {
