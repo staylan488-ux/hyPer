@@ -1,9 +1,12 @@
+import { adaptive } from '~/lib/adaptive';
+import { screenReaderRunning } from '~/lib/accessibility';
+import { presentChoices } from '~/lib/choices';
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { format, parseISO, startOfMonth } from 'date-fns';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -282,7 +285,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
                       selectTextOnFocus
                       // iOS skips selectTextOnFocus for a field focused as it appears: select
                       // the number once it has focus, so typing replaces it.
-                      onFocus={() => requestAnimationFrame(() => customField.current?.setSelection(0, customMetres.length))}
+                      onFocus={() => (!adaptive || screenReaderRunning()) && requestAnimationFrame(() => customField.current?.setSelection(0, customMetres.length))}
                       label="Distance"
                       unit="m"
                       value={customMetres}
@@ -779,7 +782,7 @@ function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
   // Closing an unsaved run says so, and offers what to do with it.
   const closeFinished = () => {
     if (saving) return;
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         title: 'Save this run?',
         // The tracker keeps a finished run for 7 days (FINISHED_RUN_RECOVERY_MAX_AGE_MS).

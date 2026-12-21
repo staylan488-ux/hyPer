@@ -1,8 +1,9 @@
+import { presentChoices } from '~/lib/choices';
 import { format, parseISO } from 'date-fns';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle } from '@/lib/activitySessions';
@@ -340,7 +341,7 @@ function MovementBlock({
       });
     }
     actions.push({ label: 'Remove movement', run: confirmRemove });
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         title: movement.name,
         options: [...actions.map((action) => action.label), 'Cancel'],
@@ -497,7 +498,7 @@ function Stats({ workout, activities }: { workout: HistoryWorkout; activities: P
         }
       });
     const menu = () =>
-      ActionSheetIOS.showActionSheetWithOptions(
+      presentChoices(
         { title: 'WHOOP stats', message: 'The activity returns to its day.', options: ['Remove stats', 'Cancel'], cancelButtonIndex: 1, destructiveButtonIndex: 0 },
         (index) => {
           if (index === 0) removeStats();
@@ -525,7 +526,7 @@ function Stats({ workout, activities }: { workout: HistoryWorkout; activities: P
   const suggested = searchWhoopForWorkout(workout, options).match?.session.id ?? null;
   const ordered = [...options].sort((a, b) => Number(b.id === suggested) - Number(a.id === suggested));
   const pick = () =>
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         title: 'Add stats from',
         message: 'Its strain and heart rate move onto this workout, and it leaves the day’s activities.',

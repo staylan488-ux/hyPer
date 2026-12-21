@@ -7,6 +7,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { HeroState } from '@/lib/todayModel';
 import { useAppStore } from '@/stores/appStore';
+import type { SplitDay } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Label } from '~/components/Label';
@@ -21,6 +22,8 @@ import { useStartSession } from '~/lib/session';
 import { useFinishedToday, type FinishedToday } from '~/lib/today';
 import { space, useBlanc } from '~/theme/blanc';
 import { openTrain } from '~/lib/openTrain';
+import { adaptive } from '~/lib/adaptive';
+import { FinishedCover, WorkoutPlan } from './DailyTraining';
 
 // Today's training in one card: a title, at most one quiet line, at most one
 // button. The shared todayHero rule (src/lib/todayModel), in few words. Shown
@@ -37,6 +40,7 @@ const TITLE_LINE = 44;
 export function PlanCard({
   hero,
   next,
+  upNext,
   fixedDays = false,
   place,
   seeded = false,
@@ -45,6 +49,7 @@ export function PlanCard({
 }: {
   hero: HeroState;
   next: string | null;
+  upNext?: SplitDay | null;
   /** A weekday is meaningful on a fixed schedule. In order promises only the next session. */
   fixedDays?: boolean;
   place: 'today' | 'train';
@@ -106,10 +111,10 @@ export function PlanCard({
       if (finished === undefined && !sayDone) return <View style={{ height: RECORD_HEIGHT, marginTop: top }} />;
       if (!finished) {
         title = 'Trained today';
-        detail = next ? `Next: ${next}` : null;
+        detail = next && !(adaptive && place === 'train' && upNext) ? `Next: ${next}` : null;
         break;
       }
-      return <FinishedCard record={finished} next={next} fixedDays={fixedDays} top={top} actions={actions} />;
+      return <FinishedCard record={finished} next={adaptive && place === 'train' && upNext ? null : next} fixedDays={fixedDays} top={top} actions={actions} />;
     }
     case 'flexible':
       title = 'Flexible mode';
@@ -133,6 +138,24 @@ export function PlanCard({
       break;
   }
 
+  if (adaptive) {
+    const upcoming = hero.kind === 'rest' ? upNext : null;
+    if (upcoming && place === 'train') {
+      action = { title: 'Start today', busy: starting === upcoming.id, onPress: () => void start(upcoming.id) };
+    }
+    return (
+      <WorkoutPlan
+        day={hero.kind === 'planned' ? hero.day : upcoming ?? undefined}
+        next={next}
+        place={place}
+        title={title}
+        detail={detail}
+        action={action}
+        actions={actions}
+        rest={hero.kind === 'rest'}
+      />
+    );
+  }
   // A seeded finished day keeps the record's place while History is read.
   const holdingRecord = hero.kind === 'done' && finished === undefined;
   const face = {
@@ -239,6 +262,12 @@ function FinishedCard({
   const nextName = !fixedDays && next && at >= 0 ? next.slice(at + 3) : next;
   const line = nextName ? `Next: ${nextName}` : null;
   const counted = total > 0 ? `${record.sets} of ${total} sets logged` : null;
+  const open = () => {
+    // History opens the month containing the workout.
+    selectHistoryDay(parseISO(record.day));
+    router.push({ pathname: '/train/past', params: { id: record.id } });
+  };
+  if (adaptive) return <FinishedCover record={record} actions={actions} next={nextName} open={open} />;
   return (
     <Animated.View key="record" entering={FadeIn.duration(220)}>
       <SessionCard
@@ -260,11 +289,7 @@ function FinishedCard({
         spoken={[record.title, length, 'Done', counted, line].filter(Boolean).join(', ')}
         hint="Opens the workout"
         actions={actions}
-        onPress={() => {
-          // The workout screen reads History's month: History moves to the record's day first.
-          selectHistoryDay(parseISO(record.day));
-          router.push({ pathname: '/train/past', params: { id: record.id } });
-        }}
+        onPress={open}
       />
     </Animated.View>
   );

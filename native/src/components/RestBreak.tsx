@@ -1,0 +1,231 @@
+import { useEffect, useState } from 'react';
+import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import { Pressable, useWindowDimensions, View } from 'react-native';
+import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
+
+import type { RestTimerSession } from '@/lib/restTimer';
+import { announce, speak, spokenClock, useLargeText, useReduceMotion } from '~/lib/accessibility';
+import { formatClock, formatSet } from '~/lib/format';
+import { adjustRest, pauseRest, restLeft, resumeRest, stopRest, useRestStore } from '~/lib/rest';
+import { REST_CONTROL_EXTEND_SECONDS as step } from '~/lib/restControls';
+import type { SessionModel } from '~/lib/session';
+import { answerRestAlerts, canOfferRestAlerts, scheduleRestEndNotification } from '~/platform/restNotifications';
+import { editorial, useBlanc } from '~/theme/blanc';
+import { roleScale } from '~/theme/textSize';
+
+import { BlancText } from './BlancText';
+import { CapsuleGroup } from './Capsule';
+import { between, MainAction, pageInset, row, Rule, tap, TextAction } from './DailyPage';
+import { useSecondClock } from './LiveClock';
+import { RollingText } from './RollingText';
+
+export type SetMoment = { id: string; weight: number; reps: number; text: string };
+
+function speakTime(prefix = '') {
+  const left = restLeft(useRestStore.getState().session, Date.now());
+  if (left !== null) announce(`${prefix}${spokenClock(left)} left`);
+}
+
+export function toggleRest() {
+  const status = useRestStore.getState().session?.status;
+  if (status === 'running') {
+    pauseRest();
+    speakTime('Rest paused, ');
+  } else if (status === 'paused') {
+    resumeRest();
+    speakTime('Rest resumed, ');
+  }
+}
+
+function useRestClock(rest: RestTimerSession) {
+  const paused = rest.status === 'paused';
+  const now = useSecondClock(!paused);
+  // The shared second tick can predate a resume by a fraction of a second.
+  const left = Math.min(rest.remainingSeconds, restLeft(rest, now) ?? 0);
+  return { paused, left, time: formatClock(left) };
+}
+
+/** Only the return control ticks while a movement is being dragged. */
+export function BackToRest({ rest, back }: { rest: RestTimerSession; back: () => void }) {
+  const c = useBlanc();
+  const { paused, left, time } = useRestClock(rest);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Back to rest, ${paused ? 'paused, ' : ''}${spokenClock(left)} left`}
+      onPress={() => tap(back)}
+      style={({ pressed }) => [row, { minHeight: 44, flexShrink: 1, flexWrap: 'wrap', alignContent: 'center', opacity: pressed ? 0.6 : 1 }]}>
+      <SymbolView name="chevron.left" size={15} weight="medium" tintColor={c.ink} />
+      <BlancText weight="500" size={19}>{paused ? 'Paused' : 'Rest'}</BlancText>
+      <BlancText variant="secondary" tone="graphite" style={{ fontVariant: ['tabular-nums'] }}>{time}</BlancText>
+    </Pressable>
+  );
+}
+
+function Countdown({ rest }: { rest: RestTimerSession }) {
+  const { width, fontScale } = useWindowDimensions();
+  const c = useBlanc();
+  const { paused, left, time } = useRestClock(rest);
+  const size = Math.floor(Math.min(42, (width - 48) / (time.length * 0.57 * roleScale('figure', fontScale))));
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${paused ? 'Rest paused' : 'Rest'}, ${spokenClock(left)} left`}
+      accessibilityHint={paused ? 'Resume rest' : 'Pause rest'}
+      onPress={() => tap(toggleRest)}
+      style={({ pressed }) => ({ alignItems: 'center', gap: 5, opacity: pressed ? 0.6 : 1 })}>
+      <BlancText variant="secondary" tone="graphite">{paused ? 'Paused' : 'Rest'}</BlancText>
+      <View style={[row, { gap: 14 }]}>
+        <SymbolView name={paused ? 'play.fill' : 'pause.fill'} size={17} tintColor={c.graphite} />
+      <RollingText
+        variant="figure"
+        tone={paused ? 'graphite' : 'ink'}
+        style={[editorial.figure(size), { textAlign: 'center' }]}
+        spoken={false}>
+        {time}
+      </RollingText>
+      </View>
+    </Pressable>
+  );
+}
+
+export function RestAdjustment({ rest, size = 'regular' }: { rest: RestTimerSession; size?: 'regular' | 'large' }) {
+  const c = useBlanc();
+  const { left } = useRestClock(rest);
+  const button = (subtract: boolean) => {
+    const disabled = subtract ? left <= step : left === 0;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${subtract ? 'Subtract' : 'Add'} ${step} seconds`}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => tap(() => {
+          adjustRest(subtract ? -step : step);
+          speakTime();
+        })}
+        style={({ pressed }) => ({
+          minHeight: 44, width: 46, flexGrow: size === 'large' ? 1 : 0,
+          alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1,
+        })}>
+        <SymbolView name={subtract ? 'minus' : 'plus'} size={16} weight="medium" tintColor={disabled ? c.upcoming : c.ink} />
+      </Pressable>
+    );
+  };
+  return (
+    <CapsuleGroup size={size}>
+      {button(true)}
+      <BlancText accessible={false} variant="headline" size={size === 'large' ? 17 : 16} weight="500" style={{ alignSelf: 'center', paddingVertical: 10 }}>
+        {step} s
+      </BlancText>
+      {button(false)}
+    </CapsuleGroup>
+  );
+}
+
+/** A rest belongs to the live workout, including changes from the lock screen. */
+export function RestBreak({ rest, session, next, moment, showList }: {
+  rest: RestTimerSession;
+  session: SessionModel;
+  next: string;
+  moment: SetMoment | null;
+  showList: () => void;
+}) {
+  const c = useBlanc();
+  const reduced = useReduceMotion();
+  const large = useLargeText();
+  const logged = rest.loggedSetId ? session.sets.find((set) => set.id === rest.loggedSetId && set.completed) : null;
+  const movement = logged ? session.movements.find((item) => item.exerciseId === logged.exercise_id) : null;
+  const position = logged && movement ? movement.sets.findIndex((set) => set.id === logged.id) + 1 : 0;
+  const outcome = logged && moment && logged.id === moment.id && logged.weight === moment.weight && logged.reps === moment.reps
+    ? moment.text : 'Logged';
+  const current = session.current;
+  const label = current ? `Set ${current.setNumber} of ${current.movement.sets.length}` : 'Workout';
+  const name = current?.movement.name ?? (session.movements.length ? 'All sets logged' : 'Add a movement');
+  return (
+    <Animated.View exiting={FadeOut.duration(100)} style={[pageInset, { flexGrow: 1, gap: 14, paddingBottom: 12 }]}>
+      <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 20, paddingVertical: 16 }}>
+        {logged && movement ? (
+          <Animated.View entering={FadeIn.delay(reduced ? 0 : 145).duration(170)}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={speak('Edit ' + movement.name + ', set ' + position + ', ' + formatSet(logged.weight, logged.reps) + ', ' + outcome)}
+              onPress={() => tap(() => router.push({ pathname: '/movement', params: { id: movement.exerciseId, edit: logged.id } }))}
+              style={({ pressed }) => [row, { minHeight: 44, opacity: pressed ? 0.6 : 1 }]}>
+              <SymbolView name="checkmark" size={15} tintColor={c.ink} />
+              <BlancText variant="secondary" tone="graphite" style={{ flexShrink: 1 }}>
+                {movement.exerciseId === current?.movement.exerciseId ? 'Set ' + position : movement.name} · {formatSet(logged.weight, logged.reps)}
+              </BlancText>
+              <SymbolView name="chevron.right" size={12} tintColor={c.graphite} />
+            </Pressable>
+          </Animated.View>
+        ) : null}
+        <Animated.View
+          entering={reduced ? FadeIn.duration(150) : FadeInDown.delay(95).duration(285)}
+          style={{ alignItems: 'center', gap: 24 }}>
+          <Countdown rest={rest} />
+          <View style={[row, { flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' }]}>
+            <RestAdjustment rest={rest} />
+            <MainAction title="End rest" onPress={() => {
+              stopRest();
+              announce('Rest ended');
+            }} />
+          </View>
+        </Animated.View>
+        <RestAlerts />
+      </View>
+      <Animated.View entering={FadeIn.delay(reduced ? 0 : 135).duration(195)}>
+        <Rule />
+        <View style={[between, { minHeight: 100, paddingVertical: 14, columnGap: 16 }, large && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={speak([current && 'Next', name, label, next].filter(Boolean).join(', '))}
+            accessibilityHint={current ? 'Shows sets, note and swap' : 'Shows movements'}
+            onPress={() => tap(current ? () => router.push({ pathname: '/movement', params: { id: current.movement.exerciseId } }) : showList)}
+            style={({ pressed }) => [
+              { minHeight: 44, justifyContent: 'center', gap: 5, opacity: pressed ? 0.6 : 1 },
+              large ? { width: '100%' } : { flex: 1 },
+            ]}>
+            <View style={row}>
+              <BlancText weight="500" style={{ flexShrink: 1 }}>{current ? 'Next · ' : ''}{name}</BlancText>
+              <SymbolView name="chevron.right" size={11} tintColor={c.graphite} />
+            </View>
+            {current ? <BlancText variant="secondary" tone="graphite">{[label, next].filter(Boolean).join(large ? '\n' : ' · ')}</BlancText> : null}
+          </Pressable>
+          {current ? (
+            <TextAction label={session.movements.length > 1 ? 'Reorder' : 'Workout'} symbol="list.bullet" onPress={showList} />
+          ) : null}
+        </View>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+function RestAlerts() {
+  const [offer, setOffer] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void canOfferRestAlerts().then((show) => { if (active) setOffer(show); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const answer = (allow: boolean) => {
+    setOffer(false);
+    void answerRestAlerts(allow).then((granted) => {
+      const rest = useRestStore.getState().session;
+      if (granted && rest?.status === 'running') {
+        return scheduleRestEndNotification(rest.endsAt, rest.nextUpLabel);
+      }
+    }).catch(() => {});
+  };
+  if (!offer) return null;
+  return (
+    <Animated.View entering={FadeIn.duration(150)} style={{ alignItems: 'center' }}>
+      <BlancText variant="secondary" tone="graphite" style={{ textAlign: 'center' }}>Get a rest alert when your phone is locked?</BlancText>
+      <View style={[row, { gap: 24, flexWrap: 'wrap', justifyContent: 'center' }]}>
+        <TextAction label="Not now" onPress={() => answer(false)} />
+        <TextAction label="Enable alerts" onPress={() => answer(true)} />
+      </View>
+    </Animated.View>
+  );
+}

@@ -62,6 +62,7 @@ const weekRead = {
 /** Upper A on Friday, November 6 at 1:17 AM: nine sets planned. */
 function finished(sets: number, beat: number): FinishedSummary {
   return {
+    workoutId: 'upper-a-friday',
     dayName: 'Upper A',
     startedAt: new Date(2026, 10, 6, 1, 17),
     finishedAt: new Date(2026, 10, 6, 2, 9),
@@ -78,7 +79,7 @@ function finished(sets: number, beat: number): FinishedSummary {
 let root: Root;
 let host: HTMLDivElement;
 
-async function open() {
+async function open(adaptive = false) {
   const { default: SessionDone } = loadNativeModule<{ default: () => ReactNode }>(
     'app/session-done.tsx',
     {
@@ -94,6 +95,8 @@ async function open() {
       '@/stores/authStore': { useAuthStore: create(() => ({ user })) },
       '~/components/BlancText': { BlancText: Text },
       '~/components/Capsule': { Capsule },
+      '~/components/DailyPage': { Headline: Text, Rule: View, MainAction: Capsule },
+      '~/lib/adaptive': { adaptive },
       '~/components/Label': { Label: View },
       '~/components/Tally': { Tally },
       '~/lib/accessibility': silentAccessibility,
@@ -145,6 +148,15 @@ describe('Session complete\'s title and line', () => {
     summary = finished(5, 0);
     await open();
     expect(spanNamed('5 of 9 sets · Friday, November 6 · 1:17 AM')).toBeDefined();
+    expect(host.textContent).not.toContain('complete');
+  });
+
+  it('keeps the exact count and date on the adaptive summary after a partial session', async () => {
+    summary = finished(5, 0);
+    await open(true);
+    expect(spanNamed('5 of 9 sets')).toBeDefined();
+    expect(spanNamed('Fri, Nov 6')).toBeDefined();
+    expect(spanNamed('Started at 1:17 AM')).toBeDefined();
     expect(host.textContent).not.toContain('complete');
   });
 
@@ -256,6 +268,63 @@ describe('Session complete\'s records', () => {
     summary = finished(9, 0);
     await open();
     expect(host.textContent).not.toContain('record');
+  });
+});
+
+describe('Today after finishing', () => {
+  it('only features a result that still matches the saved workout and its corrected sets', async () => {
+    const bench = { exercise_id: 'bench', weight: 185, reps: 6 };
+    const pull = { exercise_id: 'pullup', weight: 0, reps: 14 };
+    summary = {
+      ...finished(2, 1),
+      records: [
+        { exerciseId: 'bench', name: 'Bench Press', kind: 'max', set: { weight: 185, reps: 6 } },
+        { exerciseId: 'pullup', name: 'Pull-up', kind: 'reps', set: { weight: 0, reps: 14 } },
+      ],
+    };
+    const record = { id: summary.workoutId, title: 'Upper A', minutes: 52, marks: summary.marks, sets: 2, logged: [bench, pull] };
+    const { FinishedCover } = loadNativeModule<{
+      FinishedCover: (props: { record: typeof record; next: null; open: () => void }) => ReactNode;
+    }>('components/DailyTraining.tsx', {
+      'expo-router': {},
+      'expo-symbols': { SymbolView: View },
+      'react-native': { View, Pressable: View, useWindowDimensions: () => ({ width: 402, fontScale: 1 }) },
+      'react-native-reanimated': { default: { View }, FadeIn: { duration: () => undefined } },
+      '@/lib/movementHistory': { estimatedMax },
+      '~/lib/accessibility': silentAccessibility,
+      '~/lib/finished': { useFinishedStore: create(() => ({ summary })) },
+      '~/lib/format': format,
+      '~/lib/openTrain': {},
+      '~/lib/rest': {},
+      '~/theme/blanc': { useBlanc: () => ({}), editorial: { figure: () => ({}) }, figureLead: () => 0 },
+      '~/theme/textSize': { roleScale: () => 1 },
+      './BlancText': { BlancText: Text },
+      '~/lib/motion': {},
+      './DailyPage': {
+        ActionLine: ({ children, action }: { children: ReactNode; action: ReactNode }) => createElement(View, null, children, action),
+        moveActions: () => ({}), Headline: Text, MainAction: Capsule,
+      },
+      './LiveClock': {},
+      './RollingText': { RollingText: Text },
+      './Tally': { Tally },
+    }, { compile: true });
+    const show = async (change: Partial<typeof record>) => {
+      await act(async () => root.render(createElement(FinishedCover, { record: { ...record, ...change }, next: null, open: vi.fn() })));
+    };
+    await show({});
+    expect(spanNamed('New estimated max')).toBeDefined();
+    expect(spanNamed('222')).toBeDefined();
+    expect(host.textContent).toContain('185 lb × 6');
+    await show({ logged: [{ ...bench, weight: 175 }, pull] });
+    expect(spanNamed('222')).toBeUndefined();
+    expect(spanNamed('New rep record')).toBeDefined();
+    expect(spanNamed('14')).toBeDefined();
+    for (const change of [{ id: 'another-day' }, { sets: 1, logged: [bench] }, { logged: [{ ...bench, reps: 5 }, { ...pull, reps: 13 }] }]) {
+      await show(change);
+      expect(host.textContent).not.toContain('New');
+      expect(spanNamed((change.sets ?? record.sets) + ' of 9 sets · 52 min')).toBeDefined();
+      expect(host.textContent).toContain('View summary');
+    }
   });
 });
 

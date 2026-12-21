@@ -33,6 +33,7 @@ import {
   readRestTimerSession,
   resumeRestTimerSession,
   saveRestTimerSession,
+  setRestTimerDuration,
   syncRestTimerSession,
   type RestTimerSession,
 } from '@/lib/restTimer';
@@ -50,6 +51,7 @@ import {
 import { addRestControlListener, markRestControlsApplied, pendingRestControls } from '../../modules/hyper-activity';
 
 import { announce } from './accessibility';
+import { adaptive } from './adaptive';
 import { haptics } from './haptics';
 import { applyRestControls } from './restControls';
 import { liveSessionModel } from './session';
@@ -108,10 +110,10 @@ export function relabelRest(label: string) {
 }
 
 /** Starts a rest at the movement's length, replacing any rest in progress. */
-export function startRest(exerciseId: string | null) {
+export function startRest(exerciseId: string | null, loggedSetId?: string) {
   const workoutId = useAppStore.getState().currentWorkout?.id;
   if (!workoutId) return;
-  commit(createRestTimerSession(workoutId, restSecondsFor(exerciseId), new Date(), { exerciseId, nextUpLabel: nextUpLabel() }));
+  commit(createRestTimerSession(workoutId, restSecondsFor(exerciseId), new Date(), { exerciseId, loggedSetId, nextUpLabel: nextUpLabel() }));
 }
 
 export function pauseRest() {
@@ -129,14 +131,24 @@ export function extendRest(seconds: number) {
   if (session && session.status !== 'completed') commit(extendRestTimerSession(session, seconds));
 }
 
+/** A quick adjustment only applies to this rest. Leave ending it to End rest,
+ * even when the second ticks over between drawing the button and tapping it.
+ */
+export function adjustRest(seconds: number) {
+  const { session } = useRestStore.getState();
+  if (!session) return;
+  const next = setRestTimerDuration(session, session.durationSeconds + seconds);
+  if (next && next !== session) commit(next);
+}
+
 /** Ends the rest now: End rest, or the workout finishing. */
 export function stopRest() {
   commit(null);
 }
 
 /**
- * Sets a movement's rest length and keeps it for that movement. A rest in
- * progress starts over, running, at the new length.
+ * Save the movement's default. Adaptive counts time already rested toward
+ * the new length, even when the person is changing it while paused.
  */
 export function setRestLength(exerciseId: string | null, seconds: number) {
   const userId = useAuthStore.getState().user?.id;
@@ -144,9 +156,15 @@ export function setRestLength(exerciseId: string | null, seconds: number) {
   if (userId && exerciseId) useRestStore.setState({ prefs: saveRestPreference(userId, exerciseId, seconds) });
   else useRestStore.setState({ chosen: seconds });
   if (session && session.status !== 'completed') {
+    if (adaptive) {
+      const next = setRestTimerDuration(session, seconds);
+      if (next !== session) commit(next);
+      return;
+    }
     commit(
       createRestTimerSession(session.workoutId, seconds, new Date(), {
         exerciseId: session.exerciseId ?? exerciseId,
+        loggedSetId: session.loggedSetId,
         nextUpLabel: session.nextUpLabel ?? nextUpLabel(),
       }),
     );

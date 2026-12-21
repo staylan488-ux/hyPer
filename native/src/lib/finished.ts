@@ -13,6 +13,7 @@ import type { SessionModel } from './sessionModel';
 import { countTargets, sessionTargets } from './setTargets';
 
 export type FinishedSummary = {
+  workoutId: string;
   dayName: string;
   savedQuickStart?: boolean;
   startedAt: Date;
@@ -71,6 +72,7 @@ export function summarize(
     }
   }
   return {
+    workoutId: session.workoutId,
     dayName: session.dayName,
     startedAt: startedAt ?? finishedAt,
     finishedAt,

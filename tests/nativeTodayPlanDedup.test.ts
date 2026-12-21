@@ -511,6 +511,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
     ({ default: TabsLayout } = loadNativeModule<{ default: () => ReactNode }>(
       'app/(tabs)/_layout.tsx',
       {
+        '~/lib/adaptive': { adaptive: false },
         'expo-router': { useSegments: () => segmentsStore((state) => state.segments) },
         'expo-router/native-tabs': { NativeTabs },
         '@/hooks/useNativeHealthSync': { useNativeHealthSync: noop },

@@ -11,6 +11,7 @@ import {
   REST_TIMER_STORAGE_KEY,
   resumeRestTimerSession,
   saveRestTimerSession,
+  setRestTimerDuration,
   shouldKeepRestAlertsOnUnmount,
   syncRestTimerSession,
 } from '@/lib/restTimer';
@@ -51,6 +52,19 @@ describe('restTimer helpers', () => {
     const resumed = resumeRestTimerSession(paused, new Date('2026-03-10T12:01:00.000Z'));
     expect(resumed.status).toBe('running');
     expect(getRestTimerRemainingSeconds(resumed, new Date('2026-03-10T12:01:20.000Z'))).toBe(50);
+  });
+
+  it('keeps the logged set available after resuming, extending and restoring a break', () => {
+    const storage = createMemoryStorage();
+    const start = new Date('2026-03-10T12:00:00Z');
+    const session = createRestTimerSession('workout-1', 90, start, { loggedSetId: 'row-3' });
+    const paused = pauseRestTimerSession(session, new Date('2026-03-10T12:00:05Z'));
+    const now = new Date('2026-03-10T12:00:20Z');
+    const resumed = resumeRestTimerSession(paused, now);
+    expect(resumed.startedAt).not.toEqual(session.startedAt);
+    saveRestTimerSession(extendRestTimerSession(resumed, 30, now), storage);
+    expect(readRestTimerSession(storage)?.loggedSetId).toBe('row-3');
+    expect(createRestTimerSession('workout-1', 90, now).loggedSetId).toBeUndefined();
   });
 
   it('round-trips timer state through storage', () => {
@@ -116,6 +130,45 @@ describe('restTimer helpers', () => {
     expect(shouldKeepRestAlertsOnUnmount(pauseRestTimerSession(running, now), 'workout-1', 'workout-1')).toBe(false);
     expect(shouldKeepRestAlertsOnUnmount(syncRestTimerSession(running, new Date('2026-03-10T12:02:00.000Z')), 'workout-1', 'workout-1')).toBe(false);
     expect(shouldKeepRestAlertsOnUnmount(createRestTimerSession('workout-2', 90, now), 'workout-1', 'workout-1')).toBe(false);
+  });
+});
+
+describe('changing an active rest length', () => {
+  const start = new Date('2026-12-17T15:49:00.000Z');
+  const at = (seconds: number) => new Date(start.getTime() + seconds * 1000);
+  const original = createRestTimerSession('legs', 120, start, {
+    exerciseId: 'machine-crunch', loggedSetId: 'set-1', nextUpLabel: 'Machine Crunch · set 2',
+  });
+
+  it('takes 1:54 to 0:54 in two taps without rounding away a fraction of a second', () => {
+    const shorter = setRestTimerDuration(original, 90, at(6.1))!;
+    const result = setRestTimerDuration(shorter, 60, at(6.7))!;
+    expect(result).toEqual({ ...original, durationSeconds: 60, remainingSeconds: 54, endsAt: at(60).toISOString() });
+    expect(getRestTimerRemainingSeconds(result, at(8))).toBe(52);
+    expect(syncRestTimerSession(result, at(60)).status).toBe('completed');
+    expect(extendRestTimerSession(shorter, 30, at(6.7)).endsAt).toBe(original.endsAt);
+  });
+
+  it('keeps a paused rest paused across a save and resume, then counts only time actually rested', () => {
+    const storage = createMemoryStorage();
+    const paused = pauseRestTimerSession(original, at(6));
+    const changed = setRestTimerDuration(paused, 60, at(53))!;
+    saveRestTimerSession(changed, storage);
+    const restored = readRestTimerSession(storage)!;
+    expect(restored).toEqual({ ...paused, durationSeconds: 60, remainingSeconds: 54 });
+    const running = resumeRestTimerSession(restored, at(80));
+    expect(running.endsAt).toBe(at(134).toISOString());
+    expect(setRestTimerDuration(running, 30, at(87))?.remainingSeconds).toBe(17);
+  });
+
+  it('detects when a shorter preset would already be over and never revives an expired timer', () => {
+    expect(setRestTimerDuration(original, 60, at(60))).toBeNull();
+    expect(setRestTimerDuration(pauseRestTimerSession(original, at(63)), 60, at(88))).toBeNull();
+    expect(setRestTimerDuration(original, 60, at(59))?.remainingSeconds).toBe(1);
+    expect(setRestTimerDuration(original, 180, at(120))).toBe(original);
+    expect(extendRestTimerSession(original, 30, at(121))).toBe(original);
+    const done = syncRestTimerSession(original, at(121));
+    expect(setRestTimerDuration(done, 180, at(122))).toBe(done);
   });
 });
 

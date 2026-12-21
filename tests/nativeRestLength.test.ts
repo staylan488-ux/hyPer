@@ -80,21 +80,23 @@ const figureLead = vi.fn((_text: string, _size: number, opts?: { tabular?: boole
 let root: Root;
 let host: HTMLDivElement;
 
-async function open({ realChip = false, focused = true } = {}) {
+async function open({ realChip = false, focused = true, adaptive = false } = {}) {
   const useRestStore = create(() => ({ session: rest, prefs: {}, chosen: null }));
   stop.mockImplementation(() => useRestStore.setState({ session: null }));
   const { default: RestSheet } = loadNativeModule<{ default: () => ReactNode }>(
     'app/rest.tsx',
     {
       'expo-router': { router: { back: close }, useNavigation: () => ({ isFocused: () => focused }) },
-      'react-native': { Alert: { prompt, alert: vi.fn() }, ScrollView: View, View },
+      'react-native': { Alert: { prompt, alert: vi.fn() }, ScrollView: View, View, useWindowDimensions: () => ({ width: 393, fontScale: 1 }) },
       '@/lib/restTimer': restTimer,
       '~/components/BlancText': { BlancText: Text },
       '~/components/Capsule': { Capsule },
       '~/components/Chip': { Chip: realChip ? RealChip : Chip },
+      '~/components/RestBreak': { RestAdjustment: () => createElement('span', null, 'Adjust this rest') },
       '~/components/RollingText': { RollingText },
       '~/components/SheetHeader': { SheetHeader: () => null },
       '~/lib/accessibility': silentAccessibility,
+      '~/lib/adaptive': { adaptive },
       '~/lib/format': format,
       '~/lib/haptics': { haptics: { error: vi.fn(), select: vi.fn(), tap: vi.fn() } },
       '~/lib/rest': {
@@ -243,6 +245,16 @@ describe('the rest sheet\'s length track', () => {
 });
 
 describe('the rest sheet\'s timer', () => {
+  it('replaces the add-only action with the shared adjustment during an Adaptive rest', async () => {
+    rest = { status: 'paused', exerciseId: 'row' };
+    left = 54;
+    await open({ adaptive: true });
+    expect(host.textContent).toContain('Adjust this rest');
+    expect(host.textContent).not.toContain('+30 s');
+    expect(host.textContent).toContain('Resume');
+    expect(host.textContent).toContain('End rest');
+  });
+
   it('shows zero as a running rest ends, then steps aside once', async () => {
     vi.useFakeTimers();
     rest = { status: 'running', exerciseId: 'row' };

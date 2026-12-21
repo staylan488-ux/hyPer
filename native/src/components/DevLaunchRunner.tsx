@@ -1,18 +1,20 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
 
+import { buildPlanSchedule, savePlanSchedule } from '@/lib/planSchedule';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { summarize, useFinishedStore } from '~/lib/finished';
-import { useFuelStore } from '~/lib/fuel';
+import { today, useFuelStore } from '~/lib/fuel';
 import { checkFuelReminderSoon } from '~/lib/fuelReminder';
 import { receiveLaunchPress } from '~/lib/launchActions';
 import { setSkipped } from '~/lib/movement';
-import { startRest } from '~/lib/rest';
+import { startRest, stopRest, useRestStore } from '~/lib/rest';
 import { priorRecordsFor } from '~/lib/records';
 import { liveSessionModel, previousHistoryFor, previousStartsFor, previousTargetsFor, useFocusStore } from '~/lib/session';
 import { buildSessionModel } from '~/lib/sessionModel';
+import { useScheduleRevision } from '~/lib/today';
 import { useTargetsStore } from '~/lib/you';
 import { devScrollTrace, readDevLaunch } from '~/platform/devLaunch';
 import { isPreviewActive } from '~/platform/previewFlag';
@@ -48,13 +50,67 @@ export function DevLaunchRunner() {
       );
     }
 
+    if (action === 'previewSession' && isPreviewActive()) {
+      timers.push(setTimeout(() => {
+        const preview = () => useAuthStore.getState().user?.id === 'preview-user' && isPreviewActive();
+        const run = async () => {
+          const app = useAppStore.getState();
+          const day = app.activeSplit?.days[0];
+          if (!preview() || !day || app.currentWorkout?.id !== 'w_current') return;
+          await app.deleteWorkout('w_current');
+          if (!preview()) return;
+          const started = await app.startWorkout(day.id);
+          const current = liveSessionModel()?.current;
+          if (!preview() || !started || !current) throw new Error('Preview start failed');
+          const id = current.set.id;
+          await app.logSet(id, 87.5, 9, 8);
+          const saved = useAppStore.getState().currentWorkout?.sets.find((set) => set.id === id);
+          if (!preview() || !saved?.completed || saved.reps !== 9 || Number(saved.weight) !== 87.5) {
+            throw new Error('Preview set was not saved');
+          }
+          await app.completeWorkout();
+          if (useAppStore.getState().currentWorkout) throw new Error('Preview did not finish');
+          console.log('[previewSession] started, saved 87.5 × 9, finished');
+        };
+        void run();
+      }, 1700));
+    }
+
+    if (action === 'previewMovement' && isPreviewActive()) {
+      timers.push(setTimeout(() => {
+        const current = liveSessionModel()?.current;
+        if (current) router.push({ pathname: '/movement', params: { id: current.movement.exerciseId } });
+      }, 1450));
+    }
+
+    if (action === 'adaptiveLoop' && isPreviewActive()) {
+      // Exercise the same data changes as a save, end rest and finish. Never
+      // start or complete a session on the owner's account from this probe.
+      const preview = () => useAuthStore.getState().user?.id === 'preview-user' && isPreviewActive();
+      timers.push(setTimeout(() => {
+        if (!preview()) return;
+        const app = useAppStore.getState();
+        const current = liveSessionModel()?.current;
+        if (!current || app.currentWorkout?.id !== 'w_current') return;
+        const { id, exercise_id } = current.set;
+        void app.logSet(id, 80, 9, 8).then(() => {
+          if (preview() && useAppStore.getState().currentWorkout?.sets.some((set) => set.id === id && set.completed)) {
+            startRest(exercise_id, id);
+          }
+        });
+      }, 3100));
+      timers.push(setTimeout(() => {
+        if (preview() && useRestStore.getState().session?.workoutId === 'w_current') stopRest();
+      }, 5900));
+    }
+
     if (action === 'logSet' || action === 'logTwoSets') {
       const logNext = async () => {
         const workout = useAppStore.getState().currentWorkout;
         const next = workout?.sets.find((set) => !set.completed);
         if (!next) return;
         await useAppStore.getState().logSet(next.id, next.weight ?? 0, next.reps ?? 0, next.rpe ?? undefined);
-        startRest(next.exercise_id);
+        startRest(next.exercise_id, next.id);
       };
       timers.push(
         setTimeout(() => {
@@ -132,6 +188,31 @@ export function DevLaunchRunner() {
         setTimeout(() => {
           if (useAppStore.getState().currentWorkout) void useAppStore.getState().completeWorkout();
         }, 1200),
+      );
+    }
+
+    if (isPreviewActive() && (action === 'beforeWorkout' || action === 'restDay' || action === 'flexibleDay')) {
+      // Only the in-memory sample account starts midway through w_current.
+      // Pick weekdays relative to today so the same checks work on any date.
+      timers.push(
+        setTimeout(() => {
+          const app = useAppStore.getState();
+          const userId = useAuthStore.getState().user?.id;
+          const split = app.activeSplit;
+          if (userId !== 'preview-user' || !split || app.currentWorkout?.id !== 'w_current') return;
+          const first = (new Date().getDay() + (action === 'restDay' ? 1 : 0)) % 7;
+          const schedule = buildPlanSchedule(split, {
+            mode: action === 'flexibleDay' ? 'flex' : 'fixed',
+            startDate: today(),
+            weekdays: [0, 1, 3, 4].map((offset) => (first + offset) % 7),
+            firstWeekday: first,
+            flexDayIndex: 0,
+          });
+          void app.deleteWorkout('w_current').then(() => {
+            savePlanSchedule(userId, schedule);
+            useScheduleRevision.getState().bump();
+          });
+        }, 600),
       );
     }
 

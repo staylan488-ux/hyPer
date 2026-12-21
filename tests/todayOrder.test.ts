@@ -51,6 +51,20 @@ describe('Today’s order on this phone', () => {
     expect(next.todayOrderOf('user-1')).toEqual(['progress', 'training', 'fuel']);
   });
 
+  it('leads with food on rest days until someone chooses their own order, even the usual one', async () => {
+    vi.stubGlobal('localStorage', storage);
+    const page = await import('../native/src/lib/todayOrder');
+    const resting = page.todayOrderOf('new', true);
+    expect(resting).toEqual(['fuel', 'training', 'progress']);
+    expect(page.todayOrderOf('new')).toEqual(['training', 'fuel', 'progress']);
+    page.moveTodaySection('new', 'training', 0, resting);
+    expect(page.todayOrderOf('new', true)).toEqual(['training', 'fuel', 'progress']);
+    vi.resetModules();
+    const again = await import('../native/src/lib/todayOrder');
+    expect(again.todayOrderOf('new', true)).toEqual(['training', 'fuel', 'progress']);
+    expect(again.todayOrderOf('other', true)).toEqual(resting);
+  });
+
   it('is the usual order when what is kept cannot be read', async () => {
     vi.stubGlobal('localStorage', { getItem: () => '{not json', setItem: () => undefined });
     const { todayOrderOf } = await import('../native/src/lib/todayOrder');

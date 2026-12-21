@@ -106,6 +106,10 @@ const shown = () => host.textContent ?? '';
 
 async function open() {
   const { default: TodayScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/today/index.tsx', {
+    '~/lib/adaptive': { adaptive: false },
+    '~/components/DailyTraining': {},
+    '~/components/DailyPage': {},
+    '~/components/DailyFuel': {},
     'date-fns': dates,
     'expo-router': { router, Stack: { Screen: Empty } },
     'expo-symbols': { SymbolView },

@@ -16,6 +16,7 @@ const entry = loadNativeModule<{
   effortLabel: (rpe: number, scale: Scale) => string;
   useEffortScaleStore: { getState: () => { scale: Scale }; setState: (state: { scale: Scale }) => void };
 }>('lib/setEntry.ts', {
+  '~/lib/choices': { presentChoices: showActionSheetWithOptions },
   '@/lib/decimalText': decimalText,
   'react-native': { ActionSheetIOS: { showActionSheetWithOptions } },
   './haptics': { haptics: { tap: vi.fn(), select: vi.fn() } },

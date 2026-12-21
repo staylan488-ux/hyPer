@@ -5,6 +5,7 @@
 import * as Notifications from 'expo-notifications';
 import { Alert } from 'react-native';
 
+import { adaptive } from '~/lib/adaptive';
 import { isFuelReminderId } from '~/lib/fuelReminderPlan';
 
 /** One slot: scheduling again replaces the pending one. */
@@ -53,13 +54,18 @@ function explainRestAlerts(): Promise<boolean> {
   });
 }
 
-/** Ask once, the first time a rest runs, so the iOS prompt appears in context. */
-async function ensurePermission(): Promise<boolean> {
+// Adaptive explains this in the resting workout. Scheduling must never wait
+// for a person to answer, since a pause, extension or stop can come first.
+export async function canOfferRestAlerts() {
+  if (permissionRequested || deferredRecently()) return false;
   const status = await Notifications.getPermissionsAsync();
-  if (status.granted) return true;
-  if (permissionRequested || !status.canAskAgain || deferredRecently()) return false;
+  return !status.granted && status.canAskAgain && !permissionRequested;
+}
+
+export async function answerRestAlerts(allow: boolean) {
+  if (permissionRequested) return false;
   permissionRequested = true;
-  if (!(await explainRestAlerts())) {
+  if (!allow) {
     try {
       globalThis.localStorage?.setItem(DEFERRED_AT, String(Date.now()));
     } catch {
@@ -71,6 +77,14 @@ async function ensurePermission(): Promise<boolean> {
     ios: { allowAlert: true, allowSound: true, allowBadge: false },
   });
   return requested.granted;
+}
+
+/** Ask once, the first time a rest runs, so the iOS prompt appears in context. */
+async function ensurePermission(): Promise<boolean> {
+  const status = await Notifications.getPermissionsAsync();
+  if (status.granted) return true;
+  if (adaptive || permissionRequested || !status.canAskAgain || deferredRecently()) return false;
+  return answerRestAlerts(await explainRestAlerts());
 }
 
 // Schedule and cancel run in call order, so a pause right after a start can

@@ -1,5 +1,5 @@
+import { presentChoices } from '~/lib/choices';
 // Entering a set's numbers, the same way wherever a set is logged or edited.
-import { ActionSheetIOS } from 'react-native';
 import { create } from 'zustand';
 
 import { parseDecimalField } from '@/lib/decimalText';
@@ -101,7 +101,7 @@ export function setNumbers(weightText: string, repsText: string, bodyweight = fa
 export function chooseRpe(onChoose: (rpe: number | null) => void) {
   haptics.tap();
   if (useEffortScaleStore.getState().scale === 'rir') {
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         title: 'How many more reps could you have done?',
         message: 'Reps in reserve: 0 means nothing left, 2 means two more were possible.',
@@ -116,7 +116,7 @@ export function chooseRpe(onChoose: (rpe: number | null) => void) {
     );
     return;
   }
-  ActionSheetIOS.showActionSheetWithOptions(
+  presentChoices(
     {
       title: 'How hard was that set?',
       // The scale in words, for anyone new to RPE.
