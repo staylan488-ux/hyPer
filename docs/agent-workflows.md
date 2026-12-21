@@ -34,6 +34,6 @@ lead to good decisions.
 ## Handoffs
 
 Use [the current handoff](handoffs/current.md) only when resuming unfinished
-work; the [handoff template](handoffs/README.md) lists the useful fields.
-Remove superseded sections instead of archiving them; Git history keeps them.
-Do not add task history to AGENTS.md.
+work. Remove superseded lines instead of archiving them; Git history keeps them.
+Do not list merged work or per-PR checks there, and do not add task history to
+AGENTS.md.

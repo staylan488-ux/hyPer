@@ -179,7 +179,7 @@ The migrations cover the tables in `supabase/schema.sql`. The hosted database
 also holds things the repo doesn't: a `coach` schema of views, the
 `coach_reader` role and the `coach-data` function. The views are owned by
 `postgres` (which bypasses row-level security), so they keep working. Ask
-`coach-data` for one view after the cutover and confirm it still returns rows.
+`coach-data` for one view after a change here and confirm it still returns rows.
 The queries below only read.
 
 Any table the approval policy missed (expect no rows):
