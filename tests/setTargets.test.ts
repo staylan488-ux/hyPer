@@ -84,7 +84,38 @@ describe('set targets: when the weight goes up', () => {
     expect(figures(plan(100, [12, 9, 7]))).toEqual(['100×12', '100×10', '100×7']);
   });
 
-  it('still goes up early when every set would land in the range by the estimate', () => {
+  it('builds reps when a step would cost less than one rep, even if every set would stay in range', () => {
+    const range = { min: 6, max: 10 };
+    expect(figures(plan(270, [8, 7, 7], range))).toEqual(['270×9', '270×7', '270×7']);
+    expect(figures(plan(315, [7, 7, 7], range))).toEqual(['315×8', '315×7', '315×7']);
+    // A rating can bring the target up to ten without skipping straight to more weight.
+    expect(figures(plan(270, [8, 7, 7], range, [7, null, null]))).toEqual(['270×10', '270×7', '270×7']);
+  });
+
+  it('finishes the reps across the working sets before a small step, allowing for a drop across sets', () => {
+    const range = { min: 5, max: 8 };
+    expect(figures(plan(270, [8, 8, 7], range))).toEqual(['270×8', '270×8', '270×8']);
+    expect(figures(plan(270, [8, 7, 6], range))).toEqual(['270×8', '270×8', '270×6']);
+    expect(plan(270, [8, 8, 8], range)!.sets[0]!.weight).toBe(275);
+    const ready = plan(270, [10, 8, 6], range)!.sets[0]!;
+    expect(ready.weight).toBe(275);
+    expect(describeTarget(ready)).toBe('up 5 lb, 24 reps last time');
+    expect(plan(270, [10, 10, 4], range)!.sets[0]!.weight).toBe(270);
+  });
+
+  it('uses the learned increment for the same comparison across movements', () => {
+    // Both histories end at 135 × 10, but only one has a 2.5 lb step.
+    const today = '2026-11-24';
+    const latest = session('2026-11-20', 135, [10, 10]);
+    const fine = planMovementTargets({
+      history: [latest, session('2026-11-17', 132.5, [12, 12])], today, setCount: 2, range: RANGE,
+    });
+    expect(fine!.step).toBe(2.5);
+    expect(figures(fine)).toEqual(['135×11', '135×10']);
+    expect(figures(plan(135, [10, 10]))).toEqual(['140×8', '140×8']);
+  });
+
+  it('still goes up early at exactly one estimated rep when every set would land in the range', () => {
     const result = plan(200, [11, 11, 11]);
     expect(figures(result)).toEqual(['205×9', '205×9', '205×9']);
     expect(describeTarget(result!.sets[0]!)).toBe('up 5 lb, every set stays in range');
@@ -388,6 +419,20 @@ describe('set targets: set counts and weights', () => {
 describe('set targets during a session', () => {
   const targets = planMovementTargets({ history: [session('2026-10-30', 100, [10, 9, 8])], today: '2026-11-01', setCount: 3, range: RANGE });
 
+  it('follows a manual load change without copying an unexpectedly strong set across a flat plan', () => {
+    const flat = planMovementTargets({ history: [session('2026-12-12', 270, [8, 8, 8])], today: '2026-12-17', setCount: 3, range: { min: 5, max: 8 } });
+    expect(figures(flat)).toEqual(['275×6', '275×6', '275×6']);
+    const first = { weight: 270, reps: 10 };
+    const next = liveSetTarget(flat, [first], 2)!;
+    expect(next).toMatchObject({ weight: 270, reps: 9 });
+    expect(describeTarget(next)).toBe('one rep below set 1');
+    expect(liveSetTarget(flat, [first, { weight: 270, reps: 9 }], 3)).toMatchObject({ weight: 270, reps: 8 });
+    expect(liveSetTarget(flat, [first, { weight: 270, reps: 7 }], 3)).toMatchObject({ weight: 270, reps: 6 });
+    expect(liveSetTarget(flat, [{ ...first, rpe: 10 }], 2)?.reps).toBe(8);
+    expect(liveSetTarget(flat, [{ ...first, rpe: 8 }], 2)?.reps).toBe(10);
+    expect(liveSetTarget(flat, [{ weight: 280, reps: 1 }], 2)?.reps).toBe(1);
+  });
+
   it('keeps the plan while set 1 lands near its target', () => {
     expect(liveSetTarget(targets, [{ weight: 100, reps: 10 }], 2)).toMatchObject({ weight: 100, reps: 9, why: { kind: 'hold' } });
     expect(liveSetTarget(targets, [{ weight: 100, reps: 12 }], 2)).toMatchObject({ weight: 100, reps: 9 });
@@ -411,6 +456,9 @@ describe('set targets during a session', () => {
     expect(describeTarget(later!)).toBe('set 1 went 10 lb heavier');
     // A much lighter weight never asks for silly reps.
     expect(liveSetTarget(targets, [{ weight: 45, reps: 9 }], 2)).toMatchObject({ weight: 45, reps: 7 });
+    const changedAgain = liveSetTarget(targets, [{ weight: 100, reps: 11 }, { weight: 95, reps: 10 }], 3)!;
+    expect(changedAgain).toMatchObject({ weight: 95, reps: 9 });
+    expect(describeTarget(changedAgain)).toBe('set 2 went 5 lb lighter');
   });
 
   it('gives the first set its plan, and nothing for a set with no target', () => {

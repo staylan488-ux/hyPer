@@ -8,8 +8,9 @@
 // 1. One weight for every set of a movement that day.
 // 2. Go up in weight when set 1 has reached the top of the rep range and every
 //    set is still inside it (a step over a tenth of the weight asks for a few
-//    reps past the range first), or sooner when every set would still land in
-//    the range at the next weight by the app's own estimate (calculateE1RM).
+//    reps past the range first). A step costing at least one estimated rep
+//    can come sooner when every set would still land in the range. For a
+//    smaller step, reach the top in total reps across the working sets.
 // 3. Until then, add one rep to one set that is not yet at the top of the
 //    range. A set rated 2 or more reps in reserve adds its own reps on top:
 //    one at 2 in reserve, two at 3, three at 4 or more.
@@ -53,7 +54,7 @@ export type TargetWhy =
    * `first` when set 1 reaching the top is what earned it, `rated` (last
    * time's rating of set 1, as RPE) when the reps in reserve are.
    */
-  | { kind: 'more_weight'; step: number; allTop: boolean; top: number | null; first?: boolean; rated?: number }
+  | { kind: 'more_weight'; step: number; allTop: boolean; top: number | null; first?: boolean; rated?: number; total?: number }
   /** Every set is at the top, but the next weight is still too big a jump. */
   | { kind: 'past_top'; reps: number; nextWeight: number | null }
   /** Last session fell short: the same target again. */
@@ -61,7 +62,9 @@ export type TargetWhy =
   /** Match what was done last time: after two short sessions, or a break. A long break starts under it. */
   | { kind: 'match'; cause: 'missed_twice' | 'break' | 'long_break' }
   /** Moved during the session: to the weight in use today, or with how an earlier set went. */
-  | { kind: 'moved'; cause: 'weight' | 'reps'; off: number; /** Weight cause: how much heavier (+) or lighter (−) set 1 went. */ by?: number }
+  | { kind: 'moved'; cause: 'weight' | 'reps'; off: number; set?: number; /** Difference from the planned weight, in pounds. */ by?: number }
+  /** A strong or hard set resets the next ask, using the most recent effort at this weight. */
+  | { kind: 'moved'; cause: 'pace'; off: number; set: number; drop: number }
   /** No history on this movement: a light start worked out from `from`, a close relative the person has trained. */
   | { kind: 'first_time'; from: string }
   /**
@@ -314,17 +317,27 @@ function progress(base: Base, range: RepRange | null, step: number, options: Tar
     const firstIndex = base.findIndex((set) => set !== null);
     const first = base[firstIndex]!;
     const firstAble = able[firstIndex]!;
+    // Small increments clear the estimate almost immediately on heavy lifts.
+    // Give those steps the full rep budget first. As in sessionMet, extra
+    // reps on earlier sets can cover a later drop (10/8/6 counts as 8/8/8).
+    const firstLanding = landing[firstIndex] ?? 0;
+    const smallStep = firstAble.reps - firstLanding < 1 - EPSILON;
+    const early = allLand && !smallStep;
     const past = repsPastRange(weight, step, range);
-    const reachedTop = firstAble.reps >= range.max + past && able.every((set) => set === null || set.reps >= range.min + past);
-    if (allLand || reachedTop) {
+    const total = known.reduce((sum, set) => sum + set.reps, 0);
+    const reachedTop = smallStep
+      ? first.reps >= range.max && known.every((set) => set.reps >= range.min) && total >= known.length * range.max
+      : firstAble.reps >= range.max + past && able.every((set) => set === null || set.reps >= range.min + past);
+    if (early || reachedTop) {
       const allTop = known.every((set) => set.reps >= range.max);
-      const byRange = !allLand;
+      const byRange = !early;
       const why: TargetWhy = {
         kind: 'more_weight',
         step: round2(step),
         allTop,
         top: allTop || (byRange && first.reps >= range.max) ? range.max : null,
-        ...(byRange && !allTop && first.reps >= range.max ? { first: true } : {}),
+        ...(smallStep && !allTop ? { total } : {}),
+        ...(byRange && !smallStep && !allTop && first.reps >= range.max ? { first: true } : {}),
         ...(byRange && first.reps < range.max && first.rpe !== null ? { rated: first.rpe } : {}),
       };
       // Set 1 by the estimate less the margin, never under the range. When
@@ -332,7 +345,7 @@ function progress(base: Base, range: RepRange | null, step: number, options: Tar
       // from set 1 (the estimate alone overstates it) and may start under the
       // range for a session or two.
       const inRange = (estimate: number) => Math.min(range.max, Math.max(range.min, Math.floor(estimate - options.margin + EPSILON)));
-      const firstReps = inRange(landing[firstIndex] ?? 0);
+      const firstReps = inRange(firstLanding);
       return base.map((set, index) => {
         const estimate = landing[index];
         const could = able[index];
@@ -700,12 +713,13 @@ function foundTarget(done: NonNullable<LoggedSet>, from: number, range: RepRange
 /**
  * One set's target once part of the session is logged. `position` is 1-based.
  *
- * Later sets keep the planned drop from set to set, moved by how an earlier
+ * Later sets start with the planned drop from set to set, moved by how an earlier
  * set went (`options.follow`: set 1, or the latest set logged):
  * - on the planned weight, when it landed 2 or more reps off its target;
  * - on another weight (the person's call wins: one weight for the movement),
  *   always, at that weight. Converting by the estimate across a big weight
  *   change gave silly targets (70 × 1, 45 × 38) in the replay.
+ * The most recent effort at that weight can lower that estimate.
  */
 export function liveSetTarget(
   targets: MovementTargets | null | undefined,
@@ -727,15 +741,36 @@ export function liveSetTarget(
     const target = targets.sets[index];
     return set && target && set.reps > 0 && set.weight >= 0 ? [{ index, set, target }] : [];
   });
-  const anchor = options.follow === 'first' ? candidates.find((candidate) => candidate.index === 0) : candidates[candidates.length - 1];
-  if (!anchor) return planned;
+  const latest = candidates[candidates.length - 1];
+  if (!latest) return planned;
+  const first = candidates[0];
+  const anchor = options.follow === 'first' && first.index === 0 && Math.abs(first.set.weight - latest.set.weight) <= WEIGHT_TOLERANCE
+    ? first : latest;
   const off = anchor.set.reps - anchor.target.reps;
-  if (Math.abs(anchor.set.weight - anchor.target.weight) > WEIGHT_TOLERANCE) {
-    const by = round2(anchor.set.weight - anchor.target.weight);
-    return { weight: anchor.set.weight, reps: Math.max(1, planned.reps + off), why: { kind: 'moved', cause: 'weight', off, by } };
+  const changedWeight = Math.abs(anchor.set.weight - anchor.target.weight) > WEIGHT_TOLERANCE;
+  const adjusted = changedWeight || Math.abs(off) >= 2;
+  const reps = Math.max(1, planned.reps + (adjusted ? off : 0));
+
+  // A flat plan (e.g. 6/6/6) says little about repeating a surprise 10.
+  // Keep a larger planned drop. Otherwise leave one rep for fatigue, two
+  // after failure, or none when the person reported at least two in reserve.
+  const last = latest.set;
+  if (adjusted || last.reps < latest.target.reps || (last.rpe ?? 0) >= 9) {
+    const drop = last.rpe === 10 ? 2 : ratedReps(last.rpe) > 0 ? 0 : 1;
+    const limit = Math.max(1, last.reps - drop);
+    if (limit < reps) {
+      return {
+        weight: last.weight, reps: limit,
+        why: { kind: 'moved', cause: 'pace', off: last.reps - latest.target.reps, set: latest.index + 1, drop: last.reps - limit },
+      };
+    }
   }
-  if (Math.abs(off) >= 2) {
-    return { weight: planned.weight, reps: Math.max(1, planned.reps + off), why: { kind: 'moved', cause: 'reps', off } };
+  if (changedWeight) {
+    const by = round2(anchor.set.weight - anchor.target.weight);
+    return { weight: anchor.set.weight, reps, why: { kind: 'moved', cause: 'weight', off, by, set: anchor.index + 1 } };
+  }
+  if (adjusted) {
+    return { weight: planned.weight, reps, why: { kind: 'moved', cause: 'reps', off, set: anchor.index + 1 } };
   }
   return planned;
 }
@@ -774,6 +809,7 @@ export function describeTarget(target: SetTarget, scale: EffortWords = 'rir'): s
       return 'same as last time';
     case 'more_weight':
       if (why.allTop && why.top !== null) return `up ${pounds(why.step)}, every set reached ${why.top}`;
+      if (why.total !== undefined) return `up ${pounds(why.step)}, ${why.total} reps last time`;
       if (why.first && why.top !== null) return `up ${pounds(why.step)}, set 1 reached ${why.top}`;
       if (why.rated !== undefined) return `up ${pounds(why.step)}, ${ratedWords(why.rated, scale)}`;
       return `up ${pounds(why.step)}, every set stays in range`;
@@ -787,12 +823,13 @@ export function describeTarget(target: SetTarget, scale: EffortWords = 'rir'): s
       if (why.cause === 'long_break') return 'ease back in after a break';
       return why.cause === 'break' ? 'match last time after a break' : 'match last time';
     case 'moved':
+      if (why.cause === 'pace') return why.drop ? `${count(why.drop, 'rep')} below set ${why.set}` : `match set ${why.set}`;
       // Only the why: the figures themselves hold the weight and reps to aim for.
       if (why.cause === 'weight') {
         const by = why.by ?? 0;
-        return Math.abs(by) > WEIGHT_TOLERANCE ? `set 1 went ${pounds(Math.abs(by))} ${by > 0 ? 'heavier' : 'lighter'}` : 'follows set 1';
+        return Math.abs(by) > WEIGHT_TOLERANCE ? `set ${why.set ?? 1} went ${pounds(Math.abs(by))} ${by > 0 ? 'heavier' : 'lighter'}` : `follows set ${why.set ?? 1}`;
       }
-      return `set 1 came in ${count(Math.abs(why.off), 'rep', true)} ${why.off < 0 ? 'under' : 'over'}`;
+      return `set ${why.set ?? 1} came in ${count(Math.abs(why.off), 'rep', true)} ${why.off < 0 ? 'under' : 'over'}`;
     case 'first_time':
       return `light, from your ${why.from}`;
     case 'found':

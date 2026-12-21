@@ -86,6 +86,36 @@ function model(sets: WorkoutSet[]) {
 }
 
 describe('set targets in a live workout', () => {
+  it('asks for another rep on Leg Press using its own history and the swapped Hack Squat range', () => {
+    const leg = exercise('leg', 'Leg Press', 'Machine');
+    const session = buildSessionModel(workout(unlogged(leg)), {
+      split,
+      plan: {
+        id: 'legs', workout_id: 'workout-1', day_label: 'Legs A',
+        items: [{
+          exercise_id: leg.id, exercise_name: leg.name, order: 0, target_sets: 3,
+          target_reps_min: 5, target_reps_max: 8, notes: null, hidden: false,
+          substitutes_for: { exercise_id: 'hack', exercise_name: 'Hack Squat', notes: null },
+        }],
+      },
+    }, null)!;
+    const targets = sessionTargets(session, {
+      leg: [{ workoutId: 'w1', date: '2026-11-08', sets: [8, 8, 7].map((reps) => ({ weight: 270, reps })) }],
+      hack: [{ workoutId: 'w2', date: '2026-11-10', sets: [{ weight: 135, reps: 10 }] }],
+    });
+    const { set: first, movement } = session.current!;
+    const target = setTargetFor(first, movement.sets, targets)!;
+    expect(targetFigures(target, true)).toBe('270 lb × 8 reps');
+    const [, second, third] = movement.sets;
+    expect(targetLine(setTargetFor(third, movement.sets, targets)!)).toBe('Target · one more rep than last time');
+    const logged = [set(leg, 1, 270, 10, true), set(leg, 2, 270, 9, true), third];
+    const next = setTargetFor(second, logged, targets)!;
+    expect(targetFigures(next, true)).toBe('270 lb × 9 reps');
+    expect(targetLine(next)).toBe('Target · one rep below set 1');
+    expect(setTargetFor(third, logged, targets)).toMatchObject({ weight: 270, reps: 8 });
+    expect(countTargets(model(logged), targets)).toEqual({ hit: 2, total: 2 });
+  });
+
   it('gives each movement with history its targets, and none to a new one', () => {
     const session = model([...unlogged(press), ...unlogged(dip), ...unlogged(fresh)]);
     const targets = sessionTargets(session, history);
