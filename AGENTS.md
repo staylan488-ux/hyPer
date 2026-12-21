@@ -1,14 +1,16 @@
 # hyPer
 
 hyPer is an iPhone app for workout and nutrition tracking, written hyPer
-exactly. The app is React Native + Expo in native/, released as hyPer 2.0
-(bundle ID app.hyper.mobile). It reuses the stores, Supabase data access and
+exactly. The app is React Native + Expo in native/, on TestFlight as
+app.hyper.mobile. It reuses the stores, Supabase data access and
 training and nutrition rules in src; Supabase is the backend. See package.json
 and native/package.json for current dependency versions and commands.
 
 The React web app and its Capacitor iOS shell are retired and removed. src
 holds only code the app shares (lib, stores, hooks, types and preview sample
-data); screens and other UI belong in native/.
+data); screens and other UI belong in native/. site/ and cloudflare/ are the
+public pages at thehyper.app, and supabase/functions/mcp lets outside AI
+assistants read and log a user's data.
 
 ## Working rules
 
@@ -18,8 +20,9 @@ data); screens and other UI belong in native/.
 - Do not change auth flows or the database schema unless asked. Never commit
   .env files.
 - Local edits do not imply a release, a production write or a merge.
-- For a major redesign without an approved direction, propose 2–3 directions
-  before building. Work inside an approved direction needs no new approval.
+- For a redesign, say how you read the request in one sentence and get a yes,
+  then show one real moment in the app before spreading it. Work inside an
+  approved direction needs no new approval.
 
 ## Guides
 

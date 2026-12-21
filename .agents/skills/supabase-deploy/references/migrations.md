@@ -1,21 +1,20 @@
 # Migrations
 
-[supabase/migrations](../../../../supabase/migrations/) contains migrations with
-different replay characteristics. Some use unconditional `CREATE POLICY`, so
-they are not all idempotent. Inspect the exact pending migration and target state;
-do not replay the directory or assume an existing object can safely be replaced.
+Production's migration history does not match
+[supabase/migrations](../../../../supabase/migrations/): eight files from
+20260630 to 20260802 were applied by hand and never recorded, one recorded
+migration (20260906010000) is not in the repo, and the exercise-category one is
+recorded under another version. Never run `supabase db push` against it.
 
-For an explicitly requested schema change, prepare the scoped migration and
-verify its effects on the relevant queries, constraints, and row-level security.
-Establish which migrations the target has already applied before choosing the
-appropriate migration runner or reviewed SQL application method. Preserve that
-deployment history when applying SQL outside the migration runner.
+Some migrations are not idempotent (unconditional `CREATE POLICY`), so never
+replay the directory. For a requested change, read the target's
+`supabase_migrations.schema_migrations` first, then apply the one file inside a
+transaction that also inserts its history row. If that fails or its result is
+uncertain, inspect the state before retrying.
 
-[supabase/schema.sql](../../../../supabase/schema.sql) is a reference snapshot for
-reading; it is never replayed. The one-time production cutover scripts that
-copied these migrations for the SQL Editor were removed (Git history keeps
-them); applying production SQL through the dashboard is not the default.
+Production also holds a `coach` schema of views, the `coach_reader` role and the
+`coach-data` function, none of them in the repo. Check they still work after
+changing a table or its row-level security.
 
-Apply only to the verified authorized target. If an application fails or its
-result is uncertain, inspect the transaction and migration state before retrying.
-Do not assume partial application or blindly rerun a non-idempotent migration.
+[supabase/schema.sql](../../../../supabase/schema.sql) is a reference snapshot
+for reading; it is never replayed.

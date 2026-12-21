@@ -194,7 +194,7 @@ function checkLinks(file, source) {
   }
 }
 
-for (const relative of ['AGENTS.md', 'CLAUDE.md', 'docs/handoffs/README.md', 'docs/agent-workflows.md']) {
+for (const relative of ['AGENTS.md', 'CLAUDE.md', 'docs/handoffs/current.md', 'docs/agent-workflows.md']) {
   readDocument(path.join(root, relative));
 }
 const skills = [];

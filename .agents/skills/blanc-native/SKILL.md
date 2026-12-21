@@ -5,8 +5,8 @@ description: Build or change hyPer's React Native app in native/ with the approv
 
 # Blanc native app
 
-`native/` (Expo, Expo Router) is hyPer's iPhone app. Blanc is the approved
-design: do not explore new directions for native work.
+`native/` (Expo, Expo Router) is hyPer's iPhone app. Blanc is its current
+design. Look for a new direction only when the owner asks for one.
 
 This file holds what the code cannot tell you: the owner's decisions, traps
 that have cost time before, and how to check work in the simulator. For how a
@@ -19,11 +19,8 @@ feature works, read its code and tests. Do not add feature descriptions here.
   code imports its own files as `~/…`. `src` holds no UI. Before rebuilding a
   flow, read the shared rule in `src/lib` it uses and the tests that cover it.
 - [Platform swaps](../../../native/src/platform/) replace the shared modules that
-  need the phone. The shared file stays as the default for tests and
-  type-checks and must keep the exports shared code imports. Add a swap rather
-  than importing React Native into `src`, and mirror it in
-  `native/tsconfig.json` paths. `isNativeIOS()` means the retired Capacitor
-  shell and stays false here.
+  need the phone. Add a swap rather than importing React Native into `src`,
+  mirror it in `native/tsconfig.json` paths, and keep the shared file's exports.
 - Shared code that reacts to the app coming back or going away uses
   `@/lib/appVisibility`, never `document`.
 - Kept from the Capacitor app so the 2.0 update lost nothing: the sign-in
@@ -41,9 +38,6 @@ feature works, read its code and tests. Do not add feature descriptions here.
   ([accountData](../../../native/src/lib/accountData.ts)) and derive dates from
   that key. A ref written inline in JSX drops the memo around it; write it
   through a stable callback.
-- `native/modules/hyper-view` reads a view's real window frame from UIKit. React
-  Native's own measure does not know where iOS put an item inside a navigation
-  bar.
 - Preview mode is the default in development builds: the shared stores run on
   the in-memory sample backend. `EXPO_PUBLIC_HYPER_PREVIEW=0` with
   `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` uses the real
@@ -51,16 +45,8 @@ feature works, read its code and tests. Do not add feature descriptions here.
 - Two builds of one app ([app.config.js](../../../native/app.config.js)): the
   test app by default (`app.hyper.native`, installed beside the released app)
   and, with `HYPER_APP=release`, the released app (`app.hyper.mobile`).
-  Prebuild with `--clean` when switching variant. The URL scheme follows the
-  bundle ID iOS reports, never a hard-coded value.
-- The Live Activities, widgets and controls are SwiftUI in one widget
-  extension, added on prebuild by
-  [withHyperWidgets.js](../../../native/plugins/withHyperWidgets.js). Each
-  card's attributes have one definition, compiled into the module, the app and
-  the extension; ActivityKit matches the copies by name and fields. iOS runs a
-  Live Activity button's intent in the app's process, so those intents compile
-  into the app too. Intents that open the app compile into the app, never into
-  a pod. Prebuild with `--clean` after adding or removing extension files.
+- Prebuilds, widgets, Live Activities and native modules:
+  [native validation](../ship-ios/references/native-validation.md).
 - Notifications are local only: `enableRemoteNotifications: false` keeps push
   out of the entitlements.
 - The run screen draws its own top bar. A modal that shows and hides iOS's
@@ -173,24 +159,21 @@ Settled; do not reopen or "improve" them without being asked.
   figures; a note takes that line. After a log it says "Target hit" or
   "Beat target · +1 rep", and a missed target says nothing.
   A target is a floor: on a movement's last set the line opens "Target, or
-  more" (built 2026-11-13 from the audit, not yet seen by Sinan). What each
-  number rests on: [set targets](../../../docs/set-targets.md).
-- A movement never trained before (built 2026-11-18, first of the three
-  "no research needed" pieces Sinan picked; not yet seen by him): its line
-  opens "First time". With a close relative in his history set 1 starts light
+  more". What each number rests on:
+  [set targets](../../../docs/set-targets.md).
+- A movement never trained before: its line opens "First time". With a close
+  relative in his history set 1 starts light
   from it and the line names it; otherwise the line asks for a weight he
   could do the top of the range with. Each later set follows the set before
   it. A start is not a target: no "Target hit", and Session complete does not
   count it. Never start a movement from a machine's numbers.
-- "How to do it" (built 2026-11-18, second of the three pieces; not yet seen
-  by him): a folding section at the top of the movement sheet with the
+- "How to do it": a folding section at the top of the movement sheet with the
   setup, each rep and why. It starts open for a movement done fewer than
   three times and folded after that; his own fold or open stands until the
   app restarts. A study is named only where it is the reason for a cue, and a
   movement the lines cannot place has no section. Lines and sources:
   [how to do a movement](../../../docs/movement-how-to.md).
-- Add a movement and Add a superset on a live workout (built 2026-11-18,
-  third of the three pieces; not yet seen by him) open on up to three rows,
+- Add a movement and Add a superset on a live workout open on up to three rows,
   "Fits today" or "Pairs well", each with its muscle's week ("Hamstrings · 3
   of 8 sets so far this week"). A count and nothing else: no "behind", no
   "missed", no days. Past workouts and the program editor keep the plain
@@ -302,68 +285,33 @@ Settled; do not reopen or "improve" them without being asked.
   ([devLaunch](../../../native/src/platform/devLaunch.ts)), for example
   `xcrun simctl launch <udid> app.hyper.native -hyperRoute /train -hyperAction logSet`,
   then `xcrun simctl io <udid> screenshot <file>`. Check light and dark
-  (`xcrun simctl ui <udid> appearance dark`). `-hyperAction launch:snap-meal`
-  (or `launch:log-food`, `launch:train`) posts a press as iOS hands one over;
-  the simulator has no camera, so Snap a meal's camera screen says "The
-  camera isn’t available here." with its photo library button still working
-  (`-hyperRoute /food-camera` opens that screen alone). `-hyperAction
-  fuelReminder` sets a Fuel reminder a minute ahead and logs what iOS holds. A new local module (such as `hyper-launch`),
-  or a new Swift file in one, needs `pod install`, which prebuild runs.
+  (`xcrun simctl ui <udid> appearance dark`). devLaunch lists every
+  action.
   `-hyperGlassLevel off|faint|soft|full` compares the glass's strengths and
   `-hyperGlassStats YES` logs its frame rate.
 - Accessibility: `xcrun simctl ui <udid> content_size accessibility-extra-extra-extra-large`
   shows AX5 (`large` is the default) and `xcrun simctl ui <udid> increase_contrast enabled`
-  the contrast palette; check every changed screen at both and at the default.
-  VoiceOver can't be driven by a script in the simulator: use Accessibility
-  Inspector on the Mac, or VoiceOver on the phone.
+  the contrast palette. A script can't drive VoiceOver in the simulator: use
+  Accessibility Inspector on the Mac, or the phone.
 - Lock screen and Dynamic Island: a UI test presses Home
   (`XCUIDevice.shared.press(.home)`) or locks the simulator with the private
-  `pressLockButton` selector, then saves `XCUIScreen.main.screenshot()`. The
-  first rest brings iOS's notification prompt (tap Allow on SpringBoard), and
-  the card's first lock-screen showing asks "Allow Live Activities?". iOS can
-  take a while to redraw a card after its stale date, so a rest that ran out
-  with the app away may read 0:00 until the app returns.
+  `pressLockButton` selector, then saves `XCUIScreen.main.screenshot()`. A card's
+  buttons are SpringBoard elements. iOS can redraw a card late, so a rest that
+  ran out with the app away may read 0:00 until the app returns.
 - Runs: start a route with `xcrun simctl location <udid> start --speed=3.4
-  --interval=1 <lat,lon> <lat,lon> …` and pick Real GPS on the run screen
-  (sample mode defaults to a simulated route); `simctl location <udid> clear`
-  afterwards. `-hyperAction noWorkout` finishes the sample account's live
-  workout, so the run card shows alone on the lock screen. The card's
-  buttons are SpringBoard elements in a UI test (labels Split, Rest, Finish,
-  Tap again; the workout card's are Add 30 seconds and End rest).
-- Widgets: in a UI test, long-press an empty spot on the home screen, then
-  Edit, Add Widget, search "hyPer" and tap the result by coordinate (a label
-  match hits the app icon); a swipe on the size carousel can pick the
-  preview up and drop it on the home screen, so add one size at a time.
-- Request deadlines: start Metro with `EXPO_PUBLIC_HYPER_PREVIEW=0` and
-  `EXPO_PUBLIC_SUPABASE_URL` pointing at a local server that accepts connections
-  and never answers, then launch with `-hyperAction probeTimeout`. Metro should log
-  `status=0` after about 30 s.
-- Debug and Release builds share prebuilt React Native, Hermes and Expo frameworks.
-  Run one build at a time, and run `native/scripts/use-rn-core.sh Debug|Release`
-  before a build whose configuration differs from the last one or after
-  `pod install`; otherwise a build can fail to link or crash at launch.
+  --interval=1 <lat,lon> <lat,lon> …` and pick Real GPS on the run screen;
+  `simctl location <udid> clear` afterwards.
 - Sign-in and real data: never test against production without the owner's
   approval. Run a local backend with `supabase start` from a scratch workdir
   holding `supabase/schema.sql` as its one migration, grant table access to the
   `authenticated` role there (newer local stacks no longer do), create a test
   user through the local auth admin API, and point Metro at it with
   `EXPO_PUBLIC_HYPER_PREVIEW=0`, `EXPO_PUBLIC_SUPABASE_URL` and the local anon key.
-- TestFlight: `scripts/ship.sh` (the ship bot's script, from main) builds this
-  app as `app.hyper.mobile` through [native/fastlane](../../../native/fastlane/Fastfile):
-  the next TestFlight build number and version (the last digit up by one each
-  ship), a clean prebuild, an App Store archive,
-  [check-release.sh](../../../native/scripts/check-release.sh) (bundle and
-  extension IDs, build numbers and versions, production host, no local
-  backend), upload.
-  Every upload needs the owner's approval.
+- TestFlight: [the release guide](../ship-ios/references/release.md).
 - Real-account phone builds: `native/scripts/build-phone.sh [device-id]` builds
-  Release against production (the Supabase URL and anon key come from the main
-  checkout's `.env`, only inside the build), checks that the bundle has the
-  production host and no local test backend, and with a device id
-  (`xcrun devicectl list devices`) installs and opens it. Ask the owner before
-  installing. A locked phone refuses the launch, but the install lands. Run
-  `use-rn-core.sh Debug` before the next simulator build.
-- `HYPER_APP=release` builds the released app, which installs over hyPer on
-  the phone; without it, the test app installs beside it. Signing follows
-  [the iOS workflow](../ship-ios/SKILL.md). A simulator run does not prove device
-  behaviour, haptics or performance.
+  Release against production and, with a device id (`xcrun devicectl list
+  devices`), installs and opens it; `HYPER_APP=release` replaces the released
+  app instead of the test app. Ask the owner before installing. A locked phone
+  refuses the launch, but the install lands. Run `use-rn-core.sh Debug` before
+  the next simulator build.
+- A simulator run does not prove device behaviour, haptics or performance.

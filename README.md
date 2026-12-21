@@ -50,8 +50,8 @@ docs/            current handoff and feature notes
 
 Notes in `docs/`:
 
-- [handoffs/current.md](docs/handoffs/current.md): where things stand, what
-  is still unchecked on a phone and the known open issues.
+- [handoffs/current.md](docs/handoffs/current.md): what is live and the known
+  open problems.
 - [sign-up-and-limits.md](docs/sign-up-and-limits.md): who can sign up, the
   daily AI budget and the other limits, and the switches for each.
 - [serving-entry.md](docs/serving-entry.md): how an amount typed in any unit
@@ -62,8 +62,8 @@ Notes in `docs/`:
   snapshot and how to refresh it.
 - [app-store-listing.md](docs/app-store-listing.md): the App Store listing
   text, reviewer notes, privacy and age-rating answers, and the public pages.
-- [fatsecret-premier-free-application.md](docs/fatsecret-premier-free-application.md):
-  the FatSecret Premier Free application and its go/no-go checks.
+- [fatsecret.md](docs/fatsecret.md): what hyPer uses FatSecret for and the
+  terms the code keeps to.
 - [agent-workflows.md](docs/agent-workflows.md): how the agent instructions
   are kept.
 
