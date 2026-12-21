@@ -1,3 +1,5 @@
+import { adaptive } from '~/lib/adaptive';
+import { screenReaderRunning } from '~/lib/accessibility';
 import { useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Keyboard, ScrollView, View } from 'react-native';
@@ -129,7 +131,7 @@ export default function PastSetSheet() {
                 onFocus={() => {
                   if (startWithReps || selectedOnce.current) return;
                   selectedOnce.current = true;
-                  requestAnimationFrame(() => weightField.current?.setSelection(0, weight.length));
+                  if (!adaptive || screenReaderRunning()) requestAnimationFrame(() => weightField.current?.setSelection(0, weight.length));
                 }}
                 editable={!saving}
                 maxLength={6}
@@ -158,7 +160,7 @@ export default function PastSetSheet() {
                 onFocus={() => {
                   if (!startWithReps || selectedOnce.current) return;
                   selectedOnce.current = true;
-                  requestAnimationFrame(() => repsField.current?.setSelection(0, reps.length));
+                  if (!adaptive || screenReaderRunning()) requestAnimationFrame(() => repsField.current?.setSelection(0, reps.length));
                 }}
                 editable={!saving}
                 maxLength={4}

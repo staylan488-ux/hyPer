@@ -257,6 +257,7 @@ describe('Edit targets opened before the targets are read', () => {
     const focused: string[] = [];
     const text = ({ children }: PropsWithChildren) => createElement('span', null, children);
     const { TargetsEditor } = loadNativeModule<{ TargetsEditor: ComponentType<{ review?: typeof review; focus?: string }> }>('components/TargetsEditor.tsx', {
+      '~/lib/adaptive': { adaptive: false },
       'react-native': { Keyboard: { dismiss: vi.fn() }, View: Wrap },
       'react-native-keyboard-controller': { KeyboardAwareScrollView: Wrap },
       'react-native-reanimated': { default: { View: Wrap } },
@@ -488,7 +489,7 @@ describe('Calculate targets opened before the profile is read', () => {
       '@/stores/authStore': { useAuthStore: harness.useAuthStore },
       '~/components/BlancText': { BlancText: text },
       '~/components/Capsule': { Capsule: (props: ButtonProps) => { buttons[props.title] = props; return null; } },
-      '~/components/Form': { ChoiceRow: () => null, FieldRow: (props: FieldProps) => { fields[props.label] = props; return null; }, FormNote: text },
+      '~/components/Form': { ChoiceRow: () => null, NumericInput: () => null, FieldRow: (props: FieldProps) => { fields[props.label] = props; return null; }, FormNote: text },
       '~/components/Label': { Label: Wrap },
       '~/components/RollingText': { RollingText: text },
       '~/components/Row': { Hairline: () => null, Row: () => null },
@@ -860,6 +861,7 @@ function weightScreenImports(you: YouModule, seen: Seen) {
   });
   // The real menu's VoiceOver actions and sheet; the hold itself (iOS's context menu) keeps what it offers.
   const holdMenu = loadNativeModule<Record<string, unknown>>('components/HoldMenu.tsx', {
+    '~/lib/choices': { presentChoices: vi.fn() },
     'react-native': { ActionSheetIOS: { showActionSheetWithOptions: vi.fn() }, View: Wrap },
     '../../modules/hyper-menu': { HyperMenuView: null, hasHyperMenu: false },
     '~/lib/menu': menu,
@@ -991,6 +993,8 @@ function loadWeightScreen(you: YouModule, seen: Seen, options: { compile?: boole
 function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof youHarness>, pressed: string[], options: { compile?: boolean } = {}) {
   const imports = {
     ...weightScreenImports(you, seen),
+    '~/components/DailyPage': { usePageHeight: () => 720 },
+    '~/lib/adaptive': { adaptive: false },
     '~/components/Form': { MenuRow: ({ label }: { label: string }) => createElement('span', null, label) },
     'expo-symbols': { SymbolView: () => null },
     'react-native': {
@@ -1598,12 +1602,12 @@ describe('AI agents in Connections', () => {
           useEffect(() => effect(), [effect]);
         },
       },
-      'react-native': {
-        ActionSheetIOS: {
-          showActionSheetWithOptions: (options: { title?: string; message?: string }, callback: (index: number) => void) => {
-            sheets.push({ title: options.title, message: options.message, choose: callback });
-          },
+      '~/lib/choices': {
+        presentChoices: (options: { title?: string; message?: string }, callback: (index: number) => void) => {
+          sheets.push({ title: options.title, message: options.message, choose: callback });
         },
+      },
+      'react-native': {
         Alert: { alert: (title: string, message?: string) => { alerts.push({ title, message }); } },
         RefreshControl: () => null,
         Share: { share },
@@ -1969,6 +1973,7 @@ it('keeps the typed weigh-in through unit switches until a new number is entered
   let toggle!: (unit: 'lb' | 'kg') => void;
   let save!: () => void;
   const Sheet = loadNativeModule<{ default: ComponentType }>('app/log-weight.tsx', {
+    '~/lib/adaptive': { adaptive: false },
     'date-fns': dateFns,
     'react-native': { Keyboard: { dismiss: vi.fn() }, View: Wrap, ScrollView: Wrap },
     '@expo/ui/swift-ui': {

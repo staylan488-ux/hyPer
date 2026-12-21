@@ -48,3 +48,17 @@ export const hasGlassField = glassNative != null && glassNative.available !== fa
 export const HyperGlassFieldView: ComponentType<HyperGlassFieldViewProps> | null = hasGlassField
   ? requireNativeView<HyperGlassFieldViewProps>('HyperGlassField')
   : null;
+
+type TideProps = ViewProps & {
+  scope: string;
+  progress: number;
+  revision: number;
+  active: boolean;
+  light: boolean;
+  expanded: boolean;
+};
+
+/** Older development binaries can still log and show the numerical balance. */
+export const HyperTideView = hasGlassField && requireOptionalNativeModule('HyperTide')
+  ? requireNativeView<TideProps>('HyperTide')
+  : null;

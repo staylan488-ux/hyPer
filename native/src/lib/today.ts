@@ -36,6 +36,7 @@ export type TodayPlan = {
   scheduleWorkouts: ScheduleWorkout[];
   adaptiveSchedulingEnabled: boolean;
   weekDone: number | null;
+  weekDates: string[] | null;
   weekTarget: number | null;
   /** The hero comes from the phone's copy (never for the widgets). */
   seeded: boolean;
@@ -79,6 +80,7 @@ const INITIAL_PLAN: TodayPlan = {
   scheduleWorkouts: EMPTY_WORKOUTS,
   adaptiveSchedulingEnabled: false,
   weekDone: null,
+  weekDates: null,
   weekTarget: null,
   seeded: false,
   refresh: refreshTodayPlan,
@@ -127,6 +129,7 @@ function sameTodayPlan(a: TodayPlan | null, b: TodayPlan): boolean {
     a.scheduleWorkouts === b.scheduleWorkouts &&
     a.adaptiveSchedulingEnabled === b.adaptiveSchedulingEnabled &&
     a.weekDone === b.weekDone &&
+    a.weekDates?.join(',') === b.weekDates?.join(',') &&
     a.weekTarget === b.weekTarget &&
     a.seeded === b.seeded &&
     a.refresh === b.refresh
@@ -318,11 +321,12 @@ export function useTodayPlan(): TodayPlan {
           scheduleWorkouts,
           adaptiveSchedulingEnabled,
           weekDone,
+          weekDates: week.dates,
           weekTarget,
           seeded: fromSeed !== null,
           refresh: refreshTodayPlan,
         },
-    [userId, fromSeed, hero, next, upNext, aheadKnown, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, weekDone, weekTarget],
+    [userId, fromSeed, hero, next, upNext, aheadKnown, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, weekDone, week.dates, weekTarget],
   );
 
   useLayoutEffect(() => {
@@ -381,6 +385,8 @@ function useTodayDone(userId: string | undefined, dayKey: string, refreshKey: st
 /** Today's finished workout as Today and Train show it once the day is done. */
 export type FinishedToday = {
   id: string;
+  /** Match a record from the just-finished session against the saved sets, including edits in History. */
+  logged: Pick<HistoryWorkout['sets'][number], 'exercise_id' | 'weight' | 'reps'>[];
   title: string;
   /** The program day it was, if any. */
   splitDayId: string | null;
@@ -467,6 +473,7 @@ export function useFinishedToday(done: boolean): FinishedToday | null | undefine
     const duration = getWorkoutDurationMs(workout);
     return {
       id: workout.id,
+      logged: sets.filter((set) => set.completed),
       title: historyWorkoutTitle(workout, plan),
       splitDayId: workout.split_day_id ?? null,
       marks: sets.map((set) => set.completed),

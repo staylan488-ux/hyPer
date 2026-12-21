@@ -56,6 +56,8 @@ async function openMonthSheet(reads: Array<Promise<Read>>, selected = '2026-11-0
     './Label': { Label: Box },
   });
   const Sheet = loadNativeModule<{ default: ComponentType }>('app/fuel-month.tsx', {
+    '~/lib/adaptive': { adaptive: false },
+    '~/components/SheetHeader': {},
     'date-fns': dates,
     'expo-router': { router: { back } },
     'react-native': { Pressable: Press, ScrollView: Box, View: Box },

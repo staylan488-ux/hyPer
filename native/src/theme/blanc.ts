@@ -198,6 +198,25 @@ export const dynamicInk =
  */
 const FIELD_SPACING = 0.01;
 
+// A compact masthead and two sizes of headline. Titles keep their natural
+// kerning as the screen gets narrower or the name needs more than one line.
+export const editorial = {
+  masthead: { fontSize: 20, fontWeight: '500', letterSpacing: -0.55, lineHeight: 27 },
+  headline: (size: number): TextStyle => ({
+    fontSize: size,
+    lineHeight: Math.round(size * 1.22),
+    fontWeight: '500',
+    letterSpacing: -size * 0.033,
+  }),
+  figure: (size: number): TextStyle => ({
+    fontSize: size,
+    lineHeight: Math.round(size * 1.1),
+    fontWeight: '300',
+    letterSpacing: -size * 0.043,
+    fontVariant: ['tabular-nums'],
+  }),
+} satisfies Record<string, TextStyle | ((size: number) => TextStyle)>;
+
 export const type = {
   section: { fontSize: 20, lineHeight: 25, fontWeight: '600' },
   title: { fontSize: 24, lineHeight: 30, fontWeight: '600' },

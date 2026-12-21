@@ -2,7 +2,7 @@ import { router, Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { differenceInCalendarWeeks, parseISO } from 'date-fns';
 import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode, type Ref } from 'react';
-import { Alert, Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Alert, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { Pressable as KeyPress } from 'react-native-gesture-handler';
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller';
 import Animated, { FadeIn, LayoutAnimationConfig, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
@@ -52,6 +52,13 @@ import { useWeekFitLookup } from '~/lib/weekFit';
 import { useBarWeight } from '~/lib/warmup';
 import { useEarlyAccess } from '~/lib/earlyAccess';
 import { devScrollTrace } from '~/platform/devLaunch';
+import { DailyLink } from '~/components/DailyPage';
+import { adaptive } from '~/lib/adaptive';
+import { dayLine, NextWorkout } from '~/components/DailyTraining';
+import { TrainMasthead, TrainingHeader } from '~/components/TrainingChrome';
+import { EffortChoices, FinishStage, WorkingSet, WorkoutStage } from '~/components/WorkoutStage';
+import { WorkoutNumbers, type SetField } from '~/components/WorkoutNumbers';
+import { RestBreak, toggleRest, type SetMoment } from '~/components/RestBreak';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 type Current = NonNullable<SessionModel['current']>;
@@ -60,9 +67,10 @@ type Draft = { weight: string; reps: string; rpe: number | null };
 type SetDrafts = Record<string, Draft | undefined>;
 const draftKey = (set: Current['set']) => `${set.exercise_id}:${set.id}`;
 /** The last saved set, when it reached its target or, with no target, beat last time. */
-type Beat = { key: number; movement: string; setNumber: number; text: string; mark: 'up' | 'check'; fresh: boolean };
+type Beat = SetMoment & { key: number; movement: string; setNumber: number; mark: 'up' | 'check'; fresh: boolean };
 /** Imperative controls exposed by CurrentSetCard so KeyBar and Magic Tap never couple keystrokes to LiveWorkout. */
 type SetCardHandle = {
+  cancel: () => void;
   bump: (field: 'weight' | 'reps', delta: number) => void;
   focusReps: () => void;
   magicLog: () => void;
@@ -189,7 +197,7 @@ export default function TrainScreen() {
   if (!session) return <StartWorkout />;
   // Open on the first set immediately. Switching movements still fades in.
   return (
-    <LayoutAnimationConfig key={session.workoutId} skipEntering>
+    <LayoutAnimationConfig key={session.workoutId} skipEntering={!adaptive}>
       <LiveWorkout session={session} />
     </LayoutAnimationConfig>
   );
@@ -244,6 +252,13 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   }, [currentId]);
 
   const [editing, setEditing] = useState<'weight' | 'reps' | null>(null);
+  const [list, setList] = useState(false);
+  const [logging, setLogging] = useState(false);
+  const rest = useRestStore((state) => adaptive && state.session?.workoutId === session.workoutId && state.session.status !== 'completed' ? state.session : null);
+  const chooseMovement = useCallback((id: string) => {
+    focus(id);
+    setList(false);
+  }, [focus]);
   // iOS's automatic keyboard adjustment pulls the focused figure right up
   // to the navigation bar, hiding the set and its cues even after Done.
   // Keep just the bottom of the set (including Log set) above the key bar.
@@ -318,6 +333,11 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   // as Log set does, and otherwise says why it can't.
   const magicLog = () => {
     if (closing) return;
+    if (rest) {
+      haptics.tap();
+      toggleRest();
+      return;
+    }
     if (!current) {
       announce(session.movements.length === 0 ? 'Add a movement first' : session.sets.length > 0 ? 'All sets logged' : 'Nothing left to log');
       return;
@@ -417,6 +437,109 @@ function LiveWorkout({ session }: { session: SessionModel }) {
     [workoutId, dayName, barTitle, closing, c.ink, flexible, finish, finishOnCard],
   );
 
+  const editor = current ? (
+    <CurrentSetCard
+      ref={setCardRef}
+      session={session}
+      current={current}
+      previous={previous}
+      history={history}
+      drafts={drafts}
+      targets={targets}
+      beat={beat}
+      cardRef={cardRef}
+      headerRef={headerRef}
+      headerStyle={headerStyle}
+      onMeasureHeader={measureHeader}
+      onBeat={setBeat}
+      onEditingChange={setEditing}
+      onSkip={skip}
+      editing={editing}
+      onLogging={setLogging}
+    />
+  ) : null;
+  const movements = session.movements.length > 0 ? (
+    <WorkoutMovementList
+      drafts={drafts}
+      workoutId={workoutId}
+      flexible={flexible}
+      movements={session.movements}
+      resting={!!rest}
+      currentExerciseId={currentId}
+      currentSetNumber={current?.setNumber ?? null}
+      previous={previous}
+      targets={targets}
+      onSkip={skip}
+      onBringBack={bringBack}
+      onFocus={adaptive ? chooseMovement : focus}
+    />
+  ) : null;
+  const undoBar = (
+    <UndoBar
+      label={undo && !closing ? `${undo.name} ${undo.endedEarly ? 'ended early' : 'skipped'}` : null}
+      bottom={tabBarCover(workoutBar) + 8}
+      onUndo={() => {
+        if (undo) bringBack(undo, undo.wasCurrent);
+      }}
+    />
+  );
+
+  if (adaptive) {
+    const showList = () => {
+      Keyboard.dismiss();
+      setList(true);
+    };
+    const next = rest && current
+      ? drafts.getState()[draftKey(current.set)] ?? suggestedDraft(current, previous, targets, isBodyweight(current.set.exercise))
+      : null;
+    const savedMoment = beat ? <BeatLine key={beat.key} text={beat.text} mark={beat.mark} /> : null;
+    return (
+      <>
+        <Stack.Screen options={{ title: dayName, headerShown: false }} />
+        <View style={{ flex: 1 }} pointerEvents={closing || logging ? 'none' : 'auto'} accessibilityElementsHidden={closing}>
+          <WorkoutStage
+            session={session}
+            list={list}
+            resting={!!rest}
+            header={
+              <TrainingHeader
+                session={session}
+                list={list}
+                rest={rest}
+                showList={showList}
+                back={() => setList(false)}
+                finish={finishOnCard && !list && !rest ? undefined : finish}
+                rename={() => renameWorkout(workoutId, dayName)}
+                skip={current && !rest ? () => skip(current.movement) : undefined}
+              />
+            }
+            showList={showList}
+            editing={editing}
+            magic={magicLog}
+            next={() => setCardRef.current?.focusReps()}
+            cancel={() => setCardRef.current?.cancel()}>
+            {list ? (
+              <Animated.View entering={FadeIn.duration(180)}>
+                {movements ?? <Capsule title="Add your first movement" fill onPress={addMovement} style={{ margin: 16 }} />}
+              </Animated.View>
+            ) : rest ? (
+              <RestBreak
+                rest={rest}
+                session={session}
+                moment={beat}
+                next={next ? formatSet(parseNumber(next.weight), parseNumber(next.reps)) : ''}
+                showList={showList}
+              />
+            ) : editor ?? (
+              <FinishStage session={session} message={savedMoment} closing={closing} finish={finish} add={addMovement} />
+            )}
+          </WorkoutStage>
+        </View>
+        {undoBar}
+      </>
+    );
+  }
+
   return (
     <>
       <Stack.Screen options={headerOptions} />
@@ -457,25 +580,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
           <LiveClock startedAt={session.startedAt} variant="secondary" />
         </View>
 
-        {current ? (
-          <CurrentSetCard
-            ref={setCardRef}
-            session={session}
-            current={current}
-            previous={previous}
-            history={history}
-            drafts={drafts}
-            targets={targets}
-            beat={beat}
-            cardRef={cardRef}
-            headerRef={headerRef}
-            headerStyle={headerStyle}
-            onMeasureHeader={measureHeader}
-            onBeat={setBeat}
-            onEditingChange={setEditing}
-            onSkip={skip}
-          />
-        ) : session.movements.length === 0 ? (
+        {editor ?? (session.movements.length === 0 ? (
           // A flexible session starts empty and is built as it goes.
           <Capsule
             title="Add your first movement"
@@ -493,32 +598,12 @@ function LiveWorkout({ session }: { session: SessionModel }) {
             </View>
             <Capsule title="Finish workout" tone="effort" size="large" fill busy={closing} onPress={finish} />
           </Label>
-        )}
+        ))}
 
-        {session.movements.length > 0 ? (
-          <WorkoutMovementList
-            drafts={drafts}
-            workoutId={workoutId}
-            flexible={flexible}
-            movements={session.movements}
-            currentExerciseId={currentId}
-            currentSetNumber={current?.setNumber ?? null}
-            previous={previous}
-            targets={targets}
-            onSkip={skip}
-            onBringBack={bringBack}
-            onFocus={focus}
-          />
-        ) : null}
+        {movements}
       </TabScroll>
 
-      <UndoBar
-        label={undo && !closing ? `${undo.name} ${undo.endedEarly ? 'ended early' : 'skipped'}` : null}
-        bottom={tabBarCover(workoutBar) + 8}
-        onUndo={() => {
-          if (undo) bringBack(undo, undo.wasCurrent);
-        }}
-      />
+      {undoBar}
 
       {editing && !closing ? (
         <KeyboardStickyView style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
@@ -541,6 +626,8 @@ function LiveWorkout({ session }: { session: SessionModel }) {
  * save path so typing never re-renders LiveWorkout or the movement list below.
  */
 function CurrentSetCard({
+  editing,
+  onLogging,
   ref,
   session,
   current,
@@ -558,6 +645,8 @@ function CurrentSetCard({
   onSkip,
 }: {
   ref?: Ref<SetCardHandle>;
+  editing: SetField | null;
+  onLogging: (saving: boolean) => void;
   session: SessionModel;
   current: Current;
   previous: PreviousWorkoutSetMap;
@@ -583,6 +672,7 @@ function CurrentSetCard({
   // An untouched set follows targets as they load. Once edited, only its
   // own values win, including when coming back from a different movement.
   const key = draftKey(current.set);
+  const [ratingFor, setRatingFor] = useState<string | null>(null);
   const edited = useStore(drafts, (state) => state[key]);
   const exercise = current.movement.sets.find((set) => set.exercise)?.exercise ?? current.set.exercise ?? null;
   const bodyweight = isBodyweight(exercise);
@@ -590,6 +680,10 @@ function CurrentSetCard({
   const setDraft = (change: (entry: Draft) => Draft) =>
     drafts.setState((state) => ({ [key]: change(state[key] ?? draft) }));
   const [saving, setSaving] = useState(false);
+  const beforeTyping = useRef<{ key: string; original?: Draft } | null>(null);
+  useEffect(() => {
+    if (!editing) beforeTyping.current = null;
+  }, [editing]);
   // The set whose save failed: its card says so and offers Retry. Another
   // movement's card never does, so Retry can't log numbers for the wrong set.
   const [failedSetId, setFailedSetId] = useState<string | null>(null);
@@ -694,6 +788,7 @@ function CurrentSetCard({
     Keyboard.dismiss();
     onEditingChange(null);
     setSaving(true);
+    if (adaptive) onLogging(true);
     setFailedSetId(null);
     onBeat(null);
     const logged = current.set;
@@ -708,26 +803,33 @@ function CurrentSetCard({
       if (drafts.getState()[key]) drafts.setState({ [key]: undefined });
       // Reaching the set's target gets a firmer haptic and a quiet line; a
       // missed target says nothing. A set with no target compares with last time.
+      const after = afterLoggedSet(session, logged, useAppStore.getState().currentWorkout?.sets ?? []);
+      // The receipt already gives the result during a rest. Don't repeat
+      // it beneath a different movement if that rest is ended right away.
+      const result = {
+        id: logged.id, weight, reps: loggedReps, key: Date.now(),
+        movement: current.movement.name, setNumber: current.setNumber,
+        fresh: !adaptive || !after.rest,
+      };
       const moment = loggedTarget ? targetMoment({ weight, reps: loggedReps }, loggedTarget) : null;
       const gain = loggedTarget ? null : gainOnLastTime({ ...logged, weight, reps: loggedReps }, previous, current.movement.sets);
       if (moment) {
         haptics.beat();
-        onBeat({ key: Date.now(), movement: current.movement.name, setNumber: current.setNumber, text: moment, mark: moment === 'Target hit' ? 'check' : 'up', fresh: true });
+        onBeat({ ...result, text: moment, mark: moment === 'Target hit' ? 'check' : 'up' });
         spoken.push(moment.toLowerCase().replace(' · ', ', '));
       } else if (gain) {
         haptics.beat();
-        onBeat({ key: Date.now(), movement: current.movement.name, setNumber: current.setNumber, text: `Beat last time · ${gain}`, mark: 'up', fresh: true });
+        onBeat({ ...result, text: `Beat last time · ${gain}`, mark: 'up' });
         spoken.push(`beat last time, ${gain}`);
       } else {
         haptics.success();
       }
       // What comes next: a superset's partner for the same round, else more of
       // this movement, else the next in turn. A superset rests after B only.
-      const after = afterLoggedSet(session, logged, useAppStore.getState().currentWorkout?.sets ?? []);
       const chosen = useFocusStore.getState().exerciseId;
       if (after.nextExerciseId && (!chosen || chosen === logged.exercise_id)) focus(after.nextExerciseId);
       if (after.rest) {
-        startRest(current.movement.exerciseId);
+        startRest(current.movement.exerciseId, adaptive ? logged.id : undefined);
         spoken.push(`rest ${spokenClock(restSecondsFor(current.movement.exerciseId))}`);
       } else if (priorRest?.workoutId === session.workoutId && useRestStore.getState().session?.startedAt === priorRest.startedAt) {
         // The previous round's countdown no longer applies between A
@@ -743,6 +845,7 @@ function CurrentSetCard({
       announce('Not saved. Your numbers are kept; try again.');
     }
     setSaving(false);
+    if (adaptive) onLogging(false);
   };
 
   const bump = (field: 'weight' | 'reps', delta: number) => {
@@ -758,6 +861,10 @@ function CurrentSetCard({
   const pickRpe = () => chooseRpe((rpe) => setDraft((existing) => ({ ...existing, rpe })));
 
   useImperativeHandle(ref, () => ({
+    cancel: () => {
+      if (beforeTyping.current?.key === key) drafts.setState({ [key]: beforeTyping.current.original });
+      Keyboard.dismiss();
+    },
     bump,
     focusReps: () => repsField.current?.focus(),
     magicLog: () => {
@@ -769,6 +876,89 @@ function CurrentSetCard({
     },
   }));
 
+  if (adaptive) {
+    const startTyping = (field: SetField) => {
+      setRatingFor(null);
+      if (beforeTyping.current?.key !== key) beforeTyping.current = { key, original: edited };
+      onEditingChange(field);
+    };
+    const open = () => {
+      Keyboard.dismiss();
+      openMovement(current.movement.exerciseId);
+    };
+    const line = [cardLine, outsidePlan ? repTarget : null].filter(Boolean).join(' · ');
+    const note = [current.movement.note, lastNote ? `Last time · ${lastNote.note}` : null].filter(Boolean).join('\n');
+    const cue = note || (showTargetLine && target?.why.kind !== 'repeat' ? targetText : null);
+    return (
+      <WorkingSet
+        name={current.movement.name}
+        line={line}
+        spoken={speak([current.movement.name, line, targetText].filter(Boolean).join(', '))}
+        open={open}
+        editing={!!editing}
+        numbers={
+          <WorkoutNumbers
+            bodyweight={bodyweight}
+            step={targets.get(current.movement.exerciseId)?.step ?? 5}
+            editing={editing}
+            disabled={saving}
+            onFocus={startTyping}
+            onBlur={(field) => onEditingChange((active) => active === field ? null : active)}
+            weight={{
+              ref: weightField,
+              value: draft.weight,
+              caption: weightCaption,
+              onChange: (text) => setDraft((existing) => ({ ...existing, weight: text })),
+              onNext: () => repsField.current?.focus(),
+            }}
+            reps={{
+              ref: repsField,
+              value: draft.reps,
+              caption: repsCaption,
+              onChange: (text) => setDraft((existing) => ({ ...existing, reps: text })),
+            }}
+          />
+        }
+        cue={ratingFor === key ? null : beat?.fresh ? (
+          <BeatLine key={beat.key} text={beat.text} mark={beat.mark} />
+        ) : cue ? (
+          <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 3} style={{ textAlign: 'center' }}>{cue}</BlancText>
+        ) : null}
+        extras={ratingFor === key ? (
+          <EffortChoices
+            scale={effortScale}
+            value={draft.rpe}
+            choose={(rpe) => {
+              setDraft((existing) => ({ ...existing, rpe }));
+              setRatingFor(null);
+            }}
+            close={() => setRatingFor(null)}
+          />
+        ) : (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={effortChip(draft.rpe, effortScale).accessibilityLabel}
+              onPress={() => { haptics.select(); setRatingFor(key); }}
+              style={{ flexDirection: 'row', gap: 6, alignItems: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }}>
+              <BlancText variant="secondary" tone="graphite">{effortChip(draft.rpe, effortScale).label}</BlancText>
+              <SymbolView name="chevron.down" size={10} tintColor={c.graphite} />
+            </Pressable>
+            {helper ? <Pressable style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }} accessibilityRole="button"  accessibilityLabel={helper === 'Warm-up' ? 'Warm-up sets' : `Plates for ${weight} pounds`} onPress={openHelper}><BlancText variant="secondary" tone="graphite">{helper}</BlancText></Pressable> : null}
+          </>
+        )}
+        message={failed || blocked ? (
+          <BlancText variant="footnote" tone={failed || issue ? 'live' : 'graphite'} style={{ textAlign: 'center' }}>
+            {failed && !issue ? 'Not saved. Your numbers are kept. Try again.' : blocked}
+          </BlancText>
+        ) : null}
+        saving={saving}
+        failed={failed}
+        ready={ready && !blocked}
+        log={() => void log()}
+      />
+    );
+  }
   return (
     <View ref={cardRef} collapsable={false} onLayout={onMeasureHeader}>
       <Label style={{ marginTop: 14, paddingLeft: 18, paddingRight: 16, paddingTop: 18, paddingBottom: compact ? 10 : 18 }}>
@@ -974,6 +1164,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
   workoutId,
   flexible,
   movements,
+  resting,
   currentExerciseId,
   currentSetNumber,
   previous,
@@ -986,6 +1177,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
   workoutId: string;
   flexible: boolean;
   movements: Movement[];
+  resting: boolean;
   currentExerciseId: string | null;
   currentSetNumber: number | null;
   previous: PreviousWorkoutSetMap;
@@ -1022,7 +1214,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
     if (reordering) return;
     const ids = moveMovementBlock(blocks, key, index);
     setReordering(true);
-    const result = await runCatching(() => reorderMovements(workoutId, ids));
+    const result = await runCatching(() => reorderMovements(workoutId, ids, adaptive));
     if (result.ok) {
       announce(spoken);
     } else {
@@ -1087,7 +1279,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
     // Up now, the card above says the rest; later rows give the target (this
     // workout's set count) and last time.
     const detail = isCurrent
-      ? 'Now'
+      ? (resting ? 'Next' : 'Now')
       : [
           movement.superset
             ? `Superset ${movement.superset.role}`
@@ -1146,7 +1338,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
             : () => {
                 onFocus(movement.exerciseId);
                 // The card above changes; VoiceOver stays on this row.
-                announce(`${movement.name}, up now`);
+                announce(`${movement.name}, ${resting ? 'up next' : 'up now'}`);
               }
         }
         actions={actions}
@@ -1162,7 +1354,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
   };
 
   return (
-    <Section title="Movements">
+    <Section title="Movements" note={adaptive && blocks.length > 1 ? 'Hold\u00a0and\u00a0drag' : undefined}>
       {/* Hold a movement to lift it and drag it into place; hold and let
           go for its sets, note and swap. */}
       <Label>
@@ -1572,7 +1764,7 @@ function useStartHeader(title: string) {
       }) satisfies ComponentProps<typeof Stack.Screen>['options'],
     [title, mode, hasSplit, early],
   );
-  return <Stack.Screen options={options} />;
+  return <Stack.Screen options={adaptive ? { title, headerShown: false } : options} />;
 }
 
 /** Program mode: today's card by the schedule, then any other day to start instead. */
@@ -1582,6 +1774,7 @@ function StartPlanned() {
   const { starting, start } = useStartSession();
   const plan = useTodayPlan();
   const header = useStartHeader('Train');
+  const [other, setOther] = useState(false);
   const { refreshing, refresh } = useAccountRefresh();
   // The account's day, as the card below: the week moves on with it overnight.
   const dayKey = useAccountDay((state) => state.dayKey);
@@ -1597,7 +1790,8 @@ function StartPlanned() {
         ? 'Finishing a different day shifts the sessions after it.'
         : 'Finishing a different day moves the next session on from it.';
   // The day the card above offers, or shows as done today, is not offered again.
-  const planned = plan.hero.kind === 'planned' ? plan.hero.day.id : null;
+  const planned = plan.hero.kind === 'planned' ? plan.hero.day.id
+    : adaptive && plan.hero.kind === 'rest' ? plan.upNext?.id : null;
   const finished = useFinishedToday(plan.hero.kind === 'done');
   // While the plan, or History's read of today's workout, loads the list waits,
   // so a day is never offered and then taken back.
@@ -1607,18 +1801,29 @@ function StartPlanned() {
   return (
     <>
       {header}
-      <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <TabScroll masthead={adaptive} restoreTabsOnExit={adaptive} refresh={{ refreshing, refresh }}>
+        {adaptive ? <TrainMasthead scheduled={Boolean(split)} /> : null}
         {/* Without a program the card below says so. */}
-        {split ? (
+        {split && !adaptive ? (
           <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 2 }}>
-            {[split.name, week && week >= 1 ? `week ${week}` : null].filter(Boolean).join(' · ')}
+            {[split.name, week && week >= 1 ? `week ${week}` : null, adaptive && plan.hero.kind === 'rest' && plan.upNext ? 'Rest day' : null].filter(Boolean).join(' · ')}
           </BlancText>
         ) : null}
-        <PlanCard hero={plan.hero} next={plan.next} fixedDays={plan.schedule?.mode === 'fixed'} place="train" seeded={plan.seeded} />
-        {otherDays.length > 0 ? (
+        <PlanCard hero={plan.hero} next={plan.next} upNext={plan.upNext} fixedDays={plan.schedule?.mode === 'fixed'} place="train" seeded={plan.seeded} />
+        {adaptive && plan.hero.kind === 'done' && plan.upNext ? (
+          <NextWorkout key={plan.upNext.id} day={plan.upNext} next={plan.schedule?.mode === 'fixed' ? plan.next : null} />
+        ) : null}
+        {adaptive && split ? (
+          <Animated.View layout={rowLayout} style={{ marginTop: plan.hero.kind === 'done' ? 0 : 22 }}>
+            <DailyLink title="Program" value={split.name} onPress={() => router.push('/train/program')} />
+            <DailyLink title="Schedule" value={week && week >= 1 ? 'Week ' + week : undefined} onPress={() => router.push('/schedule')} />
+            {otherDays.length > 0 ? <DailyLink title="Other days" expanded={other} onPress={() => setOther(!other)} /> : null}
+          </Animated.View>
+        ) : null}
+        {otherDays.length > 0 && (!adaptive || other) ? (
           // Arrives with the card's fade, once its rows are known.
           <Animated.View entering={FadeIn.duration(220)}>
-            <Section page title="Other days">
+            <Alternatives>
               <Label>
                 {otherDays.map((day, index) => {
                   const startButton = (
@@ -1644,7 +1849,7 @@ function StartPlanned() {
                 })}
               </Label>
               {otherNote ? <FormNote>{otherNote}</FormNote> : null}
-            </Section>
+            </Alternatives>
           </Animated.View>
         ) : null}
       </TabScroll>
@@ -1652,11 +1857,8 @@ function StartPlanned() {
   );
 }
 
-/** "5 movements · 17 sets", "1 movement · 1 set". */
-function dayLine(day: { exercises: { target_sets: number }[] }): string {
-  const movements = day.exercises.length;
-  const sets = day.exercises.reduce((sum, exercise) => sum + exercise.target_sets, 0);
-  return `${movements} ${movements === 1 ? 'movement' : 'movements'} · ${sets} ${sets === 1 ? 'set' : 'sets'}`;
+function Alternatives({ children }: { children: React.ReactNode }) {
+  return adaptive ? <View>{children}</View> : <Section page title="Other days">{children}</Section>;
 }
 
 const FLEX_NAME_LIMIT = 40;
@@ -1712,10 +1914,13 @@ function StartFlexible() {
     <>
       {header}
       <TabScroll
+        masthead={adaptive}
+        restoreTabsOnExit={adaptive}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
-        <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 2 }}>
+        refresh={{ refreshing, refresh }}>
+        {adaptive ? <TrainMasthead /> : null}
+        <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: adaptive ? 24 : 2 }}>
           Flexible · build today as you go
         </BlancText>
 
@@ -1767,12 +1972,12 @@ function StartFlexible() {
         <Capsule
           title={label ? `Start ${label}` : 'Start session'}
           tone="effort"
-          size="large"
-          fill
+          size={adaptive ? 'regular' : 'large'}
+          fill={!adaptive}
           busy={starting}
           disabled={!label}
           onPress={() => void start()}
-          style={{ marginHorizontal: space.inset, marginTop: space.section }}
+          style={{ marginHorizontal: space.inset, marginTop: space.section, alignSelf: adaptive ? "center" : "stretch" }}
         />
         {template ? (
           <BlancText variant="footnote" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 8 }}>

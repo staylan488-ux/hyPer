@@ -126,6 +126,25 @@ describe('serving interpretation transport', () => {
     expect(await interpretFoodServing(food, 'I ate 6 pieces', 'token')).toMatchObject({ servings: 1.2 });
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it('keeps a measured glass on-device and requests a token only for an ambiguous amount', async () => {
+    const glass = { name: 'Orange juice (no pulp)', serving_size: 1, serving_unit: 'glass (8 fl oz)' };
+    const token = vi.fn(async () => 'test-token');
+    const fetcher = vi.fn<FetchStub>(async () => new Response(JSON.stringify({
+      provider: 'gemini', model: previewFoodTrialResult.model,
+      interpretation: { status: 'clarification', message: 'How much juice?' },
+    })));
+    vi.stubGlobal('fetch', fetcher);
+    for (const text of ['340ml', '340g']) {
+      expect(servingNeedsAi(glass, text)).toBe(false);
+      expect(await interpretFoodServing(glass, text, token)).toMatchObject({ status: 'resolved', quantity: 340 });
+    }
+    expect(token).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(servingNeedsAi(glass, 'some juice')).toBe(true);
+    expect(await interpretFoodServing(glass, 'some juice', token)).toMatchObject({ status: 'clarification' });
+    expect(token).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
   it('knows which amounts need the AI, so only those ask permission first', () => {
     const juice = { name: 'Orange Juice', serving_size: 1, serving_unit: 'serving', serving_label: '1 cup' };
     expect(servingNeedsAi(juice, '272 ML')).toBe(false);

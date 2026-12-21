@@ -7,6 +7,7 @@ import { haptics } from '~/lib/haptics';
 import { useBlancTheme } from '~/theme/blanc';
 
 import { BloomClip, useTapBloom } from './TapBloom';
+import { useEditorPage } from './EditorPage';
 
 type GlassButtonProps = {
   symbol: SFSymbol;
@@ -26,21 +27,26 @@ const pressSpring = { damping: 20, stiffness: 420, mass: 0.6 };
  */
 export function GlassButton({ symbol, onPress, accessibilityLabel, size = 44, disabled }: GlassButtonProps) {
   const { c, dark } = useBlancTheme();
+  const page = useEditorPage();
+  const back = page && (
+    (symbol === 'xmark' && accessibilityLabel === 'Close') ||
+    (symbol === 'chevron.left' && accessibilityLabel === 'Back')
+  );
   const reduceMotion = useReduceMotion();
   const bloom = useTapBloom({ tone: 'neutral', dark, reduceMotion });
   const scale = useSharedValue(1);
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
   const face = { width: size, height: size, borderRadius: size / 2, alignItems: 'center' as const, justifyContent: 'center' as const };
-  const icon = <SymbolView name={symbol} size={17} weight="semibold" tintColor={c.ink} />;
+  const icon = <SymbolView name={back ? 'chevron.left' : symbol} size={back ? 19 : 17} weight="semibold" tintColor={c.ink} />;
 
   return (
     <AnimatedPressable
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={back ? 'Back' : accessibilityLabel}
       accessibilityState={disabled ? { disabled: true } : undefined}
       disabled={disabled}
       hitSlop={6}
-      style={[face, { opacity: disabled ? 0.35 : 1, backgroundColor: c.fill }, animated]}
+      style={[face, { opacity: disabled ? 0.35 : 1, backgroundColor: back ? 'transparent' : c.fill }, back && { alignItems: 'flex-start', paddingLeft: 2 }, animated]}
       onPressIn={(event: GestureResponderEvent) => {
         scale.set(withSpring(reduceMotion ? 1 : 0.92, pressSpring));
         bloom.play(event.nativeEvent.locationX, event.nativeEvent.locationY);

@@ -1,7 +1,7 @@
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { accessibilityLabel, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { recordManualBodyWeight } from '@/lib/healthWeights';
@@ -32,7 +32,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { ChoiceRow, FieldRow, FormNote, type TextField } from '~/components/Form';
+import { ChoiceRow, FieldRow, FormNote, NumericInput, type TextField } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { RollingText } from '~/components/RollingText';
 import { Hairline, Row } from '~/components/Row';
@@ -488,7 +488,7 @@ function HeightRow({ feetRef, feet, inches, onFeet, onInches, onNext }: {
   const input = { color: c.ink, padding: 0, minHeight: 44, minWidth: 44, textAlign: 'right' as const, fontVariant: ['tabular-nums' as const] };
   const fields = (
     <>
-      <TextInput
+      <NumericInput
         selectionColor={c.ink}
         ref={feetField}
         value={feet}
@@ -506,7 +506,7 @@ function HeightRow({ feetRef, feet, inches, onFeet, onInches, onNext }: {
       <BlancText variant="body" tone="graphite" {...spokenByField}>
         ft
       </BlancText>
-      <TextInput
+      <NumericInput
         selectionColor={c.ink}
         ref={inchesField}
         value={inches}

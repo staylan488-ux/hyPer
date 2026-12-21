@@ -1,3 +1,4 @@
+import { adaptive } from '~/lib/adaptive';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { format, parseISO } from 'date-fns';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -25,10 +26,11 @@ import { haptics } from '~/lib/haptics';
 import { howToFor, useHowToFold } from '~/lib/howTo';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { changeSetCount, confirmRemoveMovement, errorMessage, setSkipped, switchBack, unlinkSuperset } from '~/lib/movement';
-import { formatWhole } from '~/lib/format';
+import { formatSet, formatWhole } from '~/lib/format';
 import { editNote, NOTE_LIMIT, saveNoteNow, useMovementNote } from '~/lib/notes';
 import { usePriorRecordsStore } from '~/lib/records';
-import { usePreviousNotesStore, usePreviousTargets, useSessionModel, type Movement } from '~/lib/session';
+import { usePreviousNotesStore, usePreviousTargets, useSessionModel, usePreviousHistory, usePreviousStarts, type SessionModel, type Movement } from '~/lib/session';
+import { sessionTargets, setTargetFor, targetLine, isLastSet } from '~/lib/setTargets';
 import { movementLine } from '~/lib/sessionModel';
 import { chooseRpe, effortChip, isBodyweight, setNumbers, setWeightText, useEffortScaleStore } from '~/lib/setEntry';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
@@ -43,7 +45,7 @@ import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 export default function MovementSheet() {
   const c = useBlanc();
   const large = useLargeText();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, edit } = useLocalSearchParams<{ id: string; edit?: string }>();
   const session = useSessionModel();
   const live = session?.movements.find((entry) => entry.exerciseId === id) ?? null;
   // A swap closes this sheet as the movement leaves the workout: keep showing
@@ -91,8 +93,10 @@ export default function MovementSheet() {
         </View>
       </View>
 
+      {adaptive && session && movement && !edit ? <UpcomingSets session={session} movement={movement} /> : null}
       {session && movement ? (
         <MovementDetail
+          initialEdit={edit}
           workoutId={session.workoutId}
           movement={movement}
           isCurrent={session.current?.movement.exerciseId === movement.exerciseId}
@@ -120,6 +124,7 @@ function rangeLine(movement: Movement): string | null {
 }
 
 function MovementDetail({
+  initialEdit,
   workoutId,
   movement,
   isCurrent,
@@ -135,11 +140,12 @@ function MovementDetail({
   /** A flexible session: pair, unpair and remove movements. */
   flexible: boolean;
   onEditorLayout: (event: LayoutChangeEvent) => void;
+  initialEdit?: string;
 }) {
   const c = useBlanc();
   const large = useLargeText();
   const screenReader = useScreenReader();
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(() => movement.sets.find((set) => set.id === initialEdit && set.completed)?.id ?? null);
   const [changing, setChanging] = useState<'add' | 'remove' | null>(null);
   const [switching, setSwitching] = useState(false);
   const [editingPlan, setEditingPlan] = useState<'unlink' | 'remove' | null>(null);
@@ -596,3 +602,31 @@ const styles = StyleSheet.create({
     paddingRight: 16,
   },
 });
+
+function UpcomingSets({ session, movement }: { session: SessionModel; movement: Movement }) {
+  const history = usePreviousHistory(session.workoutId);
+  const starts = usePreviousStarts(session.workoutId);
+  const scale = useEffortScaleStore((state) => state.scale);
+  const targets = sessionTargets(session, history, starts);
+  const first = movement.sets.find((set) => !set.completed);
+  if (!first || movement.skipped) return null;
+  const suggestion = setTargetFor(first, movement.sets, targets);
+  if (!suggestion) return null;
+  return (
+    <View style={{ marginHorizontal: space.gutter, marginTop: 24, gap: 10 }}>
+      <BlancText variant="headline">Upcoming sets</BlancText>
+      {movement.sets.map((set, index) => {
+        if (set.completed) return null;
+        const target = setTargetFor(set, movement.sets, targets);
+        if (!target) return null;
+        return (
+          <View key={set.id} style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+            <BlancText variant="secondary" tone="graphite">Set {index + 1}</BlancText>
+            <BlancText variant="secondary">{formatSet(target.weight, target.reps)}</BlancText>
+          </View>
+        );
+      })}
+      <BlancText variant="secondary" tone="graphite">{targetLine(suggestion, { scale, lastSet: isLastSet(first, movement.sets) })}</BlancText>
+    </View>
+  );
+}

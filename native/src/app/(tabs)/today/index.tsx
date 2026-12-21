@@ -2,7 +2,7 @@ import { format, parseISO } from 'date-fns';
 import { router, Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, RefreshControl, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { overTargetWord, warnsOverTarget } from '@/lib/fuelSummary';
@@ -38,6 +38,10 @@ import { figureLead, restingFigure, space, useBlanc } from '~/theme/blanc';
 import { openTrain } from '~/lib/openTrain';
 import { loadWeekCheckIn, useWeekCheckIn } from '~/lib/weekCheckIn';
 import { isCheckInToday } from '~/lib/weekCheckInDay';
+import { adaptive } from '~/lib/adaptive';
+import { Masthead, pageInset, Rule } from '~/components/DailyPage';
+import { DailyFuel, WeekLine } from '~/components/DailyFuel';
+import { LiveCover } from '~/components/DailyTraining';
 
 /**
  * The Fuel block's height at the standard text size, held while the saved
@@ -77,14 +81,14 @@ export default function TodayScreen() {
   const large = useLargeText();
   const c = useBlanc();
   // The groups in the order the person arranged them: hold one and drag it.
-  const order = useTodayOrder(userId);
+  const order = useTodayOrder(userId, adaptive && plan.hero.kind === 'rest' && !session);
   const [dragging, setDragging] = useState(false);
   // VoiceOver moves a group from its heading, as a drag does by sight.
   const moves = (key: TodaySection) => {
     const at = order.indexOf(key);
     return [
-      ...(at > 0 ? [{ label: 'Move up', run: () => moveTodaySection(userId, key, at - 1) }] : []),
-      ...(at < order.length - 1 ? [{ label: 'Move down', run: () => moveTodaySection(userId, key, at + 1) }] : []),
+      ...(at > 0 ? [{ label: 'Move up', run: () => moveTodaySection(userId, key, at - 1, order) }] : []),
+      ...(at < order.length - 1 ? [{ label: 'Move down', run: () => moveTodaySection(userId, key, at + 1, order) }] : []),
     ];
   };
 
@@ -103,26 +107,50 @@ export default function TodayScreen() {
     markAtRest.set(Math.max(0, Math.min(1, 1 - (scrolled - 8) / 36)));
   };
 
+  const openFuel = () => {
+    const diary = useFuelStore.getState();
+    const day = today();
+    if (diary.selected !== day) diary.select(day);
+    router.navigate('/fuel', { __internal__popToNavigator: true } as Parameters<typeof router.navigate>[1]);
+  };
+  const showFuel = target || (targetRead && (totals.calories > 0 || totals.protein > 0));
+  const fuelLabel = !showFuel ? '' : speak(target && kcalLeft !== null
+    ? `${formatWhole(totals.calories)} / ${formatWhole(target.calories)} kcal eaten, ${formatWhole(Math.abs(kcalLeft))} kcal ${kcalLeft >= 0 ? 'left' : over}. Protein ${formatWhole(totals.protein)} / ${formatWhole(target.protein)} g`
+    : `${formatWhole(totals.calories)} kcal eaten, ${formatWhole(totals.protein)} g protein`,
+  );
+  const logFood = () => router.push({ pathname: '/log-food', params: { day: today() } });
+  const checkIn = monday && lastWeek.checkIn && !lastWeek.hidden ? <WeekCheckInRow checkIn={lastWeek.checkIn} todayKey={todayKey} /> : null;
+
   // Each group's heading sits close over its content; the list sets the groups apart.
   const groups: Record<TodaySection, ReactNode> = {
     training: session ? (
       <SessionLabel session={session} actions={moves('training')} />
     ) : (
-      <PlanCard hero={plan.hero} next={plan.next} fixedDays={plan.schedule?.mode === 'fixed'} place="today" seeded={plan.seeded} top={0} actions={moves('training')} />
+      <PlanCard hero={plan.hero} next={plan.next} upNext={plan.upNext} fixedDays={plan.schedule?.mode === 'fixed'} place="today" seeded={plan.seeded} top={0} actions={moves('training')} />
     ),
-    fuel: (
+    fuel: adaptive && showFuel ? (
+      <>
+        <DailyFuel
+          totals={totals}
+          target={target}
+          spoken={fuelLabel}
+          warnCalories={warnsOverTarget('calories', goal)}
+          actions={moves('fuel')}
+          open={openFuel}
+          log={logFood}
+        />
+        {!target ? <Label>{setTarget}</Label> : null}
+      </>
+    ) : (
       <>
       {/* The day's food under its heading; the block opens Fuel, its chevron says so. */}
-      <Section page title="Fuel" style={FLUSH} actions={moves('fuel')} action={{ title: 'Log food', symbol: 'plus', onPress: () => router.push({ pathname: '/log-food', params: { day: today() } }) }}>
-        {target || (targetRead && (totals.calories > 0 || totals.protein > 0)) ? (
+      <Section page title="Fuel" style={adaptive ? { marginTop: 16, marginBottom: 16 } : FLUSH} actions={moves('fuel')} action={{ title: 'Log food', symbol: 'plus', onPress: logFood }}>
+        {showFuel ? (
           <Label style={{ overflow: 'hidden' }}>
             {/* The day's figures open Fuel, where they come from. */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={speak(target && kcalLeft !== null
-                ? `${formatWhole(totals.calories)} / ${formatWhole(target.calories)} kcal eaten, ${formatWhole(Math.abs(kcalLeft))} kcal ${kcalLeft >= 0 ? 'left' : over}. Protein ${formatWhole(totals.protein)} / ${formatWhole(target.protein)} g`
-                : `${formatWhole(totals.calories)} kcal eaten, ${formatWhole(totals.protein)} g protein`,
-              )}
+              accessibilityLabel={fuelLabel}
               accessibilityHint="Opens Fuel"
               onPress={() => {
                 // The touch that lifted the group is not a tap on it.
@@ -130,10 +158,7 @@ export default function TodayScreen() {
                 haptics.tap();
                 // The figures are for today even if Fuel was left on a past day
                 // or its History page. Return to the diary those figures describe.
-                const diary = useFuelStore.getState();
-                const day = today();
-                if (diary.selected !== day) diary.select(day);
-                router.navigate('/fuel', { __internal__popToNavigator: true } as Parameters<typeof router.navigate>[1]);
+                openFuel();
               }}
               // Text on the gutter; the right edge is the gutter too, as a row's chevron and a rule's end.
               // The figure's line box carries its own room above the digits, so the top is small.
@@ -194,14 +219,19 @@ export default function TodayScreen() {
       </Section>
       </>
     ),
-    progress: (
+    progress: adaptive ? (
+      <>
+        <WeekLine dates={plan.weekDates} weekdays={plan.schedule?.mode === 'fixed' ? plan.schedule.weekdays : undefined} value={weekFigure(plan.weekDone, plan.weekTarget)} actions={moves('progress')} />
+        {checkIn ? <Label>{checkIn}</Label> : null}
+      </>
+    ) : (
       <>
       {/* Named for the screen it opens. Its rows read as You's do: a name, one quiet figure, a chevron. */}
       <Section page title="Progress" style={FLUSH} actions={moves('progress')}>
         <Label>
           {/* The week so far in one figure; each muscle's sets are one tap away, on Progress. */}
           <Row title="This week" value={weekFigure(plan.weekDone, plan.weekTarget)} chevron onPress={() => router.push('/today/progress')} />
-          {monday && lastWeek.checkIn && !lastWeek.hidden ? <WeekCheckInRow checkIn={lastWeek.checkIn} todayKey={todayKey} /> : null}
+          {checkIn}
         </Label>
       </Section>
       </>
@@ -213,8 +243,10 @@ export default function TodayScreen() {
       <Stack.Screen
         options={{
           title: 'Today',
-          // The mark the launch intro lands on.
-          unstable_headerLeftItems: () => [
+          headerShown: !adaptive,
+          // Register exactly one landing point for the launch mark. A
+          // hidden native header cannot give the intro a window position.
+          unstable_headerLeftItems: adaptive ? undefined : () => [
             {
               type: 'custom',
               element: <BrandMark size={HEADER_MARK_SIZE} anchor fadesWithScroll style={headerMarkSlot} />,
@@ -224,23 +256,31 @@ export default function TodayScreen() {
         }}
       />
       <TabScroll
+        masthead={adaptive}
         // A lifted group has the touch: the page holds still under it.
         scrollEnabled={!dragging}
-        onScrollY={onScrollY}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+        onScrollY={adaptive ? undefined : onScrollY}
+        refresh={{ refreshing, refresh }}>
+        {/* Measure the mark at its final position while the content rises. */}
+        {adaptive ? <Masthead title="Today" /> : null}
         <Animated.View style={rise}>
-          <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 2 }}>
-            {format(parseISO(todayKey), 'EEEE, MMMM d')}
-          </BlancText>
+          {!adaptive ? (
+            <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 2 }}>
+              {format(parseISO(todayKey), 'EEEE, MMMM d')}
+            </BlancText>
+          ) : null}
 
           {/* Hold a group and glass cards come in behind them all; drag it into place, and the cards fade once it is set down. */}
-          <View style={{ marginTop: 18 }}>
+          <View style={{ marginTop: adaptive ? 0 : 18 }}>
             <DragList
               cards
-              gap={space.group}
-              items={order.map((key) => ({ key, node: groups[key] }))}
+              gap={adaptive ? 0 : space.group}
+              items={order.map((key, index) => ({
+                key,
+                node: adaptive && index > 0 ? <><View style={pageInset}><Rule /></View>{groups[key]}</> : groups[key],
+              }))}
               enabled
-              onMove={(key, index) => moveTodaySection(userId, key as TodaySection, index)}
+              onMove={(key, index) => moveTodaySection(userId, key as TodaySection, index, order)}
               onDragging={setDragging}
             />
           </View>
@@ -272,9 +312,18 @@ function SessionLabel({ session, actions }: { session: SessionModel; actions?: {
       ? 'Add your first movement in Train'
       : 'Finish to save the session';
 
+  if (adaptive) {
+    return (
+      <LiveCover
+        session={session}
+        actions={actions}
+        title={title}
+        line={line}
+        action={current || empty ? { title: 'Resume', onPress: openWorkout } : { title: 'Finish workout', busy: closing, onPress: finish }}
+      />
+    );
+  }
   return (
-    // The finished day's record (PlanCard) keeps this skeleton, so finishing changes words, not layout.
-    // The whole card returns to the workout; its button resumes or finishes.
     <SessionCard
       top={0}
       day={session.dayName}

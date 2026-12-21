@@ -10,6 +10,8 @@ import { ReducedMotionConfig, ReduceMotion, useReducedMotion } from 'react-nativ
 import { useAuthStore } from '@/stores/authStore';
 import { BrandIntro } from '~/components/BrandIntro';
 import { DevLaunchRunner } from '~/components/DevLaunchRunner';
+import { adaptive } from '~/lib/adaptive';
+import { EditorPage, isEditorPage } from '~/components/EditorPage';
 import { GlassDemo } from '~/components/GlassDemo';
 import { useGlassPressWave } from '~/components/GlassField';
 import { dismissOpenSwipeRow } from '~/components/SwipeRow';
@@ -100,6 +102,9 @@ function RootShell() {
   useGlassPressWave();
   // Cold launch only, and never under Reduce Motion, a scripted dev check or a launch from a press.
   const reducedMotion = useReducedMotion();
+  const editor = (name: string, detents: SheetDetents): NativeStackNavigationOptions => isEditorPage(name)
+    ? { presentation: 'card', animation: reducedMotion ? 'fade' : 'default', contentStyle: { backgroundColor: p.ground } }
+    : sheet(detents);
   const [introDone, setIntroDone] = useState(() => reducedMotion || introPlayed() || Boolean(readDevLaunch().skipIntro) || launchWaiting());
   // A press from outside the app goes straight to its screen; one that arrives during the intro hurries it.
   const hurryIntro = useLaunchActions(screen, introDone);
@@ -116,8 +121,13 @@ function RootShell() {
       <ThemeProvider value={theme}>
         {/* Signing in or out flips these guards; iOS then leaves the screens
             that are no longer allowed and index sends you to the right one. */}
-        <Stack screenOptions={{ headerShown: false }}>
+        <Stack
+          screenOptions={{ headerShown: false }}
+          screenLayout={({ children, route }) => isEditorPage(route.name) ? <EditorPage>{children}</EditorPage> : children}>
           <Stack.Screen name="index" />
+          <Stack.Protected guard={adaptive}>
+            <Stack.Screen name="choices" options={editor('choices', [1])} />
+          </Stack.Protected>
           <Stack.Protected guard={screen === 'app'}>
             <Stack.Screen name="(tabs)" options={{ contentStyle: { backgroundColor: 'transparent' } }} />
             <Stack.Screen
@@ -139,27 +149,27 @@ function RootShell() {
                 contentStyle: { backgroundColor: '#000000' },
               }}
             />
-            <Stack.Screen name="log-food" options={sheet([1])} />
-            <Stack.Screen name="close-gap" options={sheet('fitToContents')} />
-            <Stack.Screen name="fuel-month" options={sheet('fitToContents')} />
+            <Stack.Screen name="log-food" options={editor('log-food', [1])} />
+            <Stack.Screen name="close-gap" options={editor('close-gap', 'fitToContents')} />
+            <Stack.Screen name="fuel-month" options={editor('fuel-month', 'fitToContents')} />
             {/* Expanding a partial sheet as the keyboard scrolls an edited set
                 moved the set twice, under its own header. */}
-            <Stack.Screen name="movement" options={sheet([1])} />
-            <Stack.Screen name="rest" options={sheet('fitToContents')} />
-            <Stack.Screen name="warm-up" options={sheet('fitToContents')} />
-            <Stack.Screen name="schedule" options={sheet([1])} />
-            <Stack.Screen name="past-set" options={sheet('fitToContents')} />
-            <Stack.Screen name="activity" options={sheet([1])} />
-            {/* The program editor: its own stack (program, then a day) in a page sheet. */}
-            <Stack.Screen name="program-edit" options={{ presentation: 'modal', contentStyle: { backgroundColor: p.ground } }} />
-            <Stack.Screen name="program-exercise" options={sheet('fitToContents')} />
-            <Stack.Screen name="program-reorder" options={sheet([0.72, 1])} />
-            <Stack.Screen name="log-weight" options={sheet('fitToContents')} />
-            <Stack.Screen name="targets-edit" options={sheet([1])} />
-            <Stack.Screen name="targets-calculate" options={sheet([1])} />
-            <Stack.Screen name="targets-coach" options={sheet([1])} />
-            <Stack.Screen name="saved-meal" options={sheet('fitToContents')} />
-            <Stack.Screen name="swap" options={sheet([1])} />
+            <Stack.Screen name="movement" options={editor('movement', [1])} />
+            <Stack.Screen name="rest" options={editor('rest', 'fitToContents')} />
+            <Stack.Screen name="warm-up" options={editor('warm-up', 'fitToContents')} />
+            <Stack.Screen name="schedule" options={editor('schedule', [1])} />
+            <Stack.Screen name="past-set" options={editor('past-set', 'fitToContents')} />
+            <Stack.Screen name="activity" options={editor('activity', [1])} />
+            {/* The program editor: its own stack (program, then a day) on the root stack. */}
+            <Stack.Screen name="program-edit" options={{ presentation: adaptive ? 'card' : 'modal', contentStyle: { backgroundColor: p.ground } }} />
+            <Stack.Screen name="program-exercise" options={editor('program-exercise', 'fitToContents')} />
+            <Stack.Screen name="program-reorder" options={editor('program-reorder', [0.72, 1])} />
+            <Stack.Screen name="log-weight" options={editor('log-weight', 'fitToContents')} />
+            <Stack.Screen name="targets-edit" options={editor('targets-edit', [1])} />
+            <Stack.Screen name="targets-calculate" options={editor('targets-calculate', [1])} />
+            <Stack.Screen name="targets-coach" options={editor('targets-coach', [1])} />
+            <Stack.Screen name="saved-meal" options={editor('saved-meal', 'fitToContents')} />
+            <Stack.Screen name="swap" options={editor('swap', [1])} />
           </Stack.Protected>
           <Stack.Protected guard={screen === 'sign-in'}>
             <Stack.Screen name="sign-in" options={{ contentStyle: { backgroundColor: p.ground } }} />

@@ -19,6 +19,7 @@ const insert = vi.fn(async () => ({ ...last, id: 'added', completed_at: workout.
 const update = vi.fn();
 const leave = vi.fn();
 const setEntry = loadNativeModule('lib/setEntry.ts', {
+  '~/lib/choices': { presentChoices: () => {} },
   '@/lib/decimalText': decimalText,
   'react-native': { ActionSheetIOS: {} },
   './haptics': { haptics: {} },
@@ -42,6 +43,7 @@ async function open(edit = false, bodyweight = false, completed = true) {
     }],
   };
   const { default: Sheet } = loadNativeModule<{ default: () => ReactNode }>('app/past-set.tsx', {
+    '~/lib/adaptive': { adaptive: false },
     'expo-router': { useLocalSearchParams: () => ({ workout: 'past', ...(edit ? { set: 'first' } : { exercise: 'bench', number: '2' }) }) },
     'react-native': { Keyboard: { dismiss: vi.fn() }, View: Wrap, ScrollView: Wrap },
     '@/lib/historyMonth': { buildPastSetUpdate },

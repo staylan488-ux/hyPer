@@ -1,6 +1,7 @@
+import { presentChoices } from '~/lib/choices';
 import { Stack } from 'expo-router';
 import { useState } from 'react';
-import { ActionSheetIOS, Alert, Keyboard, View } from 'react-native';
+import { Alert, Keyboard, View } from 'react-native';
 
 import { signOutQuestion } from '@/lib/settingsUx';
 import { useAuthStore } from '@/stores/authStore';
@@ -50,7 +51,7 @@ export default function AccountScreen() {
   };
 
   const signOut = () => {
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         title: signOutQuestion(changed),
         message: user?.email ? `Signed in as ${user.email}` : undefined,

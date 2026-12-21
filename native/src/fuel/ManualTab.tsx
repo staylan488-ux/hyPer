@@ -18,12 +18,13 @@ import { getSessionUserId } from '@/lib/sessionUser';
 import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { FieldArea, FieldRow, FormNote, ToggleRow, type TextField } from '~/components/Form';
+import { FieldArea, FieldRow, FormNote, NumericInput, ToggleRow, type TextField } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { Stepper } from '~/components/Stepper';
 import { speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
+import { adaptive } from '~/lib/adaptive';
 import { SAVE_FAILED, saveFoodEntry, workerAccessToken } from '~/lib/foodLogger';
 import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
@@ -196,8 +197,11 @@ async function runManualSubmit({
   }
 }
 
+export type ManualPad = { next?: () => void };
+
 /** Manual entry: the name and macros per serving (on the worker, also an AI estimate into them). */
-export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: {
+export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, onPad }: {
+  onPad?: (pad: ManualPad | null) => void;
   draft: ManualDraft;
   setDraft: (update: (draft: ManualDraft) => ManualDraft) => void;
   /**
@@ -252,6 +256,10 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
   const { values, invalid } = readManualFood(draft.fields);
   // Next on the keyboard walks Name and the macros in order.
   const macroFields = useRef<(TextField | null)[]>([]);
+  // Reuse the same iOS toolbar when stepping between fields. Swapping
+  // the built-in Next and Done bars can leave the last pad without Done.
+  const showPad = adaptive && !screenReader ? onPad : undefined;
+  useEffect(() => () => showPad?.(null), [showPad]);
   const usingSavedValues = Boolean(!invalid && selectedSavedMeal && foodValuesMatch(selectedSavedMeal, values));
   // A built meal's recipe is changed in the meal builder; numbers typed here would replace it.
   const builtMeal = Boolean(selectedSavedMeal && decodeMealComposition(selectedSavedMeal.description));
@@ -533,11 +541,13 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
                   // after Next, the single-line control could lose a digit.
                   grows
                   invalid={invalid === key}
+                  onFocus={() => showPad?.(last ? {} : { next: () => macroFields.current[index + 1]?.focus() })}
+                  onBlur={() => showPad?.(null)}
                   onChangeText={(text) => setField(key, text)}
                   keyboardType="decimal-pad"
                   selectTextOnFocus={draft.fields[key].length > 0}
                   placeholder="0"
-                  returnKeyType={last ? 'done' : 'next'}
+                  returnKeyType={showPad ? 'default' : last ? 'done' : 'next'}
                   submitBehavior={last ? 'blurAndSubmit' : 'submit'}
                   onSubmitEditing={last ? undefined : () => macroFields.current[index + 1]?.focus()}
                 />
@@ -564,15 +574,21 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText }: 
               style={[{ minHeight: 44, justifyContent: 'center' }, large ? { flexBasis: '100%' } : { flex: 1 }]}>
               <BlancText variant="body">Servings</BlancText>
             </Pressable>
-            <TextInput
+            <NumericInput
               ref={servingsField}
               selectionColor={c.ink}
               value={draft.servings}
-              onFocus={() => setServingsFocused(true)}
-              onBlur={() => setServingsFocused(false)}
-              onChangeText={(text) => setDraft((current) => ({ ...current, servings: text }))}
               keyboardType="decimal-pad"
-              returnKeyType="done"
+              onFocus={() => {
+                setServingsFocused(true);
+                showPad?.({});
+              }}
+              onBlur={() => {
+                setServingsFocused(false);
+                showPad?.(null);
+              }}
+              onChangeText={(text) => setDraft((current) => ({ ...current, servings: text }))}
+              returnKeyType={showPad ? 'default' : 'done'}
               // Typed by hand; the adjustable Servings before it steps by a quarter.
               accessibilityLabel="Exact servings"
               selectTextOnFocus

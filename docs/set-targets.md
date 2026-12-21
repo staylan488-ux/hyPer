@@ -45,10 +45,21 @@ the weight goes up and the reps start again near the bottom.
 Either of two things earns the next weight:
 
 1. **The range.** Set 1 has reached the top of the rep range and every set is
-   still at or above the bottom of it.
-2. **The estimate.** Every set would still land inside the range at the next
-   weight, by the app's estimate (Epley: weight × (1 + reps / 30)). This was
-   the only gate before the audit and is kept as the early way up.
+   still at or above the bottom of it. Small and large steps have the extra
+   requirements below.
+2. **The estimate.** The weight step costs at least one estimated rep on set 1
+   and every set would still land inside the range at the next weight, by
+   the app's estimate (Epley, weight × (1 + reps / 30)).
+
+**Small steps wait for reps.** Compare the first set's estimated capacity
+with its estimated reps at the next weight, before subtracting the margin.
+For example, 270 lb for 8 reps projects to about 7.3 at 275 lb. When the
+step costs less than one rep, the first set must reach the top, every set
+must reach the minimum and the total must reach the top times the number
+of sets. For three sets of 5–8, that is 24 reps. After 8, 8, 7, the goal
+is another rep at 270 lb. Both 8, 8, 8 and 10, 8, 6 earn 275 lb. The
+comparison uses the movement's own increment and works across equipment.
+The one-rep cutoff and total are coaching choices added on 2026-12-17.
 
 The estimate alone was too slow for the owner. Replayed over his history it
 offered a heavier weight twice in nine months, while he raised the weight
@@ -92,8 +103,25 @@ so the table could have been bolder. It is not, because a target the person
 misses reads as a failure and a target they beat does not, and because the
 size of each step is a judgment: no study tests this table.
 
-The same reps count toward the weight gate: a set 1 two short of the top with
-4 in reserve has reached the top in the sense that matters.
+Those reps normally count toward the weight increase. For a small step,
+only actual reps earn the increase. The rating can raise the rep target.
+
+## During a workout
+
+Keep the person's chosen weight. If they change weight or set 1 lands at
+least two reps away from its target, shift the remaining targets by that
+difference. Preserve a larger drop already planned between sets.
+
+After such a change, a short set or a hard rating, also check the latest
+working set at that weight. By default aim at least one rep below it.
+Allow a repeat with two or more reps in reserve, and leave two reps after
+zero in reserve. The target stays at least one. These are coaching defaults.
+An ordinary set that went to plan can still lead to another equal set.
+
+For example, when the original plan was 275 lb for 6, 6, 6 and the person
+logs 270 lb for 10, the second target becomes 270 lb for 9. Logging 9 with
+one rep in reserve then gives 8 on set 3. If a live target falls outside
+the program range, Train keeps the planned range in view.
 
 **A target is a floor.** The line on the movement's last set opens
 "Target, or more", where going past the figure costs no later set.

@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, TextInput, View, type ViewStyle } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
@@ -119,7 +119,8 @@ export function spokenMacros(
  * A search or filter field in the quiet fill capsule, iOS 26's rounded search
  * field. `style` places it (it sits 16 points in and 12 down by default).
  */
-export function SearchField({ value, onChange, placeholder, onSubmit, onFocus, editable, style }: {
+export function SearchField({ value, onChange, placeholder, onSubmit, onFocus, editable, style, trailing }: {
+  trailing?: ReactNode;
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
@@ -141,7 +142,8 @@ export function SearchField({ value, onChange, placeholder, onSubmit, onFocus, e
           ...(large ? { minHeight: 44, paddingVertical: 8 } : { height: 44 }),
           marginHorizontal: 16,
           marginTop: 12,
-          paddingHorizontal: 14,
+          paddingLeft: 14,
+          paddingRight: trailing ? 3 : 14,
           borderRadius: 22,
           borderCurve: 'continuous',
           backgroundColor: c.fill,
@@ -161,13 +163,14 @@ export function SearchField({ value, onChange, placeholder, onSubmit, onFocus, e
         placeholder={placeholder}
         placeholderTextColor={c.graphite}
         returnKeyType="search"
-        clearButtonMode="while-editing"
+        clearButtonMode={trailing ? 'never' : 'while-editing'}
         autoCorrect={false}
         accessibilityRole="search"
         accessibilityLabel={placeholder}
         lineBreakModeIOS="tail"
         style={[typeScale.field, { flex: 1, color: c.ink, padding: 0 }]}
       />
+      {trailing}
     </View>
   );
 }
@@ -186,9 +189,12 @@ export function foodLine(food: Food, servings = 1, amount?: string | null, compo
 }
 
 /** One food: tap to review it; the round button logs it at once (one serving unless `servings` says). */
-export function FoodRow({ food, state, opening, onOpen, onAdd, onTakeOut, menu, onLongPress, showBasis, detail, composed, servings = 1 }: {
+export function FoodRow({ food, compact, rowHeight, selected, state, opening, onOpen, onAdd, onTakeOut, menu, onLongPress, showBasis, detail, composed, servings = 1 }: {
   food: Food;
   state?: AddState;
+  compact?: boolean;
+  rowHeight?: number;
+  selected?: boolean;
   /** A built meal, when the list has already decoded it. */
   composed?: boolean;
   /** The quiet line in place of the food's amount and protein. */
@@ -226,6 +232,7 @@ export function FoodRow({ food, state, opening, onOpen, onAdd, onTakeOut, menu, 
   // known; its retry reuses the same entry id, so it can't log twice.
   const line = state === 'error'
     ? QUICK_ADD_UNCONFIRMED
+    : selected ? servingLabel({ servings, food })
     : state === 'done'
       ? 'Added'
       : detail
@@ -268,7 +275,7 @@ export function FoodRow({ food, state, opening, onOpen, onAdd, onTakeOut, menu, 
           flexDirection: 'row',
           alignItems: 'center',
           gap: 12,
-          minHeight: 60,
+          minHeight: rowHeight ?? 60,
           paddingVertical: 10,
           paddingLeft: 18,
           // with no round button the row keeps its 32 points, so kcal stays in its column
@@ -276,22 +283,22 @@ export function FoodRow({ food, state, opening, onOpen, onAdd, onTakeOut, menu, 
         }}>
         {/* At the accessibility sizes the lines wrap and the kcal goes under them instead of squeezing them. */}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1}>
+          <BlancText variant="bodyStrong" weight={compact ? '400' : undefined} numberOfLines={large ? undefined : compact ? 2 : 1}>
             {food.name}
           </BlancText>
           {line ? (
-            <BlancText variant="secondary" tone={state === 'error' ? 'live' : 'graphite'} style={{ marginTop: 1 }} numberOfLines={large ? undefined : 1}>
+            <BlancText variant="secondary" tone={state === 'error' ? 'live' : 'graphite'} size={compact ? 14 : undefined} style={{ marginTop: compact ? 4 : 1 }} numberOfLines={large || state === 'error' ? undefined : 1}>
               {line}
             </BlancText>
           ) : null}
-          {large ? (
+          {large && !compact ? (
             <BlancText variant="secondary" tone="graphite" style={{ marginTop: 1, fontVariant: ['tabular-nums'] }}>
               {`${kcal} kcal`}
             </BlancText>
           ) : null}
         </View>
         {/* On the food name's line, as Fuel's day list sets it. */}
-        {large ? null : (
+        {large || compact ? null : (
           <BlancText variant="secondary" tone="graphite" style={[{ fontVariant: ['tabular-nums'] }, line ? { alignSelf: 'flex-start', marginTop: 2 } : null]}>
             {kcal}
           </BlancText>
@@ -299,11 +306,11 @@ export function FoodRow({ food, state, opening, onOpen, onAdd, onTakeOut, menu, 
       </Pressable>
       {onAdd || opening ? (
         <RoundButton
-          symbol={state === 'done' ? 'checkmark' : 'plus'}
-          label={opening ? `Opening ${food.name}` : state === 'done' ? `${food.name} added. Take it out` : `Add ${food.name}`}
+          symbol={selected || state === 'done' ? 'checkmark' : 'plus'}
+          label={selected ? `Remove ${food.name} from meal` : opening ? `Opening ${food.name}` : state === 'done' ? `${food.name} added. Take it out` : `Add ${food.name}`}
           busy={state === 'saving' || opening}
-          done={state === 'done'}
-          onPress={() => (state === 'done' ? onTakeOut?.() : onAdd?.())}
+          done={selected || state === 'done'}
+          onPress={() => (selected || state === 'done' ? onTakeOut?.() : onAdd?.())}
         />
       ) : null}
     </View>
@@ -314,6 +321,24 @@ export function FoodRow({ food, state, opening, onOpen, onAdd, onTakeOut, menu, 
     </HoldMenu>
   ) : (
     row
+  );
+}
+
+// The same choice follows a food between suggestions, Recent, Saved and
+// Search. A checked ingredient only touches the draft, never the diary.
+export function PickerFoodRow(props: ComponentProps<typeof FoodRow>) {
+  const { selection } = useLoggerState();
+  const item = selection?.byFood.get(props.food.id);
+  if (!selection || !item || !props.onAdd) return <FoodRow {...props} />;
+  const remove = () => selection.remove(item.id);
+  return (
+    <FoodRow
+      {...props}
+      selected
+      servings={item.servings}
+      onTakeOut={remove}
+      menu={[{ title: 'Remove from meal', symbol: 'minus.circle', run: remove }]}
+    />
   );
 }
 
@@ -494,7 +519,7 @@ const SavedRow = memo(function SavedRow({ meal, divided, destinationPrefix, purp
       : []),
   ];
   const row = (
-    <FoodRow
+    <PickerFoodRow
       food={meal}
       composed={composed}
       state={state}
@@ -821,7 +846,7 @@ const SearchSavedRow = memo(function SearchSavedRow({ meal, divided, purpose, de
   return (
     <View>
       {divided ? <Hairline /> : null}
-      <FoodRow
+      <PickerFoodRow
         food={meal}
         composed={composed}
         state={state}
@@ -852,7 +877,7 @@ const SearchRow = memo(function SearchRow({ food, rowKey, divided, purpose, dest
   return (
     <View style={{ opacity: dimmed ? 0.5 : 1 }}>
       {divided ? <Hairline /> : null}
-      <FoodRow
+      <PickerFoodRow
         food={food}
         state={state}
         opening={opening}

@@ -1,8 +1,8 @@
+import { presentChoices } from '~/lib/choices';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ActionSheetIOS,
   ActivityIndicator,
   Pressable,
   ScrollView,
@@ -211,7 +211,7 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   const create = () => {
     if (!library) return;
     const options = MUSCLES.map((group) => MUSCLE_GROUP_LABELS[group]);
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       { title: `Main muscle for “${typed.slice(0, 80)}”`, options: [...options, 'Cancel'], cancelButtonIndex: options.length },
       (index) => {
         if (index >= options.length) return;

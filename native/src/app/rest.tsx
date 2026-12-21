@@ -1,14 +1,16 @@
 import { router, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, View } from 'react-native';
+import { Alert, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { parseRestInput, type RestTimerSession } from '@/lib/restTimer';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Chip } from '~/components/Chip';
+import { RestAdjustment } from '~/components/RestBreak';
 import { RollingText } from '~/components/RollingText';
 import { SheetHeader } from '~/components/SheetHeader';
 import { announce, spokenClock, useLargeText } from '~/lib/accessibility';
+import { adaptive } from '~/lib/adaptive';
 import { formatClock } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import {
@@ -58,6 +60,7 @@ function restLeftNow(): number {
 export default function RestSheet() {
   const c = useBlanc();
   const large = useLargeText();
+  const { width, fontScale } = useWindowDimensions();
   const session = useSessionModel();
   const active = useRestStore((state) => state.session);
   const navigation = useNavigation();
@@ -86,7 +89,8 @@ export default function RestSheet() {
   // A rest in progress belongs to the movement it follows; otherwise the next one.
   const exerciseId = rest ? (rest.exerciseId ?? null) : (session?.current?.movement.exerciseId ?? null);
   const movementName = session?.movements.find((movement) => movement.exerciseId === exerciseId)?.name ?? null;
-  // The movement's saved length; +30 s changes only this rest.
+  // Quick adjustments change only this rest. The track sets the saved length.
+  const stack = large || (adaptive && !!rest && width < 70 + 280 * fontScale);
   const length = restSecondsFor(exerciseId, prefs, chosen);
   const custom = !PRESETS.includes(length);
 
@@ -223,20 +227,22 @@ export default function RestSheet() {
       {/* At the accessibility text sizes the buttons stack, each as wide as the sheet. */}
       <View
         pointerEvents={finished ? 'none' : 'auto'}
-        style={{ flexDirection: large ? 'column' : 'row', gap: 10, marginTop: 24, paddingHorizontal: space.inset, opacity: finished ? 0.4 : 1 }}>
+        style={{ flexDirection: stack ? 'column' : 'row', gap: 10, marginTop: 24, paddingHorizontal: space.inset, opacity: finished ? 0.4 : 1 }}>
         {rest ? (
           <>
-            <View style={large ? undefined : { flex: 1 }}>
-              <Capsule title="+30 s" variant="quiet" size="large" fill accessibilityLabel="Add 30 seconds" onPress={addTime} />
-            </View>
-            <View style={large ? undefined : { flex: 1 }}>
+            {adaptive ? <RestAdjustment rest={rest} size="large" /> : (
+              <View style={stack ? undefined : { flex: 1 }}>
+                <Capsule title="+30 s" variant="quiet" size="large" fill accessibilityLabel="Add 30 seconds" onPress={addTime} />
+              </View>
+            )}
+            <View style={stack ? undefined : { flex: 1 }}>
               {running || finished ? (
                 <Capsule title="Pause" variant="quiet" size="large" fill onPress={pause} />
               ) : (
                 <Capsule title="Resume" size="large" fill onPress={resume} />
               )}
             </View>
-            <View style={large ? undefined : { flex: 1 }}>
+            <View style={stack ? undefined : { flex: 1 }}>
               <Capsule title="End rest" variant={paused ? 'quiet' : undefined} size="large" fill onPress={end} />
             </View>
           </>
@@ -251,7 +257,7 @@ export default function RestSheet() {
 
   // The sheet fits its content; at the accessibility text sizes that can be
   // taller than the screen, so it scrolls.
-  return large ? (
+  return stack ? (
     <ScrollView showsVerticalScrollIndicator={false} onMagicTap={magicTap} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 36 }}>
       {content}
     </ScrollView>

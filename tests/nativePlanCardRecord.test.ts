@@ -45,6 +45,8 @@ let lifted = false;
 const { PlanCard } = loadNativeModule<{ PlanCard: (props: Props) => ReactNode }>(
   'components/PlanCard.tsx',
   {
+    '~/lib/adaptive': { adaptive: false },
+    './DailyTraining': {},
     'date-fns': dateFns,
     'expo-router': { router: { navigate: noop, push, dismissTo: noop } },
     // The finished card's chevron: a mark only, hidden from VoiceOver.

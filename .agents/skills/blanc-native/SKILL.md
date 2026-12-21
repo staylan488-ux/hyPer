@@ -58,10 +58,31 @@ feature works, read its code and tests. Do not add feature descriptions here.
 
 ## Design
 
-- Use Apple's components before drawing your own: the native stack (large
-  titles, swipe-back, `formSheet` with detents), NativeTabs, header items with
-  SF Symbols, Expo UI SwiftUI controls, context menus, `ActionSheetIOS`,
-  `Alert`. Reuse the app's own components for an idea that already has one
+- Keep a busy day as calm to scan as an empty one (Sinan, 2026-12-16).
+  Start with the decision the person is making now. Use the plan, history
+  and work already entered to offer an editable answer. Let the person
+  decide what to log. Keep the reasoning and full breakdown easy to reach.
+- Look at the whole task before adding a label, figure or button. Let the
+  value itself be the control. Combine steps that serve the same intent.
+  Keep frequent actions obvious and within reach, even when the diary or
+  workout is full. Check that simplification actually saves reading or taps
+  without making people hunt for controls or guess a gesture.
+- Keep the layout predictable as the situation changes. Update the relevant
+  value in place and preserve the person's draft and scroll position.
+  Use the iOS keyboard. For numbers, the first digit replaces the old value
+  without a blinking caret, selection highlight or handles. Give the active
+  value a quiet focus cue. Keep the keyboard up between related fields and
+  move content with it only as far as needed. Leave text selection to the
+  person when writing.
+- Never present a popup card anywhere in hyPer (Sinan, 2026-12-16). This
+  includes bottom sheets, `formSheet`, card-style modals and custom overlays
+  that look like them, with or without the gray grabber. Hiding the handle
+  leaves the problem intact. Edit small values in place. Give each tab its
+  own page and push full-screen details with native swipe-back. Apply this
+  rule to previews and builds, including flows that still use sheets.
+- Prefer the native stack with large titles and swipe-back, NativeTabs,
+  header items with SF Symbols, Expo UI SwiftUI controls and context menus.
+  Reuse the app's own components for an idea that already has one
   (Label, Section, Row, SwipeRow, HoldMenu, Tally, LiveClock, RollingText).
 - Type: the system font only, through the roles in
   [blanc.ts](../../../native/src/theme/blanc.ts). Text fields take `field` or
@@ -76,7 +97,7 @@ feature works, read its code and tests. Do not add feature descriptions here.
   gutter. Buttons are Apple's interactive Liquid Glass
   ([Capsule](../../../native/src/components/Capsule.tsx)), plain frost with an
   ink title, lit from the fingertip on a press (warm for Log set, Resume,
-  Start and Finish); a sheet's one filled shape is its main button.
+  Start and Finish).
 - A tab's own page is grouped by space: its groups are `Section page`
   (`space.group`), clearly further apart than anything inside one. Semibold is
   for headings; a figure beside its label reads in regular weight. Whatever is
@@ -91,10 +112,9 @@ feature works, read its code and tests. Do not add feature descriptions here.
   nowhere else. The set [Tally](../../../native/src/components/Tally.tsx) is for
   set progress and finished-session summaries only, never a logo or
   decoration.
-- Restraint over completeness (the owner found the web app bloated). A card
-  carries one title, at most one quiet line and at most one action. Leave out
-  zeros, placeholders and figures that repeat another; add a row only when it
-  changes what the person does next.
+- A summary carries one title, at most one quiet line and at most one action.
+  Leave out zeros, placeholders and redundant figures. Add a row only when
+  it changes what the person does next.
 - Inspiration, never imitation: do not reproduce another brand's marks, labels,
   layouts or signature details.
 - No costume luxury: no serif type outside the P, no Roman numerals,
@@ -106,7 +126,7 @@ feature works, read its code and tests. Do not add feature descriptions here.
   ([SwipeRow](../../../native/src/components/SwipeRow.tsx)); anything with more
   to do offers it on a long press
   ([HoldMenu](../../../native/src/components/HoldMenu.tsx)); a value that looks
-  editable opens its editor when tapped; a card that leads somewhere is
+  editable opens its editor when tapped; a summary that leads somewhere is
   tappable as a whole; screens of server data pull to refresh; a small
   destructive button with no swipe behind it asks first. Removals are
   optimistic and come back with an alert on failure.
@@ -142,16 +162,16 @@ Settled; do not reopen or "improve" them without being asked.
   until Analyze meal; only Snap a meal estimates on its own. Search stays a
   food search. Barcode opens its camera only when Scan barcode is tapped. No
   food list carries a kcal heading.
-- Close the gap is one row under Fuel's figures that opens its own sheet
+- Close the gap opens from one row under Fuel's figures
   (Sinan's pick, 2026-11-17, over the plan drawn on the calorie line and over
   buttons at the foot of the diary). As a titled list of food rows on Fuel it
   read to him as one more meal, "crammed in lazily". The row says where the
   picks take the day ("3 of your usuals reach 2,411 kcal"), never their sum,
   which beside the title read as the gap.
-- Food AI defaults to Gemini. While an analysis runs, the Analysis card shows
-  the function's own steps; never invent a step or a timed message.
+- Food AI defaults to Gemini. While an analysis runs, show the function's
+  own steps. Never invent a step or a timed message.
 - Train: a movement's set count goes from 1 to 12 whatever the program says.
-  Skip skips a movement for this workout only and stays on the set card.
+  Skip skips a movement for this workout only and stays in the set editor.
   Reorder is in place (hold and drag), with no Reorder sheet. Warm-up rows are
   never logged. Corrections never celebrate.
 - Set targets (approved 2026-11-11): Train fills each set with its target
@@ -167,7 +187,7 @@ Settled; do not reopen or "improve" them without being asked.
   could do the top of the range with. Each later set follows the set before
   it. A start is not a target: no "Target hit", and Session complete does not
   count it. Never start a movement from a machine's numbers.
-- "How to do it": a folding section at the top of the movement sheet with the
+- "How to do it" folds at the top of the movement details and covers the
   setup, each rep and why. It starts open for a movement done fewer than
   three times and folded after that; his own fold or open stands until the
   app restarts. A study is named only where it is the reason for a cue, and a

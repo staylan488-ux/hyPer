@@ -83,7 +83,7 @@ export function ServingHelper({ food, disabled, open, onApply, onOpenChange }: {
     setError('');
     setResult(null);
     try {
-      const response = await interpretFoodServing(food, text, await workerAccessToken());
+      const response = await interpretFoodServing(food, text, workerAccessToken);
       if (current === request.current) setResult(response);
     } catch (cause) {
       if (current === request.current) {
@@ -118,6 +118,8 @@ export function ServingHelper({ food, disabled, open, onApply, onOpenChange }: {
             placeholderTextColor={c.upcoming}
             accessibilityLabel="Or type an amount, like 250 g or 500 cal"
             accessibilityHint="Works it out in servings"
+            keyboardType="numbers-and-punctuation"
+            autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="go"
             onSubmitEditing={() => {

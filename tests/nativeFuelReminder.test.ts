@@ -604,6 +604,7 @@ describe('the notification handler', () => {
   it('sends the reminder quietly to Notification Center and keeps Rest over as it was', async () => {
     const setNotificationHandler = vi.fn();
     loadNativeModule('platform/restNotifications.ts', {
+      '~/lib/adaptive': { adaptive: false },
       'expo-notifications': { setNotificationHandler, SchedulableTriggerInputTypes: { DATE: 'date' } },
       'react-native': { Alert: { alert: vi.fn() } },
       '~/lib/fuelReminderPlan': plan,
@@ -621,12 +622,17 @@ describe('the notification handler', () => {
 
 describe('the first rest asks for alerts with a reason', () => {
   type Choice = { text: string; onPress?: () => void };
-  const load = (granted: boolean) => {
+  const load = (granted: boolean, adaptive = false) => {
     let choices: Choice[] = [];
     const alert = vi.fn((_title: string, _message: string, buttons: Choice[]) => { choices = buttons; });
     const requestPermissionsAsync = vi.fn(async () => ({ granted }));
     const scheduleNotificationAsync = vi.fn(async () => 'id');
-    const module = loadNativeModule<{ scheduleRestEndNotification: (endsAt: string) => Promise<void> }>('platform/restNotifications.ts', {
+    const module = loadNativeModule<{
+      scheduleRestEndNotification: (endsAt: string) => Promise<void>;
+      canOfferRestAlerts: () => Promise<boolean>;
+      answerRestAlerts: (allow: boolean) => Promise<boolean>;
+    }>('platform/restNotifications.ts', {
+      '~/lib/adaptive': { adaptive },
       'expo-notifications': {
         setNotificationHandler: vi.fn(),
         SchedulableTriggerInputTypes: { DATE: 'date' },
@@ -640,6 +646,17 @@ describe('the first rest asks for alerts with a reason', () => {
     return { module, alert, requestPermissionsAsync, scheduleNotificationAsync, choose: (text: string) => choices.find((choice) => choice.text === text)!.onPress!() };
   };
   const later = () => new Date(Date.now() + 90_000).toISOString();
+
+  it('keeps the Adaptive timer usable and waits for explicit permission from the inline action', async () => {
+    const h = load(true, true);
+    await h.module.scheduleRestEndNotification(later());
+    expect(h.alert).not.toHaveBeenCalled();
+    expect(h.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(await h.module.canOfferRestAlerts()).toBe(true);
+    expect(await h.module.answerRestAlerts(true)).toBe(true);
+    expect(await h.module.canOfferRestAlerts()).toBe(false);
+    expect(h.requestPermissionsAsync).toHaveBeenCalledOnce();
+  });
 
   it('explains first, then lets iOS ask on Continue', async () => {
     const h = load(true);

@@ -13,6 +13,7 @@ const { isBodyweight, weightToLog, setNumbers } = loadNativeModule<{
   setNumbers: (weight: string, reps: string, bodyweight?: boolean) => { issue: string | null };
   weightToLog: (text: string, bodyweight: boolean) => number | null;
 }>('lib/setEntry.ts', {
+  '~/lib/choices': { presentChoices: () => {} },
   '@/lib/decimalText': decimalText,
   'react-native': { ActionSheetIOS: { showActionSheetWithOptions: vi.fn() } },
   './haptics': { haptics: { tap: vi.fn(), select: vi.fn() } },

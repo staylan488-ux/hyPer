@@ -28,6 +28,7 @@ const RECENT_FOOD_COLUMNS = 'id, user_id, name, description, calories, protein, 
 
 export type RecentLog = {
   food_id: string;
+  meal_type?: 'breakfast' | 'lunch' | 'dinner' | 'snack' | null;
   servings: number;
   source?: string | null;
   date: string;
@@ -71,6 +72,28 @@ export function recentFoodKey(food: Pick<Food, 'name' | 'calories' | 'protein' |
     tenth(food.serving_size || 1),
     (food.serving_unit || 'serving').trim().toLowerCase(),
   ].join('|');
+}
+
+/**
+ * Lead with the foods eaten at this meal and their usual portions there.
+ * Retain Recent's keys, hidden-food policy and day weighting. Fill an
+ * incomplete set from the regular list without repeating a food.
+ */
+export function mealSuggestions(
+  logs: readonly RecentLog[],
+  todayKey: string,
+  recent: readonly RecentFood[],
+  meal: RecentLog['meal_type'],
+  hidden: HiddenRecentFoods,
+) {
+  const matches = meal ? rankRecentFoods(logs.filter((log) => log.meal_type === meal), todayKey, { hidden, limit: 4 }) : [];
+  const matched = new Set(matches.map((row) => row.key));
+  const items = [...matches, ...recent.filter((row) => !matched.has(row.key))].slice(0, 4);
+  const often = matches.length === items.length && matches.every((row) => row.days >= 2);
+  const title = !meal || !matches.length ? 'Recent foods'
+    : meal === 'snack' ? (often ? 'Usual snacks' : 'For a snack')
+    : often ? `Often at ${meal}` : `For ${meal}`;
+  return { items, title };
 }
 
 const addedTime = (log: RecentLog) => {
@@ -186,7 +209,7 @@ export async function loadRecentLogs(userId: string, now = new Date()): Promise<
   const { data, error } = await fetchNutritionLogsWithFoods<Omit<RecentLog, 'food'>, Food>(
     userId,
     { from },
-    'food_id, servings, source, date, logged_at, created_at',
+    'food_id, servings, source, date, logged_at, created_at, meal_type',
     RECENT_FOOD_COLUMNS,
   );
   if (error || !data) return { logs: null, error: error ?? new Error('No logs') };

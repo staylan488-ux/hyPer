@@ -16,13 +16,13 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** Every <TextInput … /> element in the app, with the file it is in. */
+/** Include direct inputs, the compact numeric wrapper and each caller's styles. */
 function textInputs() {
   return sourceFiles(SOURCE).flatMap((file) => {
     const text = readFileSync(file, 'utf8');
     const name = path.relative(SOURCE, file).split(path.sep).join('/');
     const found: { file: string; line: number; element: string }[] = [];
-    for (const match of text.matchAll(/<TextInput\s/g)) {
+    for (const match of text.matchAll(/<(?:TextInput|NumericInput)\s/g)) {
       const start = match.index;
       const end = text.indexOf('/>', start);
       found.push({ file: name, line: text.slice(0, start).split('\n').length, element: text.slice(start, end + 2) });

@@ -1,4 +1,4 @@
-import { FadeIn, FadeOut, LinearTransition, ReduceMotion, withTiming, type ExitAnimationsValues } from 'react-native-reanimated';
+import { Easing, FadeIn, FadeInRight, FadeOut, LinearTransition, ReduceMotion, withTiming, type ExitAnimationsValues } from 'react-native-reanimated';
 
 import { reduceMotionValue } from './accessibility';
 import { rollSpring } from './rollingFigure';
@@ -44,3 +44,8 @@ export const rowLayout = LinearTransition.duration(220);
  */
 const roll = rollSpring();
 export const figureLayout = LinearTransition.springify().mass(roll.mass).stiffness(roll.stiffness).damping(roll.damping);
+
+// A review advances within the current editor instead of pushing a second route.
+export const reviewEnter = FadeInRight.duration(370)
+  .withInitialValues({ transform: [{ translateX: 68 }], opacity: 0.22 })
+  .easing(Easing.bezier(0.19, 0.78, 0.22, 1));

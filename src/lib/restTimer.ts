@@ -11,9 +11,12 @@ export interface RestTimerSession {
   nextUpLabel?: string | null;
   /** Movement whose rest preference a preset change saves. */
   exerciseId?: string | null;
+  /** Stable across pause, resume and duration changes. Manual rests have no set. */
+  loggedSetId?: string;
 }
 
 export interface RestTimerContext {
+  loggedSetId?: string;
   nextUpLabel?: string | null;
   exerciseId?: string | null;
 }
@@ -53,6 +56,7 @@ export function createRestTimerSession(
     completedAt: null,
     nextUpLabel: context.nextUpLabel ?? null,
     exerciseId: context.exerciseId ?? null,
+    ...(context.loggedSetId ? { loggedSetId: context.loggedSetId } : {}),
   };
 }
 
@@ -122,6 +126,7 @@ export function readRestTimerSession(storage?: TimerStorage | null): RestTimerSe
       completedAt: typeof parsed.completedAt === 'string' ? parsed.completedAt : null,
       nextUpLabel: typeof parsed.nextUpLabel === 'string' ? parsed.nextUpLabel : null,
       exerciseId: typeof parsed.exerciseId === 'string' ? parsed.exerciseId : null,
+      ...(typeof parsed.loggedSetId === 'string' ? { loggedSetId: parsed.loggedSetId } : {}),
     };
   } catch {
     return null;
@@ -196,35 +201,40 @@ export function resumeRestTimerSession(
   };
 }
 
-/**
- * Adds time to a rest: a running rest ends later, a paused one has more left.
- * The full length grows too, so progress still reads against the whole rest.
- * A finished rest is left alone.
+/** Change the total without losing elapsed time or resuming a paused rest.
+ * A newly chosen length already covered by the elapsed time ends the rest.
+ * Keep the original millisecond boundary through repeated adjustments.
  */
+export function setRestTimerDuration(
+  session: RestTimerSession,
+  duration: number,
+  now: Date = new Date(),
+): RestTimerSession | null {
+  const durationSeconds = Math.round(duration);
+  const delta = durationSeconds - session.durationSeconds;
+  if (!Number.isFinite(delta) || delta === 0 || session.status === 'completed') return session;
+  const left = getRestTimerRemainingSeconds(session, now);
+  if (left === 0) return session;
+  const remainingSeconds = left + delta;
+  if (durationSeconds <= 0 || remainingSeconds <= 0) return null;
+  return {
+    ...session,
+    durationSeconds,
+    remainingSeconds,
+    endsAt: session.status === 'paused'
+      ? session.endsAt
+      : new Date(Date.parse(session.endsAt) + delta * 1000).toISOString(),
+  };
+}
+
+/** The lock screen and the original timer only ever add time. */
 export function extendRestTimerSession(
   session: RestTimerSession,
   seconds: number,
   now: Date = new Date(),
 ): RestTimerSession {
   const extra = Math.round(seconds);
-  if (!(extra > 0) || session.status === 'completed') return session;
-
-  if (session.status === 'paused') {
-    return {
-      ...session,
-      durationSeconds: session.durationSeconds + extra,
-      remainingSeconds: session.remainingSeconds + extra,
-    };
-  }
-
-  const endsAt = toDate(session.endsAt);
-  if (!endsAt) return session;
-  const extended = {
-    ...session,
-    durationSeconds: session.durationSeconds + extra,
-    endsAt: new Date(endsAt.getTime() + extra * 1000).toISOString(),
-  };
-  return { ...extended, remainingSeconds: getRestTimerRemainingSeconds(extended, now) };
+  return extra > 0 ? setRestTimerDuration(session, session.durationSeconds + extra, now) ?? session : session;
 }
 
 export const MIN_REST_INPUT_SECONDS = 5;

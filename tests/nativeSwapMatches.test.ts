@@ -97,6 +97,7 @@ function loadPicker() {
   return loadNativeModule<{ ExercisePicker: (props: PickerProps) => ReactNode }>(
     'components/ExercisePicker.tsx',
     {
+      '~/lib/choices': { presentChoices: noop },
       'expo-router': { router: { back: noop } },
       'expo-symbols': { SymbolView: Empty },
       'react-native': {

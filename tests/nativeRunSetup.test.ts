@@ -47,6 +47,8 @@ let host: HTMLDivElement;
 
 async function renderRunScreen() {
   const { default: RunScreen } = loadNativeModule<{ default: () => ReactNode }>('app/run.tsx', {
+    '~/lib/adaptive': { adaptive: false },
+    '~/lib/choices': { presentChoices: vi.fn() },
     '@expo/ui/swift-ui': { Host: box, Picker: box, Text: box },
     '@expo/ui/swift-ui/modifiers': { pickerStyle: () => null, tag: () => null, tint: () => null },
     'date-fns': { format: () => '', parseISO, startOfMonth },

@@ -172,25 +172,7 @@ export function Capsule({
         animated,
         style,
       ]}>
-      {glass ? (
-        <GlassView
-          // Interactive glass answers touches on its own; a busy capsule's doesn't.
-          key={busy ? 'busy' : 'live'}
-          glassEffectStyle={look.style}
-          tintColor={look.tint}
-          isInteractive={!busy}
-          style={[StyleSheet.absoluteFill, { borderRadius: radius, borderCurve: 'continuous' }]}
-        />
-      ) : null}
-      {look.ring && glass ? (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { borderRadius: radius, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth * 2, borderColor: look.ring },
-          ]}
-        />
-      ) : null}
+      {glass ? <CapsuleGlass look={look} radius={radius} busy={busy} /> : null}
       <BloomClip radius={radius}>{bloom.layer}</BloomClip>
       {busy ? (
         <ActivityIndicator color={glass ? c.ink : primary ? c.onCapsule : c.ink} />
@@ -238,6 +220,36 @@ export function Capsule({
         />
       ) : null}
     </AnimatedPressable>
+  );
+}
+
+function CapsuleGlass({ look, radius, busy }: { look: GlassLook; radius: number; busy?: boolean }) {
+  const shape = { borderRadius: radius, borderCurve: 'continuous' } as const;
+  return (
+    <>
+      <GlassView
+        key={busy ? 'busy' : 'live'}
+        glassEffectStyle={look.style}
+        tintColor={look.tint}
+        isInteractive={!busy}
+        style={[StyleSheet.absoluteFill, shape]}
+      />
+      {look.ring ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, shape, { borderWidth: StyleSheet.hairlineWidth * 2, borderColor: look.ring }]} />
+      ) : null}
+    </>
+  );
+}
+
+/** One quiet glass surface for controls with individual touch targets. */
+export function CapsuleGroup({ children, size = 'regular' }: { children: ReactNode; size?: 'regular' | 'large' }) {
+  const { c, dark } = useBlancTheme();
+  const height = size === 'large' ? 54 : 44;
+  return (
+    <View style={{ flexDirection: 'row', minHeight: height, borderRadius: height / 2, borderCurve: 'continuous', backgroundColor: glassAvailable ? 'transparent' : c.fill }}>
+      {glassAvailable ? <CapsuleGlass look={glassLook(false, dark)} radius={height / 2} /> : null}
+      {children}
+    </View>
   );
 }
 

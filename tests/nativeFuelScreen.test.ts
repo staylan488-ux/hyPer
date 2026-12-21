@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
-import { act, createElement, Fragment, type ComponentType, type PropsWithChildren, type ReactNode } from 'react';
+import { act, createElement, Fragment, useImperativeHandle, useLayoutEffect, type ComponentType, type PropsWithChildren, type ReactNode, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -97,7 +97,9 @@ const screen: { options?: { title?: string; unstable_headerRightItems?: () => He
 let root: Root | undefined;
 let host: HTMLDivElement;
 
-async function renderFuel({ day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, spoken = false, milk = false, shake, copyAgain = false, meal = false, fuelModule, gapRow = Empty }: {
+async function renderFuel({ adaptive = false, day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, spoken = false, milk = false, shake, coffee = false, copyAgain = false, meal = false, fuelModule, gapRow = Empty, portion }: {
+  portion?: { bottom: number; workout: boolean; reduced: boolean; scrollTo: (position: { y: number; animated: boolean }) => void };
+  adaptive?: boolean;
   day?: string;
   logged?: boolean;
   source?: string;
@@ -109,6 +111,7 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
   milk?: boolean;
   /** A built meal, Shake (milk and oats), logged after them at this amount of it. */
   shake?: number;
+  coffee?: boolean;
   /** Today's matching meal already has what Copy to today would copy. */
   copyAgain?: boolean;
   /** The Oats in a meal of the person's own (no named meal), with its options. */
@@ -117,14 +120,19 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
   fuelModule?: object;
   gapRow?: ComponentType<{ active?: boolean }>;
 } = {}) {
-  const logs = logged ? [{ id: 'log-oats', date: day, food: oats, servings: 1, logged_at: `${day}T08:00:00Z`, group_id: null as string | null, sort_order: 0, source }] : [];
-  if (logged && milk) logs.push({ id: 'log-milk', date: day, food: milkFood, servings: 1, logged_at: `${day}T09:00:00Z`, group_id: null, sort_order: 1, source });
+  const timezone = adaptive ? '' : 'Z';
+  const logs = logged ? [{ id: 'log-oats', date: day, food: oats, servings: 1, logged_at: `${day}T08:00:00${timezone}`, group_id: null as string | null, sort_order: 0, source }] : [];
+  if (logged && milk) logs.push({ id: 'log-milk', date: day, food: milkFood, servings: 1, logged_at: `${day}T09:00:00${timezone}`, group_id: null, sort_order: 1, source });
   if (logged && shake) {
     const built: Food = {
       ...milkFood, id: 'shake', name: 'Shake', calories: 300, protein: 14, serving_size: 1, serving_unit: 'meal',
       description: composition.encodeMealComposition([composition.createMealIngredient(milkFood, 1, 'part-milk'), composition.createMealIngredient(oats, 1, 'part-oats')]),
     };
-    logs.push({ id: 'log-shake', date: day, food: built, servings: shake, logged_at: `${day}T09:30:00Z`, group_id: null, sort_order: 2, source });
+    logs.push({ id: 'log-shake', date: day, food: built, servings: shake, logged_at: `${day}T09:30:00${timezone}`, group_id: null, sort_order: 2, source });
+  }
+  if (logged && coffee) {
+    // The last log by time should preview first even if the ledger order differs.
+    logs.unshift({ id: 'log-coffee', date: day, food: { ...milkFood, id: 'coffee', name: 'Coffee' }, servings: 1, logged_at: `${day}T10:00:00${timezone}`, group_id: null, sort_order: 3, source });
   }
   const ownMeal = { id: 'g-own', user_id: 'user-a', date: day, kind: 'meal', label: null, sort_order: 0 };
   if (meal) for (const entry of logs) entry.group_id = ownMeal.id;
@@ -132,7 +140,20 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
   const fuel = { selected: day, todayKey: TODAY, select, logs, groups: meal ? [ownMeal] : [], deleteEntry, restoreEntry, deleteGroup, copyToToday: vi.fn(async () => true) };
   let pastDate = false;
   const shared = { get: () => pastDate, set: (value: boolean) => { pastDate = value; } };
-  const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
+  let offset = 0;
+  const scrollOffset = { get: () => offset, set: (value: number) => { offset = value; } };
+  const dependencies = {
+    '~/lib/adaptive': { adaptive },
+    '~/components/DailyPage': {
+      Masthead: ({ children, onLayout }: PropsWithChildren<{ onLayout: (event: object) => void }>) => {
+        useLayoutEffect(() => { onLayout({ nativeEvent: { layout: { height: 60 } } }); }, [onLayout]);
+        return children;
+      },
+      Rule: Empty, pageInset: { marginHorizontal: 16 }, tap: (run: () => void) => run(),
+      TextAction: (props: { label: string; onPress: () => void }) => { pressables[props.label] = props; return null; },
+      MainAction: (props: CapsuleProps) => { capsules[props.title] = props; return null; },
+    },
+    '~/lib/choices': { presentChoices: actionSheet },
     'date-fns': dates,
     'expo-router': {
       router: { push },
@@ -154,7 +175,7 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
       useWindowDimensions: () => ({ width: 402, height: 874, fontScale, scale: 3 }),
       View: Wrap,
     },
-    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: () => shared },
+    'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: (initial: unknown) => initial === 0 ? scrollOffset : shared },
     'react-native-worklets': { scheduleOnRN: (set: (value: boolean) => void, value: boolean) => set(value) },
     '@/lib/nutritionLogUtils': logUtils,
     '@/lib/fuelSummary': fuelSummary,
@@ -182,16 +203,21 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
     },
     '~/components/SwipeRow': { SwipeRow: Wrap },
     '~/components/TabScroll': {
-      TabScroll: ({ children, onScrollY }: PropsWithChildren<{ onScrollY: (y: number) => void }>) => {
+      TabScroll: ({ children, onScrollY, ref, scrollToOverflowEnabled }: PropsWithChildren<{
+        onScrollY: (y: number) => void;
+        ref?: Ref<unknown>;
+        scrollToOverflowEnabled?: boolean;
+      }>) => {
+        useImperativeHandle(ref, () => ({ scrollTo: portion?.scrollTo }));
         screen.scroll = onScrollY;
-        return createElement('div', { 'data-diary': true }, children);
+        return createElement('div', { 'data-diary': true, 'data-overflow': scrollToOverflowEnabled }, children);
       },
       scrolledFromRest: (y: number) => y,
-      tabBarCover: () => 0,
+      tabBarCover: (workout: boolean) => workout ? 139 : 83,
     },
     '~/components/UndoBar': { UndoBar: (props: UndoBarProps) => { undoBar.props = props; return null; } },
     '~/lib/workoutBar': {
-      useWorkoutBarShown: (select: (state: { shown: boolean }) => unknown) => select({ shown: false }),
+      useWorkoutBarShown: (select: (state: { shown: boolean }) => unknown) => select({ shown: !!portion?.workout }),
       useTabBarExpand: { getState: () => ({ expand: expandTabs }) },
     },
     zustand: { create: zustandCreate },
@@ -206,12 +232,42 @@ async function renderFuel({ day = TODAY, logged = true, source, target = null, l
       useFuelDay: () => ({ selected: day, loaded, status: loaded ? 'ready' : 'loading', logs: loaded ? fuel.logs : [], groups: fuel.groups }),
       useFuelStore: Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel }),
     },
-    '~/lib/accessibility': { ...silentAccessibility, useScreenReader: () => spoken },
+    '~/lib/accessibility': { ...silentAccessibility, useScreenReader: () => spoken, useReduceMotion: () => !!portion?.reduced },
     '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
     '~/lib/mealFolds': mealFolds,
+    '~/lib/meals': meals,
     '~/lib/motion': {},
     '~/lib/you': { useYouMealsStore: (select: (state: { meals: Food[] | null }) => unknown) => select({ meals: null }) },
     '~/theme/blanc': { useBlanc: () => ({}), space: { gutter: 16 }, figureLead: () => 0, restingFigure: {} },
+  };
+  const periods = loadNativeModule('fuel/dayPeriods.ts', dependencies);
+  const wholeDay = loadNativeModule('fuel/WholeDay.tsx', {
+    ...dependencies,
+    './dayPeriods': periods,
+    './QuickPortion': { QuickPortion: () => createElement('i', { 'data-portion': true }) },
+    '../../modules/hyper-glass-field': {
+      HyperTideView: ({ progress }: { progress: number }) => createElement('i', { 'data-tide': progress }),
+    },
+    'expo-router': { ...dependencies['expo-router'], useIsFocused: () => true },
+    'react-native-reanimated': {
+      ...dependencies['react-native-reanimated'],
+      default: {
+        View: ({ children, ref }: PropsWithChildren<{ ref?: Ref<unknown> }>) => {
+          useImperativeHandle(ref, () => ({
+            measureInWindow: (measure: (x: number, y: number, width: number, height: number) => void) =>
+              measure(0, (portion?.bottom ?? 400) - 90, 330, 90),
+          }));
+          return children;
+        },
+      },
+      LinearTransition: { duration: noop },
+      FadeInDown: { duration: () => ({ withInitialValues: noop }) },
+    },
+    '~/theme/blanc': { useBlancTheme: () => ({ c: {}, dark: true }) },
+  });
+  const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
+    ...dependencies,
+    '~/fuel/WholeDay': wholeDay,
   }).default;
   host = document.createElement('div');
   root = createRoot(host);
@@ -244,6 +300,117 @@ afterEach(async () => {
   await act(async () => { root?.unmount(); });
   root = undefined;
   vi.useRealTimers();
+});
+
+describe('Adaptive diary', () => {
+  const { recap, dayPeriods } = loadNativeModule<{
+    recap: (entries: readonly object[]) => string;
+    dayPeriods: (logs: object[]) => { title: string; entries: object[] }[];
+  }>('fuel/dayPeriods.ts', {
+    'date-fns': dates, '@/lib/nutritionLogUtils': logUtils, '@/lib/nutritionMacros': macros, '~/lib/meals': meals,
+  });
+
+  it.each([
+    { workout: true, bottom: 768, reduced: false, offset: 0, target: 60 },
+    { workout: true, bottom: 768, reduced: false, offset: 112, target: 145 },
+    { workout: false, bottom: 768, reduced: false, offset: 0, target: null },
+    { workout: true, bottom: 735, reduced: false, offset: 112, target: null },
+    { workout: false, bottom: 820, reduced: true, offset: 112, target: 141 },
+  ])('reveals a covered editor at $bottom from offset $offset with workout=$workout', async ({ offset, target, ...layout }) => {
+    const scrollTo = vi.fn();
+    await renderFuel({ adaptive: true, portion: { ...layout, scrollTo } });
+    expect(host.querySelector('[data-diary]')?.getAttribute('data-overflow')).toBe('true');
+    act(() => screen.scroll!(offset));
+    const morning = Object.keys(pressables).find((label) => label.startsWith('Morning'))!;
+    await act(async () => pressables[morning].onPress!());
+    expect(host.querySelector('[data-portion]')).toBeTruthy();
+    await act(async () => pressables[morning].onPress!());
+    if (target !== null) expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: target, animated: !layout.reduced });
+    else expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('opens the entire period in place, keeps entry edits and logs to the selected date', async () => {
+    const earlier = '2026-11-04';
+    await renderFuel({ adaptive: true, day: earlier, milk: true, shake: 1, coffee: true });
+    expect(host.textContent).toContain('Shake, oats and 2 more');
+    expect(rows.Oats).toBeUndefined();
+    const period = Object.keys(pressables).find((label) => label.includes('Shake, oats'))!;
+    await act(async () => pressables[period].onPress!());
+    expect(rows.Coffee.onPress).toBeDefined();
+    expect(rows.Shake.onPress).toBeDefined();
+    expect(rows.Milk.onPress).toBeDefined();
+    await act(async () => rows.Oats.onPress!());
+    expect(host.querySelector('[data-portion]')).toBeTruthy();
+    await act(async () => rows.Oats.onPress!());
+    expect(push).toHaveBeenCalledWith({ pathname: '/log-food', params: { entry: 'log-oats' } });
+    await act(async () => pressables['View meals'].onPress!());
+    expect(pressables['Whole day']).toBeDefined();
+    await act(async () => capsules['Log food'].onPress());
+    expect(push).toHaveBeenCalledWith({ pathname: '/log-food', params: { day: earlier } });
+  });
+
+  it.each([
+    [300, '150 kcal left', '0.5'],
+    [150, 'Target reached', '1'],
+    [120, '30 kcal over', '1'],
+  ] as const)('uses the real calorie goal of %i and preserves protein remaining', async (calories, title, level) => {
+    await renderFuel({ adaptive: true, target: { calories, protein: 25, carbs: 60, fat: 10 } });
+    expect(host.textContent).toContain(title);
+    expect(host.textContent).toContain('20 g protein left');
+    expect(host.querySelector('[data-tide]')?.getAttribute('data-tide')).toBe(level);
+  });
+
+  it('does not invent a target for an empty diary', async () => {
+    await renderFuel({ adaptive: true, logged: false });
+    expect(host.querySelector('[data-tide]')).toBeNull();
+    expect(host.textContent).toContain('Nothing logged yet');
+    expect(capsules['Log food'].onPress).toBeDefined();
+  });
+
+  it('leads with the largest logged portions without changing the order for edits', () => {
+    const food = (name: string, calories: number, servings = 1) => ({ food: { name, calories, source: 'usda' }, servings });
+    const coke = food('Coca-Cola', 140);
+    const cake = food('Birthday cake', 500);
+    const steak = food('Steak', 300, 3);
+    const dinner = Object.freeze([coke, cake, food('Rice', 200), food('Potatoes', 240), steak]);
+    expect(recap(dinner)).toBe('Steak, birthday cake and 3 more');
+    expect(recap([coke, cake, steak])).toBe('Steak, birthday cake and Coca-Cola');
+    expect(recap([coke, food('Milk', 280, 0.5)])).toBe('Coca-Cola and milk');
+    expect(recap([{ food: null, servings: 1 }, steak])).toBe('Steak and Food');
+    expect(recap([cake, { ...steak, servings: 1 }])).toBe('Birthday cake and steak');
+  });
+
+  it('reads local eating time and leaves meal order alone', () => {
+    const entries = ['11:59', '12:00', '16:59', '17:00', '17:00'].map((time, i) => ({
+      id: 'item-' + (5 - i), sort_order: i, logged_at: TODAY + 'T' + time,
+    }));
+    expect(dayPeriods([...entries].reverse())).toEqual(dayPeriods(entries));
+    expect(dayPeriods(entries)).toMatchObject([
+      { title: 'Evening', entries: [entries[4], entries[3]] },
+      { title: 'Afternoon', entries: [entries[2], entries[1]] },
+      { title: 'Morning', entries: [entries[0]] },
+    ]);
+  });
+
+  it('shows Late night only for local midnight through 3:59 AM, regardless of the assigned meal', () => {
+    const [midnight, snack, last, early] = ['00:00', '00:30', '03:59', '04:00'].map((time) => Object.freeze({
+      id: time, date: TODAY, logged_at: new Date(TODAY + 'T' + time).toISOString(), meal_type: 'dinner',
+    }));
+    expect(dayPeriods([snack, early, midnight, last])).toMatchObject([
+      { title: 'Late night', symbol: 'moon.stars', entries: [last, snack, midnight] },
+      { title: 'Morning', entries: [early] },
+    ]);
+    expect(dayPeriods([snack]).map((period) => period.title)).toEqual(['Late night']);
+  });
+
+  it('puts Late night above Evening only on days with late-night food', () => {
+    const entries = ['08:00', '13:15', '19:00', '00:30'].map((time) => ({
+      id: time, date: TODAY, logged_at: TODAY + 'T' + time,
+    }));
+    const titles = (logs: typeof entries) => dayPeriods(logs).map((period) => period.title);
+    expect(titles(entries)).toEqual(['Late night', 'Evening', 'Afternoon', 'Morning']);
+    expect(titles(entries.slice(0, 3))).toEqual(['Evening', 'Afternoon', 'Morning']);
+  });
 });
 
 describe("Fuel's date under the title", () => {
@@ -766,7 +933,21 @@ describe("Fuel's Undo against the real store and a simulated server", () => {
     const rows = new Map<string, { id: string; date: string }>();
     const deleteEntry = vi.fn<(id: string) => Promise<boolean>>();
     const restoreEntry = vi.fn<(log: { id: string; date: string }) => Promise<boolean>>();
-    const query = { select: () => query, eq: () => query, gte: () => query, lte: () => query, order: async () => ({ data: [], error: null }) };
+    const update = vi.fn((patch: { servings: number }) => {
+      const filters: Record<string, unknown> = {};
+      const request = {
+        eq: (key: string, value: unknown) => { filters[key] = value; return request; },
+        select: () => request,
+        maybeSingle: async () => {
+          const entry = rows.get(String(filters.id));
+          if (!entry || Object.entries(filters).some(([key, value]) => entry[key as keyof typeof entry] !== value)) return { data: null };
+          rows.set(entry.id, { ...entry, ...patch });
+          return { data: { id: entry.id } };
+        },
+      };
+      return request;
+    });
+    const query = { update, select: () => query, eq: () => query, gte: () => query, lte: () => query, order: async () => ({ data: [], error: null }) };
     const fuel = loadNativeModule<typeof import('../native/src/lib/fuel')>('lib/fuel.ts', {
       'date-fns': dates,
       zustand: { create: zustandCreate },
@@ -785,8 +966,25 @@ describe("Fuel's Undo against the real store and a simulated server", () => {
       '@/lib/supabase': { supabase: { from: () => query } },
       './meals': meals,
     });
-    return { fuel, server: { rows, deleteEntry, restoreEntry } };
+    return { fuel, server: { rows, deleteEntry, restoreEntry, update } };
   }
+
+  it('changes only the portion and rejects a stale, invalid or other-account edit', async () => {
+    const { fuel, server } = serverStore();
+    const entry = { id: 'log-oats', user_id: 'user-a', date: TODAY, logged_at: TODAY + 'T08:45:37Z', food_id: 'oats', servings: 1, group_id: 'breakfast', sort_order: 3, food: oats };
+    server.rows.set(entry.id, entry);
+    await fuel.useFuelStore.getState().loadToday(TODAY);
+    const { changePortion } = fuel.useFuelStore.getState();
+    expect(await changePortion(entry, 0)).toBe(false);
+    expect(await changePortion({ ...entry, user_id: 'user-b' }, 2)).toBe(false);
+    expect(server.update).not.toHaveBeenCalled();
+    expect(await changePortion(entry, 0.5)).toBe(true);
+    expect(server.update).toHaveBeenCalledWith({ servings: 0.5 });
+    expect(server.rows.get(entry.id)).toEqual({ ...entry, servings: 0.5 });
+    expect(fuel.useFuelStore.getState().todayTotals.calories).toBe(75);
+    expect(await changePortion(entry, 2)).toBe(false);
+    expect(fuel.useFuelStore.getState().todayTotals.calories).toBe(75);
+  });
 
   it('keeps Undo and its Try again when a delete’s answer is lost after the row went', async () => {
     const { fuel, server } = serverStore();
@@ -923,6 +1121,10 @@ describe('FuelScreen lifted saved-meals lookup & SignIn selector scoping', () =>
     ];
     const fuel = { selected: TODAY, logs, groups, deleteEntry, restoreEntry, deleteGroup, copyToToday: vi.fn(async () => true) };
     const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
+      '~/lib/adaptive': { adaptive: false },
+      '~/components/DailyPage': { usePageHeight: () => 720 },
+      '~/fuel/WholeDay': {},
+      '~/lib/choices': { presentChoices: actionSheet },
       'date-fns': dates,
       'expo-router': { router: { push }, Stack: { Screen: Empty }, useLocalSearchParams: () => ({}), useNavigation: () => ({}) },
       'expo-symbols': { SymbolView: Empty },

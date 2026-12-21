@@ -38,7 +38,8 @@ const flatten = (style: unknown): Record<string, unknown> =>
 const AnimatedView = ({ children, style }: Props) =>
   createElement('div', { 'data-fades': 'opacity' in flatten(style) ? 'true' : undefined, 'data-position': flatten(style).position as string }, children);
 // A pressable keeps what VoiceOver hears.
-const Pressable = ({ children, accessibilityLabel }: Props) => createElement('div', { 'data-pressable': 'true', 'aria-label': accessibilityLabel as string | undefined }, children);
+const Pressable = ({ children, accessibilityLabel, onPress }: Props) =>
+  createElement('div', { onClick: onPress as () => void, 'data-pressable': 'true', 'aria-label': accessibilityLabel as string | undefined }, children);
 const Text = ({ children, variant, tone, accessibilityLabel, accessibilityElementsHidden, style }: Props) =>
   createElement(
     'span',
@@ -85,6 +86,7 @@ let laterMovements: Record<string, unknown>[] = [];
 let dragListRenders = 0;
 const push = vi.fn();
 const stopRest = vi.fn();
+const startRest = vi.fn();
 const logSet = vi.fn();
 
 /** Barbell Row, set 3 of 3 (or of `total`): two logged at 80 × 8, the third filled in from them. */
@@ -123,6 +125,7 @@ function liveSession(total = 3) {
 const { LARGE_TITLE_FOLD } = loadNativeModule<{ LARGE_TITLE_FOLD: number }>('lib/barTitle.ts', {});
 const showActionSheet = vi.fn();
 const setEntry = loadNativeModule<Record<string, unknown> & { useEffortScaleStore: { setState: (state: { scale: 'rir' | 'rpe' }) => void } }>('lib/setEntry.ts', {
+  '~/lib/choices': { presentChoices: showActionSheet },
   '@/lib/decimalText': decimalText,
   'react-native': { ActionSheetIOS: { showActionSheetWithOptions: showActionSheet } },
   './haptics': { haptics: { tap: vi.fn(), select: vi.fn() } },
@@ -144,11 +147,35 @@ const { Row } = loadNativeModule<{ Row: (props: Props) => ReactNode }>('componen
 let root: Root;
 let host: HTMLDivElement;
 
-async function open(options: { compile?: boolean } = {}) {
+async function open(options: { compile?: boolean; adaptive?: boolean; restAfterLog?: boolean } = {}) {
   session = liveSession(total);
   const { default: TrainScreen } = loadNativeModule<{ default: () => ReactNode }>(
     'app/(tabs)/train/index.tsx',
     {
+      '~/lib/adaptive': { adaptive: Boolean(options.adaptive) },
+      '~/components/DailyTraining': {},
+      '~/components/DailyPage': {},
+      '~/components/TrainingChrome': { TrainingHeader: Empty },
+      '~/components/RestBreak': {},
+      '~/components/WorkoutNumbers': {
+        WorkoutNumbers: ({ weight, reps, onFocus, bodyweight }: {
+          weight: { value: string; onChange: (text: string) => void };
+          reps: { value: string; onChange: (text: string) => void };
+          onFocus: (field: string) => void;
+          bodyweight: boolean;
+        }) => createElement('div', null,
+          createElement(FigureInput, { value: weight.value, onChangeText: weight.onChange, onFocus: () => onFocus('weight'), accessibilityLabel: bodyweight ? 'Added weight in pounds, optional' : 'Weight in pounds' }),
+          createElement(FigureInput, { value: reps.value, onChangeText: reps.onChange, onFocus: () => onFocus('reps'), accessibilityLabel: 'Reps' }),
+        ),
+      },
+      '~/components/WorkoutStage': {
+        WorkoutStage: ({ children, editing, cancel }: Props) => createElement('div', null,
+          children, editing ? createElement('button', { onClick: cancel as () => void }, 'Cancel') : null),
+        WorkingSet: ({ numbers, cue, extras, message, failed, log, ready, saving }: Props) => createElement('div', null,
+          numbers as ReactNode, cue as ReactNode, extras as ReactNode, message as ReactNode,
+          createElement('button', { disabled: !ready || !!saving, onClick: log as () => void }, failed ? 'Retry' : 'Log set')),
+        EffortChoices: ({ choose }: { choose: (value: number) => void }) => createElement('button', { onClick: () => choose(8) }, '2 left'),
+      },
       'expo-router': { router: { push }, Stack: { Screen } },
       zustand: { createStore, useStore },
       'zustand/react/shallow': { useShallow },
@@ -228,9 +255,9 @@ async function open(options: { compile?: boolean } = {}) {
       },
       '~/lib/rest': {
         restSecondsFor: () => 90,
-        startRest: vi.fn(),
+        startRest,
         stopRest,
-        useRestStore: create(() => ({ session: { workoutId: 'w1', startedAt: 'earlier' } })),
+        useRestStore: create(() => ({ session: options.adaptive ? null : { workoutId: 'w1', startedAt: 'earlier' } })),
       },
       '~/lib/session': {
         liveSessionModel: () => session,
@@ -242,7 +269,7 @@ async function open(options: { compile?: boolean } = {}) {
         useSessionModel: () => session,
         useStartSession: () => ({ starting: null, start: vi.fn() }),
       },
-      '~/lib/sessionModel': { afterLoggedSet: () => ({ nextExerciseId: null, rest: false }) },
+      '~/lib/sessionModel': { afterLoggedSet: () => ({ nextExerciseId: null, rest: Boolean(options.restAfterLog) }) },
       '~/lib/setEntry': setEntry,
       '~/lib/setTargets': nativeSetTargets,
       '~/lib/today': { useFinishedToday: () => undefined, useTodayPlan: () => ({}) },
@@ -280,6 +307,7 @@ beforeEach(() => {
   dragListRenders = 0;
   push.mockClear();
   stopRest.mockClear();
+  startRest.mockClear();
   logSet.mockReset();
   pairing = {};
   note = null;
@@ -616,6 +644,47 @@ describe('the set card\'s warm-up and plates', () => {
     await type('Weight in pounds', '50');
     // Only 5 lb over the bar: no warm-up, but the plates still help.
     expect(chips()).toEqual(['Add RIR', 'Plates', 'Log set']);
+  });
+});
+
+describe('adaptive set logging', () => {
+  const control = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button, [data-pressable]')].find((button) => button.textContent === label)!;
+  const field = (label: string) => host.querySelector<HTMLElement>(`[data-field="${label}"]`)!;
+
+  it('cancels the entire keyboard visit, preserving a prior adjustment and the effort rating', async () => {
+    await open({ adaptive: true, compile: true });
+    await type('Weight in pounds', '85');
+    await act(async () => control('Add RIR').click());
+    await act(async () => control('2 left').click());
+    await act(async () => field('Weight in pounds').click());
+    await type('Weight in pounds', '102.5');
+    await act(async () => field('Reps').click());
+    await type('Reps', '12');
+    await act(async () => control('Cancel').click());
+    expect(field('Weight in pounds').textContent).toBe('85');
+    expect(field('Reps').textContent).toBe('8');
+    expect(logSet).not.toHaveBeenCalled();
+    await act(async () => control('Log set').click());
+    expect(logSet).toHaveBeenCalledExactlyOnceWith('s3', 85, 8, 8);
+  });
+
+  it('blocks incomplete entries, keeps a failed draft and only starts rest after a successful retry', async () => {
+    await open({ adaptive: true, restAfterLog: true });
+    await type('Weight in pounds', '1,2.5');
+    expect(control('Log set').disabled).toBe(true);
+    await type('Weight in pounds', '82,5');
+    await type('Reps', '7.5');
+    expect(control('Log set').disabled).toBe(true);
+    await type('Reps', '9');
+    logSet.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => control('Log set').click());
+    expect(logSet).toHaveBeenCalledExactlyOnceWith('s3', 82.5, 9, undefined);
+    expect(startRest).not.toHaveBeenCalled();
+    expect(field('Weight in pounds').textContent).toBe('82,5');
+    expect(field('Reps').textContent).toBe('9');
+    await act(async () => control('Retry').click());
+    expect(logSet).toHaveBeenCalledTimes(2);
+    expect(startRest).toHaveBeenCalledExactlyOnceWith('row', 's3');
   });
 });
 

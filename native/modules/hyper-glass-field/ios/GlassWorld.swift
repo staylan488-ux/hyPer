@@ -60,15 +60,23 @@ struct GlassLook: Equatable {
 /// is only there while someone is using the app. It fades out before it stops and back in
 /// when it wakes; it is never left frozen on screen.
 ///
-/// Threads: `lock` guards everything below it. The main thread only queues input and changes
-/// settings; all simulation encoding happens on the render thread, except `drawNow`, which
-/// draws the current field into a view that has just come on screen (still under the lock).
+/// The render thread acquires drawables and encodes every frame, including the first
+/// one after a view attaches. UIKit only presents a frame once Metal has scheduled it.
 final class GlassWorld: NSObject {
   static let shared = GlassWorld()
-  static let firstFrame = Notification.Name("HyperGlassWorldFirstFrame")
 
   private let lock = NSLock()
-  private struct Target { let layer: CAMetalLayer }
+  // A new attachment invalidates frames queued for a previous visit to that tab.
+  private final class Target {
+    let layer: CAMetalLayer
+    // Called once, on the main thread, in the transaction presenting this layer.
+    var reveal: ((Bool) -> Void)?
+    init(layer: CAMetalLayer, reveal: @escaping (Bool) -> Void) {
+      self.layer = layer
+      self.reveal = reveal
+    }
+  }
+  private var presentationPending = false
   private var targets: [ObjectIdentifier: Target] = [:]
   private var gpu: GlassGPU?
   private var fluid: GlassFluid?
@@ -83,7 +91,7 @@ final class GlassWorld: NSObject {
   private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
   private var suspended = UIApplication.shared.applicationState == .background
   private var needsDraw = true
-  private var shown = false
+  private var shown = false  // main thread, first presentation across all tabs
 
   private var simTime: Double = 0
   /// When the app last gave a sign of someone using it, and how much of the glass shows for
@@ -138,9 +146,6 @@ final class GlassWorld: NSObject {
 
   // MARK: settings (main thread)
 
-  /// True once the field has been on screen: a view made later shows it at once, without a fade.
-  var hasShownFrame: Bool { lock.lock(); defer { lock.unlock() }; return shown }
-
   func setLight(_ next: Bool) {
     lock.lock()
     let changed = next != light
@@ -187,9 +192,9 @@ final class GlassWorld: NSObject {
 
   // MARK: the views showing the field (main thread)
 
-  func attach(_ id: ObjectIdentifier, layer: CAMetalLayer, aspect: Float) {
+  func attach(_ id: ObjectIdentifier, layer: CAMetalLayer, aspect: Float, reveal: @escaping (Bool) -> Void) {
     lock.lock()
-    targets[id] = Target(layer: layer)
+    targets[id] = Target(layer: layer, reveal: reveal)
     if wantedAspect == 0 || fluid == nil { wantedAspect = aspect }
     needsDraw = true
     active()  // a tab came on screen
@@ -208,26 +213,6 @@ final class GlassWorld: NSObject {
   func detach(_ id: ObjectIdentifier) {
     lock.lock(); targets[id] = nil; lock.unlock()
     updateLink()
-  }
-
-  /// Draws the field as it is right now into a view that has just come on screen, inside the
-  /// current Core Animation transaction, so the view never shows the frame it stopped on.
-  /// False when there is no field yet (the view then waits for the first frame).
-  func drawNow(into layer: CAMetalLayer) -> Bool {
-    lock.lock()
-    let ready = !suspended && fluid != nil && gpu != nil && shown
-    lock.unlock()
-    guard ready, layer.device != nil, layer.drawableSize.width > 1, let drawable = layer.nextDrawable() else { return false }
-    lock.lock()
-    guard let fluid, let gpu, let cb = gpu.queue.makeCommandBuffer() else { lock.unlock(); return false }
-    cb.label = "glass first frame"
-    fluid.encodeDisplay(cb, target: drawable.texture, light: light, quiet: quiet, gain: shownGain.gain, waveGain: shownGain.wave)
-    lock.unlock()
-    layer.presentsWithTransaction = true
-    cb.commit()
-    cb.waitUntilScheduled()
-    drawable.present()
-    return true
   }
 
   // MARK: input (main thread; x and y in 0…1 with y up, as the reference's)
@@ -321,7 +306,10 @@ final class GlassWorld: NSObject {
     let cpu0 = CACurrentMediaTime()
     lock.lock()
     guard !suspended, let gpu, !targets.isEmpty else { lock.unlock(); link.isPaused = true; return }
-    let layers = targets.values.map { $0.layer }
+    // Never queue a backlog of frames or hold all of a layer's drawables
+    // while UIKit is busy laying out a new page.
+    guard !presentationPending else { lock.unlock(); return }
+    let visible = targets
     let build = fluid == nil ? (aspect: wantedAspect, light: light, amount: look.amount) : nil
     lock.unlock()
 
@@ -341,7 +329,9 @@ final class GlassWorld: NSObject {
       lock.unlock()
     }
 
-    let drawables = layers.compactMap { $0.device != nil ? $0.nextDrawable() : nil }
+    let drawables = visible.compactMapValues { target in
+      target.layer.device != nil ? target.layer.nextDrawable() : nil
+    }
     guard !drawables.isEmpty else { return }
 
     lock.lock()
@@ -418,14 +408,14 @@ final class GlassWorld: NSObject {
       }
       enc.endEncoding()
     }
-    for d in drawables {
+    for d in drawables.values {
       fluid.encodeDisplay(cb, target: d.texture, light: light, quiet: quiet, gain: shownGain.gain, waveGain: shownGain.wave)
-      cb.present(d)
     }
-    needsDraw = false
+    presentationPending = true
+    // An attachment can change while nextDrawable waits. Even under Reduce Motion
+    // the new target still needs a frame before it can be revealed.
+    needsDraw = targets.contains { id, target in visible[id] !== target || drawables[id] == nil }
     let pauseAfter = !moving || resting
-    let first = !shown
-    shown = true
     let epoch = meterEpoch
     let wantStats = stats
     if wantStats { statFrames += 1; if late { statLate += 1 }; statWorst = max(statWorst, rawDt) }
@@ -444,8 +434,27 @@ final class GlassWorld: NSObject {
         self.lock.unlock()
       }
     }
+    // An independent Metal presentation can hold the scrolling layer on its
+    // last drag frame during the iOS 26 bounce. Present with UIKit's transaction.
+    // Encoding and the wait for Metal scheduling stay off the main thread.
     cb.commit()
-    if first { DispatchQueue.main.async { NotificationCenter.default.post(name: GlassWorld.firstFrame, object: nil) } }
+    cb.waitUntilScheduled()
+    DispatchQueue.main.async { [self] in
+      lock.lock()
+      presentationPending = false
+      let attached = targets
+      let active = !suspended
+      lock.unlock()
+      if active {
+        for (id, drawable) in drawables {
+          guard let target = attached[id], target === visible[id] else { continue }
+          drawable.present()
+          target.reveal?(!shown)
+          target.reveal = nil
+          shown = true
+        }
+      }
+    }
     if pauseAfter { updateLink() }
 
     if wantStats {

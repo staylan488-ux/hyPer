@@ -64,7 +64,10 @@ async function scanWithCameraSafely() {
  * because the tab did; the owner asked for that on 2026-10-27); digits can be
  * typed instead. A miss offers to create the product.
  */
-export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string | null) => void }) {
+export function ScanTab({ onCreateProduct, takeScanRequest }: {
+  /** Only a press on the search bar scanner can request a scan on entry. */
+  takeScanRequest?: () => boolean;
+  onCreateProduct: (barcode: string | null) => void }) {
   const { beginBusy, chooseFood } = useLoggerActions();
   const { purpose } = useLoggerState();
   const [state, setState] = useState<ScanState>('idle');
@@ -150,8 +153,13 @@ export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string
     await resolve(outcome.rawValue, outcome.format);
   }, [resolve]);
 
-  // Whether this phone can scan at all, asked without opening the camera.
   useEffect(() => {
+    // A direct scan checks availability itself. For other routes, check
+    // without opening the camera so we can still offer manual digits.
+    if (takeScanRequest?.()) {
+      void scan();
+      return;
+    }
     let current = true;
     void withTimeout(HyperBarcode.getAvailability(), BARCODE_AVAILABILITY_TIMEOUT_MS, 'The camera did not respond.')
       .then(({ available: ok }) => {
@@ -163,7 +171,7 @@ export function ScanTab({ onCreateProduct }: { onCreateProduct: (barcode: string
     return () => {
       current = false;
     };
-  }, []);
+  }, [scan, takeScanRequest]);
 
   const typed = normalizeBarcode(digits);
   const typedValid = Boolean(normalizeFoodBarcode(typed));

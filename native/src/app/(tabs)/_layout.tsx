@@ -9,6 +9,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
 import { WorkoutAccessory } from '~/components/WorkoutAccessory';
+import { adaptive } from '~/lib/adaptive';
 import { useTabBarExpand, useWorkoutBarShown } from '~/lib/workoutBar';
 import { useAccountData, useAccountDay } from '~/lib/accountData';
 import { useFinishedStore } from '~/lib/finished';
@@ -74,8 +75,7 @@ export default function TabsLayout() {
       <NativeTabs
         tintColor={dynamicInk}
         labelStyle={SELECTED_LABEL_STYLE}
-        // On every tab. iOS only shrinks pages that scroll well past the screen
-        // and sticks on pages just past that, so tab pages use TabScroll.
+        // Let the bar minimize on long pages without adding travel to short summaries.
         minimizeBehavior={expanding ? 'never' : 'onScrollDown'}
         // iOS's tab bar has no tap feedback of its own, so a press gets one here.
         screenListeners={TAB_SCREEN_LISTENERS}>
@@ -181,7 +181,8 @@ function WorkoutRouteEffects() {
       ? segmentCount === 2 && (secondSegment === 'today' || secondSegment === 'train')
       : null;
     if (onTabRoot !== null) {
-      showsWorkoutRef.current = onTabRoot && !(secondSegment === 'train' && resting);
+      // The adaptive Train page already has the interactive countdown.
+      showsWorkoutRef.current = onTabRoot && !(!adaptive && secondSegment === 'train' && resting);
     }
     const shown = live && !showsWorkoutRef.current;
     if (useWorkoutBarShown.getState().shown !== shown) {

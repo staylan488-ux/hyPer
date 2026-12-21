@@ -1,7 +1,8 @@
+import { presentChoices } from '~/lib/choices';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { memo, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Alert, Linking, Pressable, Image as RNImage, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, Image as RNImage, TextInput, View } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
 import { ensureFoodRow } from '@/lib/foodPersistence';
@@ -26,7 +27,7 @@ import {
 } from '@/lib/photoReview';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { FieldRow, FormNote, ToggleRow, useDecimalText } from '~/components/Form';
+import { FieldRow, FormNote, NumericInput, ToggleRow, useDecimalText } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { RollingText } from '~/components/RollingText';
 import { Hairline } from '~/components/Row';
@@ -456,7 +457,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
       ),
       'Cancel',
     ];
-    ActionSheetIOS.showActionSheetWithOptions({ title: `Match ${item.name}`, options: labels, cancelButtonIndex: labels.length - 1 }, (index) => {
+    presentChoices({ title: `Match ${item.name}`, options: labels, cancelButtonIndex: labels.length - 1 }, (index) => {
       if (index === labels.length - 1) return;
       haptics.select();
       updateItem(item.id, { groundedFood: index === 0 ? null : item.groundingCandidates[index - 1], persistedFoodId: undefined });
@@ -682,7 +683,7 @@ function GramsInput({ grams, label, onChange }: { grams: number; label: string; 
   const c = useBlanc();
   const { text, onChangeText } = useDecimalText(grams, (value) => onChange(Math.max(0, value)));
   return (
-    <TextInput
+    <NumericInput
       selectionColor={c.ink}
       value={text}
       onChangeText={onChangeText}

@@ -47,6 +47,8 @@ const LiveClock = () => createElement('span', { 'data-variant': 'footnote', 'dat
 const finished = { id: 'w9', title: 'Pull', splitDayId: 'pull', marks: [true, true, false], sets: 2, minutes: 41 };
 
 const plan = loadNativeModule<Record<string, (props: never) => ReactNode>>('components/PlanCard.tsx', {
+  '~/lib/adaptive': { adaptive: false },
+  './DailyTraining': {},
   'expo-router': { router: { navigate, push } },
   'date-fns': dates,
   // The finished card's chevron: a mark only, hidden from VoiceOver.
@@ -81,6 +83,10 @@ let host: HTMLDivElement;
 
 async function open() {
   const { default: TodayScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/today/index.tsx', {
+    '~/lib/adaptive': { adaptive: false },
+    '~/components/DailyTraining': {},
+    '~/components/DailyPage': {},
+    '~/components/DailyFuel': {},
     'date-fns': dates,
     'expo-router': { router: { navigate, push: noop }, Stack: { Screen: Empty } },
     'expo-symbols': { SymbolView: Empty },

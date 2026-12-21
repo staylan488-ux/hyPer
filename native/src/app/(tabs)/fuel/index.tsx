@@ -1,8 +1,9 @@
+import { presentChoices } from '~/lib/choices';
 import { addWeeks, format, isAfter, isSameDay, startOfDay } from 'date-fns';
 import { router, Stack, useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ActionSheetIOS, Alert, Pressable, RefreshControl, ScrollView, useWindowDimensions, View, type AlertButton } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
+import { Alert, Pressable, ScrollView, useWindowDimensions, View, type AlertButton } from 'react-native';
 import { create } from 'zustand';
 import Animated, { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -22,6 +23,9 @@ import { canSaveAsMeal } from '@/lib/savedMealFromLog';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import type { Food, NutritionGroup } from '@/types';
+import { Masthead, row, TextAction } from '~/components/DailyPage';
+import { FuelOverview, WholeDay } from '~/fuel/WholeDay';
+import { adaptive } from '~/lib/adaptive';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Label } from '~/components/Label';
@@ -35,7 +39,7 @@ import { UndoBar } from '~/components/UndoBar';
 import { Track } from '~/components/Track';
 import { DayMark } from '~/fuel/DayMark';
 import { GapRow } from '~/fuel/GapPicks';
-import { announce, screenReaderRunning, speak, useAnnounce, useLargeText, useScreenReader } from '~/lib/accessibility';
+import { announce, screenReaderRunning, speak, useAnnounce, useLargeText, useReduceMotion, useScreenReader } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
 import { dayKey, todayLogsInMatchingMeal, useFuelDay, useFuelStore, useTodayKey, type FoodLog } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
@@ -263,6 +267,10 @@ export default function FuelScreen() {
   const deleted = useDeletedEntry((state) => state.entry);
   const deletedKey = useDeletedEntry((state) => state.key);
   const restoring = useDeletedEntry((state) => state.restoring);
+  const [expandedDay, setExpandedDay] = useState<string | null>(null);
+  const [diaryDay, setDiaryDay] = useState<string | null>(null);
+  const expanded = expandedDay === selected;
+  const diary = diaryDay === selected;
   const workoutBar = useWorkoutBarShown((state) => state.shown);
   useEffect(() => {
     if (!deleted) return;
@@ -290,7 +298,20 @@ export default function FuelScreen() {
   const lateNight = useLateNight(live, logs);
   // The capped figure and the words beside it outgrow one line from the larger
   // standard sizes on; then the words go under the figure.
-  const grown = useWindowDimensions().fontScale > 1;
+  const { height, fontScale } = useWindowDimensions();
+  const grown = fontScale > 1;
+  const reduceMotion = useReduceMotion();
+  const diaryScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const mastheadHeight = useRef(0);
+  const scrollOffset = useSharedValue(0);
+  // Leave a visible editor alone. If the floating bars cover it, reveal
+  // its bottom padding without stopping halfway through the title.
+  const revealPortion = useCallback((bottom: number) => {
+    const overlap = bottom - (height - tabBarCover(workoutBar));
+    if (overlap <= 0) return;
+    const y = Math.max(mastheadHeight.current, scrollOffset.get() + overlap);
+    diaryScroll.current?.scrollTo({ y, animated: !reduceMotion });
+  }, [height, workoutBar, scrollOffset, reduceMotion]);
   const loadFailed = status === 'error' && !loaded;
   useAnnounce(loadFailed ? "This day's food could not load." : null);
   const c = useBlanc();
@@ -322,6 +343,10 @@ export default function FuelScreen() {
   }, [from, navigation, todayKey, pastDate]);
   const onScrollY = (y: number) => {
     'worklet';
+    if (adaptive) {
+      scrollOffset.set(y);
+      return;
+    }
     const hidden = scrolledFromRest(y) > 84;
     if (pastDate.get() === hidden) return;
     pastDate.set(hidden);
@@ -353,9 +378,10 @@ export default function FuelScreen() {
     <>
       <Stack.Screen
         options={{
+          headerShown: !adaptive,
           title: !live && dateInBar ? format(selectedDate, thisYear ? 'EEE, MMM d' : 'MMM d, yyyy') : 'Fuel',
           // After editing an older entry, get back to today's diary in one tap.
-          unstable_headerLeftItems: () => live ? [] : [{
+          unstable_headerLeftItems: adaptive ? undefined : () => live ? [] : [{
             type: 'button',
             label: 'Today',
             onPress: () => {
@@ -366,7 +392,7 @@ export default function FuelScreen() {
           }],
           // The date under the title opens the month; the clock opens the
           // logged days by week, in Train's History's place, with + at the edge.
-          unstable_headerRightItems: () => [
+          unstable_headerRightItems: adaptive ? undefined : () => [
             {
               type: 'button',
               label: 'History',
@@ -388,7 +414,47 @@ export default function FuelScreen() {
           ],
         }}
       />
-      <TabScroll key={widgetVisit} onScrollY={onScrollY} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      {/* iOS includes the floating bars in its adjusted inset. Allow scrollTo
+          to use that space even when the content itself fits the viewport. */}
+      <TabScroll
+        key={widgetVisit}
+        ref={diaryScroll}
+        masthead={adaptive}
+        scrollToOverflowEnabled={adaptive}
+        automaticallyAdjustKeyboardInsets={adaptive}
+        keyboardShouldPersistTaps={adaptive ? 'handled' : undefined}
+        restoreTabsOnExit={adaptive}
+        onScrollY={onScrollY}
+        refresh={{ refreshing, refresh }}>
+        <View>
+        {adaptive ? (
+          <>
+            <Masthead title="Fuel" onLayout={(event) => { mastheadHeight.current = event.nativeEvent.layout.height; }}>
+              <View style={[row, { flexWrap: 'wrap', flexShrink: 1, justifyContent: 'flex-end' }]}>
+                {!live ? <TextAction label="Today" onPress={() => useFuelStore.getState().select(todayKey)} /> : null}
+                <Pressable onPress={openMonth} accessibilityLabel={dayLine} accessibilityHint="Opens calendar" accessibilityRole="button" style={[row, { minHeight: 44 }]}>
+                  <BlancText variant="secondary" tone="graphite">{format(selectedDate, thisYear ? 'EEE, MMM d' : 'MMM d, yyyy')}</BlancText>
+                  <SymbolView name="chevron.down" size={11} tintColor={c.graphite} />
+                </Pressable>
+                <TextAction iconOnly label="History" symbol="clock.arrow.circlepath" onPress={() => router.push('/fuel/history')} />
+              </View>
+            </Masthead>
+            {!loadFailed ? (
+              <FuelOverview
+                scope={userId + ':' + selected}
+                totals={loaded ? totals : null}
+                target={targetKnown ? kcalTarget : null}
+                protein={targetKnown ? target?.protein : undefined}
+                goal={goal}
+                live={live}
+                expanded={expanded}
+                toggle={() => setExpandedDay(expanded ? null : selected)}
+                log={() => logFood(selected)}
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
         {/* The date under the large title is the month's button, with the
             small chevron Log food's destination line has. It stays in the
             page, so the native large title keeps its collapse. */}
@@ -406,12 +472,16 @@ export default function FuelScreen() {
           <SymbolView name="chevron.down" size={11} weight="semibold" tintColor={c.graphite} style={{ marginLeft: 4 }} />
         </Pressable>
 
+          </>
+        )}
+        {!adaptive || expanded ? (
+        <Animated.View entering={adaptive ? rowEnter : undefined} exiting={adaptive ? blockExit : undefined}>
         <WeekStrip selected={selectedDate} dayKcal={dayKcal} target={kcalTarget} goal={goal} todayKey={todayKey} />
 
         {/* The day's figure, its line and the macros are one card, so every
             line starts at the card's inset; each part opens the targets, the
             numbers they measure against. */}
-        {empty ? null : (
+        {empty && !adaptive ? null : (
           <Label style={{ overflow: 'hidden', marginTop: 12 }}>
             <Pressable
               accessibilityRole="button"
@@ -432,7 +502,7 @@ export default function FuelScreen() {
               style={({ pressed }) => ({ paddingLeft: space.labelPad, paddingRight: space.gutter, paddingTop: 14, paddingBottom: 6, backgroundColor: pressed ? c.pressed : 'transparent' })}>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, ...(grown ? { flexWrap: 'wrap' } : null) }}>
                 {/* never a 0 that only means "not loaded yet"; a logged food rolls the digits */}
-                <RollingText variant="figure" size={56} style={{ ...restingFigure, letterSpacing: -1.25, marginLeft: figureLead(loaded ? formatWhole(totals.calories) : '–', 56, { tabular: false }) }}>
+                <RollingText variant="figure" size={adaptive ? 30 : 56} style={{ ...restingFigure, letterSpacing: -1.25, marginLeft: figureLead(loaded ? formatWhole(totals.calories) : '–', 56, { tabular: false }) }}>
                   {loaded ? formatWhole(totals.calories) : '–'}
                 </RollingText>
                 <Animated.View layout={figureLayout} style={grown ? { flexShrink: 1 } : undefined}>
@@ -478,6 +548,25 @@ export default function FuelScreen() {
           </Label>
         )}
 
+        </Animated.View>
+        ) : null}
+        <Animated.View layout={adaptive ? rowLayout : undefined}>
+        {adaptive && loaded ? (
+          <WholeDay
+            key={selected}
+            logs={logs}
+            live={live}
+            meals={diary}
+            hasGroups={sections.length > 0}
+            revealPortion={revealPortion}
+            showMeals={(show) => setDiaryDay(show ? selected : null)}
+            renderEntry={(entry, adjust, adjusting) => (
+              <EntryRow key={entry.id} compact adjust={adjust} adjusting={adjusting} log={entry} groups={groups} lateNight={lateNight} todayKey={todayKey} savedMealsByName={savedMealsByName} />
+            )}
+          />
+        ) : null}
+        {!adaptive || diary ? (
+        <Animated.View entering={adaptive ? rowEnter : undefined} exiting={adaptive ? blockExit : undefined}>
         {/* One day's list: rows and meals fold away and close up when removed.
             Moving to another day swaps the whole list without that motion. */}
         <LayoutAnimationConfig key={selected} skipEntering skipExiting>
@@ -496,7 +585,7 @@ export default function FuelScreen() {
               </Animated.View>
             ))}
 
-            {loaded && logs.length === 0 ? (
+            {!adaptive && loaded && logs.length === 0 ? (
               <Animated.View entering={rowEnter} exiting={blockExit} layout={rowLayout} style={{ marginTop: 36, alignItems: 'center', gap: 6, paddingHorizontal: space.gutter }}>
                 <BlancText variant="bodyStrong">{live ? 'Nothing logged yet' : 'Nothing logged'}</BlancText>
                 <Capsule title="Log food" onPress={() => logFood(selected)} style={{ marginTop: 12, alignSelf: 'center' }} />
@@ -507,7 +596,7 @@ export default function FuelScreen() {
             ) : null}
 
             {/* More food for a day that has begun; a new meal or snack is made in Log food's destination menu. */}
-            {loaded && logs.length > 0 ? (
+            {!adaptive && loaded && logs.length > 0 ? (
               <Animated.View entering={rowEnter} exiting={blockExit} layout={rowLayout} style={{ alignItems: 'center', marginTop: 28 }}>
                 <Capsule title="Log food" variant="quiet" onPress={() => logFood(selected)} style={{ alignSelf: 'center' }} />
               </Animated.View>
@@ -515,6 +604,9 @@ export default function FuelScreen() {
           </View>
         </LayoutAnimationConfig>
 
+        </Animated.View>
+        ) : null}
+        </Animated.View>
         {loadFailed ? (
           <View style={{ margin: space.gutter, alignItems: 'center', gap: 12 }}>
             <BlancText variant="secondary" tone="live" style={{ textAlign: 'center' }}>
@@ -523,6 +615,7 @@ export default function FuelScreen() {
             <Capsule title={refreshing ? 'Trying…' : 'Try again'} variant="quiet" disabled={refreshing} onPress={() => void refresh()} style={{ alignSelf: 'center' }} />
           </View>
         ) : null}
+        </View>
       </TabScroll>
 
       <UndoBar label={deleted ? `${deleted.food?.name ?? 'Food'} deleted` : null} bottom={tabBarCover(workoutBar) + 8} busy={restoring} onUndo={undoDelete} />
@@ -729,7 +822,7 @@ function MealSection({ title, group, logs, groups, visibleMeals, lateNight, day,
     ];
     if (!group) {
       if (reuse.length === 0) return;
-      ActionSheetIOS.showActionSheetWithOptions({ title, options: [...reuse.map((action) => action.label), 'Cancel'], cancelButtonIndex: reuse.length }, (index) => {
+      presentChoices({ title, options: [...reuse.map((action) => action.label), 'Cancel'], cancelButtonIndex: reuse.length }, (index) => {
         if (index < reuse.length) reuse[index].run();
       });
       return;
@@ -755,7 +848,7 @@ function MealSection({ title, group, logs, groups, visibleMeals, lateNight, day,
     }
     const options = [...actions.map((action) => action.label), 'Cancel'];
     const destructive = actions.findIndex((action) => action.destructive);
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         title,
         message: !group.label && logs.length ? 'Deleting this group moves its foods to No meal.' : undefined,
@@ -835,7 +928,10 @@ function entryDetail(log: FoodLog): DetailParts {
 }
 
 /** One entry: tap to edit; swipe for More and Delete (all the way deletes); hold for the menu. */
-function EntryRow({ log, groups, lateNight, todayKey, savedMealsByName }: {
+function EntryRow({ log, groups, lateNight, todayKey, savedMealsByName, compact = false, adjust, adjusting }: {
+  adjust?: () => void;
+  adjusting?: boolean;
+  compact?: boolean;
   log: FoodLog;
   groups: NutritionGroup[];
   lateNight: boolean;
@@ -888,9 +984,10 @@ function EntryRow({ log, groups, lateNight, todayKey, savedMealsByName }: {
       <View>
         <Row
           title={name}
-          detail={detail}
-          value={kcal}
-          onPress={edit}
+          detail={adjusting ? [format(getLogDate(log), 'h:mm a'), 'Edit details'] : compact ? detail[0] : detail}
+          chevron={compact}
+          value={compact ? undefined : adaptive ? kcal + ' kcal' : kcal}
+          onPress={adjust ?? edit}
           menu={menu}
           accessibilityLabel={`${name}, ${detail.join(' · ')}, ${kcal} kcal`}
         />

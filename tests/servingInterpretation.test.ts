@@ -74,6 +74,33 @@ describe('plain amounts convert without Gemini', () => {
     expect(resolveServingLocally(juice, '8 oz')).toMatchObject({ servings: 1, unit: 'fl oz', assumption: 'Read “oz” as fluid ounces.' });
     expect(resolveServingLocally(juice, '300 g')).toMatchObject({ unit: 'ml', quantity: 300, assumption: 'Assumes 1 ml weighs about 1 g, like water.' });
   });
+  it('reads a measured glass stored in the unit itself and distinguishes volume from estimated weight', () => {
+    const glass = { name: 'Orange juice (no pulp)', serving_size: 1, serving_unit: 'glass (8 fl oz)' };
+    for (const text of ['340ml', '340 mL', '0.34 L']) {
+      const result = resolveServingLocally(glass, text);
+      expect(result?.status === 'resolved' && result.servings).toBeCloseTo(340 / 236.5882365, 8);
+      expect(result).not.toHaveProperty('assumption');
+    }
+    expect(servings(glass, '1 glass')).toBe(1);
+    expect(servings(glass, '2 glasses')).toBe(2);
+    expect(servings(glass, '8 fl. oz.')).toBe(1);
+    expect(resolveServingLocally(glass, '340g')).toMatchObject({
+      unit: 'ml', quantity: 340, basisQuantity: 236.5882365, assumption: 'Assumes 1 ml weighs about 1 g, like water.',
+    });
+    expect(servings({ ...glass, serving_unit: 'Glass (8 FL. OZ.)' }, '340 g')).toBeCloseTo(1.4371, 4);
+  });
+  it('only accepts whole, consistent definitions and prioritizes a printed measurement', () => {
+    const bottle = { name: 'Juice', serving_size: 1, serving_unit: 'bottle (250mL)' };
+    expect(servings(bottle, '500ml')).toBe(2);
+    expect(servings({ ...bottle, serving_unit: 'cup (240 ml)' }, '480ml')).toBe(2);
+    const mix = { name: 'Granola', serving_size: 2, serving_unit: 'scoops (60 g)' };
+    expect(servings(mix, '90g')).toBe(1.5);
+    expect(servings(mix, '1 scoop')).toBe(0.5);
+    expect(servings(mix, '340ml')).toBeNull();
+    for (const unit of ['glass', 'glass (8-10 fl oz)', 'glass (about 8 fl oz)', 'glass (8 fl oz) per bottle', 'glass (0 ml)', 'cup (400 ml)']) {
+      expect(servings({ ...bottle, serving_unit: unit }, '340ml')).toBeNull();
+    }
+  });
   it('treats a label beside a plain serving as that serving, with ounces beside a cup as fluid ounces', () => {
     expect(getServingOptions({ ...juice, serving_label: '1 cup (8 oz)' })).toEqual(expect.arrayContaining([
       { id: 'label', quantity: 1, unit: 'cup' }, { id: 'label-metric', quantity: 8, unit: 'fl oz' },

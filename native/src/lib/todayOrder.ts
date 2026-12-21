@@ -23,6 +23,7 @@ export function movedTodayOrder(order: TodaySection[], key: TodaySection, index:
 }
 
 const USUAL: TodaySection[] = [...TODAY_SECTIONS];
+const REST_DAY: TodaySection[] = ['fuel', 'training', 'progress'];
 
 /** What this phone keeps for an account, read once a launch. */
 const kept = new Map<string, TodaySection[]>();
@@ -31,7 +32,7 @@ function keptOrder(userId: string): TodaySection[] {
   if (!order) {
     try {
       const saved = globalThis.localStorage?.getItem(orderKey(userId));
-      order = wholeTodayOrder(saved ? JSON.parse(saved) : null);
+      order = saved ? wholeTodayOrder(JSON.parse(saved)) : USUAL;
     } catch {
       order = USUAL;
     }
@@ -48,19 +49,25 @@ const useOrders = create<{ orders: Record<string, TodaySection[]> }>(() => ({ or
  * someone is signed in. Read on the first render that asks, so the page
  * opens in its order, with no jump.
  */
-export function useTodayOrder(userId: string | null): TodaySection[] {
-  return useOrders((state) => (userId ? (state.orders[userId] ?? keptOrder(userId)) : USUAL));
+export function useTodayOrder(userId: string | null, restDay = false): TodaySection[] {
+  const order = useOrders((state) => (userId ? (state.orders[userId] ?? keptOrder(userId)) : USUAL));
+  return forDay(order, restDay);
+}
+
+function forDay(order: TodaySection[], restDay: boolean) {
+  // An explicit arrangement, even one matching the usual order, always wins.
+  return restDay && order === USUAL ? REST_DAY : order;
 }
 
 /** An account's order now: as changed this launch, or as this phone keeps it. */
-export function todayOrderOf(userId: string): TodaySection[] {
-  return useOrders.getState().orders[userId] ?? keptOrder(userId);
+export function todayOrderOf(userId: string, restDay = false): TodaySection[] {
+  return forDay(useOrders.getState().orders[userId] ?? keptOrder(userId), restDay);
 }
 
 /** A group was set down at `index`: the new order shows at once and is kept. */
-export function moveTodaySection(userId: string | null, key: TodaySection, index: number) {
+export function moveTodaySection(userId: string | null, key: TodaySection, index: number, displayed?: TodaySection[]) {
   if (!userId) return;
-  const order = movedTodayOrder(todayOrderOf(userId), key, index);
+  const order = movedTodayOrder(displayed ?? todayOrderOf(userId), key, index);
   useOrders.setState((state) => ({ orders: { ...state.orders, [userId]: order } }));
   try {
     globalThis.localStorage?.setItem(orderKey(userId), JSON.stringify(order));

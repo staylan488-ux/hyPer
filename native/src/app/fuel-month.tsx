@@ -7,6 +7,8 @@ import { logMacro } from '@/lib/nutritionMacros';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/appStore';
+import { SheetHeader } from '~/components/SheetHeader';
+import { adaptive } from '~/lib/adaptive';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { MonthCalendar } from '~/components/MonthCalendar';
@@ -115,6 +117,7 @@ export default function FuelMonthSheet() {
 
   const content = (
     <>
+      {adaptive ? <SheetHeader title="Food diary" /> : null}
       <MonthCalendar
         variant="sheet"
         month={month}
@@ -164,7 +167,7 @@ export default function FuelMonthSheet() {
   );
 
   // The sheet fits its content; at the accessibility sizes it scrolls if the content outgrows the screen.
-  return large ? (
+  return large || adaptive ? (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 28 }}>
       {content}
     </ScrollView>

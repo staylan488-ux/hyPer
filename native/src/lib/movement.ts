@@ -9,7 +9,7 @@ import type { Exercise } from '@/types';
 
 import { haptics } from './haptics';
 import { afterNotes } from './notes';
-import { useFocusStore, usePendingSkips } from './session';
+import { liveSessionModel, useFocusStore, usePendingSkips, type SessionModel } from './session';
 
 const setCount = (exerciseId: string) =>
   useAppStore.getState().currentWorkout?.sets.filter((set) => set.exercise_id === exerciseId).length ?? 0;
@@ -130,12 +130,22 @@ export async function setSkipped(
   }
 }
 
-/**
- * Saves a new movement order (superset pairs stay together). Only the
- * session's order changes, never the program.
- */
-export function reorderMovements(workoutId: string, exerciseIds: string[]) {
-  return changeWorkout(workoutId, () => useAppStore.getState().reorderWorkoutExercises(workoutId, exerciseIds));
+function firstRemaining(session: SessionModel) {
+  return session.movements.find((movement) => !movement.skipped && movement.done < movement.sets.length)?.exerciseId;
+}
+
+/** Save this workout's order, keeping superset pairs together. */
+export async function reorderMovements(workoutId: string, exerciseIds: string[], followOrder = false) {
+  const choice = useFocusStore.getState();
+  const before = followOrder && choice.exerciseId ? liveSessionModel() : null;
+  await changeWorkout(workoutId, () => useAppStore.getState().reorderWorkoutExercises(workoutId, exerciseIds));
+  // Logging pins the next lift. When a drag changes the first unfinished
+  // movement, let the session resolve the new order (including A/B rounds).
+  // Keep a later tap, an intervening log, or a drag further down the list.
+  if (before?.workoutId !== workoutId || choice !== useFocusStore.getState()) return;
+  const after = liveSessionModel();
+  if (after?.workoutId !== workoutId || after.current?.set.id !== before.current?.set.id) return;
+  if (firstRemaining(before) !== firstRemaining(after)) choice.focus(null);
 }
 
 const inPlan = (exerciseId: string) =>

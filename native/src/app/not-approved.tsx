@@ -1,5 +1,6 @@
+import { presentChoices } from '~/lib/choices';
 import { useState } from 'react';
-import { ActionSheetIOS, Alert, ScrollView, View } from 'react-native';
+import { Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuthStore } from '@/stores/authStore';
@@ -51,7 +52,7 @@ export default function NotApproved() {
   };
 
   const leave = () => {
-    ActionSheetIOS.showActionSheetWithOptions(
+    presentChoices(
       {
         message: email ? `Signed in as ${email}` : undefined,
         options: ['Sign out', 'Delete account', 'Cancel'],
