@@ -1,8 +1,9 @@
+import { presentChoices } from '~/lib/choices';
 // Shared photo capture, picker coordination and JPEG preparation for both the
 // default Gemini meal tab (AiTab) and the early-access worker tab (PhotoTab).
 // Lives apart from PhotoTab.tsx so default Gemini users never load the worker UI.
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import { ActionSheetIOS, type ActionSheetIOSOptions } from 'react-native';
+import { type ActionSheetIOSOptions } from 'react-native';
 
 import {
   MAX_ANALYSIS_DATA_URL_CHARS,
@@ -26,7 +27,7 @@ export const foodPickerUp = () => pickerUp || choosingPhoto;
 /** A photo's action sheet (Replace photo, Remove photo); the callback runs for every answer, Cancel included. */
 export function showPhotoChoices(options: ActionSheetIOSOptions, onChoice: (index: number) => void): void {
   choosingPhoto = true;
-  ActionSheetIOS.showActionSheetWithOptions(options, (index) => {
+  presentChoices(options, (index) => {
     choosingPhoto = false;
     onChoice(index);
   });

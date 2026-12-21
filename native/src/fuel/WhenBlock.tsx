@@ -10,7 +10,7 @@ import { timeAsDate, usesDayGroups } from '~/lib/foodLogger';
 import { useLoggerActions, useLoggerDestination, useLoggerState } from './context';
 
 /** Day and time for the entry; the meal is the sheet's destination line, under its title. */
-export function WhenBlock({ disabled }: { disabled?: boolean }) {
+export function WhenBlock({ disabled, inline = false }: { disabled?: boolean; inline?: boolean }) {
   const { setWhen } = useLoggerActions();
   const { purpose } = useLoggerState();
   const { when, selectedKey } = useLoggerDestination();
@@ -20,8 +20,8 @@ export function WhenBlock({ disabled }: { disabled?: boolean }) {
   if (purpose === 'ingredients') return null;
   const sameDay = usesDayGroups(when, selectedKey);
 
-  return (
-    <Section title="When">
+  const fields = (
+    <>
       <Label>
         <PickerRow
           label="Day"
@@ -51,6 +51,7 @@ export function WhenBlock({ disabled }: { disabled?: boolean }) {
       </Label>
       {/* The meal is chosen on the line under the sheet's title, which names it; another day's food goes in no meal. */}
       {!sameDay ? <FormNote>To add it to one of that day's meals, log it from {format(when.date, 'MMM d')} in Fuel.</FormNote> : null}
-    </Section>
+    </>
   );
+  return inline ? fields : <Section title="When">{fields}</Section>;
 }

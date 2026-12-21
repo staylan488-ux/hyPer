@@ -84,7 +84,7 @@ const sameLogs = (a: RecentLog[], b: RecentLog[]) =>
   a.every((log, index) => {
     const other = b[index];
     return log.food_id === other.food_id && log.servings === other.servings && log.source === other.source
-      && log.date === other.date && log.logged_at === other.logged_at && log.created_at === other.created_at
+      && log.meal_type === other.meal_type && log.date === other.date && log.logged_at === other.logged_at && log.created_at === other.created_at
       && JSON.stringify(log.food) === JSON.stringify(other.food);
   });
 

@@ -5,6 +5,7 @@ import type { Food } from '@/types';
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 
 import {
+  mealSuggestions,
   pruneHiddenRecentFoods,
   rankRecentFoods,
   recentFoodKey,
@@ -173,5 +174,33 @@ describe('usual amount in the food review', () => {
   it('keeps servings for a food counted in servings', () => {
     expect(usualAmountInput({ serving_size: 1, serving_unit: 'serving' }, 2)).toEqual({ amount: '2', unit: 'serving' });
     expect(usualAmountInput({ serving_size: 1, serving_unit: 'meal' }, 1)).toEqual({ amount: '1', unit: 'serving' });
+  });
+});
+
+describe('Log food suggestions', () => {
+  it('ranks repeat dinners by day, respects the portion at dinner and leaves the full list alone', () => {
+    const logs = ['Steak', 'Potatoes', 'Carrots', 'Rice'].flatMap((name) =>
+      ['2026-10-25', '2026-10-26'].map((day) => log(food(name), day, { meal_type: 'dinner', servings: 2 })));
+    for (const day of ['2026-10-27', '2026-10-28', '2026-10-29']) {
+      logs.push(log(food('Rice'), day, { meal_type: 'lunch' }), log(food('Eggs'), day, { meal_type: 'breakfast' }));
+    }
+    const recent = rankRecentFoods(logs, TODAY);
+    const dinner = mealSuggestions(logs, TODAY, recent, 'dinner', {});
+    expect(dinner.title).toBe('Often at dinner');
+    expect(dinner.items.map((row) => row.food.name)).toEqual(['Carrots', 'Potatoes', 'Rice', 'Steak']);
+    expect(dinner.items[2].servings).toBe(2);
+    expect(recent[0].servings).toBe(1);
+    const other = mealSuggestions(logs, TODAY, recent, 'breakfast', {});
+    expect(other.items[0].food.name).toBe('Eggs');
+    expect(new Set(other.items.map((row) => row.key)).size).toBe(4);
+    expect(other.title).toBe('For breakfast');
+  });
+
+  it('keeps hidden foods out and avoids claiming a pattern from missing history', () => {
+    const logs = [log(food('Apple'), TODAY), log(food('Cake'), TODAY, { meal_type: 'dinner' })];
+    const hidden = { [recentFoodKey(food('Cake'))]: Date.parse('2026-11-01') };
+    const recent = rankRecentFoods(logs, TODAY, { hidden });
+    expect(mealSuggestions(logs, TODAY, recent, 'dinner', hidden)).toEqual({ items: recent, title: 'Recent foods' });
+    expect(mealSuggestions([], TODAY, [], null, {})).toEqual({ items: [], title: 'Recent foods' });
   });
 });

@@ -76,6 +76,7 @@ type FuelState = {
   loadToday: (key?: string) => Promise<void>;
   /** Creates a day's missing Breakfast, Lunch and Dinner (a failed day is not retried this session). */
   ensureDayGroups: (key: string) => Promise<void>;
+  changePortion: (entry: FoodLog, servings: number) => Promise<boolean>;
   deleteEntry: (id: string) => Promise<boolean>;
   /** Undo for a delete: puts the entry back as it was, once its delete has finished. */
   restoreEntry: (log: FoodLog) => Promise<boolean>;
@@ -89,6 +90,10 @@ type FuelState = {
   deleteGroup: (group: NutritionGroup) => Promise<boolean>;
 };
 
+/** A cached or fetched zero is meaningful. An empty store has no figure yet. */
+export const hasTodayTotals = (state: Pick<FuelState, 'todayKey' | 'todayLoadedKey'> & { todayCopyKey?: string | null }): boolean =>
+  state.todayLoadedKey === state.todayKey || state.todayCopyKey === state.todayKey;
+
 /**
  * Today's totals as Today shows them: nothing eaten until they have loaded for
  * the current today, or the phone's copy of the current today stands in
@@ -96,7 +101,7 @@ type FuelState = {
  * the store (still right for that day); they are never shown as today's.
  */
 export const todayTotalsShown = (state: Pick<FuelState, 'todayKey' | 'todayLoadedKey' | 'todayTotals'> & { todayCopyKey?: string | null }): MacroTotals =>
-  state.todayLoadedKey === state.todayKey || state.todayCopyKey === state.todayKey ? state.todayTotals : emptyTotals;
+  hasTodayTotals(state) ? state.todayTotals : emptyTotals;
 
 // The latest month request wins; an older answer is dropped.
 let monthRequest = 0;
@@ -319,6 +324,27 @@ export const useFuelStore = create<FuelState>((set, get) => {
       })().finally(() => restoringEntries.delete(log.id));
       restoringEntries.set(log.id, restoring);
       return restoring;
+    }),
+
+    changePortion: editsCopy(async (entry: FoodLog, servings: number) => {
+      if (!Number.isFinite(servings) || servings <= 0) return false;
+      const current = captureAccountScope();
+      const userId = await getSessionUserId();
+      if (!current() || !userId || userId !== entry.user_id) return false;
+      // Only the amount changes. A concurrent food substitution or portion
+      // edit should never silently apply yesterday's draft to a new serving.
+      const { data, error } = await supabase.from('nutrition_logs')
+        .update({ servings })
+        .eq('user_id', userId).eq('id', entry.id).eq('food_id', entry.food_id)
+        .eq('date', entry.date).eq('servings', entry.servings)
+        .select('id').maybeSingle();
+      if (!current() || error || !data) return false;
+      get().invalidateTotals();
+      set({ logs: get().logs.map((item) =>
+        item.id === entry.id && item.food_id === entry.food_id ? { ...item, servings } : item) });
+      syncTodayTotals();
+      void get().refresh().catch(() => {});
+      return true;
     }),
 
     moveEntry: editsCopy(async (id: string, groupId: string | null) => {

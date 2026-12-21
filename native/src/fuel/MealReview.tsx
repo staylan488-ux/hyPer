@@ -1,6 +1,8 @@
+import { presentChoices } from '~/lib/choices';
 import { format } from 'date-fns';
 import { useEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, Pressable, TextInput, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
+import { Pressable, TextInput, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { normalizeDecimalText } from '@/lib/decimalText';
@@ -12,7 +14,7 @@ import { savedMealNamed } from '@/lib/savedMealFromLog';
 import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { FieldRow, FormNote, PickerRow, ToggleRow, type TextField } from '~/components/Form';
+import { FieldRow, FormNote, NumericInput, PickerRow, ToggleRow, type TextField } from '~/components/Form';
 import { Label } from '~/components/Label';
 import { HoldMenu, hasHoldMenu, showActionSheet, type MenuAction } from '~/components/HoldMenu';
 import { RollingText } from '~/components/RollingText';
@@ -24,9 +26,11 @@ import { formatWhole } from '~/lib/format';
 import { timeAsDate } from '~/lib/foodLogger';
 import { groupsForDay, suggestedGroup } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
-import { figureLayout, rowEnter, rowExit, rowLayout } from '~/lib/motion';
+import { figureLayout, reviewEnter, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
+import { MealPlates } from './MealPlates';
+import { PortionButton } from './PortionButton';
 import { useLoggerActions, useLoggerDestination, useLoggerSavedMeals } from './context';
 
 const amount = (value: number) => Number(value.toFixed(3));
@@ -89,6 +93,18 @@ async function runMealSave({
   }
 }
 
+// Keep the proposed name live until the user gives this meal a name.
+// The individual food names and their nutrient bases are never rewritten.
+function suggestedName(items: MealIngredient[]) {
+  const parts = items.map(({ food }, i) => {
+    const part = food.name.replace(/\s+\([^()]*\)$/, '').trim() || food.name.trim();
+    return i && food.source === 'usda' && /^[A-Z][a-z]+(?: [a-z]+)*$/.test(part) ? part.toLowerCase() : part;
+  });
+  if (parts.length > 3) return (parts[0].slice(0, 96) + ' and ' + (parts.length - 1) + ' more');
+  if (parts.length < 2) return parts[0] ?? '';
+  return (parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1]).slice(0, 500);
+}
+
 /**
  * The meal being built: name, ingredients and amounts, when, then log it. With
  * `saveOnly` (logged food saved as a meal) it is kept in Saved, not logged.
@@ -96,7 +112,9 @@ async function runMealSave({
  * logged meal being edited) has an Amount, as a food does: "0.5" logs half of
  * it, and every ingredient follows.
  */
-export function MealReview({ draft, update, userId, savedTarget, saveOnly = false, editingEntryId, groupLocked = false, onAddIngredients, onPause, onSaved, storageFailed }: {
+export function MealReview({ inPlace = false, details = false, draft, update, userId, savedTarget, saveOnly = false, editingEntryId, groupLocked = false, onAddIngredients, onPause, onSaved, storageFailed }: {
+  inPlace?: boolean;
+  details?: boolean;
   draft: MealDraft;
   update: (patch: Partial<MealDraft>) => void;
   userId: string;
@@ -114,6 +132,9 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [invalidRows, setInvalidRows] = useState<string[]>([]);
+  const c = useBlanc();
+  const [naming, setNaming] = useState(false);
+  const name = inPlace && !draft.name.trim() && !draft.locked ? suggestedName(draft.ingredients) : draft.name;
   const totals = getMealTotals(draft.ingredients);
   // Saved meals are one per name: a taken name puts this meal in that one's place.
   const { beginSave } = useLoggerActions();
@@ -145,7 +166,7 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
     setInvalidRows([]);
     setRescales((count) => count + 1);
   };
-  const valid = Boolean(draft.name.trim()) && draft.ingredients.length > 0 && Boolean(draft.time) && invalidRows.length === 0 && !amountInvalid;
+  const valid = Boolean(name.trim()) && draft.ingredients.length > 0 && Boolean(draft.time) && invalidRows.length === 0 && !amountInvalid;
   const replaces = saveOnly ? savedMealNamed(savedMeals, draft.name, draft.entryId) : undefined;
 
   // If the day's groups finish loading after the review opened, slot into the meal that fits the time.
@@ -161,7 +182,7 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
     setBusy(true);
     setError('');
     const release = beginSave();
-    const outcome = await runMealSave({ draft, userId, savedTarget, saveOnly, editingEntryId, replaces, update });
+    const outcome = await runMealSave({ draft: { ...draft, name }, userId, savedTarget, saveOnly, editingEntryId, replaces, update });
     if (outcome.status === 'ok') {
       haptics.success();
       onSaved();
@@ -178,7 +199,7 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
 
   const chooseGroup = () => {
     const options = [NO_MEAL, ...groups.map((candidate) => nutritionGroupTitle(candidate, groups)), 'Cancel'];
-    ActionSheetIOS.showActionSheetWithOptions({ title: 'Add to', options, cancelButtonIndex: options.length - 1 }, (index) => {
+    presentChoices({ title: 'Add to', options, cancelButtonIndex: options.length - 1 }, (index) => {
       if (index === options.length - 1) return;
       haptics.select();
       manualGroup.current = true;
@@ -186,62 +207,155 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
     });
   };
 
+  const when = !savedTarget && !saveOnly && (!inPlace || details) ? (
+    <Section title="When">
+      <Label>
+        <PickerRow
+          label="Day"
+          mode="date"
+          value={new Date(`${draft.date}T12:00:00`)}
+          max={new Date()}
+          disabled={frozen}
+          onChange={(date) => {
+            const nextDate = format(date, 'yyyy-MM-dd');
+            const nextGroups = nextDate === selectedKey && sheetGroups.length > 0 ? sheetGroups : groupsForDay(nextDate);
+            const groupId = manualGroup.current
+              ? null
+              : suggestedGroup(nextGroups, timeAsDate(new Date(`${nextDate}T12:00:00`), draft.time))?.id ?? null;
+            update({ date: nextDate, groupId });
+          }}
+        />
+        <Hairline />
+        <PickerRow
+          label="Time"
+          mode="time"
+          value={timeAsDate(new Date(`${draft.date}T12:00:00`), draft.time)}
+          disabled={frozen}
+          onChange={(date) => {
+            const time = format(date, 'HH:mm');
+            if (manualGroup.current) {
+              update({ time });
+              return;
+            }
+            const groupId = suggestedGroup(groups, date)?.id ?? null;
+            update({ time, groupId });
+          }}
+        />
+        <Hairline />
+        <Row form title="Add to" value={group ? nutritionGroupTitle(group, groups) : NO_MEAL} chevron={!frozen} onPress={frozen ? undefined : chooseGroup} />
+        {/* A meal opened from Saved is saved already; Edit saved meal changes it. */}
+        {draft.method === 'saved' ? null : (
+          <>
+            <Hairline />
+            <ToggleRow label="Save as reusable meal" value={draft.saveAsReusableMeal} disabled={frozen} onChange={(saveAsReusableMeal) => update({ saveAsReusableMeal })} />
+          </>
+        )}
+      </Label>
+    </Section>
+  ) : null;
+
   return (
-    <View>
+    <Animated.View entering={inPlace ? reviewEnter : undefined} style={inPlace ? { flexGrow: 1 } : undefined}>
+      {inPlace ? when : null}
       {storageFailed ? <FormNote alert>This device couldn’t keep your latest changes. Keep this sheet open until you log the meal.</FormNote> : null}
 
-      <View style={{ marginTop: 14 }}>
-        <Label>
-          <FieldRow label="Name" wide grows autoCorrect={false} value={draft.name} maxLength={500} editable={!frozen} placeholder="e.g. Protein shake" onChangeText={(name) => update({ name })} />
-          {sized ? (
-            <>
-              <Hairline />
-              <FieldRow
-                label="Amount"
-                value={amountText}
-                onChangeText={changeAmount}
-                keyboardType="decimal-pad"
-                selectTextOnFocus
-                maxLength={7}
-                editable={!frozen}
-                unit={typedAmount === 1 ? 'meal' : 'meals'}
-                invalid={amountInvalid}
-              />
-            </>
-          ) : null}
-        </Label>
-        {amountInvalid ? <FormNote alert>{AMOUNT_INVALID}</FormNote> : null}
-      </View>
-
-      {/* The meal's totals read as one fact. */}
-      <View
-        accessible
-        accessibilityLabel={speak(
-          `${formatWhole(totals.calories)} kcal · protein ${macro(totals.protein)} g · carbs ${macro(totals.carbs)} g · fat ${macro(totals.fat)} g`,
-        )}
-        style={{ paddingHorizontal: space.gutter, marginTop: 22 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-          <RollingText variant="figure" size={56}>
-            {formatWhole(totals.calories)}
-          </RollingText>
-          <Animated.View layout={figureLayout}>
-            <BlancText variant="secondary" tone="graphite">
-              kcal
-            </BlancText>
-          </Animated.View>
+      {inPlace ? (
+        <View style={{ alignItems: 'center', paddingHorizontal: 16, paddingTop: 10, gap: 4 }}>
+          <MealPlates open count={draft.ingredients.length} />
+          {naming ? (
+            <TextInput
+              autoFocus
+              caretHidden
+              selectionColor={c.ink}
+              lineBreakModeIOS="tail"
+              accessibilityLabel="Meal name"
+              defaultValue={draft.name}
+              placeholder={name || 'Meal name'}
+              placeholderTextColor={c.graphite}
+              onChangeText={(value) => update({ name: value })}
+              editable={!frozen}
+              onBlur={() => setNaming(false)}
+              returnKeyType="done"
+              maxLength={500}
+              autoCorrect={false}
+              style={[typeScale.field, { color: c.ink, width: '100%', minHeight: 44, textAlign: 'center', fontWeight: '500' }]}
+            />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'Rename meal, ' + (name || 'Meal name')}
+              disabled={frozen}
+              style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+              onPress={() => setNaming(true)}>
+              <BlancText variant="headline" size={20} style={{ flexShrink: 1, textAlign: 'center' }}>{name || 'Meal name'}</BlancText>
+              {!frozen ? <SymbolView name="square.and.pencil" size={15} tintColor={c.graphite} /> : null}
+            </Pressable>
+          )}
+          <BlancText variant="secondary" tone="graphite">
+            {draft.ingredients.length} {draft.ingredients.length === 1 ? 'ingredient' : 'ingredients'} · {formatWhole(totals.calories)} kcal
+          </BlancText>
+          {details ? <BlancText variant="secondary" tone="graphite">
+            P {macro(totals.protein)} g · C {macro(totals.carbs)} g · F {macro(totals.fat)} g
+          </BlancText> : null}
         </View>
-        <BlancText variant="secondary" tone="graphite">
-          P {macro(totals.protein)} g · C {macro(totals.carbs)} g · F {macro(totals.fat)} g
-        </BlancText>
-      </View>
+      ) : (
+        <>
+          <View style={{ marginTop: 14 }}>
+            <Label>
+              <FieldRow label="Name" wide grows autoCorrect={false} value={draft.name} maxLength={500} editable={!frozen} placeholder="e.g. Protein shake" onChangeText={(name) => update({ name })} />
+              {sized ? (
+                <>
+                  <Hairline />
+                  <FieldRow
+                    label="Amount"
+                    value={amountText}
+                    onChangeText={changeAmount}
+                    keyboardType="decimal-pad"
+                    selectTextOnFocus
+                    maxLength={7}
+                    editable={!frozen}
+                    unit={typedAmount === 1 ? 'meal' : 'meals'}
+                    invalid={amountInvalid}
+                  />
+                </>
+              ) : null}
+            </Label>
+            {amountInvalid ? <FormNote alert>{AMOUNT_INVALID}</FormNote> : null}
+          </View>
+
+          {/* The meal's totals read as one fact. */}
+          <View
+            accessible
+            accessibilityLabel={speak(
+              `${formatWhole(totals.calories)} kcal · protein ${macro(totals.protein)} g · carbs ${macro(totals.carbs)} g · fat ${macro(totals.fat)} g`,
+            )}
+            style={{ paddingHorizontal: space.gutter, marginTop: 22 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+              <RollingText variant="figure" size={56}>
+                {formatWhole(totals.calories)}
+              </RollingText>
+              <Animated.View layout={figureLayout}>
+                <BlancText variant="secondary" tone="graphite">
+                  kcal
+                </BlancText>
+              </Animated.View>
+            </View>
+            <BlancText variant="secondary" tone="graphite">
+              P {macro(totals.protein)} g · C {macro(totals.carbs)} g · F {macro(totals.fat)} g
+            </BlancText>
+          </View>
+
+        </>
+      )}
 
       <Section title="Ingredients" action={frozen ? undefined : { title: 'Add', symbol: 'plus', onPress: onAddIngredients }}>
         <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
           {draft.ingredients.map((item, index) => (
             <Animated.View key={item.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
-              {index > 0 ? <Hairline /> : null}
+              {index > 0 && !inPlace ? <Hairline /> : null}
               <IngredientRow
                 item={item}
+                inPlace={inPlace}
                 rescales={rescales}
                 disabled={frozen}
                 onChange={(servings) => update({ ingredients: draft.ingredients.map((part) => (part.id === item.id ? { ...part, servings } : part)) })}
@@ -265,7 +379,7 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
       </Section>
 
       {/* Closes up under the ingredients as one is removed. */}
-      <Animated.View layout={rowLayout}>
+      <Animated.View layout={rowLayout} style={inPlace ? { flexGrow: 1 } : undefined}>
         {saveOnly ? (
           <FormNote>
             {replaces
@@ -273,63 +387,19 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
               : 'Nothing is logged now. Log it any time from Saved.'}
           </FormNote>
         ) : null}
-        {!savedTarget && !saveOnly ? (
-          <Section title="When">
-            <Label>
-              <PickerRow
-                label="Day"
-                mode="date"
-                value={new Date(`${draft.date}T12:00:00`)}
-                max={new Date()}
-                disabled={frozen}
-                onChange={(date) => {
-                  const nextDate = format(date, 'yyyy-MM-dd');
-                  const nextGroups = nextDate === selectedKey && sheetGroups.length > 0 ? sheetGroups : groupsForDay(nextDate);
-                  const groupId = manualGroup.current
-                    ? null
-                    : suggestedGroup(nextGroups, timeAsDate(new Date(`${nextDate}T12:00:00`), draft.time))?.id ?? null;
-                  update({ date: nextDate, groupId });
-                }}
-              />
-              <Hairline />
-              <PickerRow
-                label="Time"
-                mode="time"
-                value={timeAsDate(new Date(`${draft.date}T12:00:00`), draft.time)}
-                disabled={frozen}
-                onChange={(date) => {
-                  const time = format(date, 'HH:mm');
-                  if (manualGroup.current) {
-                    update({ time });
-                    return;
-                  }
-                  const groupId = suggestedGroup(groups, date)?.id ?? null;
-                  update({ time, groupId });
-                }}
-              />
-              <Hairline />
-              <Row form title="Add to" value={group ? nutritionGroupTitle(group, groups) : NO_MEAL} chevron={!frozen} onPress={frozen ? undefined : chooseGroup} />
-              {/* A meal opened from Saved is saved already; Edit saved meal changes it. */}
-              {draft.method === 'saved' ? null : (
-                <>
-                  <Hairline />
-                  <ToggleRow label="Save as reusable meal" value={draft.saveAsReusableMeal} disabled={frozen} onChange={(saveAsReusableMeal) => update({ saveAsReusableMeal })} />
-                </>
-              )}
-            </Label>
-          </Section>
-        ) : null}
-
+        {inPlace ? null : when}
         {error ? <FormNote alert>{error}</FormNote> : null}
         {/* The one thing still missing, so the dimmed button says why. */}
-        {!error && !draft.locked && !draft.name.trim() && draft.ingredients.length > 0 ? (
+        {!error && !draft.locked && !name.trim() && draft.ingredients.length > 0 ? (
           <FormNote>{`Name the meal to ${saveOnly || savedTarget || editingEntryId ? 'save' : 'log'} it.`}</FormNote>
         ) : null}
-        <View style={{ paddingHorizontal: space.inset, marginTop: 20, gap: 12 }}>
+        <View style={{ paddingHorizontal: space.inset, marginTop: 20, gap: 12, ...(inPlace ? { flexGrow: 1, alignItems: 'center', justifyContent: 'flex-end' } : null) }}>
+          {inPlace ? <BlancText variant="secondary" tone="graphite">{group ? 'One entry in ' + nutritionGroupTitle(group, groups) : 'One diary entry'}</BlancText> : null}
           <Capsule
             title={draft.locked ? 'Retry save' : saveOnly ? 'Save meal' : savedTarget || editingEntryId ? 'Save changes' : 'Log meal'}
             size="large"
-            fill
+            fill={!inPlace}
+            style={inPlace ? { alignSelf: 'center', minWidth: 164 } : undefined}
             busy={busy}
             disabled={!valid}
             onPress={() => void save()}
@@ -337,11 +407,12 @@ export function MealReview({ draft, update, userId, savedTarget, saveOnly = fals
           {draft.locked && !busy && !editingEntryId && !savedTarget && !saveOnly ? <Capsule title="Back to food logging" variant="quiet" fill onPress={onPause} /> : null}
         </View>
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }
 
-function IngredientRow({ item, rescales, disabled, onChange, onInvalid, onRemove }: {
+function IngredientRow({ item, inPlace, rescales, disabled, onChange, onInvalid, onRemove }: {
+  inPlace: boolean;
   item: MealIngredient;
   /** Goes up when the meal's Amount rescales every ingredient: the field then shows the new amount. */
   rescales: number;
@@ -364,9 +435,22 @@ function IngredientRow({ item, rescales, disabled, onChange, onInvalid, onRemove
   const valid = Number.isFinite(typed) && typed > 0;
   const shownInvalid = !valid && (value.trim() !== '' || blurred);
   useAnnounce(shownInvalid ? AMOUNT_INVALID : null);
+  const step = /^(g|ml)$/i.test(item.food.serving_unit) && typed >= 5 ? 5 : 0.5;
+  const adjust = (change: number) => {
+    const next = amount(typed + change);
+    const servings = next / item.food.serving_size;
+    if (disabled || !valid || next <= 0 || !Number.isFinite(servings * (item.food.calories + item.food.protein + item.food.carbs + item.food.fat))) return;
+    haptics.select();
+    setValue(String(next));
+    onInvalid(false);
+    onChange(servings);
+  };
+  const button = (symbol: 'minus' | 'plus' | 'xmark', action: string, press: () => void, inactive = false) => (
+    <PortionButton symbol={symbol} label={action + ' ' + item.food.name} disabled={disabled || inactive} onPress={press} />
+  );
   const menu: MenuAction[] = [{ title: 'Remove', symbol: 'trash', destructive: true, removes: true, run: onRemove }];
   // "559 kcal · 31 g protein", without protein that rounds to none.
-  const line = `${formatWhole(item.food.calories * item.servings)} kcal${Math.round(item.food.protein * item.servings) > 0 ? ` · ${formatWhole(item.food.protein * item.servings)} g protein` : ''}`;
+  const line = `${formatWhole(item.food.calories * item.servings)} kcal${!inPlace && Math.round(item.food.protein * item.servings) > 0 ? ` · ${formatWhole(item.food.protein * item.servings)} g protein` : ''}`;
   // A tap anywhere on the row puts the cursor in its amount; a hold offers Remove.
   const content = (
     <Pressable
@@ -385,9 +469,10 @@ function IngredientRow({ item, rescales, disabled, onChange, onInvalid, onRemove
               showActionSheet(item.food.name, menu);
             }
       }
-      style={{ paddingVertical: 10, paddingLeft: 18, paddingRight: 16 }}>
+      style={{ paddingVertical: 10, paddingLeft: inPlace ? 5 : 18, paddingRight: inPlace ? 10 : 16 }}>
       {/* At the accessibility sizes the name takes its own line and the amount sits under it. */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, ...(large ? { flexWrap: 'wrap' } : null) }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: inPlace ? 2 : 10, ...(large ? { flexWrap: 'wrap' } : null) }}>
+        {inPlace && !large ? button('xmark', 'Remove', onRemove) : null}
         <View
           accessible
           accessibilityLabel={`${item.food.name}, ${speak(line)}`}
@@ -397,14 +482,16 @@ function IngredientRow({ item, rescales, disabled, onChange, onInvalid, onRemove
             if (event.nativeEvent.actionName === 'remove') onRemove();
           }}
           style={large ? { flexBasis: '100%' } : { flex: 1, minWidth: 0 }}>
-          <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1}>
+          <BlancText variant="bodyStrong" numberOfLines={large || inPlace ? undefined : 1}>
             {item.food.name}
           </BlancText>
           <BlancText variant="secondary" tone="graphite" style={{ marginTop: 1 }} numberOfLines={large ? undefined : 1}>
             {line}
           </BlancText>
         </View>
-        <TextInput
+        {inPlace && large ? button('xmark', 'Remove', onRemove) : null}
+        {inPlace ? button('minus', 'Reduce', () => adjust(-step), !valid || typed <= step) : null}
+        <NumericInput
           selectionColor={c.ink}
           ref={field}
           value={value}
@@ -430,7 +517,7 @@ function IngredientRow({ item, rescales, disabled, onChange, onInvalid, onRemove
             if (!invalid) onChange(servings);
           }}
           lineBreakModeIOS="tail"
-          style={[typeScale.field, { color: !shownInvalid ? c.ink : c.live, minWidth: 56, minHeight: 44, textAlign: 'right', padding: 0, fontVariant: ['tabular-nums'] }]}
+          style={[typeScale.field, { color: !shownInvalid ? c.ink : c.live, minWidth: inPlace ? 40 : 56, maxWidth: inPlace && !large ? 76 : undefined, minHeight: 44, textAlign: 'right', padding: 0, fontVariant: ['tabular-nums'] }]}
         />
         {/* The field's name says the unit. */}
         <BlancText
@@ -440,8 +527,9 @@ function IngredientRow({ item, rescales, disabled, onChange, onInvalid, onRemove
           style={large ? undefined : { maxWidth: 64 }}
           accessibilityElementsHidden
           importantForAccessibility="no">
-          {item.food.serving_unit}
+          {inPlace ? ' ' + item.food.serving_unit : item.food.serving_unit}
         </BlancText>
+        {inPlace ? button('plus', 'Increase', () => adjust(step), !valid) : null}
       </View>
       {shownInvalid ? (
         <BlancText variant="footnote" tone="live" style={{ marginTop: 4 }}>

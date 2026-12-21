@@ -58,6 +58,11 @@ async function renderFuel({ compile = false } = {}) {
   // the same lists on every render, as the store keeps them while nothing changes
   const fuel = { logs: [log], groups: [] };
   const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
+    '~/fuel/WholeDay': {},
+    '~/lib/adaptive': { adaptive: false },
+    '~/components/DailyPage': { usePageHeight: () => 720 },
+    '~/components/DailyFuel': {},
+    '~/lib/choices': { presentChoices: vi.fn() },
     'date-fns': dates,
     'expo-router': { router: { push: noop }, Stack: { Screen: Empty }, useLocalSearchParams: () => ({}), useNavigation: () => ({}) },
     'expo-symbols': { SymbolView: Empty },

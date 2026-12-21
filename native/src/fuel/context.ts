@@ -51,6 +51,9 @@ export type LoggerStateValue = {
   /** Logging entries, or adding ingredients to a meal being built. */
   purpose: 'log' | 'ingredients';
   editing: FoodLog | null;
+  inPlace?: boolean;
+  /** Selected ingredients belong to the draft, separate from logged entries. */
+  selection?: { byFood: ReadonlyMap<string, MealIngredient>; remove: (id: string) => void };
   selectedKey: string;
 };
 

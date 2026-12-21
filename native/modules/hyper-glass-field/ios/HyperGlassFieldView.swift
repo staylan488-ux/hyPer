@@ -161,7 +161,6 @@ final class HyperGlassFieldView: ExpoView {
     nc.addObserver(self, selector: #selector(systemContrastChanged), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
     #endif
     nc.addObserver(self, selector: #selector(systemMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
-    nc.addObserver(self, selector: #selector(worldFirstFrame), name: GlassWorld.firstFrame, object: nil)
   }
 
   deinit {
@@ -170,12 +169,6 @@ final class HyperGlassFieldView: ExpoView {
     #endif
     NotificationCenter.default.removeObserver(self)
     if sharedAttached { GlassWorld.shared.detach(ObjectIdentifier(self)) }
-  }
-
-  /// The shared field's first frame ever: the glass fades in over the page.
-  @objc private func worldFirstFrame() {
-    guard usesShared, metalView.alpha < 1 else { return }
-    UIView.animate(withDuration: 0.35, delay: 0.05, options: [.curveEaseOut, .allowUserInteraction]) { self.metalView.alpha = 1 }
   }
 
   // MARK: lifecycle
@@ -373,9 +366,8 @@ final class HyperGlassFieldView: ExpoView {
     #endif
   }
 
-  /// Lends the layer to the shared field while this view is on screen, and takes it back when
-  /// it leaves. Coming on screen it first draws the field as it is right now, in the same
-  /// transaction that shows the view, so a tab never opens on the frame it was left on.
+  /// UIKit can briefly reattach the outgoing tab while pushing a page. Waiting
+  /// for a Metal drawable here would block the very transaction that frees it.
   private func updateShared() {
     let world = GlassWorld.shared
     let id = ObjectIdentifier(self)
@@ -389,18 +381,17 @@ final class HyperGlassFieldView: ExpoView {
     world.setReduceMotion(reduceMotion)
     guard !sharedAttached else { return }
     sharedAttached = true
-    metalView.alpha = world.hasShownFrame ? 1 : 0
+    metalView.alpha = 0
     let layer = metalView.metalLayer
     let aspect = Float(bounds.width / bounds.height)
-    if world.drawNow(into: layer) {
-      // That frame went out with the transaction; the render thread takes over after it.
-      DispatchQueue.main.async { [weak self] in
-        layer.presentsWithTransaction = false
-        guard let self, self.sharedAttached else { return }
-        world.attach(id, layer: layer, aspect: aspect)
+    layer.presentsWithTransaction = true
+    world.attach(id, layer: layer, aspect: aspect) { [weak self] first in
+      guard let self else { return }
+      if first {
+        UIView.animate(withDuration: 0.35, delay: 0.05, options: [.curveEaseOut, .allowUserInteraction]) { self.metalView.alpha = 1 }
+      } else {
+        self.metalView.alpha = 1
       }
-    } else {
-      world.attach(id, layer: layer, aspect: aspect)
     }
   }
 

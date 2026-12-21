@@ -27,7 +27,7 @@ vi.mock('@/lib/supabase', () => ({
 }));
 
 import { invalidateAccountScope } from '@/lib/accountScope';
-import { resetFuel, todayTotalsShown, useFuelStore } from '../native/src/lib/fuel';
+import { hasTodayTotals, resetFuel, todayTotalsShown, useFuelStore } from '../native/src/lib/fuel';
 
 const DAY = '2026-11-03';
 const logged = { date: DAY, servings: 1, food: { calories: 500, protein: 30, carbs: 40, fat: 25 } };
@@ -53,6 +53,16 @@ describe('nutrition readiness for widgets', () => {
     expect(useFuelStore.getState()).toMatchObject({
       todayLoadedForUserId: 'user-1', todayLoadedKey: DAY, todayTotals: { calories: 0, protein: 0 },
     });
+  });
+
+  it('distinguishes unavailable totals from a real zero and a matching offline copy', async () => {
+    expect(hasTodayTotals(useFuelStore.getState())).toBe(false);
+    reads.food.mockResolvedValue({ data: [], error: null });
+    await useFuelStore.getState().loadToday(DAY);
+    expect(hasTodayTotals(useFuelStore.getState())).toBe(true);
+    expect(todayTotalsShown(useFuelStore.getState()).calories).toBe(0);
+    expect(hasTodayTotals({ todayKey: DAY, todayLoadedKey: null, todayCopyKey: DAY })).toBe(true);
+    expect(hasTodayTotals({ todayKey: DAY, todayLoadedKey: null, todayCopyKey: '2026-11-02' })).toBe(false);
   });
 
   it('keeps good totals through a failed refresh, without assigning them to a new day', async () => {
