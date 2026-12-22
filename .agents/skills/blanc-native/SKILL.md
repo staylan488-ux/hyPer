@@ -58,95 +58,49 @@ feature works, read its code and tests. Do not add feature descriptions here.
 
 ## Design
 
-- Keep a busy day as calm to scan as an empty one (Sinan, 2026-12-16).
-  Start with the decision the person is making now. Use the plan, history
-  and work already entered to offer an editable answer. Let the person
-  decide what to log. Keep the reasoning and full breakdown easy to reach.
-- Look at the whole task before adding a label, figure or button. Let the
-  value itself be the control. Combine steps that serve the same intent.
-  Keep frequent actions obvious and within reach, even when the diary or
-  workout is full. Check that simplification actually saves reading or taps
-  without making people hunt for controls or guess a gesture.
-- Keep the layout predictable as the situation changes. Update the relevant
-  value in place and preserve the person's draft and scroll position.
-  Use the iOS keyboard. For numbers, the first digit replaces the old value
-  without a blinking caret, selection highlight or handles. Give the active
-  value a quiet focus cue. Keep the keyboard up between related fields and
-  move content with it only as far as needed. Leave text selection to the
-  person when writing.
-- Never present a popup card anywhere in hyPer (Sinan, 2026-12-16). This
-  includes bottom sheets, `formSheet`, card-style modals and custom overlays
-  that look like them, with or without the gray grabber. Hiding the handle
-  leaves the problem intact. Edit small values in place. Give each tab its
-  own page and push full-screen details with native swipe-back. Apply this
-  rule to previews and builds, including flows that still use sheets.
-- Prefer the native stack with large titles and swipe-back, NativeTabs,
-  header items with SF Symbols, Expo UI SwiftUI controls and context menus.
-  Reuse the app's own components for an idea that already has one
-  (Label, Section, Row, SwipeRow, HoldMenu, Tally, LiveClock, RollingText).
-- Type: the system font only, through the roles in
+- hyPer shouldn't feel like work: not "a list, a form, a markdown file, or a
+  spreadsheet" (Sinan, December 2026). A main screen opens on one thing to look
+  at, made of the same smoked glass, with a few words and the next action beside
+  it. A list is right where someone came to find or pick something. Tuck
+  things away without making a maze, and never lose a feature on the way.
+- The glass stays quietly alive at rest and is never candy: white or silver
+  bands turning in the red made the Fuel orb look like a peppermint. Heat is
+  what was just done, and copper marks a best. Why each piece is what it is:
+  [Adaptive](../../../docs/adaptive-training.md).
+- Keep a busy day as calm to scan as an empty one (Sinan, 2026-12-16). Offer an
+  editable answer from the plan and history; the person decides what to log.
+- Never present a popup card (Sinan, 2026-12-16): no bottom sheet, `formSheet`,
+  card-style modal or overlay that looks like one, with or without the grabber.
+  Edit small values in place and push full screens with native swipe-back.
+- No cards at rest either: "cheap excuses for a bad UI". They appear only while a
+  group on Today is held to be moved, his idea. No scroll bars.
+- Numbers use the iOS keyboard. The first digit replaces the old value, with no
+  caret, selection highlight or handles, and the keyboard stays up between
+  related fields.
+- System font only, through the roles in
   [blanc.ts](../../../native/src/theme/blanc.ts). Text fields take `field` or
   `fieldLines`, never body: iOS draws a reused field's placeholder with the
-  last one's letter spacing otherwise (`tests/nativeTextFields.test.ts`).
-- Colour: chalk ground, black ink, graphite for secondary text.
-  No accent colour. Red only for live state, errors, over-limit and the brand
-  P, and it is one red. Colours come from `useBlanc()`, never hard-coded.
-  Switches are ink, never iOS green.
-- No cards. [Label](../../../native/src/components/Label.tsx) only groups:
-  content sits on the page, ordered by type, space, hairlines and the 16 pt
-  gutter. Buttons are Apple's interactive Liquid Glass
-  ([Capsule](../../../native/src/components/Capsule.tsx)), plain frost with an
-  ink title, lit from the fingertip on a press (warm for Log set, Resume,
-  Start and Finish).
-- A tab's own page is grouped by space: its groups are `Section page`
-  (`space.group`), clearly further apart than anything inside one. Semibold is
-  for headings; a figure beside its label reads in regular weight. Whatever is
-  pressed is a glass capsule (a heading's action is a small one), and a row
-  that opens a screen ends in a chevron. Every right edge on a page is the
-  16 pt gutter.
-- Data marks are `mark` at full strength; the current period is ink and over
-  is red. No opacity tricks: hierarchy comes from size and weight. Every week
-  and calendar starts on Monday.
-- The brand mark is the red italic P
-  ([BrandMark](../../../native/src/components/BrandMark.tsx)); Fraunces appears
-  nowhere else. The set [Tally](../../../native/src/components/Tally.tsx) is for
-  set progress and finished-session summaries only, never a logo or
-  decoration.
-- A summary carries one title, at most one quiet line and at most one action.
-  Leave out zeros, placeholders and redundant figures. Add a row only when
-  it changes what the person does next.
-- Inspiration, never imitation: do not reproduce another brand's marks, labels,
-  layouts or signature details.
-- No costume luxury: no serif type outside the P, no Roman numerals,
-  faux-editorial copy, glow, 3D or particles (the molten glass and a press's
-  light, below, are the approved exceptions). Sentence case. Touch targets at
-  least 44 pt.
-- "This should work, and it does" (the owner): every list item that can be
-  removed swipes left for its actions
-  ([SwipeRow](../../../native/src/components/SwipeRow.tsx)); anything with more
-  to do offers it on a long press
-  ([HoldMenu](../../../native/src/components/HoldMenu.tsx)); a value that looks
-  editable opens its editor when tapped; a summary that leads somewhere is
-  tappable as a whole; screens of server data pull to refresh; a small
-  destructive button with no swipe behind it asks first. Removals are
-  optimistic and come back with an alert on failure.
-- Accessibility: the app works with VoiceOver, every text size up to AX5,
-  Increase Contrast and Reduce Motion, and looks exactly the same at iOS's
-  default settings. Layout for the large sizes goes behind `useLargeText()`
-  ([accessibility](../../../native/src/lib/accessibility.ts)) so the default
-  code path never changes. Every control has a role, a label and its state;
-  long press, drag and swipe also exist as custom actions. Status changes a
-  sighted person sees are announced with `useAnnounce` or `announce`.
-  `tests/nativeAccessibility.test.ts` checks what it can from the source.
-- Motion is native transitions plus Reanimated springs for press feedback and
-  the tally. Figures that change in place roll their digits through
-  [RollingText](../../../native/src/components/RollingText.tsx). The one
-  branded animation is the cold-launch
-  [intro](../../../native/src/components/BrandIntro.tsx); it never replays on
-  return from the background.
-- Haptics: a light tap on every tab, button, header item and chip; select for
-  value changes; success or error for saves; none for typing or scrolling.
-  iOS's own tab bar and header items are silent, so wire them.
+  last one's letter spacing otherwise. Fraunces is for the red italic P alone.
+- Colours come from `useBlanc()`: chalk ground (true black in dark), black ink,
+  graphite for secondary text. Outside the glass, red is only for live state,
+  errors, over-limit and the P. Switches are ink, never iOS green.
+- Sentence case, a 16 pt gutter, touch targets of at least 44 pt, weeks that
+  start on Monday. No zeros, placeholders or repeated figures. Counts come first:
+  "2 bests · Bench Press 185 lb × 6".
+- Use the app's own components (Section, Label, Row, SwipeRow, HoldMenu, Capsule,
+  RollingText) and iOS's native controls before making new ones.
+- "This should work, and it does" (the owner): what can be removed swipes left,
+  what has more to do offers it on a long press, a value that looks editable
+  opens when tapped, and server data pulls to refresh. A small destructive
+  button with no swipe behind it asks first.
+- VoiceOver, every text size up to AX5, Increase Contrast and Reduce Motion all
+  work, and nothing changes at iOS's default settings: large layouts go behind
+  `useLargeText()`. Gestures also exist as custom actions, and visible status
+  changes are announced.
+- Haptics: a light tap on every control (iOS's tab bar and header items are
+  silent, so wire them), select for value changes, success or error for saves,
+  none for typing or scrolling.
+- Another brand is inspiration for a quality, never something to copy.
 
 ## The owner's decisions
 
@@ -156,67 +110,49 @@ Settled; do not reopen or "improve" them without being asked.
   past target is red; otherwise calories, carbs and fat past target are
   (`warnsOverTarget`). The Monday check-in shows nothing past target in red,
   and the Fuel reminder never mentions being past a target.
-- Log food: the entry methods are Barcode, Manual, Photo and Describe. Photo
-  opens the camera at once, with no chooser sheet first. Describe puts the
-  cursor in Your meal. Both lead to one meal view, and nothing is estimated
-  until Analyze meal; only Snap a meal estimates on its own. Search stays a
-  food search. Barcode opens its camera only when Scan barcode is tapped. No
-  food list carries a kcal heading.
-- Close the gap opens from one row under Fuel's figures
-  (Sinan's pick, 2026-11-17, over the plan drawn on the calorie line and over
-  buttons at the foot of the diary). As a titled list of food rows on Fuel it
-  read to him as one more meal, "crammed in lazily". The row says where the
-  picks take the day ("3 of your usuals reach 2,411 kcal"), never their sum,
-  which beside the title read as the gap.
+- Log food: Photo opens the camera at once, with no chooser first; the barcode
+  camera opens only when Scan barcode is tapped. Describe puts the cursor in
+  Your meal. Nothing is estimated until Analyze meal; only Snap a meal estimates
+  on its own. No food list carries a kcal heading.
+- Close the gap opens from one row on Fuel, not a list of foods, which read as
+  one more meal. The row says where the picks take the day ("3 of your usuals
+  reach 2,411 kcal"), never their sum.
 - Food AI defaults to Gemini. While an analysis runs, show the function's
   own steps. Never invent a step or a timed message.
 - Train: a movement's set count goes from 1 to 12 whatever the program says.
-  Skip skips a movement for this workout only and stays in the set editor.
-  Reorder is in place (hold and drag), with no Reorder sheet. Warm-up rows are
-  never logged. Corrections never celebrate.
+  Skip is for this workout only and stays on the set page. Reorder is in place.
+  Warm-up rows are never logged. Corrections never celebrate.
 - Set targets (approved 2026-11-11): Train fills each set with its target
   (one weight for the movement) and one line says only why, never the
   figures; a note takes that line. After a log it says "Target hit" or
-  "Beat target · +1 rep", and a missed target says nothing.
-  A target is a floor: on a movement's last set the line opens "Target, or
-  more". What each number rests on:
-  [set targets](../../../docs/set-targets.md).
+  "Beat target · +1 rep", and a missed target says nothing. A target is a
+  floor: on a movement's last set the line opens "Target, or more". Rules and
+  sources: [set targets](../../../docs/set-targets.md).
 - A movement never trained before: its line opens "First time". With a close
-  relative in his history set 1 starts light
-  from it and the line names it; otherwise the line asks for a weight he
-  could do the top of the range with. Each later set follows the set before
-  it. A start is not a target: no "Target hit", and Session complete does not
-  count it. Never start a movement from a machine's numbers.
-- "How to do it" folds at the top of the movement details and covers the
-  setup, each rep and why. It starts open for a movement done fewer than
-  three times and folded after that; his own fold or open stands until the
-  app restarts. A study is named only where it is the reason for a cue, and a
-  movement the lines cannot place has no section. Lines and sources:
+  relative in his history set 1 starts light from it and the line names it;
+  otherwise the line asks for a weight he could do the top of the range with.
+  Each later set follows the set before it. A start is not a target. Never
+  start a movement from a machine's numbers.
+- "How to do it" starts open for a movement done fewer than three times and
+  folded after that; his own fold or open stands until the app restarts. A
+  study is named only where it is the reason for a cue. Lines and sources:
   [how to do a movement](../../../docs/movement-how-to.md).
 - Add a movement and Add a superset on a live workout open on up to three rows,
-  "Fits today" or "Pairs well", each with its muscle's week ("Hamstrings · 3
-  of 8 sets so far this week"). A count and nothing else: no "behind", no
-  "missed", no days. Past workouts and the program editor keep the plain
-  list. Rules: [training volume](../../../docs/training-volume.md), "Add
-  opens on what fits".
+  "Fits today" or "Pairs well", each with its muscle's week as a count ("3 of 8
+  sets so far this week") and nothing else. Past workouts and the program editor
+  keep the plain list. Rules: [training volume](../../../docs/training-volume.md).
 - Sets are rated in reps in reserve by default (Sinan, 2026-11-13), stored
   as RPE (2 in reserve = RPE 8); RPE is a per-phone choice in You › App. A
   rating is never carried over from another set: only a tap saves one.
-- Session complete names new records and "N targets hit" (Sinan's pick,
-  2026-11-12, over "N of M"); with no targets in the session, "N sets beat last time".
+- A finished workout names new records and "N targets hit" (Sinan's pick,
+  2026-11-12, over "N of M"); with no targets, "N sets beat last time".
 - Editing targets: a new calorie figure carries carbs and fat with it;
   protein never moves.
-- The tab bar shrinks on scroll on every tab
-  ([TabScroll](../../../native/src/components/TabScroll.tsx)).
-- Today holds the day's training, Fuel and Progress, and fits one screen.
-  Progress is two rows built as You's: This week (the sessions done) and, on
-  Mondays, Last week as one line (its weight change). The five-line recap and
-  each muscle's sets are one tap away, not on Today.
+- Today fits one screen. The recap and each muscle's sets are one tap away.
 - Attendance is never graded (2026-11-12, after the app told him he trains
   3 of 6 planned days: "i only train 3 because ive been lacking hard"):
   - The plan is the plan. The app never works out how many days he "really"
-    trains, never says it, and never offers to shrink the plan; a shorter
-    plan is his to ask for in the builder.
+    trains, never says it, and never offers to shrink the plan.
   - It says what is done and what is next, never what was missed: no
     "behind", "missed", "only", "low" or "under" about his own weeks, no count
     of skipped sessions, no red, no finished week set against its plan.
@@ -224,31 +160,13 @@ Settled; do not reopen or "improve" them without being asked.
     program's design only, never his own weeks.
   - A skipped day changes nothing: the schedule picks up where he left off
     (`plannedDayForDate`).
-- No cards: he called them "cheap excuses for a bad UI". On 2026-11-09 he saw
-  Today with the same content in glass cards beside it without, and kept no
-  cards, "narrowly"; the trimmed content mattered more than the cards. Cards
-  appear in one moment only, his idea: holding a group on Today brings glass
-  cards in behind every group, it is dragged into an order kept on the phone,
-  and the cards fade once it is set down (DragList's `cards`). A hold lifts
-  the group, so a row inside one has no hold menu: Last week hides with a
-  swipe. No scroll bars
-  either: on a bare page one "makes the app kinda feel like a webapp".
-- Molten glass behind the four tabs
-  ([GlassField](../../../native/src/components/GlassField.tsx),
-  `native/modules/hyper-glass-field`), judged on his phone on 2026-11-09:
-  - It must feel rendered inside the app, never "like a video playing in the
-    background": the display's full rate (120 fps on his phone), and one
-    field shared by all tabs so a tab change never resets it. A field per tab
-    at 30 to 60 fps was rejected as laggy and cheap.
-  - Quiet: "something that you notice", not something that "screams". Out of
-    four strengths he chose "faint" (`GlassLook`); there is no setting.
-  - Battery is "really important": 15 s after the last touch, scroll, press
-    or tab change it fades away, still moving, and stops drawing on the bare
-    page; any use fades it back in. Never leave it frozen on screen ("like a
-    video being paused").
-  - Reduce Motion holds it still, Increase Contrast draws it fainter, Low
-    Power Mode caps it at 60 fps.
-  Hold anything else that moves behind the app to the same rules.
+- The molten glass behind the four tabs
+  ([GlassField](../../../native/src/components/GlassField.tsx)), judged on his
+  phone on 2026-11-09, and the rule for anything else that moves behind the app:
+  it must feel rendered in the app, never "like a video playing in the
+  background" (the display's full rate, one field shared by all tabs); quiet,
+  "something that you notice"; and light on the battery, fading out 15 s after
+  the last touch, never frozen on screen. Reduce Motion holds it still.
 
 ## Traps
 
