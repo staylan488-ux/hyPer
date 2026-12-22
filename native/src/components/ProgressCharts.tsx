@@ -28,9 +28,11 @@ import { speak, spokenClock, useAnnounce, useLargeText } from '~/lib/accessibili
 import { formatMinutes, formatWhole } from '~/lib/format';
 import { chartGesture } from '~/lib/gestures';
 import { haptics } from '~/lib/haptics';
+import type { useTrainingHours } from '~/lib/trainingHours';
 import { useBlanc } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
+import { Capsule } from './Capsule';
 import { Label } from './Label';
 import { Section } from './Section';
 
@@ -307,7 +309,7 @@ const hoursScale = (peak: number) => Math.max(60, Math.ceil(peak / 60) * 60);
  * reads in the header line (useBarReading), in ink while it is read; the
  * dates under the plot are its two ends.
  */
-export function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
+function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
   const c = useBlanc();
   const large = useLargeText();
   const top = hoursScale(Math.max(0, ...points.map((point) => point.totalMinutes)));
@@ -389,6 +391,36 @@ export function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
         </BlancText>
       </View>
     </View>
+  );
+}
+
+/** The training time chart, the wait for it, or what happened and a way to try again. Over a chart already drawn, a line says it couldn't refresh. */
+export function HoursSection({ title, note, time: { hours, failed, retry } }: { title: string; note?: string; time: ReturnType<typeof useTrainingHours> }) {
+  return (
+    <Section title={title} note={note}>
+      <Label style={{ paddingLeft: 18, paddingRight: 16, paddingVertical: 16 }}>
+        {hours ? (
+          <>
+            <HoursChart points={hours} />
+            {failed ? (
+              <BlancText variant="footnote" tone="graphite" style={{ marginTop: 10 }}>
+                Couldn’t refresh. Pull down to try again.
+              </BlancText>
+            ) : null}
+          </>
+        ) : failed ? (
+          // Not the blank space of a read still running: what happened, and a way to try again.
+          <View style={{ minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+            <BlancText variant="secondary" tone="graphite">
+              Training time couldn’t load.
+            </BlancText>
+            <Capsule title="Retry" variant="quiet" onPress={() => void retry()} />
+          </View>
+        ) : (
+          <Waiting height={150} label="Loading training time" />
+        )}
+      </Label>
+    </Section>
   );
 }
 

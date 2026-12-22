@@ -266,11 +266,13 @@ async function open({ adaptive = false, ...options }: { compile?: boolean; adapt
   });
   dependencies['~/components/MuscleRow'] = muscleRow;
   dependencies['~/lib/adaptive'] = { adaptive };
+  dependencies['~/lib/trainingHours'] = own('lib/trainingHours.ts', { './format': dependencies['~/lib/format'] });
   const charts = own('components/ProgressCharts.tsx', {
-    './BlancText': dependencies['~/components/BlancText'], './Label': dependencies['~/components/Label'], './Section': dependencies['~/components/Section'],
+    './BlancText': dependencies['~/components/BlancText'], './Capsule': dependencies['~/components/Capsule'], './Label': dependencies['~/components/Label'], './Section': dependencies['~/components/Section'],
   });
   dependencies['~/components/ProgressCharts'] = charts;
-  const button = ({ title, onPress }: { title: string; onPress: () => void }) => createElement('button', { onClick: onPress }, title);
+  const button = ({ title, value, onPress }: { title: string; value?: string; onPress: () => void }) => createElement('button', { onClick: onPress, 'data-value': value }, title);
+  dependencies['~/components/DailyPage'] = { DailyLink: button };
   const session = { useNow: () => Date.now() };
   dependencies['~/components/WeekBody'] = own('components/WeekBody.tsx', {
     '~/lib/session': session,
@@ -845,6 +847,60 @@ describe("Progress's glass body", () => {
     expect(shown()).toContain('3 of 6 planned');
     expect(shown()).toContain('3 of 3 planned');
     expect(shown()).toContain('6 sets a week in the program, solid');
+  });
+});
+
+describe("Progress's training time", () => {
+  const session = (daysAgo: number, minutes: number) => {
+    const start = dates.addHours(dates.subDays(dates.startOfWeek(new Date(), { weekStartsOn: 1 }), daysAgo), 1);
+    return { completed: true, date: dates.format(start, 'yyyy-MM-dd'), created_at: start.toISOString(), completed_at: dates.addMinutes(start, minutes).toISOString() };
+  };
+  const weeks = (...sessions: Array<ReturnType<typeof session>>) => workoutSessions.buildWeeklyTrainingHours(sessions);
+  const row = () => [...host.querySelectorAll('button')].find((element) => element.textContent === 'Training time')!;
+
+  it('is one row that says how much, and opens the chart', async () => {
+    fetchTrainingHours.mockResolvedValue(weeks(session(0, 95), session(7, 60)));
+    await open({ adaptive: true, compile: true });
+    expect(row().dataset.value).toBe('1 h 35 min this week');
+    expect(host.querySelector('[aria-label="Training time, last 8 weeks"]')).toBeNull();
+    await act(async () => { row().click(); });
+    expect(push).toHaveBeenCalledWith('/today/training-time');
+  });
+
+  it('tells of last week until this one has some, and never of a week without any', async () => {
+    fetchTrainingHours.mockResolvedValue(weeks(session(7, 60)));
+    await open({ adaptive: true });
+    expect(row().dataset.value).toBe('1 h last week');
+    act(() => root.unmount());
+    root = createRoot(host);
+    fetchTrainingHours.mockResolvedValue(weeks(session(21, 60)));
+    await open({ adaptive: true });
+    expect(row().dataset.value).toBe('Last 8 weeks');
+  });
+
+  it('says so in the row when it could not be read, and keeps what it had when a refresh fails', async () => {
+    fetchTrainingHours.mockResolvedValue(null);
+    await open({ adaptive: true });
+    expect(row().dataset.value).toBe('Couldn’t load');
+    fetchTrainingHours.mockResolvedValueOnce(weeks(session(0, 30)));
+    await refresh();
+    expect(row().dataset.value).toBe('30 min this week');
+    await refresh();
+    expect(row().dataset.value).toBe('30 min this week');
+  });
+
+  it('has the chart on a page of its own, with a way to try again', async () => {
+    fetchTrainingHours.mockRejectedValueOnce(new Error('offline'));
+    page = 'app/(tabs)/today/training-time.tsx';
+    await open({ compile: true });
+    expect(shown()).toContain('Training time couldn’t load.');
+    fetchTrainingHours.mockResolvedValue(weeks(session(0, 90)));
+    await act(async () => { [...host.querySelectorAll('button')].find((element) => element.textContent === 'Retry')!.click(); });
+    expect(shown()).toContain('Last 8 weeks');
+    expect(host.querySelector('[aria-label="Training time, last 8 weeks"]')?.getAttribute('data-value')).toContain('Week to date');
+    fetchTrainingHours.mockResolvedValueOnce(null);
+    await refresh();
+    expect(shown()).toContain('Couldn’t refresh.');
   });
 });
 

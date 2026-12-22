@@ -1,19 +1,19 @@
 import { format, parseISO, startOfWeek } from 'date-fns';
-import { Stack } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { router, Stack } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import Animated, { LinearTransition } from 'react-native-reanimated';
 
-import { fetchTrainingHours } from '@/lib/trainingHours';
 import { doneOfPlanned, weekLine } from '@/lib/muscleProgress';
-import { TRAINING_WEEK, type TrainingHoursPoint } from '@/lib/workoutSessions';
+import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
+import { DailyLink } from '~/components/DailyPage';
 import { Label } from '~/components/Label';
 import { MuscleFigure } from '~/components/MuscleFigure';
 import { inWords, MuscleRow } from '~/components/MuscleRow';
-import { HoursChart, NutritionSection, Waiting } from '~/components/ProgressCharts';
+import { HoursSection, NutritionSection, Waiting } from '~/components/ProgressCharts';
 import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { TabScroll } from '~/components/TabScroll';
@@ -24,20 +24,19 @@ import { adaptive } from '~/lib/adaptive';
 import { useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { openTrain } from '~/lib/openTrain';
+import { hoursFailure, hoursLine, useTrainingHours } from '~/lib/trainingHours';
 import { useWeekMuscles } from '~/lib/weekMuscles';
 
 /**
- * Progress: this week's sets by muscle as done of planned, training time over
- * eight weeks, and eating over the days before today (a week unless another
- * range is chosen). Each section names its own span, since they differ. The
- * week says what is done and what is next, never what was missed.
+ * Progress: this week's sets by muscle as done of planned, training time, and
+ * eating over the days before today. The body and the orbs carry it; the charts
+ * are pages of their own, except in the previous layout, which keeps them here.
+ * The week says what is done and what is next, never what was missed.
  */
 export default function ProgressScreen() {
   const week = useWeekMuscles();
   const { dayKey, plan, done, planned, program, usual, rows, loaded: volumeRead, failed: musclesFailed, read: readMuscles, retry: retryVolume } = week;
-  const [hours, setHours] = useState<TrainingHoursPoint[] | null>(null);
-  // A read that fails says so: with nothing shown yet it offers Retry; over a chart already drawn, the chart stays and a line says it couldn't refresh.
-  const [hoursFailed, setHoursFailed] = useState(false);
+  const time = useTrainingHours();
   const [open, setOpen] = useState<string | null>(null);
   // Pull to refresh reads everything again in place, keeping existing nutrition charts visible.
   const nutritionRef = useRef<{ refetch: () => Promise<void> }>(null);
@@ -47,46 +46,24 @@ export default function ProgressScreen() {
   // The clock's day: past midnight the nutrition block reads again, for the seven days before the new one.
   const todayKey = useCurrentDayKey();
 
-  const load = useCallback(async () => {
-    await Promise.all([
-      fetchTrainingHours()
-        .then((points) => {
-          if (!active.current) return;
-          if (points) setHours(points);
-          setHoursFailed(!points);
-        })
-        .catch(() => {
-          if (active.current) setHoursFailed(true);
-        }),
-      useAppStore.getState().fetchMacroTarget(),
-    ]);
-  }, []);
-
   useEffect(() => {
     active.current = true;
-    void load().catch(() => {});
+    void useAppStore.getState().fetchMacroTarget().catch(() => {});
     return () => {
       active.current = false;
     };
-  }, [load]);
+  }, []);
 
   // VoiceOver hears a failure it can't see happen.
-  useAnnounce(hoursFailed ? (hours ? 'Training time couldn’t refresh.' : 'Training time couldn’t load.') : null);
+  useAnnounce(hoursFailure(time));
   useAnnounce(musclesFailed ? 'Muscles couldn’t load.' : null);
-
-  const retryHours = async () => {
-    setHoursFailed(false);
-    const points = await fetchTrainingHours().catch(() => null);
-    if (!active.current) return;
-    if (points) setHours(points);
-    setHoursFailed(!points);
-  };
 
   const refresh = async () => {
     setRefreshing(true);
     await Promise.all([
       readMuscles(),
-      load().catch(() => {}),
+      time.load(),
+      useAppStore.getState().fetchMacroTarget().catch(() => {}),
       nutritionRef.current?.refetch().catch(() => {}),
     ]);
     if (active.current) setRefreshing(false);
@@ -173,30 +150,13 @@ export default function ProgressScreen() {
           )}
         </Section>}
 
-        <Section title="Training time" note="Last 8 weeks">
-          <Label style={{ paddingLeft: 18, paddingRight: 16, paddingVertical: 16 }}>
-            {hours ? (
-              <>
-                <HoursChart points={hours} />
-                {hoursFailed ? (
-                  <BlancText variant="footnote" tone="graphite" style={{ marginTop: 10 }}>
-                    Couldn’t refresh. Pull down to try again.
-                  </BlancText>
-                ) : null}
-              </>
-            ) : hoursFailed ? (
-              // Not the blank space of a read still running: what happened, and a way to try again.
-              <View style={{ minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-                <BlancText variant="secondary" tone="graphite">
-                  Training time couldn’t load.
-                </BlancText>
-                <Capsule title="Retry" variant="quiet" onPress={() => void retryHours()} />
-              </View>
-            ) : (
-              <Waiting height={150} label="Loading training time" />
-            )}
-          </Label>
-        </Section>
+        {adaptive ? (
+          <DailyLink
+            title="Training time"
+            value={time.hours ? hoursLine(time.hours) ?? 'Last 8 weeks' : time.failed ? 'Couldn’t load' : undefined}
+            onPress={() => router.push('/today/training-time')}
+          />
+        ) : <HoursSection title="Training time" note="Last 8 weeks" time={time} />}
 
         {adaptive ? <WeekNutrition ref={nutritionRef} todayKey={todayKey} /> : <NutritionSection ref={nutritionRef} todayKey={todayKey} />}
       </TabScroll>

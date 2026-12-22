@@ -127,6 +127,9 @@ been. [BodyShaders](../native/modules/hyper-glass-field/ios/BodyShaders.swift)
 lights it. It moves as slowly as Tide at rest, answers a touch at the display's
 full rate, holds still with Reduce Motion and stops when Progress is not in front.
 
+Training time is one row: this week's hours, or last week's until this week has
+some. It opens the eight-week chart.
+
 Nutrition is the seven days before today as small orbs of Fuel's glass, cooled
 ([WeekOrbs](../native/src/components/WeekOrbs.tsx)). Each is as full as its day
 came to the calorie target. A day that reached it glows all the way up, one past
