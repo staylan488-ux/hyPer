@@ -17,6 +17,7 @@ import type { MuscleVolume, Split, SplitDay } from '@/types';
 import * as anatomy from '../native/src/lib/anatomy';
 import * as bodyGlass from '../native/src/lib/bodyGlass';
 import { formatMinutes } from '../native/src/lib/format';
+import * as orbDays from '../native/src/lib/orbDays';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { nativeGestures } from './helpers/nativeGestures';
 import { silentAccessibility } from './helpers/silentAccessibility';
@@ -167,6 +168,9 @@ let params: { muscle?: string } = {};
 let page = 'app/(tabs)/today/progress.tsx';
 /** What the glass body was last told to show. */
 let body: { shares: number[]; warmth: number[]; chosen: number; active: boolean } | null = null;
+/** What the row of days was last told to show. */
+let orbs: { levels: number[]; lit: number[]; over: number[]; chosen: number; active: boolean } | null = null;
+let olderBinary = false;
 /** The real choosing, from the flat figure's file. */
 const figure = () => loadNativeModule<{ choosing: unknown }>('components/MuscleFigure.tsx', {
   'react-native': {}, 'react-native-svg': {}, '@/lib/maquette': {}, '@/lib/muscleProgress': muscleProgress, '@/lib/muscleVolume': muscleVolume,
@@ -262,6 +266,10 @@ async function open({ adaptive = false, ...options }: { compile?: boolean; adapt
   });
   dependencies['~/components/MuscleRow'] = muscleRow;
   dependencies['~/lib/adaptive'] = { adaptive };
+  const charts = own('components/ProgressCharts.tsx', {
+    './BlancText': dependencies['~/components/BlancText'], './Label': dependencies['~/components/Label'], './Section': dependencies['~/components/Section'],
+  });
+  dependencies['~/components/ProgressCharts'] = charts;
   const button = ({ title, onPress }: { title: string; onPress: () => void }) => createElement('button', { onClick: onPress }, title);
   const session = { useNow: () => Date.now() };
   dependencies['~/components/WeekBody'] = own('components/WeekBody.tsx', {
@@ -283,6 +291,21 @@ async function open({ adaptive = false, ...options }: { compile?: boolean; adapt
       },
     }),
   });
+  dependencies['~/components/WeekOrbs'] = own('components/WeekOrbs.tsx', {
+    'react-native': { ...(dependencies['react-native'] as object), useWindowDimensions: () => ({ width: 402 }) },
+    '~/lib/orbDays': orbDays,
+    '~/theme/blanc': { space: { gutter: 20 }, useBlancTheme: () => ({ dark: true, contrast: false }) },
+    '../../modules/hyper-glass-field': {
+      HyperOrbsView: olderBinary ? null : (props: NonNullable<typeof orbs>) => {
+        orbs = props;
+        return null;
+      },
+    },
+    './BlancText': dependencies['~/components/BlancText'],
+    './DailyPage': { DailyLink: button, Headline: ({ children }: { children: string }) => createElement('h1', null, children), pageInset: {} },
+    './ProgressCharts': charts,
+    './Section': dependencies['~/components/Section'],
+  });
   const { default: Screen } = own(page) as { default: () => ReactNode };
   page = 'app/(tabs)/today/progress.tsx';
   await act(async () => { root.render(createElement(Screen)); });
@@ -291,6 +314,8 @@ const refresh = () => act(async () => { pull(); });
 
 beforeEach(() => {
   body = null;
+  orbs = null;
+  olderBinary = false;
   params = {};
   push.mockReset();
   nutrition = [];
@@ -820,6 +845,107 @@ describe("Progress's glass body", () => {
     expect(shown()).toContain('3 of 6 planned');
     expect(shown()).toContain('3 of 3 planned');
     expect(shown()).toContain('6 sets a week in the program, solid');
+  });
+});
+
+describe("Progress's week of orbs", () => {
+  const day = () => [...host.querySelectorAll<HTMLElement>('[aria-label="Calories by day"]')][0];
+  const step = (actionName: string) => act(async () => { actions.get(day())!({ nativeEvent: { actionName } }); });
+  const eat = (eaten: Record<number, number>) => weekBefore(eaten).map((entry) => ({ ...entry, protein: entry.calories > 0 ? 150 : 0 }));
+  const name = (ago: number) => dates.format(dates.subDays(dates.parseISO(accountDay.getState().dayKey), ago), 'EEEE');
+
+  beforeEach(() => {
+    appStore.setState({ macroTarget: { calories: 2000, protein: 180 }, nutritionProfile: { goal: 'cut' } as never });
+  });
+
+  it('fills each day toward the target, keeps the days that reached it lit, and says the average day', async () => {
+    nutrition = eat({ 7: 1000, 6: 1950, 4: 2050, 1: 3000 });
+    await open({ adaptive: true, compile: true });
+    expect(orbs!.levels).toEqual([0.5, 0.975, 0, 1, 0, 0, 1]);
+    expect(orbs!.lit).toEqual([1, 3, 6]);
+    expect(orbs!.over).toEqual([6]);
+    expect(orbs).toMatchObject({ chosen: -1, active: true });
+    expect(shown()).toContain('2000 kcal a day');
+    expect(shown()).toContain('150 g protein a day');
+    expect(shown()).toContain('4 days logged');
+    // Only the week is read here: the longer ranges are a page of their own.
+    expect(askedDays.at(-1)).toBe(7);
+    expect(day().dataset.value).toMatch(/^Average 2000 calories a day, 150 gram/);
+  });
+
+  it('reads one day at a time, the latest first, with what it came to', async () => {
+    nutrition = eat({ 7: 1000, 1: 3000 });
+    await open({ adaptive: true });
+    await step('increment');
+    expect(orbs!.chosen).toBe(6);
+    expect(shown()).toContain(name(1));
+    expect(shown()).toContain('3000 of 2000 kcal');
+    expect(shown()).toContain('1000 over');
+    expect(shown()).toContain('150 of 180 g protein');
+    await step('decrement');
+    expect(shown()).toContain(name(2));
+    expect(shown()).toContain('Nothing logged');
+  });
+
+  it('never calls a day over while gaining', async () => {
+    appStore.setState({ nutritionProfile: { goal: 'bulk' } as never });
+    nutrition = eat({ 1: 3000, 2: 2000 });
+    await open({ adaptive: true });
+    await step('increment');
+    expect(orbs!.over).toEqual([]);
+    expect(shown()).not.toContain('over');
+  });
+
+  it('gives a single logged day as its figure, not an average', async () => {
+    nutrition = eat({ 2: 1342 });
+    await open({ adaptive: true });
+    expect(shown()).toContain(`1342 kcal on ${dates.format(dates.subDays(dates.parseISO(accountDay.getState().dayKey), 2), 'MMM d')}`);
+    expect(shown()).not.toContain('a day');
+  });
+
+  it('stands empty with nothing logged, and still opens the charts', async () => {
+    await open({ adaptive: true });
+    expect(orbs!.levels).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(shown()).toContain('Days you log in Fuel show here once they’re over.');
+    const link = [...host.querySelectorAll('button')].find((element) => element.textContent === 'Calories and protein')!;
+    await act(async () => { link.click(); });
+    expect(push).toHaveBeenCalledWith('/today/nutrition');
+  });
+
+  it('says so when the week could not be read, and keeps a week already read', async () => {
+    nutritionError = 'offline';
+    await open({ adaptive: true });
+    expect(shown()).toContain("Couldn't load your nutrition.");
+    expect(orbs).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    nutrition = eat({ 1: 1800 });
+    await open({ adaptive: true });
+    expect(orbs!.levels.at(-1)).toBe(0.9);
+    expect(shown()).toContain('Couldn’t refresh.');
+  });
+
+  it('shows the bar charts in their place in an older binary, and on their own page', async () => {
+    olderBinary = true;
+    nutrition = eat({ 1: 1800, 2: 2000 });
+    await open({ adaptive: true });
+    expect(shown()).toContain('Avg');
+    act(() => root.unmount());
+    root = createRoot(host);
+    page = 'app/(tabs)/today/nutrition.tsx';
+    await open({ compile: true });
+    expect(shown()).toContain('Calories');
+    expect(shown()).toContain('Protein');
+    expect(host.querySelectorAll('[data-option]').length).toBe(4);
+  });
+
+  it('stands the days against each other when there is no target', () => {
+    const { levels, lit, over } = orbDays.orbDays(eat({ 1: 2000, 2: 1000 }), 0, true);
+    expect(levels[6]).toBeCloseTo(2000 / 2400);
+    expect(levels[5]).toBeCloseTo(1000 / 2400);
+    expect([lit, over]).toEqual([[], []]);
+    // A logged day is never an empty orb, however little it was.
+    expect(orbDays.orbDays([{ date: '2026-12-20', calories: 3, protein: 0 }], 2000, true).levels[0]).toBeGreaterThan(0);
   });
 });
 

@@ -127,6 +127,19 @@ been. [BodyShaders](../native/modules/hyper-glass-field/ios/BodyShaders.swift)
 lights it. It moves as slowly as Tide at rest, answers a touch at the display's
 full rate, holds still with Reduce Motion and stops when Progress is not in front.
 
+Nutrition is the seven days before today as small orbs of Fuel's glass, cooled
+([WeekOrbs](../native/src/components/WeekOrbs.tsx)). Each is as full as its day
+came to the calorie target. A day that reached it glows all the way up, one past
+it where that is a warning glows red and so does its weekday, and one with
+nothing logged is clear. The words give the average of the logged days. Tap a
+day, or hold and slide across them, for its calories and protein. Calories and
+protein opens the bar charts, for a week to three months. The row fills one day
+after another the first time it scrolls into sight.
+
+The body and the orbs share one view for their pacing
+([LiveGlassView](../native/modules/hyper-glass-field/ios/LiveGlassView.swift)).
+New still-life glass should start from it.
+
 ## Rest length
 
 Minus and plus change just this rest by 30 seconds. Minus dims with 30 seconds

@@ -107,3 +107,24 @@ type BodyProps = ViewProps & {
 export const HyperBodyView = hasGlassField && requireOptionalNativeModule('HyperBody')
   ? requireNativeView<BodyProps>('HyperBody')
   : null;
+
+type OrbsProps = ViewProps & {
+  /** How full each day is, 0 to 1, the oldest first. */
+  levels: number[];
+  /** The days that reached their target, by place: they hold an ember. */
+  lit: number[];
+  /** Of those, the ones past it where that is a warning: their ember is red. */
+  over: number[];
+  /** The day the page is talking about, by place, or -1. The others step back. */
+  chosen: number;
+  /** Between two orbs, in points. */
+  gap: number;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the bar charts stand in. */
+export const HyperOrbsView = hasGlassField && requireOptionalNativeModule('HyperOrbs')
+  ? requireNativeView<OrbsProps>('HyperOrbs')
+  : null;

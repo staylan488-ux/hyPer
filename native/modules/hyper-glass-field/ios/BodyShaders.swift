@@ -25,6 +25,8 @@ struct Muscle { float share, heat, quiet, unused; };
 constexpr sampler soft_(coord::normalized, filter::linear, address::clamp_to_edge);
 static float sat(float x){return clamp(x,0.,1.);}
 static float bell(float x,float s){float p=x/s;return exp(-p*p);}
+// How far one direction is from another, the short way round.
+static float turn(float a,float b){return atan2(sin(a-b),cos(a-b));}
 static float hash(float2 p){return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);}
 static float noise(float2 p){
   float2 i=floor(p),f=fract(p);
@@ -122,7 +124,7 @@ fragment float4 bodyFragment(float4 position [[position]],
 
   // The outside of the glass: a fine bright rim, as on the block.
   float around=atan2(bare.y,bare.x);
-  float key=bell(around-2.25,.70)+.62*bell(around+.72,.60)+.25*bell(around-.6,.5);
+  float key=bell(turn(around,2.25),.70)+.62*bell(turn(around,-.72),.60)+.25*bell(turn(around,.6),.5);
   float line=bell(bodyEdge-.42,.20+px*.6);
   c+=(light?float3(.10):float3(1.))*line*(.16+.20*v.contrast+.52*key)*body;
   if(light)c-=float3(.20+.22*v.contrast)*bell(bodyEdge-.10,.26)*max(body,.6*v.contrast);
