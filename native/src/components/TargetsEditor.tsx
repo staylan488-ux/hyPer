@@ -32,6 +32,7 @@ import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { rowEnter } from '~/lib/motion';
+import { dropTargetEdits } from '~/lib/targetEdits';
 import { loadTargets, useTargetsLoaded, useTargetsStore } from '~/lib/you';
 import { useBlanc } from '~/theme/blanc';
 
@@ -127,6 +128,8 @@ export function TargetsEditor({ focus, review }: { focus?: string; review?: Targ
       // there, and an earlier Resume's line goes with the change.
       haptics.success();
       useTargetsStore.setState({ message: null });
+      // These replace anything changed on Targets itself, with its Undo.
+      dropTargetEdits();
       void loadTargets();
       leave();
     } catch {

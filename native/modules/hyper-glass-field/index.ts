@@ -199,3 +199,20 @@ type PlanProps = ViewProps & {
 export const HyperPlanView = hasGlassField && requireOptionalNativeModule('HyperPlan')
   ? requireNativeView<PlanProps>('HyperPlan')
   : null;
+
+type SharesProps = ViewProps & {
+  /** Protein, carbs and fat, each as its part of the calories. Less than all of them leaves the crown empty. */
+  shares: number[];
+  /** The one being changed, by place, 3 for the calories as a whole, or -1. */
+  chosen: number;
+  /** Where the orb stands in this view: the middle of it across and down, and its radius. */
+  orb: number[];
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the list of numbers stands in. */
+export const HyperSharesView = hasGlassField && requireOptionalNativeModule('HyperShares')
+  ? requireNativeView<SharesProps>('HyperShares')
+  : null;

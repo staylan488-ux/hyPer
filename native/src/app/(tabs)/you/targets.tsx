@@ -5,9 +5,8 @@ import Animated from 'react-native-reanimated';
 
 import { goalLine } from '@/lib/nutritionWizard';
 import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
-import { baseTargets, expenditureSummary, resumeAdaptiveMessage, targetModeLabel } from '@/lib/settingsUx';
+import { baseTargets, expenditureSummary, targetModeLabel } from '@/lib/settingsUx';
 import { useAppStore } from '@/stores/appStore';
-import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FormNote } from '~/components/Form';
@@ -17,29 +16,32 @@ import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { TabScroll } from '~/components/TabScroll';
 import { TargetChangeRow, useShownTargetChange } from '~/components/TargetChangeRow';
+import { TargetsGlass } from '~/components/TargetsGlass';
 import { WeightNudgeRow, useWeightNudge } from '~/components/WeightNudgeRow';
 import { formatWhole } from '~/lib/format';
 import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
+import { adaptive } from '~/lib/adaptive';
 import { haptics } from '~/lib/haptics';
 import { figureLayout } from '~/lib/motion';
 import { isPreviewActive } from '~/platform/previewFlag';
+import { resumeAdaptiveTargets } from '~/lib/targetResume';
 import { loadTargets, useAnalysisModeStore, usePullRefresh, useTargetsStore, useWeightStore } from '~/lib/you';
 import { space } from '~/theme/blanc';
 
-/** The target and profile in the store came from this launch's own reads, not the phone's copy (launchCache). */
-function readThisLaunch() {
-  const userId = useAuthStore.getState().user?.id;
-  const app = useAppStore.getState();
-  return Boolean(userId) && app.macroTargetLoadedForUserId === userId && app.nutritionProfileLoadedForUserId === userId;
-}
+import { HyperSharesView } from '../../../../modules/hyper-glass-field';
 
 const REFRESH_FAILED = 'Couldn’t refresh your targets. These are the last ones loaded.';
+
+/** The day's targets: one full orb of glass (TargetsGlass), or the list where the glass cannot draw. */
+export default function TargetsScreen() {
+  return adaptive && HyperSharesView ? <TargetsGlass /> : <TargetsList />;
+}
 
 /**
  * Nutrition targets: the daily calories and macros, how they are kept (by
  * hand or adapting), and the two ways to get new ones.
  */
-export default function TargetsScreen() {
+function TargetsList() {
   const target = useAppStore((state) => state.macroTarget);
   const profile = useAppStore((state) => state.nutritionProfile);
   const status = useTargetsStore((state) => state.status);
@@ -86,31 +88,8 @@ export default function TargetsScreen() {
   const resume = async () => {
     if (resuming) return;
     setResuming(true);
-    useTargetsStore.setState({ message: null });
-    try {
-      // Re-learning writes a new target, so it starts from this launch's own
-      // reads, never from the phone's copy after a read failed.
-      if (!readThisLaunch()) {
-        await loadTargets();
-        if (!readThisLaunch()) throw new Error('Targets not loaded');
-      }
-      const store = useAppStore.getState();
-      if (!store.macroTarget) return;
-      const current = baseTargets(store.macroTarget);
-      // The read says they are no longer set by hand: nothing to resume.
-      if (current.source !== 'manual') return;
-      // Hand the target back to the loop, then let it recompute now rather
-      // than at the next weekly window.
-      await store.updateMacroTarget({ ...current, source: 'calculated' });
-      const refresh = await useAppStore.getState().refreshAdaptiveTargets({ force: true });
-      haptics.success();
-      useTargetsStore.setState({ message: { text: resumeAdaptiveMessage(useAppStore.getState().nutritionProfile?.adaptive_enabled, refresh) } });
-    } catch {
-      haptics.error();
-      useTargetsStore.setState({ message: { text: 'Could not resume adaptive targets. Please try again.', alert: true } });
-    } finally {
-      setResuming(false);
-    }
+    await resumeAdaptiveTargets();
+    setResuming(false);
   };
 
   return (

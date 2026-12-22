@@ -74,6 +74,14 @@ describe('Resume adaptive targets', () => {
     updateMacroTarget.mockClear();
     refreshAdaptiveTargets.mockClear();
     loadTargets.mockReset().mockImplementation(async () => { targets.setState({ status: 'error' }); });
+    const resume = loadNativeModule<Record<string, unknown>>('lib/targetResume.ts', {
+      '@/lib/settingsUx': settingsUx,
+      '@/stores/appStore': { useAppStore: app },
+      '@/stores/authStore': { useAuthStore: auth },
+      './haptics': { haptics },
+      './targetEdits': { replacedTargets: () => {}, saveTargetEdits: async () => true },
+      './you': { loadTargets, useTargetsStore: targets },
+    });
     ({ default: TargetsScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/you/targets.tsx', {
       'expo-router': { router: { push: vi.fn() }, Stack: { Screen: none } },
       'react-native': { Pressable: box, RefreshControl: none, View: box },
@@ -82,7 +90,6 @@ describe('Resume adaptive targets', () => {
       '@/lib/photoAnalysis': { getPhotoWorkerSettings: () => ({ url: '' }) },
       '@/lib/settingsUx': settingsUx,
       '@/stores/appStore': { useAppStore: app },
-      '@/stores/authStore': { useAuthStore: auth },
       '~/components/BlancText': { BlancText: text },
       '~/components/Capsule': { Capsule },
       '~/components/Form': { FormNote: ({ children }: Children) => createElement('p', { 'data-note': '' }, children as ReactNode) },
@@ -92,11 +99,14 @@ describe('Resume adaptive targets', () => {
       '~/components/Section': { Section: box },
       '~/components/TabScroll': { TabScroll: box },
       '~/components/TargetChangeRow': { TargetChangeRow: none, useShownTargetChange: () => null },
+      '~/components/TargetsGlass': { TargetsGlass: none },
       '~/components/WeightNudgeRow': { WeightNudgeRow: none, useWeightNudge: () => null },
       '~/lib/accessibility': silentAccessibility,
+      '~/lib/adaptive': { adaptive: false },
       '~/lib/format': { formatWhole: (value: number) => String(Math.round(value)) },
       '~/lib/haptics': { haptics },
       '~/lib/motion': { figureLayout: undefined },
+      '~/lib/targetResume': resume,
       '~/platform/previewFlag': { isPreviewActive: () => false },
       '~/lib/you': {
         loadTargets,
@@ -106,6 +116,7 @@ describe('Resume adaptive targets', () => {
         useWeightStore: create(() => ({ history: [{ kilograms: 60 }] })),
       },
       '~/theme/blanc': { space: { gutter: 20, inset: 16, section: 28 } },
+      '../../../../modules/hyper-glass-field': { HyperSharesView: null },
     }));
   });
   const open = async () => {

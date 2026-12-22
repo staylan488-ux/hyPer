@@ -141,6 +141,7 @@ function youHarness() {
     '@/stores/authStore': { useAuthStore },
     '~/lib/aiConsent': { useAiConsentStore: create(() => ({ granted: false })) },
     '~/lib/fuel': { useFuelStore: { getState: () => ({ refreshAfterWrite }) } },
+    '~/lib/targetEdits': { dropTargetEdits: vi.fn() },
     '~/platform/previewFlag': { isPreviewActive: () => preview.active },
   };
   const you = loadNativeModule<YouModule>('lib/you.ts', imports);
@@ -282,6 +283,7 @@ describe('Edit targets opened before the targets are read', () => {
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn() } },
       '~/lib/leaveGuard': { useLeaveGuard: vi.fn(() => (run: () => void = () => {}) => run()) },
+      '~/lib/targetEdits': { dropTargetEdits: vi.fn() },
       '~/lib/you': harness.you,
       '~/theme/blanc': { useBlanc: () => ({ ground: '#fff' }) },
     });

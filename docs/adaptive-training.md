@@ -191,6 +191,35 @@ full editor, so the exercise picker and the reorder sheet work on it too. At the
 largest text sizes the words go under the glass. The old layout and older
 binaries keep the list.
 
+## Targets
+
+A full day as one orb: Fuel's orb when it is full, in cool glass, since heat is
+food eaten. Protein, carbs and fat are its layers, each as big as its share of
+the calories, with its number beside it. The calories stand over it with why
+they are what they are ("Maintain, right at your daily burn"), which opens Daily
+burn.
+
+Tap a layer or its number and it lights up while the rest dim. Drag its edge or
+use minus and plus, and the others make room so the day still adds up: carbs and
+fat keep their split when protein moves, carbs and fat trade with each other,
+and protein stays put when the calories change. Tap the calories to change
+those; the page says how far they are from the daily burn. Exact numbers are
+typed from the bar's menu.
+
+A change saves itself, as Program's do, and makes the targets set by hand, which
+stops the weekly update. The page says so with an Undo, one change at a time,
+and the first Undo of a visit puts back how the targets were kept as well. "Let
+them adapt" hands them back to the weekly update, and has an Undo too. One line
+under the orb carries whatever is news: a save that failed, a change to take
+back, this week's change, an offer, macros that don't add up, or how the targets
+are kept. Macros that come to less than the calories leave the top of the orb
+empty.
+
+HyperSharesView draws the orb. targetGlass.ts holds the sums and words,
+targetEdits.ts the saving and Undo, targetResume.ts the way back to adapting. At
+the largest text sizes the numbers go under the orb. The old layout and older
+binaries keep the list. Calculate and the coach are still forms.
+
 ## History
 
 It opens on the month as shelves, one for each week: a workout is a block of

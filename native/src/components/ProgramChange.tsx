@@ -1,5 +1,5 @@
 import { SymbolView, type SFSymbol } from 'expo-symbols';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Pressable } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, ReduceMotion } from 'react-native-reanimated';
@@ -13,6 +13,7 @@ import { useBlanc } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
 import { RollingText } from './RollingText';
+import { RoundStep } from './RoundStep';
 
 const SET_LIMIT = 10;
 const REP_LIMIT = 100;
@@ -168,31 +169,5 @@ function Steps({ label, value, min, max, unit, onChange }: { label: string; valu
       </View>
       <RoundStep symbol="plus" enabled={value < max} step={() => step(1)} />
     </View>
-  );
-}
-
-function RoundStep({ symbol, enabled, step }: { symbol: 'minus' | 'plus'; enabled: boolean; step: () => boolean }) {
-  const c = useBlanc();
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stop = () => {
-    if (timer.current) clearInterval(timer.current);
-    timer.current = null;
-  };
-  useEffect(() => stop, []);
-  return (
-    <Pressable
-      accessible={false}
-      disabled={!enabled}
-      onPress={step}
-      // Holding it keeps stepping, as iOS's stepper does.
-      delayLongPress={350}
-      onLongPress={() => {
-        stop();
-        if (step()) timer.current = setInterval(() => { if (!step()) stop(); }, 130);
-      }}
-      onPressOut={stop}
-      style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.pressed : c.fill })}>
-      <SymbolView name={symbol} size={16} weight="medium" tintColor={enabled ? c.ink : c.upcoming} />
-    </Pressable>
   );
 }

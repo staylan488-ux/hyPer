@@ -36,6 +36,7 @@ import { macroTargetSaves, nutritionProfileSaves, useAppStore } from '@/stores/a
 import { useAuthStore } from '@/stores/authStore';
 import type { Food } from '@/types';
 import { useFuelStore } from '~/lib/fuel';
+import { dropTargetEdits } from '~/lib/targetEdits';
 import { isPreviewActive } from '~/platform/previewFlag';
 
 const currentUserId = () => useAuthStore.getState().user?.id ?? null;
@@ -684,6 +685,7 @@ export async function undoRecentAgentAction(action: AgentAction): Promise<{ ok: 
 export function resetYou() {
   useWeightStore.setState({ history: [], historySince: null, loading: true, failed: false, all: null, allFailed: false });
   useTargetsStore.setState({ status: 'loading', message: null });
+  dropTargetEdits();
   useYouMealsStore.setState({ meals: null, failed: false });
   useHealthStore.setState({ busy: false, message: null });
   revokingAgents.clear();
