@@ -1719,10 +1719,12 @@ export function createWorkoutSlice(
         .from('workouts')
         .select(`
           id,
+          date,
           sets!inner (
             exercise_id,
             completed,
-            exercise:exercises (muscle_group, muscle_group_secondary)
+            completed_at,
+            exercise:exercises (name, muscle_group, muscle_group_secondary)
           )
         `)
         .eq('user_id', userId)

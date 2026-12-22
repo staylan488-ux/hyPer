@@ -1,13 +1,17 @@
+import { differenceInCalendarDays, parseISO } from 'date-fns';
+
 import { trainingWeekRange as trainingWeekBounds } from '@/lib/dates';
 import { addMovementSets, type MuscleSets, type MuscleSource } from '@/lib/muscleVolume';
 import type { MuscleGroup, MuscleVolume } from '@/types';
 
 export type CompletedSetRow = {
-  exercise: MuscleSource | null;
+  exercise: (MuscleSource & { name?: string | null }) | null;
   completed: boolean;
+  completed_at?: string | null;
 };
 
 export type WeeklyVolumeWorkoutRow = {
+  date?: string;
   sets: CompletedSetRow[];
 };
 
@@ -25,10 +29,41 @@ export function trainingWeekRange(now: Date): { weekStart: string; weekEnd: stri
  */
 export function computeWeeklyVolume(workouts: WeeklyVolumeWorkoutRow[]): MuscleVolume[] {
   const sets: MuscleSets = new Map();
+  const lastSet = new Map<string, string>();
+  const movements = new Map<string, MuscleSets>();
   for (const workout of workouts) {
-    for (const set of workout.sets) if (set.completed) addMovementSets(sets, set.exercise, 1);
+    for (const set of workout.sets) {
+      if (!set.completed) continue;
+      const counted = addMovementSets(new Map(), set.exercise, 1);
+      const at = loggedLive(workout.date, set.completed_at) ? set.completed_at : null;
+      const name = set.exercise?.name;
+      for (const [muscle, count] of counted) {
+        sets.set(muscle, (sets.get(muscle) ?? 0) + count);
+        const last = lastSet.get(muscle);
+        if (at && (!last || Date.parse(at) > Date.parse(last))) lastSet.set(muscle, at);
+        if (!name) continue;
+        const from = movements.get(muscle) ?? new Map<string, number>();
+        movements.set(muscle, from.set(name, (from.get(name) ?? 0) + count));
+      }
+    }
   }
-  return [...sets].map(([muscle, weekly_sets]) => ({ muscle_group: muscle as MuscleGroup, weekly_sets }));
+  return [...sets].map(([muscle, weekly_sets]) => {
+    const last = lastSet.get(muscle);
+    const from = movements.get(muscle);
+    return {
+      muscle_group: muscle as MuscleGroup,
+      weekly_sets,
+      ...(last ? { last_set_at: last } : null),
+      ...(from ? { movements: [...from].sort((a, b) => b[1] - a[1]).map(([name]) => name) } : null),
+    };
+  });
+}
+
+/** Whether a set was logged as it was done: on its workout's day, or after midnight in a late one. A past workout filled in later was not. */
+function loggedLive(date: string | undefined, completedAt: string | null | undefined): boolean {
+  if (!date || !completedAt) return false;
+  const after = differenceInCalendarDays(parseISO(completedAt), parseISO(date));
+  return after === 0 || after === 1;
 }
 
 /** A week's volume list as counts per muscle. */

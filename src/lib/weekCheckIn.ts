@@ -209,6 +209,7 @@ export function priorRecords(rows: MovementSetRow[], exerciseIds: string[], befo
 export function weekMuscles(workouts: WeeklyVolumeWorkoutRow[]): MuscleVolume[] {
   return computeWeeklyVolume(workouts)
     .filter((volume) => volume.weekly_sets > 0)
+    .map(({ muscle_group, weekly_sets }) => ({ muscle_group, weekly_sets }))
     .sort((a, b) => b.weekly_sets - a.weekly_sets);
 }
 

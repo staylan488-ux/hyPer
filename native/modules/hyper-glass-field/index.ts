@@ -90,3 +90,20 @@ type PourProps = ViewProps & {
 export const HyperPourView = hasGlassField && requireOptionalNativeModule('HyperPour')
   ? requireNativeView<PourProps>('HyperPour')
   : null;
+
+type BodyProps = ViewProps & {
+  /** For each of anatomy's BODY_MUSCLES, 0 to 1: how much of its planned week is done. */
+  shares: number[];
+  /** For each of them, 0 to 1: how warm it still is from training. */
+  warmth: number[];
+  /** The one the page is talking about, as its place in that list, or -1. The others step back. */
+  chosen: number;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the flat figure stands in. */
+export const HyperBodyView = hasGlassField && requireOptionalNativeModule('HyperBody')
+  ? requireNativeView<BodyProps>('HyperBody')
+  : null;

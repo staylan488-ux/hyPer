@@ -332,6 +332,10 @@ export const DEFAULT_MACRO_TARGET = {
 export interface MuscleVolume {
   muscle_group: MuscleGroup;
   weekly_sets: number;
+  /** When its last set was logged, for sets logged as they were done. */
+  last_set_at?: string;
+  /** The movements that trained it, the one with most sets first. */
+  movements?: string[];
 }
 
 export interface SplitTemplate {

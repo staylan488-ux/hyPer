@@ -14,6 +14,8 @@ import * as nutritionRange from '@/lib/nutritionRange';
 import * as weeklyVolume from '@/lib/weeklyVolume';
 import * as workoutSessions from '@/lib/workoutSessions';
 import type { MuscleVolume, Split, SplitDay } from '@/types';
+import * as anatomy from '../native/src/lib/anatomy';
+import * as bodyGlass from '../native/src/lib/bodyGlass';
 import { formatMinutes } from '../native/src/lib/format';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { nativeGestures } from './helpers/nativeGestures';
@@ -159,11 +161,22 @@ const weekBefore = (eaten: Record<number, number>, today = accountDay.getState()
 let root: Root;
 let host: HTMLDivElement;
 const shown = () => host.textContent ?? '';
+const push = vi.fn();
+let params: { muscle?: string } = {};
+/** The next screen `open` shows. */
+let page = 'app/(tabs)/today/progress.tsx';
+/** What the glass body was last told to show. */
+let body: { shares: number[]; warmth: number[]; chosen: number; active: boolean } | null = null;
+/** The real choosing, from the flat figure's file. */
+const figure = () => loadNativeModule<{ choosing: unknown }>('components/MuscleFigure.tsx', {
+  'react-native': {}, 'react-native-svg': {}, '@/lib/maquette': {}, '@/lib/muscleProgress': muscleProgress, '@/lib/muscleVolume': muscleVolume,
+  '~/lib/anatomy': anatomy, '~/lib/accessibility': {}, '~/theme/blanc': {}, '~/theme/muscleTones': {}, './BlancText': {},
+});
 
-async function open(options: { compile?: boolean } = {}) {
-  const { default: ProgressScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/today/progress.tsx', {
+async function open({ adaptive = false, ...options }: { compile?: boolean; adaptive?: boolean } = {}) {
+  const dependencies: Record<string, unknown> = {
     'date-fns': dates,
-    'expo-router': { router: { navigate: noop }, Stack: { Screen: Empty } },
+    'expo-router': { router: { navigate: noop, push }, Stack: { Screen: Empty }, useIsFocused: () => true, useLocalSearchParams: () => params },
     'expo-symbols': { SymbolView: Empty },
     'react-native': {
       ActivityIndicator: Spinner,
@@ -239,12 +252,47 @@ async function open(options: { compile?: boolean } = {}) {
     '~/theme/blanc': { space: { gutter: 20 }, useBlanc: () => palette },
     '~/lib/today': { useTodayPlan: () => plan },
     '~/components/Track': { Track: ({ progress, warnOver }: { progress: number; warnOver?: boolean }) => createElement('meter', { 'data-progress': String(progress), 'data-warn': String(warnOver ?? true) }) },
-  }, options);
-  await act(async () => { root.render(createElement(ProgressScreen)); });
+  };
+  // This app's own pieces, run as they are: the week's muscles, a muscle's row and the glass body with its words.
+  const own = (file: string, more: Record<string, unknown> = {}) => loadNativeModule<Record<string, unknown>>(file, { ...dependencies, ...more }, options);
+  const accountData = dependencies['~/lib/accountData'];
+  dependencies['~/lib/weekMuscles'] = own('lib/weekMuscles.ts', { './accountData': accountData, './today': dependencies['~/lib/today'] });
+  const muscleRow = own('components/MuscleRow.tsx', {
+    './BlancText': dependencies['~/components/BlancText'], './Disclosure': { Disclosure: Empty }, './Track': dependencies['~/components/Track'],
+  });
+  dependencies['~/components/MuscleRow'] = muscleRow;
+  dependencies['~/lib/adaptive'] = { adaptive };
+  const button = ({ title, onPress }: { title: string; onPress: () => void }) => createElement('button', { onClick: onPress }, title);
+  const session = { useNow: () => Date.now() };
+  dependencies['~/components/WeekBody'] = own('components/WeekBody.tsx', {
+    '~/lib/session': session,
+    './BlancText': dependencies['~/components/BlancText'],
+    './DailyPage': { DailyLink: button, MainAction: button, Headline: ({ children }: { children: string }) => createElement('h1', null, children), pageInset: {} },
+    './MuscleRow': muscleRow,
+    './GlassBody': own('components/GlassBody.tsx', {
+      '~/lib/anatomy': anatomy,
+      '~/lib/bodyGlass': bodyGlass,
+      '~/lib/session': session,
+      '~/theme/blanc': { useBlancTheme: () => ({ dark: true, contrast: false }) },
+      './MuscleFigure': { MuscleFigure: Empty, choosing: figure().choosing },
+      '../../modules/hyper-glass-field': {
+        HyperBodyView: ({ shares, warmth, chosen, active }: { shares: number[]; warmth: number[]; chosen: number; active: boolean }) => {
+          body = { shares, warmth, chosen, active };
+          return null;
+        },
+      },
+    }),
+  });
+  const { default: Screen } = own(page) as { default: () => ReactNode };
+  page = 'app/(tabs)/today/progress.tsx';
+  await act(async () => { root.render(createElement(Screen)); });
 }
 const refresh = () => act(async () => { pull(); });
 
 beforeEach(() => {
+  body = null;
+  params = {};
+  push.mockReset();
   nutrition = [];
   nutritionLoading = false;
   nutritionError = null;
@@ -683,6 +731,95 @@ describe("Progress's muscles, done of planned", () => {
     expect(shown()).toContain('12 of 6 planned');
     expect(shown()).not.toMatch(/ceiling|range|under|behind|missed|low\b/i);
     expect(host.querySelectorAll('[data-fill="live"]').length).toBe(0);
+  });
+});
+
+describe("Progress's glass body", () => {
+  const share = (muscle: string) => body!.shares[anatomy.BODY_MUSCLES.findIndex((name) => name === muscle)];
+  const warmth = (muscle: string) => body!.warmth[anatomy.BODY_MUSCLES.findIndex((name) => name === muscle)];
+  const button = (title: string) => [...host.querySelectorAll('button')].find((element) => element.textContent === title);
+  const step = (actionName: string) => act(async () => {
+    actions.get(host.querySelector('[aria-label="Muscle figure"]')!)!({ nativeEvent: { actionName } });
+  });
+  const bench = {
+    exercise: { id: 'bench', name: 'Bench', muscle_group: 'chest', muscle_group_secondary: 'triceps' }, target_sets: 6, notes: null,
+  } as unknown as SplitDay['exercises'][number];
+  const push1 = { id: 'push', split_id: 'p', day_name: 'Push', day_order: 0, exercises: [bench] } as SplitDay;
+
+  beforeEach(() => {
+    calculateWeeklyVolume.mockImplementation(async () => {});
+    appStore.setState({
+      activeSplit: { id: 'p', days_per_week: 1, days: [push1] } as unknown as Split,
+      weeklyVolume: [
+        { muscle_group: 'chest', weekly_sets: 3, last_set_at: new Date().toISOString(), movements: ['Bench', 'Fly'] },
+        { muscle_group: 'triceps', weekly_sets: 3 },
+      ],
+    });
+    plan = { ...plan, weekDone: 1, weekTarget: 3, upNext: push1 };
+  });
+
+  it('fills each muscle by its plan, warms what was trained today and says so', async () => {
+    await open({ adaptive: true, compile: true });
+    expect(share('chest')).toBe(0.5);
+    expect(share('triceps')).toBe(1);
+    expect(share('back')).toBe(0);
+    expect(warmth('chest')).toBe(1);
+    expect(warmth('triceps')).toBe(0);
+    expect(body).toMatchObject({ chosen: -1, active: true });
+    expect(shown()).toContain('2 muscles trained');
+    expect(shown()).toContain('Chest today');
+    // The numbers for every muscle are one tap away, not under the body.
+    expect(shown()).not.toContain('planned');
+  });
+
+  it('says what is done and what is next when nothing was trained today', async () => {
+    appStore.setState({ weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 3, last_set_at: dates.subDays(new Date(), 2).toISOString() }] });
+    await open({ adaptive: true });
+    expect(warmth('chest')).toBe(0);
+    expect(shown()).toContain('1 muscle trained');
+    expect(shown()).toContain('1 session done. Push is next.');
+  });
+
+  it('gives a chosen muscle’s sets, its plan and what trained it, and opens All muscles there', async () => {
+    await open({ adaptive: true });
+    await step('increment');
+    expect(body!.chosen).toBe(anatomy.BODY_MUSCLES.indexOf('chest'));
+    expect(shown()).toContain('3 of 6 planned');
+    expect(shown()).toContain('Bench and Fly');
+    await act(async () => { button('All muscles')!.click(); });
+    expect(push).toHaveBeenCalledWith({ pathname: '/today/muscles', params: { muscle: 'chest' } });
+    await step('decrement');
+    expect(body!.chosen).toBe(-1);
+    expect(shown()).toContain('2 muscles trained');
+  });
+
+  it('is bare before anything is trained, with a way to start when there is no plan', async () => {
+    appStore.setState({ activeSplit: null, weeklyVolume: [] });
+    await open({ adaptive: true });
+    expect(body!.shares.every((value) => value === 0)).toBe(true);
+    expect(shown()).toContain('Nothing trained yet this week');
+    expect(button('Start training')).toBeDefined();
+    expect(button('All muscles')).toBeUndefined();
+  });
+
+  it('says the muscles could not load, and Retry reads them again', async () => {
+    appStore.setState({ weeklyVolume: initialAppData.weeklyVolume });
+    await open({ adaptive: true });
+    expect(shown()).toContain('Muscles couldn’t load.');
+    expect(shown()).not.toContain('Nothing trained');
+    calculateWeeklyVolume.mockImplementation(async () => { appStore.setState({ weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 6 }] }); });
+    await act(async () => { button('Retry')!.click(); });
+    expect(share('chest')).toBe(1);
+    expect(shown()).toContain('1 muscle trained');
+  });
+
+  it('lists every muscle on its own page, open on the one that was chosen', async () => {
+    params = { muscle: 'chest' };
+    page = 'app/(tabs)/today/muscles.tsx';
+    await open({ compile: true });
+    expect(shown()).toContain('3 of 6 planned');
+    expect(shown()).toContain('3 of 3 planned');
+    expect(shown()).toContain('6 sets a week in the program, solid');
   });
 });
 

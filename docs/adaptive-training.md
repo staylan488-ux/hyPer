@@ -102,6 +102,31 @@ the time. A workout left short says "5 of 9 sets", never complete. Larger text
 lists the movements under the block. Without the glass (an older binary), the
 words stand by themselves. The earlier layout keeps its receipt.
 
+## Progress
+
+Progress opens on the week as a body of the same smoked glass, front and back
+([WeekBody](../native/src/components/WeekBody.tsx)). A muscle turns from clear
+to solid as its planned sets are done; past the plan it is simply solid, never a
+warning. With nothing planned each set adds a little less than the one before.
+Muscles trained today are warm: hot for half an hour, cooling over ten, with a
+low glow until the day is out, and cold by the next day
+([bodyGlass](../native/src/lib/bodyGlass.ts)). Only sets logged as they were
+done warm it, not a past workout filled in later.
+
+Tap a muscle for its sets, its plan and what trained it. The rest step back and
+nothing on the page moves. Tap it again, or beside the body, to let go. All
+muscles opens the full list, at the chosen muscle if there is one, with the
+program's week and the usual one behind each row. VoiceOver has the body as one
+adjustable element. The previous layout and older binaries keep the flat figure.
+
+The glass is drawn from the app's own muscle shapes, baked once into
+`body.bin`. After changing a shape in
+[anatomy](../native/src/lib/anatomy.ts), run
+`node native/scripts/bake-body.mjs` and build again; a test fails until it has
+been. [BodyShaders](../native/modules/hyper-glass-field/ios/BodyShaders.swift)
+lights it. It moves as slowly as Tide at rest, answers a touch at the display's
+full rate, holds still with Reduce Motion and stops when Progress is not in front.
+
 ## Rest length
 
 Minus and plus change just this rest by 30 seconds. Minus dims with 30 seconds

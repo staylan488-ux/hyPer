@@ -35,6 +35,14 @@ const arm = (t: number, s: number): Pt => [SHOULDER[0] + t * ux + s * uy, SHOULD
 
 export const HEAD = { cx: 50, cy: 12.6, rx: 8.2, ry: 11.4 } as const;
 
+/** The muscles in the order the glass figure numbers them (native/scripts/bake-body.mjs). */
+export const BODY_MUSCLES: readonly MuscleGroup[] = [
+  'traps', 'chest', 'front_delts', 'side_delts', 'rear_delts', 'biceps', 'triceps', 'core', 'back', 'glutes', 'quads', 'hamstrings', 'calves',
+];
+
+/** The clear space around each glass figure and between the two, in figure units. */
+export const GLASS_FIGURE = { margin: 3, gap: 4 } as const;
+
 /** Where lines meet: the corners every muscle is drawn between. */
 const NODES: Record<string, Pt> = {
   // On the silhouette, neck to crotch.
@@ -68,7 +76,7 @@ const NODES: Record<string, Pt> = {
   sternumTop: [50, 34.8],
   sternumLow: [50, 58.6],
   pecAbs: [57.6, 59.6],
-  absSide: [58.0, 64.0],
+  absSide: [57.7, 60.5],
   abs1: [58.4, 70.4],
   abs2: [58.4, 81.0],
   abs3: [58.0, 91.6],
@@ -78,8 +86,8 @@ const NODES: Record<string, Pt> = {
   mid2: [50, 81.4],
   mid3: [50, 92.2],
   rectusTop: [60.4, 107.0],
-  kneeMid: [61.8, 148.0],
-  vmIn: [58.6, 147.0],
+  kneeMid: [62.0, 147.9],
+  vmIn: [58.4, 147.6],
   vmTopIn: [56.0, 127.0],
   // Inside the body: back.
   napeMid: [50, 25.6],
@@ -95,7 +103,7 @@ const NODES: Record<string, Pt> = {
   triBase: arm(35.4, 0.8),
   glMed: [63.6, 102.2],
   hamSplitTop: [60.6, 125.4],
-  hamLow: [60.6, 149.2],
+  hamLow: [60.2, 151.2],
   calfSplitTop: [59.6, 159.8],
   calfSplitLow: [59.8, 182.8],
 };
@@ -207,15 +215,14 @@ const LINES: Record<string, Entry[]> = {
   inscr1: ['abs1', [54.2, 71.2], 'mid1'],
   inscr2: ['abs2', [54.2, 81.8], 'mid2'],
   inscr3: ['abs3', [54.0, 92.4], 'mid3'],
-  obliqueTop: ['absSide', [61.6, 62.0], [64.6, 60.0], 'ribs'],
+  obliqueTop: ['absSide', [61.3, 60.2], [64.6, 58.7], 'ribs'],
   obliqueLow: ['iliac', [63.6, 99.6], [60.2, 100.9], 'oblBase'],
   bicepsLow: ['armOut', arm(34.6, 3.4), arm(36.4, 0), arm(35.4, -3.4), 'armIn'],
   rfLat: ['rectusTop', [62.8, 116.0], [63.3, 128.0], [62.8, 140.0], 'kneeMid'],
   rfMed: ['rectusTop', [57.6, 116.0], 'vmTopIn', [56.6, 138.0], 'vmIn'],
   vlTop: ['rectusTop', [64.0, 104.6], 'hipOut'],
-  vlLow: ['kneeOut', [63.6, 149.8], 'kneeMid'],
-  rfLow: ['kneeMid', [60.2, 148.4], 'vmIn'],
-  vmLow: ['vmIn', [57.4, 151.4], [55.4, 151.2], 'kneeIn'],
+  // One arch over the kneecap, so the three heads end together.
+  kneeArch: ['kneeOut', [64.0, 149.3], 'kneeMid', [60.2, 147.3], 'vmIn', [56.4, 148.8], 'kneeIn'],
   vmTopEdge: ['vmTopIn', [54.0, 130.4], 'vmTop'],
   // Back.
   trapTop: ['napeMid', [53.0, 25.0], 'nape'],
@@ -233,8 +240,7 @@ const LINES: Record<string, Entry[]> = {
   glMedTop: ['glMed', [64.8, 99.0], 'iliac'],
   glFold: ['gluteFold', [64.4, 124.2], 'hamSplitTop', [55.6, 125.0], [52.2, 122.6], 'crotch'],
   hamSplit: ['hamSplitTop', [61.0, 134.0], [61.2, 142.0], 'hamLow'],
-  hamLowOut: ['kneeOut', [63.2, 151.2], 'hamLow'],
-  hamLowIn: ['hamLow', [58.0, 151.4], 'kneeIn'],
+  hamArch: ['kneeOut', [63.2, 151.3], 'hamLow', [56.8, 150.8], 'kneeIn'],
   calfSplit: ['calfSplitTop', [59.2, 168.0], [59.3, 176.0], 'calfSplitLow'],
   calfTopOut: ['calfSplitTop', [62.6, 159.0], 'calfOut'],
   calfTopIn: ['calfSplitTop', [57.0, 159.0], 'calfIn'],
@@ -259,9 +265,9 @@ const FRONT_TILES: Array<[MuscleGroup, string[]]> = [
   ['core', ['mid2', 'inscr2', 'abs2', 'absEdge', 'abs3', 'inscr3', 'mid3', 'midFront', 'mid2']],
   ['core', ['mid3', 'inscr3', 'abs3', 'absEdge', 'pubis', 'midFront', 'mid3']],
   ['core', ['absSide', 'obliqueTop', 'ribs', 'outline', 'iliac', 'obliqueLow', 'oblBase', 'absEdge', 'absSide']],
-  ['quads', ['hipOut', 'outline', 'kneeOut', 'vlLow', 'kneeMid', 'rfLat', 'rectusTop', 'vlTop', 'hipOut']],
-  ['quads', ['rectusTop', 'rfLat', 'kneeMid', 'rfLow', 'vmIn', 'rfMed', 'rectusTop']],
-  ['quads', ['vmTopIn', 'rfMed', 'vmIn', 'vmLow', 'kneeIn', 'outline', 'vmTop', 'vmTopEdge', 'vmTopIn']],
+  ['quads', ['hipOut', 'outline', 'kneeOut', 'kneeArch', 'kneeMid', 'rfLat', 'rectusTop', 'vlTop', 'hipOut']],
+  ['quads', ['rectusTop', 'rfLat', 'kneeMid', 'kneeArch', 'vmIn', 'rfMed', 'rectusTop']],
+  ['quads', ['vmTopIn', 'rfMed', 'vmIn', 'kneeArch', 'kneeIn', 'outline', 'vmTop', 'vmTopEdge', 'vmTopIn']],
 ];
 
 const BACK_TILES: Array<[MuscleGroup, string[]]> = [
@@ -278,8 +284,8 @@ const BACK_TILES: Array<[MuscleGroup, string[]]> = [
   ['glutes', ['sacrum', 'erLow', 'erBase', 'glTop', 'glMed', 'glMedLow', 'troch', 'outline', 'gluteFold', 'glFold', 'crotch', 'midBack', 'sacrum']],
   ['glutes', ['glMed', 'glMedTop', 'iliac', 'outline', 'troch', 'glMedLow', 'glMed']],
   // The two hamstrings, parting towards the knee, and the calf's two heads.
-  ['hamstrings', ['hamSplitTop', 'glFold', 'gluteFold', 'outline', 'kneeOut', 'hamLowOut', 'hamLow', 'hamSplit', 'hamSplitTop']],
-  ['hamstrings', ['hamSplitTop', 'hamSplit', 'hamLow', 'hamLowIn', 'kneeIn', 'outline', 'crotch', 'glFold', 'hamSplitTop']],
+  ['hamstrings', ['hamSplitTop', 'glFold', 'gluteFold', 'outline', 'kneeOut', 'hamArch', 'hamLow', 'hamSplit', 'hamSplitTop']],
+  ['hamstrings', ['hamSplitTop', 'hamSplit', 'hamLow', 'hamArch', 'kneeIn', 'outline', 'crotch', 'glFold', 'hamSplitTop']],
   ['calves', ['calfSplitTop', 'calfTopOut', 'calfOut', 'outline', 'calfOutLow', 'calfLowOut', 'calfSplitLow', 'calfSplit', 'calfSplitTop']],
   ['calves', ['calfSplitTop', 'calfSplit', 'calfSplitLow', 'calfLowIn', 'calfInLow', 'outline', 'calfIn', 'calfTopIn', 'calfSplitTop']],
 ];

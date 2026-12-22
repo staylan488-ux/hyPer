@@ -93,6 +93,22 @@ export function usualWeekLine(sets: number | undefined): string | null {
   return `About ${count} ${setsWord(count)} a week lately`;
 }
 
+/** "Back, rear delts and biceps": as many as fit in a line, then how many more. */
+function inList(words: readonly string[], most: number): string {
+  const named = words.length > most ? [...words.slice(0, most - 1), `${words.length - most + 1} more`] : words;
+  return named.length < 2 ? named.join() : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
+}
+
+/** What today's training reached: "Back, rear delts and biceps today". Null with nothing yet. */
+export function trainedTodayLine(labels: readonly string[]): string | null {
+  return labels.length ? `${inList(labels.map((label, index) => (index ? label.toLowerCase() : label)), 5)} today` : null;
+}
+
+/** The movements that trained a muscle this week: "Barbell Row and Pull-Up". */
+export function movementsLine(names: readonly string[] | undefined): string | null {
+  return names?.length ? inList(names, 3) : null;
+}
+
 // ── A program's design ──────────────────────────────────────────────
 
 /** A muscle's sets in a program's list: "8.5 · solid" for a main muscle, the plain count for any other. */

@@ -3,9 +3,9 @@ import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { format, parseISO, startOfWeek } from 'date-fns';
 import { Stack } from 'expo-router';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+import { ActivityIndicator, RefreshControl, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import Animated, { LinearTransition } from 'react-native-reanimated';
 import Svg, { Line } from 'react-native-svg';
 import { create } from 'zustand';
 
@@ -23,30 +23,27 @@ import {
   type NutritionRange,
 } from '@/lib/nutritionRange';
 import { fetchTrainingHours } from '@/lib/trainingHours';
-import { doneOfPlanned, muscleProgressRows, plannedShare, programWeekLine, usualWeekLine, weekLine, type MuscleProgressRow } from '@/lib/muscleProgress';
-import { plannedWeekDays, programVolume, type UsualWeek } from '@/lib/muscleVolume';
-import { readUsualWeek } from '@/lib/usualWeekRead';
-import { volumeSets } from '@/lib/weeklyVolume';
+import { doneOfPlanned, weekLine } from '@/lib/muscleProgress';
 import { TRAINING_WEEK, type TrainingHoursPoint } from '@/lib/workoutSessions';
-import { initialAppData, useAppStore } from '@/stores/appStore';
-import { useAuthStore } from '@/stores/authStore';
+import { useAppStore } from '@/stores/appStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { Disclosure } from '~/components/Disclosure';
 import { Label } from '~/components/Label';
 import { MuscleFigure } from '~/components/MuscleFigure';
+import { inWords, MuscleRow } from '~/components/MuscleRow';
 import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { TabScroll } from '~/components/TabScroll';
-import { useAccountDay, useCurrentDayKey } from '~/lib/accountData';
+import { WeekBody } from '~/components/WeekBody';
+import { useCurrentDayKey } from '~/lib/accountData';
+import { adaptive } from '~/lib/adaptive';
 import { speak, spokenClock, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { formatMinutes, formatWhole } from '~/lib/format';
 import { chartGesture } from '~/lib/gestures';
 import { haptics } from '~/lib/haptics';
 import { useBlanc } from '~/theme/blanc';
 import { openTrain } from '~/lib/openTrain';
-import { useTodayPlan } from '~/lib/today';
-import { Track } from '~/components/Track';
+import { useWeekMuscles } from '~/lib/weekMuscles';
 
 /**
  * Progress: this week's sets by muscle as done of planned, training time over
@@ -55,26 +52,12 @@ import { Track } from '~/components/Track';
  * week says what is done and what is next, never what was missed.
  */
 export default function ProgressScreen() {
-  const volume = useAppStore((state) => state.weeklyVolume);
-  // The account's day, whose week the volume below was read for.
-  const dayKey = useAccountDay((state) => state.dayKey);
-  // The first read that works always stores a new list (a failed one leaves it
-  // as it was), and sign-out puts back initialAppData's, so a different list
-  // means this account's week was read, by this screen or any other.
-  const volumeRead = useAppStore((state) => state.weeklyVolume !== initialAppData.weeklyVolume);
-  // This screen's own read settled and the week is still unread: it failed. Until then the card waits.
-  const [volumeFailed, setVolumeFailed] = useState(false);
+  const week = useWeekMuscles();
+  const { dayKey, plan, done, planned, program, usual, rows, loaded: volumeRead, failed: musclesFailed, read: readMuscles, retry: retryVolume } = week;
   const [hours, setHours] = useState<TrainingHoursPoint[] | null>(null);
   // A read that fails says so: with nothing shown yet it offers Retry; over a chart already drawn, the chart stays and a line says it couldn't refresh.
   const [hoursFailed, setHoursFailed] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  // The usual week, read once on opening (and on pull to refresh); a failed read shows nothing rather than an empty week.
-  const userId = useAuthStore((state) => state.user?.id ?? null);
-  const [usual, setUsual] = useState<UsualWeek | null>(null);
-  // The plan: the week's planned days from the program and its schedule, as Today plans them.
-  const plan = useTodayPlan();
-  const activeSplit = useAppStore((state) => state.activeSplit);
-  const workoutMode = useAppStore((state) => state.workoutMode);
   // Pull to refresh reads everything again in place, keeping existing nutrition charts visible.
   const nutritionRef = useRef<{ refetch: () => Promise<void> }>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -83,23 +66,8 @@ export default function ProgressScreen() {
   // The clock's day: past midnight the nutrition block reads again, for the seven days before the new one.
   const todayKey = useCurrentDayKey();
 
-  // A failed read leaves the store as it was rather than throwing, so it is
-  // told by the never-read list still being there once the read settles.
-  const readVolume = useCallback(async () => {
-    await Promise.resolve(useAppStore.getState().calculateWeeklyVolume()).catch(() => {});
-    if (active.current) setVolumeFailed(useAppStore.getState().weeklyVolume === initialAppData.weeklyVolume);
-  }, []);
-
-  const readUsual = useCallback(async () => {
-    if (!userId) return;
-    const read = await readUsualWeek(userId, dayKey).catch(() => undefined);
-    if (active.current && read !== undefined) setUsual(read);
-  }, [userId, dayKey]);
-
   const load = useCallback(async () => {
     await Promise.all([
-      readVolume(),
-      readUsual(),
       fetchTrainingHours()
         .then((points) => {
           if (!active.current) return;
@@ -111,7 +79,7 @@ export default function ProgressScreen() {
         }),
       useAppStore.getState().fetchMacroTarget(),
     ]);
-  }, [readVolume, readUsual]);
+  }, []);
 
   useEffect(() => {
     active.current = true;
@@ -123,13 +91,7 @@ export default function ProgressScreen() {
 
   // VoiceOver hears a failure it can't see happen.
   useAnnounce(hoursFailed ? (hours ? 'Training time couldn’t refresh.' : 'Training time couldn’t load.') : null);
-  const musclesFailed = !volumeRead && volumeFailed;
   useAnnounce(musclesFailed ? 'Muscles couldn’t load.' : null);
-
-  const retryVolume = () => {
-    setVolumeFailed(false);
-    void readVolume();
-  };
 
   const retryHours = async () => {
     setHoursFailed(false);
@@ -142,32 +104,13 @@ export default function ProgressScreen() {
   const refresh = async () => {
     setRefreshing(true);
     await Promise.all([
+      readMuscles(),
       load().catch(() => {}),
       nutritionRef.current?.refetch().catch(() => {}),
     ]);
     if (active.current) setRefreshing(false);
   };
 
-  const hasPlan = workoutMode !== 'flexible' && Boolean(activeSplit?.days.length);
-  const done = useMemo(() => volumeSets(volume), [volume]);
-  const { schedule, scheduleWorkouts, adaptiveSchedulingEnabled } = plan;
-  const planned = useMemo(
-    () => (hasPlan && activeSplit
-      ? programVolume({
-        days: plannedWeekDays({
-          splitDays: activeSplit.days,
-          daysPerWeek: activeSplit.days_per_week,
-          schedule,
-          scheduleWorkouts,
-          adaptiveSchedulingEnabled,
-          dayKey,
-        }),
-      })
-      : null),
-    [hasPlan, activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey],
-  );
-  const program = useMemo(() => (hasPlan && activeSplit ? programVolume(activeSplit) : null), [hasPlan, activeSplit]);
-  const rows = useMemo(() => muscleProgressRows(done, planned), [done, planned]);
   const muscles = useMemo(() => rows.map((row) => row.muscle), [rows]);
 
   const pick = (muscle: string | null) => {
@@ -186,7 +129,7 @@ export default function ProgressScreen() {
     <>
       <Stack.Screen options={{ title: 'Progress' }} />
       <TabScroll restoreTabsOnExit refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
-        <Section title="Muscles" note={`Week of ${format(startOfWeek(parseISO(dayKey), TRAINING_WEEK), 'MMMM d')}`} style={{ marginTop: 6 }}>
+        {adaptive ? <WeekBody week={week} chosen={chosen} line={line} trained={trained} onPick={pick} /> : <Section title="Muscles" note={`Week of ${format(startOfWeek(parseISO(dayKey), TRAINING_WEEK), 'MMMM d')}`} style={{ marginTop: 6 }}>
           {!volumeRead ? (
             // In the figure card's place, with its padding: a spinner while the week is read, or what happened and a way to try again.
             <Label style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 15 }}>
@@ -247,7 +190,7 @@ export default function ProgressScreen() {
               </Label>
             </>
           )}
-        </Section>
+        </Section>}
 
         <Section title="Training time" note="Last 8 weeks">
           <Label style={{ paddingLeft: 18, paddingRight: 16, paddingVertical: 16 }}>
@@ -285,65 +228,6 @@ export default function ProgressScreen() {
  * the 204 pt figure 6 pt under it (MuscleFigure's default height and head room).
  */
 const FIGURE_SPACE = 232;
-
-/**
- * A muscle this week: its name, done of planned, and a Track of the planned
- * sets done (ink, never red: past the plan is still done). Open, it shows the
- * program's week with its band word and, when there is one, the usual week as
- * a plain figure with no band and no comparison.
- */
-function MuscleRow({ row, program, usual, open, onToggle }: { row: MuscleProgressRow; program: number | null; usual: number | undefined; open: boolean; onToggle: () => void }) {
-  const c = useBlanc();
-  const large = useLargeText();
-  const figure = doneOfPlanned(row.done, row.planned);
-  const share = plannedShare(row.done, row.planned);
-  const details = [program !== null ? programWeekLine(row.muscle, program) : null, usualWeekLine(usual)].filter((line): line is string => Boolean(line));
-  const spoken = [`${row.label}, ${figure}`, ...(open ? details : [])].join('. ');
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={details.length ? { expanded: open } : { selected: open }}
-      accessibilityLabel={inWords(spoken)}
-      onPress={onToggle}
-      style={({ pressed }) => ({ paddingLeft: 18, paddingRight: 16, paddingVertical: 12, backgroundColor: pressed ? c.pressed : 'transparent' })}>
-      {/* At the accessibility text sizes the figure wraps under a long name. */}
-      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>
-        {/* The name with a small chevron that turns as the row opens, so the row reads as one that expands. */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, ...(large ? { flexShrink: 1 } : { flex: 1 }) }}>
-          <BlancText variant="bodyStrong" style={{ flexShrink: 1 }} numberOfLines={large ? undefined : 1}>
-            {row.label}
-          </BlancText>
-          {details.length ? <Disclosure open={open} /> : null}
-        </View>
-        <BlancText variant="secondary" style={{ fontVariant: ['tabular-nums'] }}>
-          {figure}
-        </BlancText>
-      </View>
-      {share !== null ? (
-        <View style={{ marginTop: 9 }} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-          <Track progress={share} warnOver={false} />
-        </View>
-      ) : null}
-      {open && details.length ? (
-        <Animated.View entering={FadeIn.duration(180)} style={{ marginTop: 8, gap: 2 }}>
-          {details.map((detail) => (
-            <BlancText key={detail} variant="footnote" tone="graphite">
-              {detail}
-            </BlancText>
-          ))}
-        </Animated.View>
-      ) : null}
-    </Pressable>
-  );
-}
-
-/**
- * Shorthand in words for VoiceOver, with the coaching lines' "~2 sets" as
- * "about 2 sets" and "5/8 sets" as "5 of 8 sets".
- */
-function inWords(text: string): string {
-  return speak(text.replace(/~(?=\d)/g, 'about ').replace(/(\d)\/(\d)/g, '$1 of $2'));
-}
 
 /**
  * A figure with its units, inside a graphite line: the numbers in ink, the
