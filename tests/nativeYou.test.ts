@@ -989,12 +989,16 @@ function loadWeightScreen(you: YouModule, seen: Seen, options: { compile?: boole
   return loadNativeModule<{ default: ComponentType }>('app/(tabs)/you/weight.tsx', weightScreenImports(you, seen), options).default;
 }
 
+type HeroProps = { weight: string | null; unit: string; line: string | null; calendar: weightHistory.WeightChartWindow; loading: boolean; failed: boolean };
+
 /** You itself, over the same lib/you.ts as Body weight; `pressed` collects the weight card's VoiceOver label. */
-function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof youHarness>, pressed: string[], options: { compile?: boolean } = {}) {
+function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof youHarness>, pressed: string[], options: { compile?: boolean } = {}, hero?: HeroProps[]) {
   const imports = {
     ...weightScreenImports(you, seen),
-    '~/components/DailyPage': { usePageHeight: () => 720 },
-    '~/lib/adaptive': { adaptive: false },
+    '~/components/DailyPage': { usePageHeight: () => 720, Masthead: () => null, DailyLink: () => null, ActionLine: Wrap, MainAction: () => null },
+    '~/components/WeightHero': { WeightHero: (props: HeroProps) => { hero?.push(props); return null; } },
+    '../../../../modules/hyper-glass-field': { HyperTrendView: hero ? () => null : null },
+    '~/lib/adaptive': { adaptive: !!hero },
     '~/components/Form': { MenuRow: ({ label }: { label: string }) => createElement('span', null, label) },
     'expo-symbols': { SymbolView: () => null },
     'react-native': {
@@ -1428,7 +1432,7 @@ describe("You's weight card", () => {
   };
 
   /** Body weight at its default range, then You over the same weigh-ins. */
-  async function detailThenCard(entries: ReturnType<typeof weighIn>[], options: { compile?: boolean } = {}) {
+  async function detailThenCard(entries: ReturnType<typeof weighIn>[], options: { compile?: boolean } = {}, hero?: HeroProps[]) {
     clock.key = '2026-11-05';
     const { harness, you } = youWeights();
     harness.getAllBodyWeights.mockResolvedValue(entries);
@@ -1441,7 +1445,7 @@ describe("You's weight card", () => {
     const cardCharts: ChartProps[] = [];
     const sections: NonNullable<Seen['sections']> = [];
     const pressed: string[] = [];
-    const page = await mount(createElement(loadYouScreen(you, { charts: cardCharts, sections }, harness, pressed, options)));
+    const page = await mount(createElement(loadYouScreen(you, { charts: cardCharts, sections }, harness, pressed, options, hero)));
     await act(async () => {});
     // "+4.1 lb since Aug 8 · +0.3 lb/wk": the change, then the rate.
     const [change, rate] = detail.summary!.split('\u00a0· ');
@@ -1459,6 +1463,15 @@ describe("You's weight card", () => {
     // Its line is drawn over the same days, edge to edge.
     expect(card.compact).toBe(true);
     expect(card.points!.map((point) => point.date)).toEqual(detail.calendar!.series.map((point) => point.date));
+  });
+
+  it('gives the glass the same weigh-in, words and days', async () => {
+    const hero: HeroProps[] = [];
+    const { detail, since, rate } = await detailThenCard(gaining(new Date(2026, 5, 1, 8)), { compile: true }, hero);
+    const shown = hero.at(-1)!;
+    expect(shown).toMatchObject({ unit: 'lb', line: `${rate} ${since}`, loading: false, failed: false });
+    expect(Number(shown.weight)).toBeGreaterThan(170);
+    expect(shown.calendar.series.map((point) => point.date)).toEqual(detail.calendar!.series.map((point) => point.date));
   });
 
   it('says the same shorter span when the weigh-ins start inside the range', async () => {

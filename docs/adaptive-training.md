@@ -143,6 +143,22 @@ The body and the orbs share one view for their pacing
 ([LiveGlassView](../native/modules/hyper-glass-field/ios/LiveGlassView.swift)).
 New still-life glass should start from it.
 
+## You
+
+You opens on the latest weigh-in over its trend, drawn as the lit top of a bed of
+layered glass ([WeightHero](../native/src/components/WeightHero.tsx)). It is hot
+where it is newest and cools to grey going back; the specks are the weigh-ins
+themselves. Gaining and losing look alike, and it never cools for a missed
+weigh-in. Tap anywhere on it for Body weight. Log weight sits under it.
+
+The line is data, so it never moves on its own: only the light and the layers
+below do. [weightGlass](../native/src/lib/weightGlass.ts) gives it the same three
+months, range and left-out mis-reads as the small chart it replaced, so a steady
+weight stays nearly level. It settles into shape the first time it is seen, and a
+weigh-in just logged flares and moves it to its new shape. With one weigh-in it
+lies level and lit, with none level and cold. The previous layout and older
+binaries keep the small chart.
+
 ## Rest length
 
 Minus and plus change just this rest by 30 seconds. Minus dims with 30 seconds

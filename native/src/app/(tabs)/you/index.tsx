@@ -21,6 +21,7 @@ import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { TabScroll } from '~/components/TabScroll';
 import { WeightChart } from '~/components/WeightChart';
+import { WeightHero } from '~/components/WeightHero';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { useAiConsentStore } from '~/lib/aiConsent';
@@ -45,6 +46,8 @@ import {
 } from '~/lib/you';
 import { bodyWeightLine, weightRangeSummary } from '~/lib/weightRate';
 import { figureLead, restingFigure, useBlanc } from '~/theme/blanc';
+
+import { HyperTrendView } from '../../../../modules/hyper-glass-field';
 
 /**
  * You: who is signed in, body weight with Log, and the settings that shape
@@ -231,6 +234,21 @@ function WeightCard() {
 
   if (adaptive) {
     const open = () => router.push(!latest && !loading && !failed ? '/log-weight' : '/you/weight');
+    if (HyperTrendView) {
+      return (
+        <WeightHero
+          weight={latest ? formatWeight(Number(latest.kilograms), unit) : null}
+          unit={unit}
+          line={line}
+          calendar={calendar}
+          loading={loading}
+          failed={failed}
+          onOpen={open}
+          onLog={() => router.push('/log-weight')}
+        />
+      );
+    }
+    // An older binary has no glass to draw it in.
     return (
       <View style={[pageInset, { paddingVertical: 36, gap: 24 }]}>
         <ActionLine action={<MainAction title="Log weight" onPress={() => router.push('/log-weight')} />}>

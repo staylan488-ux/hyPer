@@ -128,3 +128,20 @@ type OrbsProps = ViewProps & {
 export const HyperOrbsView = hasGlassField && requireOptionalNativeModule('HyperOrbs')
   ? requireNativeView<OrbsProps>('HyperOrbs')
   : null;
+
+type TrendProps = ViewProps & {
+  /** The trend a day at a time, the oldest first: 0 at the lowest to 1 at the highest. */
+  line: number[];
+  /** Each day's own reading on the same scale, or -1 for a day without one. */
+  marks: number[];
+  /** Whether there is a reading at all: without one the glass lies cold. */
+  lit: boolean;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the small line chart stands in. */
+export const HyperTrendView = hasGlassField && requireOptionalNativeModule('HyperTrend')
+  ? requireNativeView<TrendProps>('HyperTrend')
+  : null;
