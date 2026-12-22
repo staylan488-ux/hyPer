@@ -13,6 +13,7 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 // native/src/lib/history.ts as this test uses it. Written out here: importing
 // its types would bring React Native's global types (its own fetch) into the
 // test build and break other tests' fetch mocks.
+type Best = { exerciseId: string; kind: string; set: { weight: number; reps: number } };
 type History = {
   useHistoryStore: UseBoundStore<StoreApi<{
     month: Date;
@@ -22,6 +23,8 @@ type History = {
     plans: Record<string, WorkoutDayPlan | null>;
     loading: boolean;
     failed: boolean;
+    bests: Record<string, Best[]>;
+    joined: Record<string, string>;
   }>>;
   resetHistory: () => void;
   loadHistoryMonth: (month?: Date) => Promise<void>;
@@ -34,6 +37,9 @@ type History = {
   movePastMovement: (workoutId: string, exerciseId: string, direction: -1 | 1) => Promise<void>;
   deletePastWorkout: (workoutId: string) => Promise<boolean>;
   attachStats: (workout: HistoryWorkout, activity: ActivitySession) => Promise<boolean>;
+  mergeActivities: (chosen: ActivitySession[]) => Promise<boolean>;
+  loadHistoryBests: (workouts: readonly HistoryWorkout[]) => Promise<void>;
+  lookAtHistoryDay: (day: string) => void;
 };
 
 function deferred<T>() {
@@ -60,6 +66,8 @@ let reloading = false;
 let planRead: (options?: { throwOnError?: boolean }, inReload?: boolean) => Promise<WorkoutDayPlan | null>;
 let monthRead: Mock<(...args: unknown[]) => unknown>;
 let bump: ReturnType<typeof vi.fn>;
+let setsRead: Mock<(...args: unknown[]) => Promise<unknown[]>>;
+let bestsFound: Map<string, Best[]>;
 let history: History;
 let savedPlan: WorkoutDayPlan;
 
@@ -82,6 +90,7 @@ const store = {
   updateWorkoutNotes: vi.fn(async (_id: string, notes: string | null) => { server.notes = notes; }),
   calculateWeeklyVolume: vi.fn(async () => {}),
   deleteWorkout: vi.fn(async (id: string) => { server.workouts.delete(id); }),
+  mergeActivitySessions: vi.fn(async (): Promise<ActivitySession | null> => null),
   attachWhoopToWorkout: vi.fn(async (): Promise<HistoryWorkout> => { throw new Error('Could not finish attaching the WHOOP stats. Try again.'); }),
   addSetToWorkout: vi.fn(async (id: string, exerciseId: string) => {
     const row = server.workouts.get(id)!;
@@ -125,6 +134,7 @@ function load(): History {
       moveHistoryMovement,
       orderHistoryMovements,
     },
+    '@/lib/movementHistory': { fetchMovementSets: (...args: unknown[]) => setsRead(...args), recordsOnTheDay: (rows: unknown[]) => (rows.length > 0 ? bestsFound : new Map()) },
     '@/lib/supabase': { supabase },
     '@/lib/whoopStatus': { whoopSyncMessage: () => '' },
     '@/lib/workoutEdit': { runWorkoutEdit },
@@ -148,6 +158,8 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   invalidateAccountScope();
   server = { notes: null, workouts: new Map() };
+  setsRead = vi.fn(async () => [{}]);
+  bestsFound = new Map();
   reloadFails = false;
   reloading = false;
   planRead = async () => null;
@@ -255,6 +267,36 @@ describe('Today and Train follow History', () => {
     expect(bump).not.toHaveBeenCalled();
     await history.editPastWorkout('w1', async () => { await store.updateSet('added-2', { completed: true }); });
     expect(bump).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('joining two entries', () => {
+  const [early, late] = ['a1', 'a2'].map((id) => ({ id, date: '2026-11-02', source: 'whoop', activity_type: 'swim' }) as unknown as ActivitySession);
+  const load = async (workouts: HistoryWorkout[]) => {
+    monthRead.mockResolvedValueOnce({ workouts, activities: [early, late] });
+    await history.loadHistoryMonth();
+  };
+
+  it('says which activity took the other in, so the page can stay on it', async () => {
+    await load([]);
+    const merged = { ...early, title: 'Swimming' } as ActivitySession;
+    store.mergeActivitySessions.mockResolvedValueOnce(merged);
+    await expect(history.mergeActivities([late, early])).resolves.toBe(true);
+    expect(history.useHistoryStore.getState()).toMatchObject({ activities: [merged], joined: { a2: 'a1' } });
+  });
+
+  it('says nothing was joined when the merge did not save', async () => {
+    await load([]);
+    await expect(history.mergeActivities([late, early])).resolves.toBe(false);
+    expect(history.useHistoryStore.getState()).toMatchObject({ activities: [early, late], joined: {} });
+  });
+
+  it('says which workout took an activity in', async () => {
+    const lift = workout('w1', [set('s1', 'bench')]);
+    await load([lift]);
+    store.attachWhoopToWorkout.mockResolvedValueOnce({ ...lift, whoop_session_id: 'a1' } as HistoryWorkout);
+    await expect(history.attachStats(lift, early)).resolves.toBe(true);
+    expect(history.useHistoryStore.getState()).toMatchObject({ activities: [late], joined: { a1: 'w1' } });
   });
 });
 
@@ -449,5 +491,40 @@ describe('opening a workout from a movement\'s history', () => {
     history.showWorkoutInHistory('old', new Date(today.getFullYear() - 1, 0, 15));
     expect(monthRead).toHaveBeenCalledTimes(1);
     expect(history.useHistoryStore.getState().month.getFullYear()).toBe(today.getFullYear() - 1);
+  });
+});
+
+describe('the month\'s bests', () => {
+  const best: Best = { exerciseId: 'bench', kind: 'max', set: { weight: 225, reps: 5 } };
+  const bests = () => history.useHistoryStore.getState().bests;
+
+  it('come from every movement the month trained, once each', async () => {
+    bestsFound = new Map([['w1', [best]]]);
+    await show(workout('w1', [set('a', 'bench'), set('b', 'bench'), set('c', 'row')]), workout('w2', [set('d', 'row')]));
+    await history.loadHistoryBests(history.useHistoryStore.getState().workouts);
+    expect(setsRead).toHaveBeenCalledTimes(1);
+    expect([...(setsRead.mock.calls[0][0] as string[])].sort()).toEqual(['bench', 'row']);
+    expect(bests().w1).toEqual([best]);
+    expect(bests().w2 ?? []).toEqual([]);
+  });
+
+  it('are none when they cannot be read: it never guesses', async () => {
+    bestsFound = new Map([['w1', [best]]]);
+    const row = workout('w1', [set('a', 'bench')]);
+    await history.loadHistoryBests([row]);
+    setsRead.mockRejectedValueOnce(new Error('offline'));
+    await history.loadHistoryBests([row]);
+    expect(bests()).toEqual({});
+  });
+
+  it('leave with the account, even when they were still being read', async () => {
+    const reading = deferred<unknown[]>();
+    setsRead.mockReturnValueOnce(reading.promise);
+    bestsFound = new Map([['w1', [best]]]);
+    const read = history.loadHistoryBests([workout('w1', [set('a', 'bench')])]);
+    history.resetHistory();
+    reading.resolve([{}]);
+    await read;
+    expect(bests()).toEqual({});
   });
 });

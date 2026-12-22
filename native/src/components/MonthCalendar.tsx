@@ -374,7 +374,7 @@ function MonthGrid({ month, selectedKey, todayKey, variant, interactive = true, 
   );
 }
 
-function MonthArrow({ symbol, label, disabled = false, onPress }: { symbol: 'chevron.left' | 'chevron.right'; label: string; disabled?: boolean; onPress: () => void }) {
+export function MonthArrow({ symbol, label, small, disabled = false, onPress }: { symbol: 'chevron.left' | 'chevron.right'; label: string; small?: boolean; disabled?: boolean; onPress: () => void }) {
   const c = useBlanc();
   return (
     <Pressable
@@ -388,7 +388,7 @@ function MonthArrow({ symbol, label, disabled = false, onPress }: { symbol: 'che
       }}
       style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.45 : 1 })}>
       {/* With no month to turn to, the chevron stays in its place in the quiet upcoming grey. */}
-      <SymbolView name={symbol} size={16} weight="semibold" tintColor={disabled ? c.upcoming : c.ink} />
+      <SymbolView name={symbol} size={small ? 12 : 16} weight="semibold" tintColor={disabled ? c.upcoming : c.ink} />
     </Pressable>
   );
 }

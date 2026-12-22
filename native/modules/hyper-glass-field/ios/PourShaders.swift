@@ -29,6 +29,8 @@ struct Pour {
   float kept;
   // 1 to etch the sets still to do into the empty glass.
   float etched;
+  // How far the tones step back in a small piece, so that a record is the warm thing in it.
+  float quiet;
   float H;
   constant uchar *tones;
 
@@ -67,7 +69,8 @@ struct Pour {
     uchar i=(tones[uint(clamp(k,0.,127.))]&127)%5;
     float3 dark=i==0?float3(.40,.43,.465):i==1?float3(.235,.24,.26):i==2?float3(.46,.39,.33):i==3?float3(.29,.325,.375):float3(.37,.285,.27);
     float3 pale=i==0?float3(.735,.75,.765):i==1?float3(.60,.605,.62):i==2?float3(.80,.735,.665):i==3?float3(.655,.69,.735):float3(.755,.685,.66);
-    return mix(dark,pale,lightMode)*(.92+.16*hash(k+5.));
+    float3 c=mix(dark,pale,lightMode)*(.92+.16*hash(k+5.));
+    return mix(c,float3(dot(c,float3(1./3.))),quiet);
   }
   // A layer that broke a record is marked with the top bit of its tone.
   float record(float k){return k<0.||k>=level-.5||k>127.?0.:float(tones[uint(k)]>>7);}
@@ -152,7 +155,7 @@ struct Pour {
       float mine=record(k),near=.50*(record(k+1.)*exp(-over/.045)+record(k-1.)*exp(-under/.045));
       float along=.62+.26*sin(x*2.2-drift*.34+k)+.12*sin(x*4.7+drift*.21);
       float vein=bell(at-.50-.10*sin(x*2.6+k+drift*.17),.30)*along*(1.-.55*x*x);
-      float3 fire=mix(float3(.86,.36,.12),float3(1.,.78,.46),sat(vein*vein*1.2));
+      float3 fire=mix(float3(.86,.36,.12),float3(1.,.78,.46),sat(vein*vein*1.2))*mix(float3(1.),float3(2.1,1.35,.85),quiet);
       set+=kept*fire*(mine*(.10+mix(.62,.40,lightMode)*vein)+near*mix(.34,.16,lightMode)*along);
       set*=mix(float3(1.),float3(1.,.86,.70),kept*mine*lightMode);
     }
@@ -239,7 +242,7 @@ struct Pour {
 fragment float4 pourFragment(float4 position [[position]],
                              constant float *v [[buffer(0)]],
                              constant uchar *tones [[buffer(1)]]) {
-  Pour pour = {v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],1.,tones};
+  Pour pour = {v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],0.,1.,tones};
   return pour.draw(position.xy);
 }
 """

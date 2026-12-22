@@ -145,3 +145,29 @@ type TrendProps = ViewProps & {
 export const HyperTrendView = hasGlassField && requireOptionalNativeModule('HyperTrend')
   ? requireNativeView<TrendProps>('HyperTrend')
   : null;
+
+type ShelfProps = ViewProps & {
+  /** Every `ShelfPiece` (native/src/lib/historyShelves.ts), as JSON. */
+  pieces: string;
+  /** Which month: another one is another set of pieces. */
+  scene: string;
+  /** What the piece up close stands on, from the top of the screen. */
+  floor: number;
+  /** 0 on the shelves, 1 up close. */
+  open?: number;
+  /** Which slot is in front up close, and where between two it is. */
+  at?: number;
+  /** The top of the screen in this view. */
+  origin?: number;
+  /** How far a finger has pulled the piece from its place. */
+  pullX?: number;
+  pullY?: number;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the month grid and its list stand in. */
+export const HyperShelfView = hasGlassField && requireOptionalNativeModule('HyperShelf')
+  ? requireNativeView<ShelfProps>('HyperShelf')
+  : null;

@@ -11,7 +11,8 @@ final class GlassPen {
   private let queue: MTLCommandQueue
   private let pipeline: MTLRenderPipelineState
 
-  init?(_ name: String, source: String, vertex: String, fragment: String) {
+  /// `over`: it draws many things over each other on a clear page, rather than one that fills it.
+  init?(_ name: String, source: String, vertex: String, fragment: String, over: Bool = false) {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
     (self.name, self.device, self.queue) = (name, device, queue)
     do {
@@ -19,7 +20,13 @@ final class GlassPen {
       let descriptor = MTLRenderPipelineDescriptor()
       descriptor.vertexFunction = library.makeFunction(name: vertex)
       descriptor.fragmentFunction = library.makeFunction(name: fragment)
-      descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+      let color = descriptor.colorAttachments[0]!
+      color.pixelFormat = .bgra8Unorm
+      if over {
+        color.isBlendingEnabled = true
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+      }
       pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
     } catch {
       NSLog("hyPer %@ could not prepare its glass: %@", name, error.localizedDescription)
@@ -41,17 +48,24 @@ final class GlassPen {
   }
 
   func draw(_ layer: CAMetalLayer, uniforms: [Float], each: [SIMD4<Float>], textures: [MTLTexture] = []) {
+    paint(layer) { encoder in
+      encoder.setFragmentBytes(uniforms, length: uniforms.count * MemoryLayout<Float>.stride, index: 0)
+      encoder.setFragmentBytes(each, length: each.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
+      if !textures.isEmpty { encoder.setFragmentTextures(textures, range: 0..<textures.count) }
+      encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    }
+  }
+
+  func paint(_ layer: CAMetalLayer, clear: Bool = false, _ encode: (MTLRenderCommandEncoder) -> Void) {
     guard let output = layer.nextDrawable(), let command = queue.makeCommandBuffer() else { return }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = output.texture
-    pass.colorAttachments[0].loadAction = .dontCare
+    pass.colorAttachments[0].loadAction = clear ? .clear : .dontCare
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
     pass.colorAttachments[0].storeAction = .store
     guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
     encoder.setRenderPipelineState(pipeline)
-    encoder.setFragmentBytes(uniforms, length: uniforms.count * MemoryLayout<Float>.stride, index: 0)
-    encoder.setFragmentBytes(each, length: each.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
-    if !textures.isEmpty { encoder.setFragmentTextures(textures, range: 0..<textures.count) }
-    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    encode(encoder)
     encoder.endEncoding()
     if stats {
       command.addCompletedHandler { [weak self] done in
@@ -79,6 +93,8 @@ class LiveGlassView: ExpoView {
   private var drawing = false
   private var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
 
+  /// Frames a second while it only wanders.
+  var resting: Float { 60 }
   /// What draws it, once `load` has found it.
   var pen: GlassPen? { nil }
   /// Off the main thread, once: returns what keeps the result, to run on it.
@@ -182,7 +198,7 @@ class LiveGlassView: ExpoView {
     clock += dt
     guard let next = frame(dt, still: reduced, size: metal.drawableSize) else { return }
     previous = now
-    pace(next.moving ? 120 : 60)
+    pace(next.moving ? 120 : resting)
     drawing = true
     GlassPen.worker.async { [weak self] in
       next.draw(metal)

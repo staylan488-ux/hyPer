@@ -159,6 +159,35 @@ weigh-in just logged flares and moves it to its new shape. With one weigh-in it
 lies level and lit, with none level and cold. The previous layout and older
 binaries keep the small chart.
 
+## History
+
+It opens on the month as shelves, one for each week: a workout is a block of
+glass, taller for more sets, with a layer for each movement, and a run or swim
+is a pebble, longer for more time. Several pebbles in a day are piled up.
+Today's workout is still warm, and one under way leads back to Train. A week
+with nothing on it is only its days.
+
+Tap a piece and it lifts off its shelf until it fills the screen, now with a
+layer for each set, while the rest fold into a strip along the bottom. Flick
+sideways or slide along the strip for another, past either end for the next
+month. Pull down or go back to put it on its shelf. Tap it to open it, hold it
+(there or on its shelf) to edit, merge or delete. An empty day opens too, with
+Add activity. The bar's plus adds to the day in front, or to today from the
+shelves.
+
+A layer burns copper where that day set a best, by the finish page's rules
+(recordsOnTheDay in src/lib/movementHistory.ts). Each session is held only
+against earlier ones, so a best beaten since is still that day's. The shelves
+show first and the copper follows once every set has been read. When it cannot
+be, nothing is marked. The words count first: "2 bests · Bench Press 185 lb × 6".
+
+One Metal view (HyperShelfView) draws every piece, so they can all move at
+once: historyShelves.ts says where each stands, historyMotion.ts how they move.
+It rests at 30 frames a second. While a piece is up close the shelves under it
+take no taps and drop a hold already under way: one that got through offered to
+delete another day's workout. With Reduce Motion the two fade. Older binaries
+and the old layout keep the calendar and its list.
+
 ## Rest length
 
 Minus and plus change just this rest by 30 seconds. Minus dims with 30 seconds

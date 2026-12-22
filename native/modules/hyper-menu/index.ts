@@ -23,6 +23,9 @@ export type HyperMenuViewProps = ViewProps & {
   previewColor?: ColorValue;
   previewRadius?: number;
   enabled?: boolean;
+  /** False over something this view does not hold: the menu opens where the finger is, and a tap is `onTap`. */
+  lifts?: boolean;
+  onTap?: (event: NativeSyntheticEvent<{ x: number; y: number }>) => void;
   onAction?: (event: NativeSyntheticEvent<{ id: string }>) => void;
   onOpen?: () => void;
 };
