@@ -75,13 +75,18 @@ interface SplitEditState {
   baseSignature: string | null;
   /** Unsaved edits found on this device when the edit opened, until restored or dismissed. */
   restorable: StoredSplitDraft | null;
+  /**
+   * The page saves each change by itself, with no Save to press: a save leaves
+   * the draft open, and what changed while it ran is still to save.
+   */
+  live: boolean;
 
   // Lifecycle
-  startEdit: (split: Split, options?: { userId?: string | null }) => void;
+  startEdit: (split: Split, options?: { userId?: string | null; live?: boolean }) => void;
   /** Opens a seeded, not yet created program in the editor. */
   startNew: (draft: DraftSplit, options?: { userId?: string | null }) => void;
   /** Reopens a stored device copy. */
-  restoreDraft: (stored: StoredSplitDraft, options?: { userId?: string | null }) => void;
+  restoreDraft: (stored: StoredSplitDraft, options?: { userId?: string | null; live?: boolean }) => void;
   restoreSaved: () => void;
   dismissRestore: () => void;
   cancelEdit: () => void;
@@ -129,7 +134,7 @@ const TARGET_FIELDS = [
   'target_reps_max',
 ] as const;
 
-const CLOSED: Pick<SplitEditState, 'draft' | 'isDirty' | 'saving' | 'error' | 'undo' | 'storageScope' | 'baseSignature' | 'restorable'> = {
+const CLOSED: Pick<SplitEditState, 'draft' | 'isDirty' | 'saving' | 'error' | 'undo' | 'storageScope' | 'baseSignature' | 'restorable' | 'live'> = {
   draft: null,
   isDirty: false,
   saving: false,
@@ -138,6 +143,7 @@ const CLOSED: Pick<SplitEditState, 'draft' | 'isDirty' | 'saving' | 'error' | 'u
   storageScope: null,
   baseSignature: null,
   restorable: null,
+  live: false,
 };
 
 function updateDraft(state: SplitEditState, updater: (draft: DraftSplit) => DraftSplit): Partial<SplitEditState> {
@@ -203,7 +209,7 @@ function snapshotDays(draft: DraftSplit) {
 export const useSplitEditStore = create<SplitEditState>((set, get) => ({
   ...CLOSED,
 
-  startEdit: (split, { userId = null } = {}) => {
+  startEdit: (split, { userId = null, live = false } = {}) => {
     const baseSignature = splitSignature(split);
     const stored = userId ? readSplitDraft(userId, split.id) : null;
     set({
@@ -212,6 +218,7 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
       storageScope: userId,
       baseSignature,
       restorable: stored,
+      live,
     });
   },
 
@@ -225,13 +232,14 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
     });
   },
 
-  restoreDraft: (stored, { userId = null } = {}) => {
+  restoreDraft: (stored, { userId = null, live = false } = {}) => {
     set({
       ...CLOSED,
       draft: stored.draft,
       isDirty: true,
       storageScope: userId,
       baseSignature: stored.baseSignature,
+      live,
     });
   },
 
@@ -268,8 +276,10 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
   },
 
   saveEdit: async ({ createSplit } = {}) => {
-    const { draft } = get();
+    const { draft, live } = get();
     if (!draft) return null;
+    // Saved behind the page's back, the edit may have closed or become another program's by the end of it.
+    const gone = () => live && (!get().live || get().draft?.id !== draft.id);
 
     const invalid = splitDraftError(draft);
     if (invalid) {
@@ -293,7 +303,9 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
       if (pending.length > 0) invalidateExerciseLibrary();
       const saving = applyExerciseIds(draft, exerciseIds);
       // A retry after a later failure must not insert them again.
-      if (saving !== draft && get().draft === draft) set({ draft: saving });
+      const latest = get().draft;
+      if (saving !== draft && latest === draft) set({ draft: saving });
+      else if (live && latest && latest !== draft && !gone()) set({ draft: applyExerciseIds(latest, exerciseIds) });
 
       const name = saving.name.trim();
       const description = saving.description?.trim() || null;
@@ -323,18 +335,23 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
         });
 
         if (error) {
-          set({ saving: false, error: error.message });
+          if (!gone()) set({ saving: false, error: error.message });
           return null;
         }
         saved = { id: saving.id, name, created: false };
       }
 
+      if (gone()) return saved;
+      if (live && get().draft !== saving) {
+        set({ saving: false });
+        return saved;
+      }
       forgetStoredDraft(get());
-      set(CLOSED);
+      set(live ? { saving: false, isDirty: false, baseSignature: null } : CLOSED);
       return saved;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save changes';
-      set({ saving: false, error: message });
+      if (!gone()) set({ saving: false, error: message });
       return null;
     }
   },

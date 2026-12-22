@@ -4,15 +4,10 @@ import { useEffect } from 'react';
 import { useSplitDraftAutosave } from '@/hooks/useSplitDraftAutosave';
 import { discardSplitEdit } from '@/lib/discardSplitEdit';
 import { useSplitEditStore } from '@/stores/splitEditStore';
-import { screenReaderRunning } from '~/lib/accessibility';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { confirmAlert } from '~/lib/program';
+import { useUndoTime } from '~/lib/programEdits';
 import { useBlanc } from '~/theme/blanc';
-
-/** How long the Undo bar stays after a removal, as iOS's own undo toasts do. */
-const UNDO_SECONDS = 5;
-/** With VoiceOver: time to hear the bar's announcement and move to Undo. */
-const UNDO_SECONDS_SPOKEN = 15;
 
 /**
  * The program editor's own stack (the program, then a day), shown as a page
@@ -25,7 +20,7 @@ export default function ProgramEditLayout() {
   // Declared first, so its last write lands before the edit closes below.
   useSplitDraftAutosave();
   const unsaved = useSplitEditStore((state) => state.draft !== null && state.isDirty);
-  const undo = useSplitEditStore((state) => state.undo);
+  useUndoTime();
 
   useLeaveGuard(unsaved, undefined, {
     confirm: () => {
@@ -35,14 +30,6 @@ export default function ProgramEditLayout() {
       return discardSplitEdit(confirmAlert);
     },
   });
-
-  // Each removal's Undo stays a few seconds; a newer one starts the time again.
-  useEffect(() => {
-    if (!undo) return;
-    const seconds = screenReaderRunning() ? UNDO_SECONDS_SPOKEN : UNDO_SECONDS;
-    const timer = setTimeout(() => useSplitEditStore.getState().dismissUndo(), seconds * 1000);
-    return () => clearTimeout(timer);
-  }, [undo]);
 
   // Leaving with an untouched edit closes it; its device copy stays.
   useEffect(

@@ -7,15 +7,15 @@ import { create } from 'zustand';
 import type { ConfirmOptions } from '@/lib/confirmDialog';
 import { dismissPlanStartPrompt, shouldPromptPlanStart } from '@/lib/planSchedule';
 import { renameTemplateWithConfirm } from '@/lib/programSummary';
-import { parseSetRangeNotes } from '@/lib/setRangeNotes';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useSplitEditStore, type SavedSplit } from '@/stores/splitEditStore';
-import { dayLabel, type DraftExercise, type DraftSplit } from '@/lib/splitDraft';
+import { dayLabel, type DraftSplit } from '@/lib/splitDraft';
 import type { FlexDayTemplate, Split, Workout } from '@/types';
 
-import { formatTarget } from './format';
 import { haptics } from './haptics';
+
+export { planTarget, targetsLine } from './programTargets';
 
 /** A shared confirm question (src/lib/confirmDialog) as an iOS alert. */
 export function confirmAlert({ title, message, confirmLabel = 'OK', cancelLabel = 'Cancel', destructive }: ConfirmOptions): Promise<boolean> {
@@ -251,29 +251,4 @@ export async function startQuickStart(template: FlexDayTemplate): Promise<void> 
     haptics.error();
     Alert.alert('Could not start', error instanceof Error ? error.message : 'Check your connection and try again.');
   }
-}
-
-/** "3 × 8–12", "5 × 5", or "2–4 × 8–12" with a set range. */
-export function targetsLine(exercise: DraftExercise): string {
-  return formatTarget(exercise.target_sets, exercise.target_reps_min, exercise.target_reps_max, {
-    min: exercise.target_sets_min,
-    max: exercise.target_sets_max,
-  });
-}
-
-/**
- * A saved program exercise or planned movement written the same way, its set
- * range read from its notes; null when it names no set count.
- */
-export function planTarget(item: {
-  notes?: string | null;
-  target_sets?: number | null;
-  target_reps_min?: number | null;
-  target_reps_max?: number | null;
-}): string | null {
-  if (typeof item.target_sets !== 'number' || item.target_sets < 1) return null;
-  const range = parseSetRangeNotes(item.notes, item.target_sets);
-  // Without a range the count stays as saved (a session may hold up to 12).
-  if (range.minSets === range.maxSets) return formatTarget(item.target_sets, item.target_reps_min, item.target_reps_max);
-  return formatTarget(range.targetSets, item.target_reps_min, item.target_reps_max, { min: range.minSets, max: range.maxSets });
 }

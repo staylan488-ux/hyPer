@@ -171,3 +171,31 @@ type ShelfProps = ViewProps & {
 export const HyperShelfView = hasGlassField && requireOptionalNativeModule('HyperShelf')
   ? requireNativeView<ShelfProps>('HyperShelf')
   : null;
+
+type PlanProps = ViewProps & {
+  /** Every `PlanDay` (native/src/lib/programDays.ts), as JSON. */
+  days: string;
+  /** Which program: another one is another set of days. */
+  scene: string;
+  /** The right edge of the day in front, what it stands on, and what the row of small ones stands on. */
+  right: number;
+  floor: number;
+  row: number;
+  /** The middle of the row's first place, and how far it is to the next. */
+  first: number;
+  gap: number;
+  /** Which day is in front, and where between two it is. */
+  at?: number;
+  /** How far a long row has moved along. */
+  slide?: number;
+  /** The key of the movement being changed, or ''. */
+  chosen: string;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the lists stand in. */
+export const HyperPlanView = hasGlassField && requireOptionalNativeModule('HyperPlan')
+  ? requireNativeView<PlanProps>('HyperPlan')
+  : null;

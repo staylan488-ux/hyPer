@@ -91,6 +91,7 @@ function load() {
     },
     '~/components/HoldMenu': { showActionSheet: noop },
     '~/components/Label': { Label: Wrap },
+    '~/components/ProgramDays': { ProgramDays: () => null },
     '~/components/Row': {
       Hairline: () => null,
       Row: ({ title }: { title: string }) => {
@@ -102,6 +103,7 @@ function load() {
     '~/components/SwipeRow': { SwipeRow: Wrap },
     '~/components/TabScroll': { TabScroll: Wrap },
     '~/lib/accessibility': silentAccessibility,
+    '~/lib/adaptive': { adaptive: false },
     '~/lib/haptics': { haptics },
     '~/lib/motion': { rowEnter: null, rowExit: null, rowLayout: null },
     '~/lib/program': {
@@ -115,6 +117,7 @@ function load() {
       useDeletingPrograms: create(() => ({ ids: new Set<string>() })),
     },
     '~/theme/blanc': { space: { gutter: 20, inset: 16, section: 32 }, useBlanc: () => ({ label: '#fff' }) },
+    '../../../../modules/hyper-glass-field': { HyperPlanView: null },
   }, { compile: true }).default;
 }
 

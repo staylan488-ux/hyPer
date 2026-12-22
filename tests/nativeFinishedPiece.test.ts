@@ -106,7 +106,6 @@ describe('the page', () => {
         useAnimatedStyle: () => ({}), useSharedValue: value, withDelay: () => 1, withTiming: () => 1,
       },
       'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
-      'react-native-svg': { default: View, Circle: () => null, Path: () => null },
       '~/lib/accessibility': { ...silentAccessibility, useReduceMotion: () => reduceMotion },
       '~/lib/finished': finishedModel,
       '~/lib/format': format,
@@ -115,6 +114,7 @@ describe('the page', () => {
       '~/theme/blanc': { space: { gutter: 16, inset: 16 }, useBlanc: () => ({}), useBlancTheme: () => ({ dark: true }) },
       '../../modules/hyper-glass-field': { HyperPourView: drawn ? (props: Props) => { views.push(props); return null; } : null },
       './BlancText': { BlancText: Text },
+      './LeaderLine': { LeaderLine: () => null },
       './DailyPage': { Headline: Text, MainAction: ({ title }: Props) => createElement('button', null, title as string), pageInset: {} },
     }, { compile: true });
     const summary = summarize(session(sets), {}, new Date(), { bench: before });

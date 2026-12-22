@@ -207,3 +207,54 @@ describe('device copy of the draft', () => {
     expect(readSplitDraft('user-1', 'new')).toBeNull();
   });
 });
+
+describe('a program changed in place, which saves by itself', () => {
+  const targets = (sets: number) => store().updateExerciseTargets('day-1', store().draft!.days[0].exercises[0].id, { target_sets_min: sets, target_sets: sets, target_sets_max: sets });
+  const savedSets = (call: number) => (backend.rpc.mock.calls[call][1].p_days as Array<{ exercises: Array<{ target_sets: number }> }>)[0].exercises[0].target_sets;
+  beforeEach(() => store().startEdit(split, { userId: 'user-1', live: true }));
+
+  it('stays open and clean after a save, with its copy on this device gone', async () => {
+    targets(5);
+    writeSplitDraft('user-1', store().draft!, null);
+    expect(await store().saveEdit()).toEqual({ id: 'split-1', name: 'Upper / Lower', created: false });
+    expect(store()).toMatchObject({ live: true, isDirty: false, saving: false });
+    expect(store().draft!.days[0].exercises[0].target_sets).toBe(5);
+    expect(readSplitDraft('user-1', 'split-1')).toBeNull();
+  });
+
+  it('keeps what changed while the save ran, still to be saved', async () => {
+    targets(4);
+    backend.rpc.mockImplementationOnce(async () => { targets(5); return { error: null }; });
+    await store().saveEdit();
+    expect(store()).toMatchObject({ isDirty: true, saving: false });
+    await store().saveEdit();
+    expect([savedSets(0), savedSets(1)]).toEqual([4, 5]);
+    expect(store().isDirty).toBe(false);
+  });
+
+  it('gives a new movement its real id even when something else changed meanwhile', async () => {
+    store().addExercises('day-1', [customExercise('Sissy Squat', 'quads', [])]);
+    backend.rpc.mockImplementationOnce(async () => ({ error: null }));
+    const saving = store().saveEdit();
+    targets(5);
+    await saving;
+    await store().saveEdit();
+    expect(backend.inserts).toHaveLength(1);
+    expect(store().draft!.days[0].exercises[1].exercise_id).toBe('db-1');
+  });
+
+  it('leaves another program alone when this one\'s save ends after it opened', async () => {
+    targets(4);
+    const other: Split = { ...split, id: 'split-2', name: 'Full body' };
+    backend.rpc.mockImplementationOnce(async () => { store().startEdit(other, { userId: 'user-1', live: true }); return { error: { message: 'offline' } }; });
+    await store().saveEdit();
+    expect(store()).toMatchObject({ draft: { id: 'split-2' }, error: null, isDirty: false });
+  });
+
+  it('keeps the change and says why when a save fails', async () => {
+    targets(4);
+    backend.rpc.mockResolvedValueOnce({ error: { message: 'offline' } });
+    expect(await store().saveEdit()).toBeNull();
+    expect(store()).toMatchObject({ isDirty: true, error: 'offline', live: true });
+  });
+});

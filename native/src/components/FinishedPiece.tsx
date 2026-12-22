@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Path } from 'react-native-svg';
 
 import { speak, useLargeText, useReduceMotion } from '~/lib/accessibility';
 import { blockWords, type BlockMovement, type FinishedBlock, type FinishedSummary } from '~/lib/finished';
@@ -16,6 +15,7 @@ import { space, useBlanc, useBlancTheme } from '~/theme/blanc';
 import { HyperPourView } from '../../modules/hyper-glass-field';
 import { BlancText } from './BlancText';
 import { Headline, MainAction, pageInset } from './DailyPage';
+import { LeaderLine } from './LeaderLine';
 
 /** Everything on the page but the block: its height is what is left on the screen. */
 const AROUND_BLOCK = 380;
@@ -115,7 +115,7 @@ function Piece({ summary }: { summary: FinishedSummary }) {
             pointerEvents="none"
             style={StyleSheet.absoluteFill}>
             {size?.name !== undefined
-              ? <Line from={size.name + 9} to={column + LINE_ROOM + 1} y={top + firstLine} end={above + center} strong={!!movement.record} />
+              ? <LeaderLine from={size.name + 9} to={column + LINE_ROOM + 1} y={top + firstLine} end={above + center} strong={!!movement.record} />
               : null}
             <View onLayout={(event) => measure(movement.exerciseId, { height: event.nativeEvent.layout.height })} style={{ position: 'absolute', top, width: column }}>
               <Words movement={movement} onName={(name) => measure(movement.exerciseId, { name })} />
@@ -124,20 +124,6 @@ function Piece({ summary }: { summary: FinishedSummary }) {
         );
       })}
     </View>
-  );
-}
-
-/** From the first line of a movement's name to its layer. */
-function Line({ from, to, y, end, strong }: { from: number; to: number; y: number; end: number; strong: boolean }) {
-  const c = useBlanc();
-  const turn = Math.max(from, to - 26);
-  const bend = (to - turn) * 0.46;
-  const color = strong ? c.graphite : c.mark;
-  return (
-    <Svg style={StyleSheet.absoluteFill}>
-      {to - from > 4 ? <Path d={`M${from} ${y}H${turn}C${turn + bend} ${y} ${to - bend} ${end} ${to} ${end}`} stroke={color} strokeWidth={0.75} fill="none" /> : null}
-      <Circle cx={to} cy={end} r={1.75} fill={color} />
-    </Svg>
   );
 }
 

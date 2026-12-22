@@ -159,6 +159,38 @@ weigh-in just logged flares and moves it to its new shape. With one weigh-in it
 lies level and lit, with none level and cold. The previous layout and older
 binaries keep the small chart.
 
+## Program
+
+It opens on the day that is up next, as a block of glass: a layer for every set
+planned, the first movement on top, each movement's name and targets beside its
+own layers. The other days stand small in a row along the bottom. Flick
+sideways, or tap one there.
+
+Tap a movement, or its layers, and it lights up while the rest dim. Its sets and
+reps take the row's place, with Swap, Superset, Set range and Remove under them,
+and a set added is a layer that grows. Nothing asks to be saved. A change saves
+itself a moment after the last tap, and at once when the page or the app is
+left; a removal waits for its Undo. A save that fails says so under the day's
+name, keeps the change on this device and tries again when tapped or when the
+app comes back. Changes an earlier visit could not save are offered there too.
+
+The last place in the row is the week: the glass body, solid where a full week
+of the program gives a muscle about ten sets. Tap a muscle for its sets and what
+trains it. One left low is named with the quickest fix and an Add button. All
+muscles keeps the full list.
+
+The program's name in the bar switches programs or starts a new one. The bar's
+menu has the day in front (also on a hold), adding a day, the full editor, the
+schedule, Adaptive schedule, the training mode and Delete program. In Flexible
+the quick starts take the days' places, each with its Start, and there is no
+week.
+
+One Metal view (HyperPlanView) draws every block. programDays.ts says where
+each stands and programEdits.ts does the saving, on the same edit store as the
+full editor, so the exercise picker and the reorder sheet work on it too. At the
+largest text sizes the words go under the glass. The old layout and older
+binaries keep the list.
+
 ## History
 
 It opens on the month as shelves, one for each week: a workout is a block of

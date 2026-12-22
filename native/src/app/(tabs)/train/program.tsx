@@ -15,23 +15,31 @@ import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FormNote, ToggleRow } from '~/components/Form';
 import { Label } from '~/components/Label';
+import { ProgramDays } from '~/components/ProgramDays';
 import { showActionSheet, type MenuAction } from '~/components/HoldMenu';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { SwipeRow } from '~/components/SwipeRow';
 import { TabScroll } from '~/components/TabScroll';
 import { announce, useLargeText } from '~/lib/accessibility';
+import { adaptive } from '~/lib/adaptive';
 import { haptics } from '~/lib/haptics';
 import { rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { deleteProgram, editProgram, newProgram, planTarget, renameQuickStart, setActiveProgram, startQuickStart, useDeletingPrograms } from '~/lib/program';
 import { space } from '~/theme/blanc';
+
+import { HyperPlanView } from '../../../../modules/hyper-glass-field';
+
+export default function ProgramScreen() {
+  return adaptive && HyperPlanView ? <ProgramDays /> : <ProgramList />;
+}
 
 /**
  * Program: how Train works (program days or flexible sessions), the programs
  * to choose from, or the quick starts kept from flexible sessions. Program
  * days end with Adaptive scheduling, which decides how those days move.
  */
-export default function ProgramScreen() {
+function ProgramList() {
   const splits = useAppStore((state) => state.splits);
   const mode = useAppStore((state) => state.workoutMode);
   const live = useAppStore((state) => Boolean(state.currentWorkout && !state.currentWorkout.completed));

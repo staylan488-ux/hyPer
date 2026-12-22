@@ -158,11 +158,11 @@ describe('restoring the copy at launch', () => {
       'expo-router': { router: {} },
       'react-native': { Alert: { alert } },
       zustand: { create },
-      '@/lib/planSchedule': {}, '@/lib/programSummary': {}, '@/lib/setRangeNotes': {},
+      '@/lib/planSchedule': {}, '@/lib/programSummary': {},
       '@/lib/splitDraft': splitDraft,
       '@/stores/appStore': { useAppStore: modules.app },
       '@/stores/authStore': { useAuthStore: modules.auth },
-      '@/stores/splitEditStore': {}, './format': {},
+      '@/stores/splitEditStore': {}, './programTargets': {},
       './haptics': { haptics: { error: vi.fn(), success: vi.fn() } },
     });
     const cached = modules.app.getState().splits[0];

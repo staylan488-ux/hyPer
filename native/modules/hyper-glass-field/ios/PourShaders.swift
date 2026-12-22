@@ -33,6 +33,12 @@ struct Pour {
   float quiet;
   float H;
   constant uchar *tones;
+  // A program's day, whose layers come, go and light up one by one (PlanShaders). For each layer: how many
+  // layers are under it, the number it was cast with, and how lit it is. Off, every layer is alike.
+  constant float4 *each;
+  float live;
+  // How much more of the empty glass its etched sets take up.
+  float clear;
 
   float sat(float x){return clamp(x,0.,1.);}
   float bell(float x,float s){float p=x/s;return exp(-p*p);}
@@ -47,14 +53,27 @@ struct Pour {
     float2 q=abs(p)-b+r,m=max(q,0.);
     return pow(pow(m.x,2.6)+pow(m.y,2.6),1./2.6)+min(max(q.x,q.y),0.)-r;
   }
-  float layerHeight(){return 2.*H/total;}
+  float foot(float i){return live>0.?each[uint(i)].x:i;}
+  float cast(float i){return live>0.?each[uint(clamp(i,0.,total))].y:i;}
+  float layerHeight(){return 2.*H/foot(total);}
+  // The layer `u` layers up from the floor.
+  float layerAt(float u){
+    if(live<=0.)return floor(u);
+    int lo=0,hi=int(total);
+    while(hi-lo>1){int mid=(lo+hi)/2; if(each[mid].x<=u)lo=mid; else hi=mid;}
+    return float(lo);
+  }
   // Where one layer ended before the next was poured over it. Each keeps the ripple it set with.
   float seam(float i,float x){
     if(i<=0.)return -H-1.;
-    float amp=min(.15*layerHeight(),.034);
-    float a=hash(i),b=hash(i+31.),c=hash(i+67.);
+    float amp=min(.15*layerHeight(),.034),m=i;
+    if(live>0.){
+      m=cast(i-1.)+1.;
+      amp*=sat(min(foot(i)-foot(i-1.),i<total?foot(i+1.)-foot(i):1.));
+    }
+    float a=hash(m),b=hash(m+31.),c=hash(m+67.);
     float ripple=.74*sin(x*(1.3+1.3*a)+6.28*b)+.26*sin(x*(3.2+1.8*c)+6.28*a);
-    return -H+i*layerHeight()+(i>=total?0.:amp*ripple);
+    return -H+foot(i)*layerHeight()+(i>=total?0.:amp*ripple);
   }
   float surface(float x){
     float whole=floor(level+.5);
@@ -69,7 +88,7 @@ struct Pour {
     uchar i=(tones[uint(clamp(k,0.,127.))]&127)%5;
     float3 dark=i==0?float3(.40,.43,.465):i==1?float3(.235,.24,.26):i==2?float3(.46,.39,.33):i==3?float3(.29,.325,.375):float3(.37,.285,.27);
     float3 pale=i==0?float3(.735,.75,.765):i==1?float3(.60,.605,.62):i==2?float3(.80,.735,.665):i==3?float3(.655,.69,.735):float3(.755,.685,.66);
-    float3 c=mix(dark,pale,lightMode)*(.92+.16*hash(k+5.));
+    float3 c=mix(dark,pale,lightMode)*(.92+.16*hash(cast(k)+5.));
     return mix(c,float3(dot(c,float3(1./3.))),quiet);
   }
   // A layer that broke a record is marked with the top bit of its tone.
@@ -105,14 +124,20 @@ struct Pour {
     // The light that moves through the finished block, or through one waiting to be filled.
     float wake=smoothstep(0.,5.,drift);
     if(etched>0.){
-      float j=floor((y+H)/lh);
+      float j=layerAt((y+H)/lh);
       if(y<seam(j,x))j-=1.; else if(y>seam(j+1.,x))j+=1.;
       j=clamp(j,0.,total-1.);
       float down=y-seam(j,x),up=seam(j+1.,x)-y;
-      float lean=x-.12*y+.10*(hash(j+17.)-.5)+wake*(.34*sin(drift*.36)+.05*sin(drift*.53+j*1.3));
+      float m=cast(j);
+      float lean=x-.12*y+.10*(hash(m+17.)-.5)+wake*(.34*sin(drift*.36)+.05*sin(drift*.53+m*1.3));
       float lit=.60*bell(lean+.44,.30)+.44*bell(lean-.62,.12)+.20;
       float3 body=tone(j);
-      air=mix(air,body*mix(.40,.96,lightMode)*(.55+.75*lit),etched*mix(.58,.42,lightMode));
+      float ribbon=0.;
+      if(clear>0.){
+        float bend=x*2.1-y*.55+.42*sin(y*2.3+drift*.16+m*.8)+.30*sin(x*1.7-drift*.12+m*.5);
+        ribbon=pow(.5+.5*sin(bend-drift*.36),7.)+.55*pow(.5+.5*sin(bend*1.45+drift*.27+2.1),10.);
+      }
+      air=mix(air,body*mix(.40+.30*clear,.96,lightMode)*(.55+.75*lit+.55*clear*ribbon),etched*mix(.58+.24*clear,.42+.20*clear,lightMode));
       // One movement gives way to the next at a brighter line.
       float turn=j+1.<total&&tones[uint(min(j+1.,127.))]%128!=tones[uint(min(j,127.))]%128?1.:0.;
       float back=j>0.&&tones[uint(min(j,127.))]%128!=tones[uint(min(j-1.,127.))]%128?1.:0.;
@@ -225,7 +250,8 @@ struct Pour {
     // The outside of the block: a lit rim, and the glint once it has set.
     float around=atan2(p.y/H,p.x);
     float turn=.34*wake*sin(drift*.40);
-    float key=bell(around-2.25+turn,.55)+.62*bell(around+.72+turn,.50);
+    // The angle starts again at the middle of the left side: the light there must not.
+    float key=max(bell(around-2.25+turn,.55),bell(around+4.033+turn,.55))+.62*bell(around+.72+turn,.50);
     float rim=bell(edge-.014,.010+aa);
     float3 rimColor=mix(float3(1.),float3(1.,.66,.44),.55*smoothstep(.1,.7,hot));
     c=mix(c,rimColor,(mix(.17,.10,lightMode)+.62*key)*rim);
@@ -236,6 +262,20 @@ struct Pour {
     c+=(fract(52.982*fract(dot(pixel,float2(.06711,.00583))))-.5)*.012;
     float alpha=1.-smoothstep(-w*.55,w*.55,d);
     return float4(clamp(c,0.,1.)*alpha,alpha);
+  }
+  // How lit the layer under a pixel is, from -1 stepped back to 1 chosen. After `draw`, which sets H.
+  float shine(float2 pixel){
+    float unit=width*.5*.955;
+    float2 p=(pixel-float2(width,height)*.5)/unit;
+    p.y=-p.y;
+    float wall=sat((abs(p.x)-.70)/.30),y=p.y-wall*wall*.050,soft=1.6/unit;
+    float k=layerAt((y+H)/layerHeight());
+    if(y<seam(k,p.x))k-=1.; else if(y>seam(k+1.,p.x))k+=1.;
+    k=clamp(k,0.,total-1.);
+    float z=each[uint(k)].z;
+    if(k>0.)z=mix(.5*(z+each[uint(k-1.)].z),z,smoothstep(0.,soft,y-seam(k,p.x)));
+    if(k+1.<total)z=mix(.5*(z+each[uint(k+1.)].z),z,smoothstep(0.,soft,seam(k+1.,p.x)-y));
+    return z;
   }
 };
 
