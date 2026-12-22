@@ -132,7 +132,8 @@ function RootShell() {
             <Stack.Screen name="(tabs)" options={{ contentStyle: { backgroundColor: 'transparent' } }} />
             <Stack.Screen
               name="session-done"
-              options={{ presentation: 'fullScreenModal', gestureEnabled: false, contentStyle: { backgroundColor: p.ground } }}
+              // The workout's glass is on both pages: it stays put while one fades into the other.
+              options={{ presentation: 'fullScreenModal', gestureEnabled: false, animation: adaptive ? 'fade' : 'default', contentStyle: { backgroundColor: p.ground } }}
             />
             {/* A GPS run: set up, then live with no way out but finishing, then save. */}
             <Stack.Screen

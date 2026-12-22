@@ -3,14 +3,41 @@
 import { create } from 'zustand';
 
 import type { FirstTimeRead } from '@/lib/firstTimeTargets';
-import { findNewRecords, type MovementRecords, type NewRecord } from '@/lib/movementHistory';
+import { estimatedMax, findNewRecords, type MovementRecords, type NewRecord } from '@/lib/movementHistory';
 import type { PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import type { MovementHistoryMap } from '@/lib/setTargets';
 import { getWorkoutDurationMs } from '@/lib/workoutSessions';
+import type { WorkoutSet } from '@/types';
 
 import { countBeats } from './beatLastTime';
+import { formatSet, formatWhole } from './format';
+import { pourOf } from './pourModel';
 import type { SessionModel } from './sessionModel';
 import { countTargets, sessionTargets } from './setTargets';
+
+type Figures = { weight: number; reps: number };
+
+export type BlockMovement = {
+  exerciseId: string;
+  name: string;
+  /** Its layers in the block, from the floor up. */
+  layers: number[];
+  /** Its best set, or null when nothing was entered on any. */
+  best: Figures | null;
+  record: NewRecord | null;
+  /** The layer of the set that broke it. */
+  recordLayer?: number;
+};
+
+/** The workout's glass as it was finished: a layer for each logged set, in the order they were logged. */
+export type FinishedBlock = {
+  tones: number[];
+  /** The layers the glass kept room for until Finish. The finished block is only what was logged. */
+  planned: number;
+  pouredAt: number | null;
+  /** In the order they were first trained. */
+  movements: BlockMovement[];
+};
 
 export type FinishedSummary = {
   workoutId: string;
@@ -30,19 +57,68 @@ export type FinishedSummary = {
   best: { name: string; weight: number; reps: number } | null;
   /** Movements that set a record (one each), against their history before this workout. */
   records: NewRecord[];
+  block: FinishedBlock;
 };
 
-function beats(a: { weight: number; reps: number }, b: { weight: number; reps: number }): boolean {
+function beats(a: Figures, b: Figures): boolean {
   if (a.weight * a.reps !== b.weight * b.reps) return a.weight * a.reps > b.weight * b.reps;
   if (a.weight !== b.weight) return a.weight > b.weight;
   return a.reps > b.reps;
+}
+
+function bestOf(sets: readonly WorkoutSet[]): Figures | null {
+  return sets.reduce<Figures | null>((best, set) => {
+    const figures = { weight: Number(set.weight ?? 0), reps: Number(set.reps ?? 0) };
+    if (figures.weight === 0 && figures.reps === 0) return best;
+    return !best || beats(figures, best) ? figures : best;
+  }, null);
+}
+
+function blockOf(session: SessionModel, records: readonly NewRecord[], known?: readonly string[]): FinishedBlock {
+  const pour = pourOf(session, known);
+  const byId = new Map(session.sets.map((set) => [set.id, set]));
+  const layers = pour.sets.map((id) => byId.get(id)!);
+  const movements = [...new Set(layers.map((set) => set.exercise_id))].map((exerciseId): BlockMovement => {
+    const own = layers.filter((set) => set.exercise_id === exerciseId);
+    const record = records.find((entry) => entry.exerciseId === exerciseId) ?? null;
+    const broke = own.find((set) => record && Number(set.weight ?? 0) === record.set.weight && Number(set.reps ?? 0) === record.set.reps);
+    return {
+      exerciseId,
+      name: own[0].exercise?.name ?? 'Movement',
+      layers: own.map((set) => layers.indexOf(set)),
+      best: bestOf(own),
+      record,
+      ...(broke ? { recordLayer: layers.indexOf(broke) } : {}),
+    };
+  });
+  return { tones: pour.tones, planned: pour.total, pouredAt: pour.pouredAt, movements };
+}
+
+/** "New est. max · 222 lb", "Heaviest yet · 105 lb × 6", "Most reps yet · 14 reps". */
+export function recordWords({ kind, set }: NewRecord): string {
+  const max = kind === 'max' ? estimatedMax(set) : null;
+  if (max !== null) return `New est. max · ${formatWhole(max)} lb`;
+  return `${kind === 'reps' ? 'Most reps yet' : 'Heaviest yet'} · ${formatSet(set.weight, set.reps)}`;
+}
+
+/** What the finished block says beside a movement: the record it broke, if any, then what was done. */
+export function blockWords({ layers, best, record }: BlockMovement): { record: string | null; detail: string } {
+  const sets = `${layers.length} ${layers.length === 1 ? 'set' : 'sets'}`;
+  const bestSet = best ? formatSet(best.weight, best.reps) : null;
+  const detail = !bestSet ? sets : layers.length === 1 ? bestSet : `${sets}, best ${bestSet}`;
+  if (!record) return { record: null, detail };
+  const set = formatSet(record.set.weight, record.set.reps);
+  const words = recordWords(record);
+  // An estimated max does not name the set it came from; the other records do.
+  return { record: words, detail: !words.endsWith(set) ? `From ${set}` : set === bestSet ? sets : detail };
 }
 
 /**
  * `previous` is last time's numbers for the session, `history` each
  * movement's recent sessions and `starts` where its first-time movements
  * began (see usePreviousTargetsStore); `prior` each movement's records before
- * it (see usePriorRecordsStore).
+ * it (see usePriorRecordsStore). `layers` is the order the glass was built in
+ * (see lib/workoutGlass).
  */
 export function summarize(
   session: SessionModel,
@@ -51,6 +127,7 @@ export function summarize(
   prior: Readonly<Record<string, MovementRecords | undefined>> = {},
   history: MovementHistoryMap = {},
   starts: FirstTimeRead['starts'] = {},
+  layers?: readonly string[],
 ): FinishedSummary {
   const done = session.sets.filter((set) => set.completed);
   // Start to the last logged set, as the workout is saved, so the receipt agrees with the record and History.
@@ -71,6 +148,7 @@ export function summarize(
       best = { name: set.exercise?.name ?? 'Set', weight, reps };
     }
   }
+  const records = findNewRecords(done, prior);
   return {
     workoutId: session.workoutId,
     dayName: session.dayName,
@@ -83,7 +161,8 @@ export function summarize(
     volume,
     minutes: Math.max(1, Math.round((duration ?? 0) / 60_000)),
     best,
-    records: findNewRecords(done, prior),
+    records,
+    block: blockOf(session, records, layers),
   };
 }
 

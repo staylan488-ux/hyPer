@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatMinutes, formatSet, formatTarget } from '../native/src/lib/format';
+import { formatMinutes, formatSet, formatTarget, loggedLine, skipLabel } from '../native/src/lib/format';
 
 describe('native set and target formats', () => {
   it('writes a set with its load, and a bodyweight set by its reps', () => {
@@ -34,5 +34,22 @@ describe('native set and target formats', () => {
     expect(formatMinutes(23)).toBe('23 min');
     expect(formatMinutes(60)).toBe('1 h');
     expect(formatMinutes(65)).toBe('1 h 5 min');
+  });
+
+  it('says what a skip drops from a movement', () => {
+    expect(skipLabel(0, 4)).toBe('Skip movement');
+    expect(skipLabel(0, 1)).toBe('Skip movement');
+    expect(skipLabel(1, 4)).toBe('Skip last 3 sets');
+    expect(skipLabel(3, 4)).toBe('Skip last set');
+  });
+
+  it('says what was lifted for a movement', () => {
+    const sets = (...logged: [number | null, number][]) => logged.map(([weight, reps]) => ({ weight, reps, completed: true }));
+    expect(loggedLine([])).toBe('');
+    expect(loggedLine(sets([80, 9]))).toBe('80 lb × 9');
+    expect(loggedLine([...sets([80, 8], [80, 8], [80, 9]), { weight: 80, reps: 9, completed: false }])).toBe('80 lb × 8, 8, 9');
+    expect(loggedLine(sets([0, 12], [null, 10]))).toBe('12, 10 reps');
+    expect(loggedLine(sets([95, 8], [100, 5], [100, 6]))).toBe('3 sets, up to 100 lb × 6');
+    expect(loggedLine(sets([80, 8], [80, 8], [80, 8], [80, 8], [80, 8], [80, 7]))).toBe('6 sets, up to 80 lb × 8');
   });
 });

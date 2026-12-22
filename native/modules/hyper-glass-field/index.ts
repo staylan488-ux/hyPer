@@ -62,3 +62,31 @@ type TideProps = ViewProps & {
 export const HyperTideView = hasGlassField && requireOptionalNativeModule('HyperTide')
   ? requireNativeView<TideProps>('HyperTide')
   : null;
+
+type PourProps = ViewProps & {
+  /** One entry for each logged set, oldest first: which movement's tone it takes. */
+  tones: number[];
+  /** The layers that broke a record, from 0 at the floor: they keep a glow. */
+  lit?: number[];
+  /** The sets still to do, etched into the empty glass: which movement's tone each will take. */
+  ahead?: number[];
+  /** The layers of the whole block. */
+  total: number;
+  /** How many of them were already there when the glass was last on screen. */
+  from: number;
+  /** When the last layer has set, in seconds since 1970, or null while the rest is paused. */
+  endsAt: number | null;
+  /** Seconds left while it is paused. */
+  held: number;
+  /** The length of the whole rest, in seconds; 0 when nothing is cooling. */
+  duration: number;
+  /** Nothing is left to log: light keeps moving through the block. */
+  finished: boolean;
+  active: boolean;
+  light: boolean;
+};
+
+/** Null in an older binary: logging and resting work the same without it. */
+export const HyperPourView = hasGlassField && requireOptionalNativeModule('HyperPour')
+  ? requireNativeView<PourProps>('HyperPour')
+  : null;

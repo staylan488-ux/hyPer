@@ -26,6 +26,7 @@ import {
   useFocusStore,
   usePendingSkips,
   usePreviousNotesStore,
+  resetUpcomingTraining,
   usePreviousTargetsLookup,
   usePreviousTargetsStore,
   useSessionModel,
@@ -232,6 +233,7 @@ function AccountSyncEffects() {
       resetFuel();
       resetWeekCheckIn();
       resetTodayPlan();
+      resetUpcomingTraining();
       resetWeekFit();
       useWorkoutBarShown.setState({ shown: false });
       useFinishedStore.setState({ summary: null });

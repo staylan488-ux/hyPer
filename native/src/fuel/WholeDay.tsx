@@ -1,7 +1,7 @@
 import { useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Pressable, useWindowDimensions, View } from 'react-native';
+import { Pressable, View, type PressableProps } from 'react-native';
 import Animated, { FadeInDown, LinearTransition } from 'react-native-reanimated';
 
 import { overTargetWord } from '@/lib/fuelSummary';
@@ -9,6 +9,7 @@ import type { NutritionGoal } from '@/lib/nutritionCalculator';
 import { sumMacros, type MacroTotals } from '@/lib/nutritionMacros';
 import { BlancText } from '~/components/BlancText';
 import { MainAction, pageInset, row, Rule, tap, TextAction } from '~/components/DailyPage';
+import { DayScene, SceneTitle, useObjectSize } from '~/components/DayScene';
 import { Label } from '~/components/Label';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
@@ -22,23 +23,23 @@ import { dayPeriods, periodHours, recap } from './dayPeriods';
 const shift = LinearTransition.duration(300);
 const appear = FadeInDown.duration(275).withInitialValues({ transform: [{ translateY: 7 }] });
 
-export function FuelOverview({ scope, totals, target, protein, goal, live, expanded, toggle, log }: {
+/** The day's food in a line or two beside its orb: at the top of Fuel, where it opens the day's figures, and on Today, where it opens Fuel. */
+export function FuelOverview({ scope, totals, target, protein, goal, live, expanded = false, press, open, log }: {
   scope: string;
   totals: MacroTotals | null;
   target: number | null;
   protein?: number;
   goal?: NutritionGoal | null;
   live: boolean;
-  expanded: boolean;
-  toggle: () => void;
+  expanded?: boolean;
+  press: Pick<PressableProps, 'accessibilityLabel' | 'accessibilityState' | 'accessibilityHint' | 'accessibilityActions' | 'onAccessibilityAction'>;
+  open: () => void;
   log: () => void;
 }) {
-  const { c, dark } = useBlancTheme();
-  const { width, fontScale } = useWindowDimensions();
+  const { dark } = useBlancTheme();
   const focused = useIsFocused();
   const revision = useFuelStore((state) => state.writeRevision);
-  const large = useLargeText();
-  const size = Math.round(large ? Math.max(82, Math.min(120, width - 116 - 52 * fontScale)) : Math.min(width, 440) * 0.36);
+  const size = useObjectSize();
   const kcal = Math.round(totals?.calories ?? 0);
   const grams = Math.round(totals?.protein ?? 0);
   const remaining = target ? target - kcal : null;
@@ -63,43 +64,18 @@ export function FuelOverview({ scope, totals, target, protein, goal, live, expan
       light={!dark}
     />
   ) : null;
-  const titleSize = width < 365 || headline.length > 15 ? 20 : 23;
-  const action = <MainAction style={{ alignSelf: 'flex-start' }} title="Log food" symbol="plus" onPress={log} />;
   return (
-    <View style={[pageInset, { paddingTop: 22, paddingBottom: 25 }]}>
-      <View style={[row, { gap: 10, minHeight: size - 4 }]}>
-        <View style={{ flex: 1, gap: 16, minHeight: size - 18, justifyContent: 'space-between' }}>
-          {totals ? (
-            <Pressable
-              accessibilityRole="button" accessibilityLabel={spoken}
-              accessibilityState={{ expanded }}
-              accessibilityHint={expanded ? 'Hides daily totals and targets' : 'Shows daily totals and targets'}
-              onPress={() => tap(toggle)}
-              style={({ pressed }) => ({ minHeight: 44, opacity: pressed ? 0.6 : 1 })}>
-              <Animated.View key={headline + detail} entering={appear} style={{ gap: 5 }}>
-                <View style={[row, { gap: 6 }]}>
-                  <BlancText variant="title" size={titleSize} weight="500" style={{ flexShrink: 1, lineHeight: titleSize + 6, letterSpacing: -0.76 }}>
-                    {headline}
-                  </BlancText>
-                  <SymbolView name={expanded ? 'chevron.down' : 'chevron.right'} size={13} tintColor={c.graphite} />
-                </View>
-                <BlancText variant="secondary" tone="graphite">{detail}</BlancText>
-              </Animated.View>
-            </Pressable>
-          ) : <View style={{ minHeight: 55 }} />}
-          {!large ? action : null}
-        </View>
-        {!large && orb ? (
-          <Pressable onPress={() => tap(toggle)} accessible={false} style={{ marginRight: -3 }}>{orb}</Pressable>
-        ) : null}
-      </View>
-      {large ? (
-        <View style={[row, { flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 10 }]}>
-          {action}
-          {orb}
-        </View>
+    <DayScene
+      words={totals ? (
+        <Animated.View key={headline + detail} entering={appear} style={{ gap: 5 }}>
+          <SceneTitle symbol={expanded ? 'chevron.down' : 'chevron.right'}>{headline}</SceneTitle>
+          <BlancText variant="secondary" tone="graphite">{detail}</BlancText>
+        </Animated.View>
       ) : null}
-    </View>
+      press={{ accessibilityLabel: spoken, ...press, onPress: () => tap(open) }}
+      action={<MainAction style={{ alignSelf: 'flex-start' }} title="Log food" symbol="plus" onPress={log} />}
+      object={orb}
+    />
   );
 }
 

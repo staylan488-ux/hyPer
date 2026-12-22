@@ -241,8 +241,14 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     '~/theme/blanc': { useBlanc: () => ({}), space: { gutter: 16 }, figureLead: () => 0, restingFigure: {} },
   };
   const periods = loadNativeModule('fuel/dayPeriods.ts', dependencies);
+  const scene = loadNativeModule('components/DayScene.tsx', {
+    ...dependencies,
+    './BlancText': dependencies['~/components/BlancText'],
+    './DailyPage': dependencies['~/components/DailyPage'],
+  });
   const wholeDay = loadNativeModule('fuel/WholeDay.tsx', {
     ...dependencies,
+    '~/components/DayScene': scene,
     './dayPeriods': periods,
     './QuickPortion': { QuickPortion: () => createElement('i', { 'data-portion': true }) },
     '../../modules/hyper-glass-field': {

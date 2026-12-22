@@ -42,7 +42,7 @@ function More({ options }: { options: MenuOption[] }) {
 export function TrainMasthead({ scheduled }: { scheduled?: boolean }) {
   const early = useEarlyAccess();
   const options: MenuOption[] = [];
-  // Program and Schedule already have direct links below a planned workout.
+  // Program and Schedule have their own line at the foot of a planned workout.
   if (!scheduled) options.push({ title: 'Program', icon: 'list.bullet.rectangle', press: () => router.push('/train/program') });
   if (early) options.push({ title: 'Run', icon: 'figure.run', press: () => router.push('/run') });
   return (
@@ -57,7 +57,7 @@ export function TrainMasthead({ scheduled }: { scheduled?: boolean }) {
   );
 }
 
-export function TrainingHeader({ session, finish, rename, list, rest, showList, back, skip }: {
+export function TrainingHeader({ session, finish, rename, list, rest, showList, back }: {
   session: SessionModel;
   finish?: () => void;
   rename: () => void;
@@ -65,7 +65,6 @@ export function TrainingHeader({ session, finish, rename, list, rest, showList, 
   rest: RestTimerSession | null;
   showList: () => void;
   back: () => void;
-  skip?: () => void;
 }) {
   const current = session.current;
   const large = useLargeText();
@@ -73,11 +72,6 @@ export function TrainingHeader({ session, finish, rename, list, rest, showList, 
   options.push({ title: 'Rest timer', icon: 'timer', press: () => router.push('/rest') });
   if (current && !list) {
     options.push({ title: 'Sets, note & swap', icon: 'square.and.pencil', press: () => router.push({ pathname: '/movement', params: { id: current.movement.exerciseId } }) });
-    if (skip) {
-      const movement = current.movement;
-      const title = !movement.done ? 'Skip movement' : movement.sets.length - movement.done === 1 ? 'Skip last set' : 'End movement early';
-      options.push({ title, icon: 'forward.end', press: skip });
-    }
   }
   if (session.flexible) options.push({ title: 'Rename workout', icon: 'pencil', press: rename });
   // Drops save immediately. “Finish” here could read as finishing the reorder.

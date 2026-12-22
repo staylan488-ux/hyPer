@@ -88,6 +88,7 @@ const push = vi.fn();
 const stopRest = vi.fn();
 const startRest = vi.fn();
 const logSet = vi.fn();
+const setSkipped = vi.fn(async (..._skip: unknown[]) => { void _skip; return true; });
 
 /** Barbell Row, set 3 of 3 (or of `total`): two logged at 80 × 8, the third filled in from them. */
 function liveSession(total = 3) {
@@ -132,6 +133,22 @@ const setEntry = loadNativeModule<Record<string, unknown> & { useEffortScaleStor
   zustand: { create },
 });
 
+// The real rule for the figures a set opens with, shared with the page before the workout.
+const setDraft = loadNativeModule<Record<string, unknown>>('lib/setDraft.ts', {
+  '@/lib/setAutofill': setAutofill,
+  './setEntry': setEntry,
+  './setTargets': nativeSetTargets,
+});
+
+// The real quiet word that skips, shared by the set page and the rest after it.
+const { SkipAction } = loadNativeModule<{ SkipAction: (props: Props) => ReactNode }>('components/SkipAction.tsx', {
+  'react-native': { Pressable },
+  '~/lib/accessibility': { ...silentAccessibility, useLargeText: () => largeText },
+  '~/lib/format': format,
+  './BlancText': { BlancText: Text },
+  './DailyPage': { tap: (run: () => void) => run() },
+});
+
 // The real list row, so the Movements list's type is the row's own.
 const { Row } = loadNativeModule<{ Row: (props: Props) => ReactNode }>('components/Row.tsx', {
   'expo-symbols': { SymbolView: Empty },
@@ -143,6 +160,9 @@ const { Row } = loadNativeModule<{ Row: (props: Props) => ReactNode }>('componen
   './HoldMenu': { HoldMenu: Box, hasHoldMenu: false, menuAccessibility: () => null, showActionSheet: vi.fn() },
   './SwipeRow': { closeOpenSwipeRow: () => false, useSwipeActions: () => null },
 });
+
+// The page a workout was finished from, until its finished block is over it.
+const useLeaving = create<{ page: { session: unknown; rest: null } | null }>(() => ({ page: null }));
 
 let root: Root;
 let host: HTMLDivElement;
@@ -231,6 +251,9 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       '~/components/Label': { Label: Box },
       '~/components/LiveClock': { LiveClock: Empty },
       '~/components/PlanCard': { PlanCard: Empty },
+      '~/components/StartDay': {},
+      '~/components/SkipAction': { SkipAction },
+      '~/components/WorkoutDay': {},
       '~/components/Row': { Hairline: Empty, Row },
       '~/components/Section': { Section: Box },
       '~/components/SwipeRow': { SwipeRow: Box },
@@ -241,7 +264,7 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       '~/lib/accountData': { useAccountDay: () => '2026-11-06', useAccountRefresh: () => ({ refreshing: false, refresh: vi.fn() }) },
       '~/lib/beatLastTime': { gainOnLastTime: () => null },
       '~/lib/barTitle': { LARGE_TITLE_FOLD },
-      '~/lib/finishWorkout': { useFinishWorkout: () => ({ finish: vi.fn(), closing: false }) },
+      '~/lib/finishWorkout': { useFinishWorkout: () => ({ finish: vi.fn(), closing: false }), useLeaving },
       '~/lib/workoutBar': { useWorkoutBarShown: create(() => ({ shown: false })) },
       '~/lib/format': format,
       '~/lib/haptics': { haptics: { beat: vi.fn(), error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn() } },
@@ -251,7 +274,7 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
         errorMessage: () => '',
         renameSession: vi.fn(),
         reorderMovements: vi.fn(),
-        setSkipped: vi.fn(),
+        setSkipped,
       },
       '~/lib/rest': {
         restSecondsFor: () => 90,
@@ -271,6 +294,7 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       },
       '~/lib/sessionModel': { afterLoggedSet: () => ({ nextExerciseId: null, rest: Boolean(options.restAfterLog) }) },
       '~/lib/setEntry': setEntry,
+      '~/lib/setDraft': setDraft,
       '~/lib/setTargets': nativeSetTargets,
       '~/lib/today': { useFinishedToday: () => undefined, useTodayPlan: () => ({}) },
       '~/lib/weekFit': { useWeekFitLookup: () => undefined },
@@ -309,6 +333,7 @@ beforeEach(() => {
   stopRest.mockClear();
   startRest.mockClear();
   logSet.mockReset();
+  setSkipped.mockClear();
   pairing = {};
   note = null;
   notes = {};
@@ -533,6 +558,21 @@ describe('finishing', () => {
       everySetLogged = false;
     }
   });
+
+  it('stays up once the workout is closed, until the finished block is over it', async () => {
+    const redraw = await open();
+    const [finished, shown] = [session, host.textContent];
+    try {
+      useLeaving.setState({ page: { session: finished, rest: null } });
+      session = null as never;
+      await redraw();
+      expect(shown).toContain('Barbell Row');
+      expect(host.textContent).toBe(shown);
+    } finally {
+      session = finished;
+      act(() => useLeaving.setState({ page: null }));
+    }
+  });
 });
 
 describe('the set card under the collapsed bar', () => {
@@ -685,6 +725,28 @@ describe('adaptive set logging', () => {
     await act(async () => control('Retry').click());
     expect(logSet).toHaveBeenCalledTimes(2);
     expect(startRest).toHaveBeenCalledExactlyOnceWith('row', 's3');
+  });
+
+  it('skips what is left of the movement from the set page, saying how much goes and what stays', async () => {
+    total = 4;
+    await open({ adaptive: true, compile: true });
+    const skip = control('Skip last 2 sets');
+    expect(skip.getAttribute('aria-label')).toBe('Skip last 2 sets of Barbell Row, keeping 2 of 4');
+    await act(async () => skip.click());
+    expect(setSkipped).toHaveBeenCalledExactlyOnceWith('w1', expect.objectContaining({ exerciseId: 'row' }), true);
+    // Another movement is still up, so a rest in progress carries on for it.
+    expect(stopRest).not.toHaveBeenCalled();
+  });
+
+  it('ends the rest when the skip leaves nothing to rest for', async () => {
+    fresh = true;
+    await open({ adaptive: true });
+    setSkipped.mockImplementationOnce(async () => {
+      session = { ...session, current: null };
+      return true;
+    });
+    await act(async () => control('Skip movement').click());
+    expect(stopRest).toHaveBeenCalledTimes(1);
   });
 });
 

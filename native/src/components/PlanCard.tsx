@@ -23,7 +23,7 @@ import { useFinishedToday, type FinishedToday } from '~/lib/today';
 import { space, useBlanc } from '~/theme/blanc';
 import { openTrain } from '~/lib/openTrain';
 import { adaptive } from '~/lib/adaptive';
-import { FinishedCover, WorkoutPlan } from './DailyTraining';
+import { FinishedCover, SceneSpace, WorkoutPlan } from './DailyTraining';
 
 // Today's training in one card: a title, at most one quiet line, at most one
 // button. The shared todayHero rule (src/lib/todayModel), in few words. Shown
@@ -81,7 +81,7 @@ export function PlanCard({
     case 'loading':
     case 'resume':
       // Holds the card's place so what follows does not jump when the plan arrives.
-      return <View style={{ height: PLAN_CARD_HEIGHT, marginTop: top }} />;
+      return adaptive ? <SceneSpace /> : <View style={{ height: PLAN_CARD_HEIGHT, marginTop: top }} />;
     case 'planned': {
       const day = hero.day;
       const movements = day.exercises.length;
@@ -108,7 +108,7 @@ export function PlanCard({
       // shown from the phone's copy says "Trained today" from the first frame
       // instead (History is never kept), at the record's height, so the record
       // fills in without the card changing size.
-      if (finished === undefined && !sayDone) return <View style={{ height: RECORD_HEIGHT, marginTop: top }} />;
+      if (finished === undefined && !sayDone) return adaptive ? <SceneSpace /> : <View style={{ height: RECORD_HEIGHT, marginTop: top }} />;
       if (!finished) {
         title = 'Trained today';
         detail = next && !(adaptive && place === 'train' && upNext) ? `Next: ${next}` : null;
@@ -139,13 +139,10 @@ export function PlanCard({
   }
 
   if (adaptive) {
-    const upcoming = hero.kind === 'rest' ? upNext : null;
-    if (upcoming && place === 'train') {
-      action = { title: 'Start today', busy: starting === upcoming.id, onPress: () => void start(upcoming.id) };
-    }
+    // Train shows a day that can start as its own page (StartDay).
     return (
       <WorkoutPlan
-        day={hero.kind === 'planned' ? hero.day : upcoming ?? undefined}
+        day={hero.kind === 'planned' ? hero.day : undefined}
         next={next}
         place={place}
         title={title}
@@ -153,6 +150,7 @@ export function PlanCard({
         action={action}
         actions={actions}
         rest={hero.kind === 'rest'}
+        reading={hero.kind === 'done' && finished === undefined}
       />
     );
   }

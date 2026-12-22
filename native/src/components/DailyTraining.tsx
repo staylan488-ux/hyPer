@@ -1,24 +1,27 @@
-import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { estimatedMax } from '@/lib/movementHistory';
-import { useFinishedStore } from '~/lib/finished';
+import type { NewRecord } from '@/lib/movementHistory';
 import type { SplitDay } from '@/types';
-import { useLargeText, speak } from '~/lib/accessibility';
-import { formatClock, formatLoad, formatMinutes, formatRepRange, formatSet, formatWhole } from '~/lib/format';
-import { blockExit, rowEnter } from '~/lib/motion';
+import { speak, useLargeText } from '~/lib/accessibility';
+import { recordWords, useFinishedStore } from '~/lib/finished';
+import { formatClock, formatMinutes } from '~/lib/format';
+import { useLineup } from '~/lib/lineup';
 import { openTrain } from '~/lib/openTrain';
+import { aheadOf, pourOf } from '~/lib/pourModel';
 import { restLeft, useRestStore } from '~/lib/rest';
 import type { SessionModel } from '~/lib/session';
 import type { FinishedToday } from '~/lib/today';
 import { useBlanc } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
-import { ActionLine, between, Headline, MainAction, moveActions, pageInset, row, Rule, tap, type MoveActions } from './DailyPage';
+import { ActionLine, Headline, MainAction, moveActions, pageInset, row, tap, type MoveActions } from './DailyPage';
+import { DayScene, SceneTitle, useObjectSize } from './DayScene';
 import { useSecondClock } from './LiveClock';
+import { Glass, WorkoutGlass } from './WorkoutGlass';
+
+export { SceneSpace } from './DayScene';
 
 type Action = { title: string; accessibilityLabel?: string; onPress: () => void; busy?: boolean };
 
@@ -28,51 +31,56 @@ export function dayLine(day: Pick<SplitDay, 'exercises'>): string {
   return `${movements} ${movements === 1 ? 'movement' : 'movements'} · ${sets} ${sets === 1 ? 'set' : 'sets'}`;
 }
 
-function Cover({ label, title, detail, actions, onPress, action, live, complete, result }: {
-  label?: string;
-  title: string;
-  detail?: string | null;
-  actions?: MoveActions;
-  onPress?: () => void;
-  action?: Action | null;
-  live?: boolean;
-  complete?: boolean;
-  result?: React.ReactNode;
-}) {
+/** The same for a day as it will start: without what is skipped. */
+export function lineupLine(session: Pick<SessionModel, 'movements' | 'sets'>): string {
+  const movements = session.movements.filter((movement) => !movement.skipped).length;
+  const sets = session.sets.length;
+  return `${movements} ${movements === 1 ? 'movement' : 'movements'} · ${sets} ${sets === 1 ? 'set' : 'sets'}`;
+}
+
+function Words({ title, lines }: { title: string; lines: (Line | null)[] }) {
   const c = useBlanc();
+  const large = useLargeText();
   return (
-    <Animated.View entering={FadeIn.duration(220)} style={[pageInset, { paddingVertical: 36, gap: 18 }]}>
-      <ActionLine
-        stack={title.length > 22}
-        action={action ? (
-          <MainAction
-            {...action}
-            tone={complete ? 'neutral' : 'effort'}
-            symbol={action.title === 'Start' ? 'play.fill' : undefined}
-          />
-        ) : null}>
-        <Pressable
-          accessibilityRole={onPress ? 'button' : 'header'}
-          accessibilityLabel={speak([label, title, detail].filter(Boolean).join(', '))}
-          accessibilityHint={onPress ? complete ? 'Opens the summary' : live ? 'Opens the live workout' : 'Opens the workout' : undefined}
-          {...moveActions(actions)}
-          onPress={onPress ? () => tap(onPress) : undefined}
-          style={({ pressed }) => ({ opacity: pressed && onPress ? 0.6 : 1, gap: 7, minHeight: 44 })}>
-          {label ? (
-            <View style={row}>
-              {live ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.live }} /> : null}
-              {complete ? <SymbolView name="checkmark" size={14} tintColor={c.ink} /> : null}
-              <BlancText variant="secondary" tone="graphite" style={{ flexShrink: 1 }}>{label}</BlancText>
-            </View>
-          ) : null}
-          <View style={row}>
-            <View style={{ flexShrink: 1 }}><Headline>{title}</Headline></View>
-            {onPress && !complete && !live ? <SymbolView name="chevron.right" size={13} tintColor={c.graphite} /> : null}
-          </View>
-          {detail ? <BlancText variant="secondary" tone="graphite">{detail}</BlancText> : null}
-        </Pressable>
-      </ActionLine>
-      {result}
+    <View style={{ gap: 5 }}>
+      <SceneTitle>{title}</SceneTitle>
+      {lines.map((line) => line ? (
+        <View key={line.text} style={[row, { gap: 7 }]}>
+          {line.live && !large ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.live }} /> : null}
+          <BlancText variant="secondary" tone={line.strong ? 'ink' : 'graphite'} style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}>{line.text}</BlancText>
+        </View>
+      ) : null)}
+    </View>
+  );
+}
+
+type Line = { text: string; strong?: boolean; live?: boolean };
+
+/** Today's training: what it is and what to do next, beside the workout's glass. */
+function Scene({ title, lines, hint, actions, open, action, tone, glass }: {
+  title: string;
+  lines: (Line | null)[];
+  hint: string;
+  actions?: MoveActions;
+  open: () => void;
+  action: Action | null;
+  tone?: 'neutral' | 'effort';
+  glass: (height: number) => ReactNode;
+}) {
+  const size = useObjectSize();
+  return (
+    <Animated.View entering={FadeIn.duration(220)}>
+      <DayScene
+        words={<Words title={title} lines={lines} />}
+        press={{
+          accessibilityLabel: speak([title, ...lines.map((line) => line?.text)].filter(Boolean).join(', ')),
+          accessibilityHint: hint,
+          ...moveActions(actions),
+          onPress: () => tap(open),
+        }}
+        action={action ? <MainAction {...action} tone={tone} symbol={action.title === 'Start' ? 'play.fill' : undefined} style={{ alignSelf: 'flex-start' }} /> : null}
+        object={glass(size)}
+      />
     </Animated.View>
   );
 }
@@ -89,38 +97,23 @@ export function LiveCover({ session, title, line, action, actions }: {
   const left = restLeft(rest, now);
   const progress = session.sets.length ? ' · ' + session.doneCount + ' of ' + session.sets.length + ' sets' : '';
   return (
-    <Cover
-      live
-      label={session.dayName + progress}
-      actions={actions}
+    <Scene
       title={title}
-      detail={rest && left !== null ? (rest.status === 'paused' ? 'Paused · ' : 'Rest · ') + formatClock(left) : line}
-      onPress={openTrain}
+      lines={[
+        { text: rest && left !== null ? (rest.status === 'paused' ? 'Paused · ' : 'Rest · ') + formatClock(left) : line },
+        { text: session.dayName + progress, live: true },
+      ]}
+      hint="Opens the live workout"
+      actions={actions}
+      open={openTrain}
       action={action}
+      tone="effort"
+      glass={(height) => <WorkoutGlass today session={session} rest={rest} height={height} />}
     />
   );
 }
 
-function TrainingLink({ label, value }: { label: string; value: string }) {
-  const c = useBlanc();
-  const large = useLargeText();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={speak(label + ', ' + value)}
-      accessibilityHint="Opens Train"
-      onPress={() => tap(openTrain)}
-      style={({ pressed }) => [pageInset, between, { minHeight: 44, marginBottom: 20, opacity: pressed ? 0.6 : 1 }, large && { flexWrap: 'wrap' }]}>
-      <BlancText variant="secondary" tone="graphite">{label}</BlancText>
-      <View style={[row, { flexShrink: 1 }]}>
-        <BlancText style={{ flexShrink: 1, textAlign: large ? 'left' : 'right' }}>{value}</BlancText>
-        <SymbolView name="chevron.right" size={12} tintColor={c.graphite} />
-      </View>
-    </Pressable>
-  );
-}
-
-export function WorkoutPlan({ day, place, title, detail, action, actions, rest, next }: {
+export function WorkoutPlan({ day, place, title, detail, action, actions, rest, next, reading }: {
   day?: SplitDay;
   next: string | null;
   place: 'today' | 'train';
@@ -129,88 +122,57 @@ export function WorkoutPlan({ day, place, title, detail, action, actions, rest, 
   action: Action | null;
   actions?: MoveActions;
   rest: boolean;
+  /** A finished day whose workout is still being read: its glass comes in beside these words. */
+  reading: boolean;
 }) {
   const today = place === 'today';
-  const suffix = day ? ' · ' + day.day_name : '';
-  const when = rest && day && next?.endsWith(suffix) ? next.slice(0, -suffix.length) : null;
-  const preview = day && !today;
-  const first = today && !rest ? day?.exercises[0]?.exercise?.name : null;
-  return (
-    <>
-      <Cover
+  // As it will start: with the changes made to it on Train.
+  const session = useLineup(rest ? null : day)?.session;
+  if (today && session?.sets.length) {
+    const first = session.current?.movement.name;
+    return (
+      <Scene
+        title={title}
+        lines={[{ text: lineupLine(session) }, first ? { text: 'First up · ' + first } : null]}
+        hint="Opens the workout"
         actions={actions}
-        label={preview && rest ? when ?? 'Next workout' : undefined}
-        title={preview ? day.day_name : title}
-        detail={rest && !preview ? next : day ? dayLine(day) : detail}
-        onPress={today ? openTrain : undefined}
-        action={action && day && !rest ? { ...action, title: 'Start', accessibilityLabel: 'Start workout' } : action}
+        open={openTrain}
+        action={action && { ...action, title: 'Start', accessibilityLabel: 'Start workout' }}
+        tone="effort"
+        // Empty, with the sets to do etched into it.
+        glass={(height) => <Glass height={height} tones={[]} ahead={aheadOf(session)} total={session.sets.length} finished />}
       />
-      {first ? <TrainingLink label="First up" value={first} /> : null}
-      {preview ? <Movements day={day} /> : null}
-    </>
-  );
+    );
+  }
+  if (reading) {
+    return <Scene title={title} lines={[detail ? { text: detail } : null]} hint="Opens Train" actions={actions} open={openTrain} action={null} glass={() => null} />;
+  }
+  return <Notice title={title} detail={rest ? next : session ? lineupLine(session) : detail} action={action} actions={actions} open={today ? openTrain : undefined} />;
 }
 
-// On a completed day, checking the next session never starts it or
-// changes the schedule. The movement links still open their histories.
-export function NextWorkout({ day, next }: { day: SplitDay; next: string | null }) {
-  const [open, setOpen] = useState(false);
-  const c = useBlanc();
-  const suffix = ' · ' + day.day_name;
-  const when = next?.endsWith(suffix) ? next.slice(0, -suffix.length) : null;
+/** A day with no workout to show: rest, nothing planned yet, or a plan that could not be read. */
+function Notice({ title, detail, action, actions, open }: {
+  title: string;
+  detail?: string | null;
+  action: Action | null;
+  actions?: MoveActions;
+  open?: () => void;
+}) {
   return (
-    <View>
-      <View style={pageInset}>
-        <Rule />
+    <Animated.View entering={FadeIn.duration(220)} style={[pageInset, { paddingVertical: 36 }]}>
+      <ActionLine stack={title.length > 22} action={action ? <MainAction {...action} tone="effort" /> : null}>
         <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          onPress={() => tap(() => setOpen(!open))}
-          style={({ pressed }) => [between, { paddingVertical: 24, opacity: pressed ? 0.6 : 1 }]}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <BlancText variant="secondary" tone="graphite">{when ?? 'Next workout'}</BlancText>
-            <BlancText variant="section" weight="500">{day.day_name}</BlancText>
-            <BlancText variant="secondary" tone="graphite">{dayLine(day)}</BlancText>
-          </View>
-          <SymbolView name={open ? 'chevron.down' : 'chevron.right'} size={13} tintColor={c.graphite} />
+          accessibilityRole={open ? 'button' : 'header'}
+          accessibilityLabel={speak([title, detail].filter(Boolean).join(', '))}
+          accessibilityHint={open ? 'Opens the workout' : undefined}
+          {...moveActions(actions)}
+          onPress={open ? () => tap(open) : undefined}
+          style={({ pressed }) => ({ opacity: pressed && open ? 0.6 : 1, gap: 7, minHeight: 44 })}>
+          {open ? <SceneTitle>{title}</SceneTitle> : <Headline>{title}</Headline>}
+          {detail ? <BlancText variant="secondary" tone="graphite">{detail}</BlancText> : null}
         </Pressable>
-      </View>
-      {open ? <Animated.View entering={rowEnter} exiting={blockExit}><Movements day={day} /></Animated.View> : null}
-    </View>
-  );
-}
-
-function Movements({ day }: { day: SplitDay }) {
-  const c = useBlanc();
-  const large = useLargeText();
-  return (
-    <View style={pageInset}>
-      {day.exercises.map((item) => {
-        const name = item.exercise?.name || 'Movement';
-        const count = item.target_sets;
-        const range = formatRepRange(item.target_reps_min, item.target_reps_max);
-        const sets = count + (count === 1 ? ' set' : ' sets');
-        const line = [sets, range, item.superset_group_id ? 'Superset' : null].filter(Boolean).join(' · ');
-        return (
-          <View key={item.id}>
-            <Rule />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={speak(`${name}, ${line}`)}
-              accessibilityHint="Shows movement history"
-              onPress={() => tap(() => router.push({ pathname: '/train/exercise', params: { id: item.exercise_id, name } }))}
-              style={({ pressed }) => [between, { minHeight: 54, paddingVertical: 10, opacity: pressed ? 0.6 : 1 }]}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <BlancText>{name}</BlancText>
-                {large || item.superset_group_id ? <BlancText variant="secondary" tone="graphite">{line}</BlancText> : null}
-              </View>
-              {!large && !item.superset_group_id ? <BlancText variant="secondary" tone="graphite">{line}</BlancText> : null}
-              <SymbolView name="chevron.right" size={13} weight="medium" tintColor={c.graphite} />
-            </Pressable>
-          </View>
-        );
-      })}
-    </View>
+      </ActionLine>
+    </Animated.View>
   );
 }
 
@@ -221,39 +183,35 @@ export function FinishedCover({ record, actions, next, open }: {
   open: () => void;
 }) {
   const summary = useFinishedStore((state) => state.summary);
+  const just = summary?.workoutId === record.id && summary.sets === record.sets ? summary : null;
+  const { sets, tones } = pourOf({ sets: record.logged, flexible: false });
+  const byId = new Map(record.logged.map((set) => [set.id, set]));
   // Only claim a record if the saved set still exists after corrections.
-  const best = summary?.workoutId === record.id && summary.sets === record.sets
-    ? summary.records.find((pr) => record.logged?.some((set) =>
-      set.exercise_id === pr.exerciseId && Number(set.weight) === pr.set.weight && set.reps === pr.set.reps))
-    : null;
-  const max = best?.kind === 'max' ? estimatedMax(best.set) : null;
-  const readout = best && (max !== null ? formatWhole(max) : best.kind === 'reps' ? String(best.set.reps) : formatLoad(best.set.weight));
+  const layerOf = (pr: NewRecord) => sets.findIndex((id) => {
+    const set = byId.get(id)!;
+    return set.exercise_id === pr.exerciseId && Number(set.weight) === pr.set.weight && set.reps === pr.set.reps;
+  });
+  const records = (just?.records ?? []).map((pr) => ({ pr, layer: layerOf(pr) })).filter(({ layer }) => layer >= 0);
+  const best = records[0]?.pr;
   const count = record.sets < record.marks.length
     ? record.sets + ' of ' + record.marks.length + ' sets'
     : record.sets + (record.sets === 1 ? ' set' : ' sets');
   const minutes = record.minutes ? formatMinutes(record.minutes) : null;
   return (
-    <>
-      <Cover
-        complete
-        label="Workout complete"
-        result={best ? (
-          <View style={{ gap: 4 }}>
-            <View style={[row, { flexWrap: 'wrap' }]}>
-              <BlancText variant="secondary">{max !== null ? 'New estimated max' : best.kind === 'reps' ? 'New rep record' : 'New record'}</BlancText>
-              <BlancText variant="secondary" weight="500">{readout}</BlancText>
-              {best.kind !== 'reps' ? <BlancText variant="secondary">lb</BlancText> : null}
-            </View>
-            <BlancText variant="secondary" tone="graphite">{best.name} · {formatSet(best.set.weight, best.set.reps)}</BlancText>
-          </View>
-        ) : null}
-        actions={actions}
-        title={record.title}
-        detail={[count, minutes].filter(Boolean).join(' · ')}
-        onPress={open}
-        action={{ title: 'View summary', onPress: open }}
-      />
-      {next ? <TrainingLink label="Next workout" value={next} /> : null}
-    </>
+    <Scene
+      title={record.title}
+      lines={[
+        { text: ['Done', count, minutes].filter(Boolean).join(' · ') },
+        best ? { text: recordWords(best), strong: true } : null,
+        best ? { text: best.name } : null,
+        // On set days it already says when: "Tomorrow · Lower A".
+        next ? { text: next.includes(' · ') ? next : 'Next · ' + next } : null,
+      ]}
+      hint="Opens the summary"
+      actions={actions}
+      open={open}
+      action={{ title: 'View summary', onPress: open }}
+      glass={(height) => tones.length > 0 ? <Glass height={height} tones={tones} total={tones.length} lit={records.map(({ layer }) => layer)} finished /> : null}
+    />
   );
 }

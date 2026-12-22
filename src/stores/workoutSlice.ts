@@ -164,7 +164,11 @@ export interface WorkoutSlice {
   workoutLoadedForUserId: string | null;
 
   // Workout actions
-  startWorkout: (splitDayId: string) => Promise<Workout | null>;
+  /**
+   * Starts a program day. `items` is the day as changed before starting (order,
+   * swaps, skips, additions): saved as this workout's own plan, never the program's.
+   */
+  startWorkout: (splitDayId: string, items?: FlexiblePlanItem[]) => Promise<Workout | null>;
   startFlexibleWorkout: (dayLabel: string, templateLabel?: string | null) => Promise<Workout | null>;
   fetchCurrentWorkout: () => Promise<void>;
   fetchCurrentWorkoutDayPlan: (workoutId?: string) => Promise<void>;
@@ -289,14 +293,15 @@ export function createWorkoutSlice(
       });
     },
 
-    startWorkout: startsWorkout(async (splitDayId) => {
+    startWorkout: startsWorkout(async (splitDayId, items) => {
       const isCurrentAccount = captureAccountScope();
+      const changed = items?.length ? normalizeWorkoutPlanItems(items) : null;
       const userId = await getSessionUserId();
       if (!userId || !isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
 
       // The day's exercises depend only on the day, so they load while the
       // resume check runs. A resumed workout ignores them.
-      const splitExercisesRead = readSplitDayExercises(splitDayId);
+      const splitExercisesRead = changed ? null : readSplitDayExercises(splitDayId);
 
       // Resume the latest in-progress workout even if it started before midnight.
       const { data: existing, error: existingError } = await supabase
@@ -345,26 +350,41 @@ export function createWorkoutSlice(
 
       // Create placeholder sets for the split day's exercises and return them
       // with their exercises in one request instead of re-fetching the workout.
-      const { data: splitExercises, error: splitExercisesError } = await splitExercisesRead;
+      const { data: splitExercises, error: splitExercisesError } = (await splitExercisesRead) ?? { data: null, error: null };
+      const planned = changed
+        ? changed.filter((item) => !item.hidden).map((item) => ({ exerciseId: item.exercise_id, from: 1, to: normalizeTargetSets(item.target_sets) }))
+        : (splitExercises || []).map((se) => ({ exerciseId: se.exercise_id, from: 1, to: se.target_sets }));
 
       // Never leave a workout that is missing sets: it would resume for a day.
-      const { data: insertedSets, error: setsError } = splitExercisesError
-        ? { data: [] as WorkoutSet[], error: splitExercisesError }
-        : await insertPlaceholderSets(workout.id, (splitExercises || []).map((se) => ({
-            exerciseId: se.exercise_id,
-            from: 1,
-            to: se.target_sets,
-          })), true);
+      // One changed before starting needs its plan as well, or the changes are lost.
+      const { activeSplit, splits } = get();
+      const dayLabel = [activeSplit, ...splits].flatMap((split) => split?.days ?? []).find((day) => day.id === splitDayId)?.day_name;
+      const [{ data: insertedSets, error: setsError }, planResult] = await Promise.all([
+        splitExercisesError
+          ? { data: [] as WorkoutSet[], error: splitExercisesError }
+          : insertPlaceholderSets(workout.id, planned, true),
+        changed
+          ? supabase
+            .from('workout_day_plans')
+            .insert({ workout_id: workout.id, day_label: dayLabel || 'Workout', items: changed })
+            .select('id, workout_id, day_label, items')
+            .single()
+          : null,
+      ]);
 
-      if (setsError) {
-        console.error('Error creating workout sets:', setsError);
+      if (setsError || (planResult && (planResult.error || !planResult.data))) {
+        console.error('Error creating workout sets:', setsError ?? planResult?.error);
         await discardStartedWorkout(workout.id);
         throw new Error(START_WORKOUT_ERROR);
       }
 
       if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
       const completeWorkout: Workout = { ...(workout as Workout), sets: insertedSets };
-      set({ currentWorkout: completeWorkout, currentWorkoutDayPlan: null, workoutLoadedForUserId: userId });
+      set({
+        currentWorkout: completeWorkout,
+        currentWorkoutDayPlan: planResult?.data ? toDayPlan(planResult.data) : null,
+        workoutLoadedForUserId: userId,
+      });
       return completeWorkout;
     }),
 

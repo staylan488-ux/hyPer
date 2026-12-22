@@ -7,18 +7,21 @@ import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import type { RestTimerSession } from '@/lib/restTimer';
 import { announce, speak, spokenClock, useLargeText, useReduceMotion } from '~/lib/accessibility';
 import { formatClock, formatSet } from '~/lib/format';
+import { GLASS_HEIGHT } from '~/lib/pourModel';
 import { adjustRest, pauseRest, restLeft, resumeRest, stopRest, useRestStore } from '~/lib/rest';
 import { REST_CONTROL_EXTEND_SECONDS as step } from '~/lib/restControls';
-import type { SessionModel } from '~/lib/session';
+import type { Movement, SessionModel } from '~/lib/session';
 import { answerRestAlerts, canOfferRestAlerts, scheduleRestEndNotification } from '~/platform/restNotifications';
 import { editorial, useBlanc } from '~/theme/blanc';
 import { roleScale } from '~/theme/textSize';
 
 import { BlancText } from './BlancText';
 import { CapsuleGroup } from './Capsule';
-import { between, MainAction, pageInset, row, Rule, tap, TextAction } from './DailyPage';
+import { between, MainAction, pageInset, row, Rule, tap, TextAction, usePageHeight } from './DailyPage';
 import { useSecondClock } from './LiveClock';
 import { RollingText } from './RollingText';
+import { SkipAction } from './SkipAction';
+import { WorkoutGlass } from './WorkoutGlass';
 
 export type SetMoment = { id: string; weight: number; reps: number; text: string };
 
@@ -124,17 +127,25 @@ export function RestAdjustment({ rest, size = 'regular' }: { rest: RestTimerSess
   );
 }
 
+/** What the rest page holds besides the glass: the header, the timer with its controls, and what's next. */
+const AROUND_GLASS = 430;
+
 /** A rest belongs to the live workout, including changes from the lock screen. */
-export function RestBreak({ rest, session, next, moment, showList }: {
+export function RestBreak({ rest, session, next, moment, showList, skip }: {
   rest: RestTimerSession;
   session: SessionModel;
   next: string;
   moment: SetMoment | null;
   showList: () => void;
+  skip: (movement: Movement) => void;
 }) {
   const c = useBlanc();
   const reduced = useReduceMotion();
   const large = useLargeText();
+  const room = usePageHeight() - AROUND_GLASS;
+  // Large text needs the room, and the timer comes first.
+  const glassHeight = large ? 132 : Math.round(Math.max(116, Math.min(GLASS_HEIGHT, room)));
+  const glass = <WorkoutGlass session={session} rest={rest} height={glassHeight} />;
   const logged = rest.loggedSetId ? session.sets.find((set) => set.id === rest.loggedSetId && set.completed) : null;
   const movement = logged ? session.movements.find((item) => item.exerciseId === logged.exercise_id) : null;
   const position = logged && movement ? movement.sets.findIndex((set) => set.id === logged.id) + 1 : 0;
@@ -145,9 +156,10 @@ export function RestBreak({ rest, session, next, moment, showList }: {
   const name = current?.movement.name ?? (session.movements.length ? 'All sets logged' : 'Add a movement');
   return (
     <Animated.View exiting={FadeOut.duration(100)} style={[pageInset, { flexGrow: 1, gap: 14, paddingBottom: 12 }]}>
-      <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 20, paddingVertical: 16 }}>
+      <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: large ? 20 : 12, paddingVertical: 12 }}>
+        {large ? null : glass}
         {logged && movement ? (
-          <Animated.View entering={FadeIn.delay(reduced ? 0 : 145).duration(170)}>
+          <Animated.View entering={FadeIn.delay(reduced ? 0 : 145).duration(170)} style={{ maxWidth: '100%' }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={speak('Edit ' + movement.name + ', set ' + position + ', ' + formatSet(logged.weight, logged.reps) + ', ' + outcome)}
@@ -163,7 +175,7 @@ export function RestBreak({ rest, session, next, moment, showList }: {
         ) : null}
         <Animated.View
           entering={reduced ? FadeIn.duration(150) : FadeInDown.delay(95).duration(285)}
-          style={{ alignItems: 'center', gap: 24 }}>
+          style={{ alignItems: 'center', gap: large ? 24 : 18 }}>
           <Countdown rest={rest} />
           <View style={[row, { flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' }]}>
             <RestAdjustment rest={rest} />
@@ -174,18 +186,20 @@ export function RestBreak({ rest, session, next, moment, showList }: {
           </View>
         </Animated.View>
         <RestAlerts />
+        {large ? glass : null}
       </View>
       <Animated.View entering={FadeIn.delay(reduced ? 0 : 135).duration(195)}>
         <Rule />
-        <View style={[between, { minHeight: 100, paddingVertical: 14, columnGap: 16 }, large && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+        <View style={[between, { minHeight: 100, paddingVertical: large ? 14 : 8, columnGap: 16, alignItems: 'flex-start' }, large && { flexDirection: 'column' }]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={speak([current && 'Next', name, label, next].filter(Boolean).join(', '))}
             accessibilityHint={current ? 'Shows sets, note and swap' : 'Shows movements'}
             onPress={() => tap(current ? () => router.push({ pathname: '/movement', params: { id: current.movement.exerciseId } }) : showList)}
             style={({ pressed }) => [
-              { minHeight: 44, justifyContent: 'center', gap: 5, opacity: pressed ? 0.6 : 1 },
-              large ? { width: '100%' } : { flex: 1 },
+              { minHeight: 44, gap: 5, opacity: pressed ? 0.6 : 1 },
+              // Its first line sits level with Reorder's.
+              large ? { width: '100%' } : { flex: 1, paddingTop: 11 },
             ]}>
             <View style={row}>
               <BlancText weight="500" style={{ flexShrink: 1 }}>{current ? 'Next · ' : ''}{name}</BlancText>
@@ -194,7 +208,10 @@ export function RestBreak({ rest, session, next, moment, showList }: {
             {current ? <BlancText variant="secondary" tone="graphite">{[label, next].filter(Boolean).join(large ? '\n' : ' · ')}</BlancText> : null}
           </Pressable>
           {current ? (
-            <TextAction label={session.movements.length > 1 ? 'Reorder' : 'Workout'} symbol="list.bullet" onPress={showList} />
+            <View style={{ alignItems: large ? 'flex-start' : 'flex-end' }}>
+              <TextAction label={session.movements.length > 1 ? 'Reorder' : 'Workout'} symbol="list.bullet" onPress={showList} />
+              <SkipAction movement={current.movement} onSkip={skip} trailing />
+            </View>
           ) : null}
         </View>
       </Animated.View>

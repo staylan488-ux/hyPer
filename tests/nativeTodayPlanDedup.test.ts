@@ -533,6 +533,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
         '~/lib/records': { usePriorRecordsLookup: noop, usePriorRecordsStore: dummyStore },
         '~/lib/rest': { useRestFinish: noop, useRestLifecycle: noop, useRestPreferences: noop, useRestStore: restStore },
         '~/lib/session': {
+          resetUpcomingTraining: noop,
           useFocusStore: dummyStore,
           usePendingSkips: dummyStore,
           usePreviousNotesStore: dummyStore,

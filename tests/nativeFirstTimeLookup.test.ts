@@ -78,7 +78,9 @@ describe('the lookup for a movement with no recent history', () => {
       '@/lib/previousSetTargets': { fetchPreviousTraining, fetchPreviousMovementNotes: vi.fn() },
       '@/stores/appStore': { useAppStore: create(() => ({ currentWorkout: { id: 'live' }, activeSplit: null, splits: [], currentWorkoutDayPlan: null })) },
       '@/stores/authStore': { useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: 'me' } }) },
+      './accountData': { useWorkoutsRevision: () => 0 },
       './haptics': { haptics: {} },
+      './lineup': { programDay: () => null, resetLineup: vi.fn(), startingItems: () => undefined },
       './sessionModel': { sessionModelCache: () => () => live },
     });
     host = document.createElement('div');

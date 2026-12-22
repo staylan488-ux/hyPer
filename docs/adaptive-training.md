@@ -6,9 +6,9 @@ Both hyPer (`app.hyper.mobile`) and hyPer Native (`app.hyper.native`) use Adapti
 
 | Where | First glance | More detail |
 | --- | --- | --- |
-| Today | The workout, first movement and Start, or the current movement and Resume | The title opens Train. After training, the next session has its own line. On rest days Fuel leads unless the person has arranged the groups. |
-| Train | Start beside the plan, then the movements. During a workout, the set being logged | When the next set changes movements, Workout names the next one. After training, tap the next session to preview its movements. This never starts a workout. |
-| Rest | Saved set, countdown, next set | Tap the saved line to correct it, the clock to pause or the next lift for its sets. Reorder opens the workout list with the countdown at the top. |
+| Today | The workout's glass beside what comes first and Start, or the current movement and Resume. Tide beside the calories left and Log food. The week's workouts on a shelf | A title or its object opens Train or Fuel. After training, the block opens the summary and a line names the next session. On rest days Fuel leads unless the person has arranged the groups. |
+| Train | The first lift with its target and Start, then the rest of the day as one sentence. During a workout, the set being logged | Edit, or a tap on the sentence, opens the movements in place. Other days, Program and Schedule sit at the foot. Skip sits beside effort and Plates and says how many sets it drops. When the next set changes movements, Workout names the next one. After training, the next session is named with its movements; tapping it opens it to look at or change and never starts a workout. |
+| Rest | The workout's glass, saved set, countdown, next set | Tap the saved line to correct it, the clock to pause or the next lift for its sets. Reorder opens the workout list with the countdown at the top. Skip drops the next movement, or what is left of it, and ends the rest when nothing follows. |
 | Fuel | Tide shows calorie progress alongside the remaining calories, protein and Log food. Whole Day summarizes each part of the day. | Tap a period for its entries, the totals for targets and the week, or the date for the calendar. Older days show intake. |
 | Log food | Search, camera, barcode and Build a meal appear above up to four suggestions. | Recent and Saved open the full lists. In a meal, a checkmark removes the ingredient from the draft. Review lets you edit portions and log one entry. |
 | You | Body weight, trend and Log weight | Tap the weight or trend for history. Preferences reveals food, connections and app settings. |
@@ -23,6 +23,72 @@ Whole Day shows Late night, Evening, Afternoon and Morning in that order, skippi
 
 Late night covers local midnight through 3:59 AM. This grouping only affects the display. A snack logged to Yesterday at 12:30 AM still counts toward Yesterday, with the time preserved. There is no automatic change of diary date.
 
+## The workout's glass
+
+A workout is a block of glass, built one logged set at a time
+([WorkoutGlass](../native/src/components/WorkoutGlass.tsx),
+[pourModel](../native/src/lib/pourModel.ts) and `HyperPour` in
+native/modules/hyper-glass-field). The saved set contracts into it and pours in
+as a molten layer. That layer cools as the rest runs down, holds its heat while
+the rest is paused and has set when the time is up. Each movement has its own
+smoky tone, and layers stay in the order they were logged, even when a set is
+corrected later.
+
+The block is as tall as the sets left to do, so skipping makes it shorter and
+a workout cut short still ends whole. A flexible workout keeps room for more.
+The last set starts no rest: its layer pours on All sets logged and sets in a
+few seconds. Light then drifts through the finished block, so it stays alive
+the way Tide does.
+
+Logging never waits for the glass. Coming back to it never pours a set twice.
+It draws at the screen's full rate for a pour, slows after 15 seconds and stops
+once the glass has set or a pause has lasted 15 seconds. The finished block's
+light comes to rest after three minutes, because the screen stays on during a
+workout, and moves again when you come back. Reduce Motion shows the new layer
+in place and keeps the light still. Larger text puts the timer first. VoiceOver reads it as
+the sets done. An older binary leaves it out. `-hyperGlassStats YES` logs its
+frame rate and GPU time as `[pour]`.
+
+## Today
+
+Each part of the day is a few words and one action beside the thing being made
+([DayScene](../native/src/components/DayScene.tsx)). Fuel's own page uses the
+same layout, so an orb looks and reads the same in both places.
+
+- **Before training** the block is empty, with the sets to do etched into it in
+  each movement's tone (`ahead`, from `aheadOf`). Changes made on Train show
+  here too. A rest day, or a day with nothing planned, is only words.
+- **During a workout** the block stands at its level and cools with the rest.
+  The etching shows what is left. A set that poured on Train is not poured
+  again here.
+- **After training** the finished block stays, with its records lit while the
+  saved sets still match them.
+
+[WeekShelf](../native/src/components/WeekShelf.tsx) stands each finished
+workout on its day as a small block, taller for more sets. Those blocks are
+drawn once and then cost nothing. Today and the planned days after it keep an
+empty place; a day that passed without training shows nothing. The shelf takes
+no room until there is something to put on it. If the sets cannot be read, a
+trained day is a plain filled shape.
+
+Short phones tighten the space around each part so the week stays above the tab
+bar. Larger text puts each object under its words and leaves out the shelf.
+
+## The finished piece
+
+Finish ends on the same block ([FinishedPiece](../native/src/components/FinishedPiece.tsx)).
+If the glass was on screen, it holds still while the page fades in behind it,
+then grows into its place, closes over the sets that were never logged and
+cools. Finished from a set, or from Today, it fades in where it belongs. Train
+keeps its page up underneath until then (`useLeaving` in finishWorkout).
+
+Each movement's words sit level with its layers, first trained at the floor. A
+set that broke a record keeps a warm vein in its layer, and the line beside it
+says which record. Under the block come the targets hit, the weight lifted and
+the time. A workout left short says "5 of 9 sets", never complete. Larger text
+lists the movements under the block. Without the glass (an older binary), the
+words stand by themselves. The earlier layout keeps its receipt.
+
 ## Rest length
 
 Minus and plus change just this rest by 30 seconds. Minus dims with 30 seconds
@@ -31,11 +97,24 @@ pause or resume. To save a length for the movement, choose Rest timer from
 the workout menu. Time already rested counts toward the new length. If that
 time covers the new length, the rest is over.
 
+## Changing a workout before it starts
+
+Open the movements on Train to reorder them by hold and drag, or tap one to
+swap, skip or see its history. Add brings in another. Changes are for the next
+time that day is trained: they are kept on this phone for under a week, saved
+with the workout when it starts, and dropped if the day is edited in Program.
+Undo changes puts the day back as planned. Today shows the changed day.
+
+Start keeps the first lift and its numbers where they already are.
+
 ## Changing what comes next
 
-During rest, tap Reorder beside the next movement. Hold and drag a row to
-change this workout's order, or tap another available movement to do it next.
-Each drop saves immediately. Supersets move together. The countdown stays
+The workout's name or Workout at the foot opens the day, as does Reorder during
+rest. It is the run of movements from the page before Start: finished ones with
+what was lifted, the one up now largest, and the rest as planned. Tap a movement
+for its choices: do it now (next, while resting), swap, skip, or its sets and
+note. A finished one opens its sets. Hold and drag to change this workout's
+order. Each drop saves immediately. Supersets move together. The countdown stays
 visible and tapping it here returns to rest. When time runs out, the list
 stays open and the back button returns to the workout. Finish workout is in
 the list's menu.
@@ -44,7 +123,7 @@ the list's menu.
 
 Edit numbers in place using the iOS keyboard. Typing the first digit replaces it, Backspace clears it and leaving without typing keeps it. In Train, Next moves to reps and Cancel restores both numbers and effort from before that keyboard visit. Drag across one figure for small adjustments. VoiceOver retains native text editing. Names, searches and notes keep ordinary iOS text selection.
 
-A saved set contracts into a confirmation and the next lift rises from its preview. Reduce Motion substitutes fades. The rest timer continues when correcting a set. A failed save keeps the draft and never starts rest.
+A saved set contracts into the workout's glass and the next lift rises from its preview. Reduce Motion substitutes fades. The rest timer continues when correcting a set. A failed save keeps the draft and never starts rest.
 
 ## Simulator checks
 

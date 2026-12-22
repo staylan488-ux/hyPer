@@ -26,6 +26,9 @@ let host: HTMLDivElement;
 let buttons: Button[];
 let currentSession: SessionModel | null;
 let useFinishWorkout: (value: SessionModel | null) => { finish: () => void; closing: boolean };
+let leaving: () => { session: SessionModel; rest: unknown } | null;
+let rest: { workoutId: string; status: string } | null = null;
+const keepGlassPlace = vi.fn();
 const push = vi.fn();
 const showSummary = vi.fn();
 const deletePastWorkout = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
@@ -63,7 +66,9 @@ describe('Finish keeps the confirmed workout and account', () => {
     store.completeWorkout.mockReset().mockImplementation(async () => { store.currentWorkout = null; currentSession = null; });
     store.fetchFlexTemplates.mockReset().mockResolvedValue();
     store.removeUnloggedSets.mockReset().mockResolvedValue();
-    ({ useFinishWorkout } = loadNativeModule<{ useFinishWorkout: typeof useFinishWorkout }>('lib/finishWorkout.ts', {
+    rest = null;
+    keepGlassPlace.mockClear();
+    const module = loadNativeModule<{ useFinishWorkout: typeof useFinishWorkout; useLeaving: { getState: () => { page: ReturnType<typeof leaving> } } }>('lib/finishWorkout.ts', {
       'expo-router': { router: { push } },
       'react-native': { Keyboard: { dismiss: vi.fn() }, Alert: { alert: (_title: string, _message: string, next: Button[]) => { buttons = next; } } },
       zustand: { create },
@@ -74,11 +79,15 @@ describe('Finish keeps the confirmed workout and account', () => {
       './haptics': { haptics: { error: vi.fn(), success: vi.fn() } },
       './history': { deletePastWorkout },
       './notes': { flushNotes },
-      './rest': { stopRest: vi.fn() },
+      './rest': { stopRest: vi.fn(), useRestStore: { getState: () => ({ session: rest }) } },
+      './adaptive': { adaptive: true },
+      './workoutGlass': { keepGlassPlace, layersSeen: () => undefined },
       './session': { liveSessionModel: () => currentSession, previousHistoryFor: () => ({}), previousStartsFor: () => ({}), previousTargetsFor: () => ({}) },
       './records': { priorRecordsFor: () => ({}) },
       './sessionModel': { skippedLine: () => '' },
-    }));
+    });
+    useFinishWorkout = module.useFinishWorkout;
+    leaving = () => module.useLeaving.getState().page;
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -94,6 +103,36 @@ describe('Finish keeps the confirmed workout and account', () => {
     expect(store.completeWorkout).toHaveBeenCalledTimes(1);
     expect(showSummary).toHaveBeenCalledWith({ workoutId: 'workout-A', savedQuickStart: true });
     expect(push).toHaveBeenCalledWith('/session-done');
+  });
+
+  it('leaves the workout’s page up, rest and all, until the finished block is over it', async () => {
+    rest = { workoutId: 'workout-A', status: 'running' };
+    // Read as the summary opens: the workout is already closed by then.
+    let during: ReturnType<typeof leaving> = null;
+    push.mockImplementation(() => { during = leaving(); });
+    vi.useFakeTimers();
+    try {
+      await confirm(false);
+      expect(during).toMatchObject({ session: { workoutId: 'workout-A' }, rest });
+      expect(keepGlassPlace).toHaveBeenCalledWith('workout-A', rest);
+      vi.advanceTimersByTime(2000);
+      expect(leaving()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets go of the page when the workout could not be saved', async () => {
+    store.completeWorkout.mockRejectedValue(new Error('offline'));
+    vi.useFakeTimers();
+    try {
+      await confirm(false);
+      vi.advanceTimersByTime(2000);
+      expect(leaving()).toBeNull();
+      expect(push).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers a way out of a mistaken start without counting a workout', async () => {

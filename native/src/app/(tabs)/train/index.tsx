@@ -13,7 +13,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { heldMovement, moveMovementBlock, movementBlocks } from '@/lib/movementOrder';
 import { quickStartLine, visibleTemplateItems } from '@/lib/programSummary';
-import { getSetAutofillValues, previousSetTarget, type PreviousWorkoutSetMap } from '@/lib/setAutofill';
+import { previousSetTarget, type PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import { isBarbellMovement, offersWarmup } from '@/lib/warmupPlates';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
@@ -36,7 +36,7 @@ import { announce, screenReaderRunning, speak, spokenClock, useAnnounce, useLarg
 import { useAccountDay, useAccountRefresh } from '~/lib/accountData';
 import { gainOnLastTime } from '~/lib/beatLastTime';
 import { LARGE_TITLE_FOLD, type HeadingSpan } from '~/lib/barTitle';
-import { useFinishWorkout } from '~/lib/finishWorkout';
+import { useFinishWorkout, useLeaving } from '~/lib/finishWorkout';
 import { useWorkoutBarShown } from '~/lib/workoutBar';
 import { formatLoad, formatRepRange, formatSet, formatTarget } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
@@ -45,25 +45,29 @@ import { confirmRemoveMovement, errorMessage, renameSession, reorderMovements, s
 import { restSecondsFor, startRest, stopRest, useRestStore } from '~/lib/rest';
 import { liveSessionModel, useFocusStore, usePreviousHistory, usePreviousNotes, usePreviousStarts, usePreviousTargets, useSessionModel, useStartSession, type SessionModel } from '~/lib/session';
 import { afterLoggedSet } from '~/lib/sessionModel';
-import { chooseRpe, effortChip, isBodyweight, parseNumber, setNumbers, setWeightText, useEffortScaleStore } from '~/lib/setEntry';
+import { chooseRpe, effortChip, isBodyweight, parseNumber, setNumbers, useEffortScaleStore } from '~/lib/setEntry';
+import { suggestedDraft, type SetDraft } from '~/lib/setDraft';
 import { FIRST_TIME, firstTimeHint, isLastSet, sessionTargets, setTargetFor, targetFigures, targetLabel, targetLine, targetMoment, type SessionTargets } from '~/lib/setTargets';
 import { useFinishedToday, useTodayPlan } from '~/lib/today';
 import { useWeekFitLookup } from '~/lib/weekFit';
 import { useBarWeight } from '~/lib/warmup';
 import { useEarlyAccess } from '~/lib/earlyAccess';
 import { devScrollTrace } from '~/platform/devLaunch';
-import { DailyLink } from '~/components/DailyPage';
+import { usePageHeight } from '~/components/DailyPage';
 import { adaptive } from '~/lib/adaptive';
-import { dayLine, NextWorkout } from '~/components/DailyTraining';
+import { dayLine } from '~/components/DailyTraining';
+import { NextDay, PlanLinks, StartDay } from '~/components/StartDay';
 import { TrainMasthead, TrainingHeader } from '~/components/TrainingChrome';
-import { EffortChoices, FinishStage, WorkingSet, WorkoutStage } from '~/components/WorkoutStage';
+import { EffortChoices, FinishStage, WORKING_HEIGHT, WorkingSet, WorkoutStage } from '~/components/WorkoutStage';
 import { WorkoutNumbers, type SetField } from '~/components/WorkoutNumbers';
+import { SkipAction } from '~/components/SkipAction';
+import { WorkoutDay } from '~/components/WorkoutDay';
 import { RestBreak, toggleRest, type SetMoment } from '~/components/RestBreak';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 type Current = NonNullable<SessionModel['current']>;
 type Movement = SessionModel['movements'][number];
-type Draft = { weight: string; reps: string; rpe: number | null };
+type Draft = SetDraft;
 type SetDrafts = Record<string, Draft | undefined>;
 const draftKey = (set: Current['set']) => `${set.exercise_id}:${set.id}`;
 /** The last saved set, when it reached its target or, with no target, beat last time. */
@@ -121,30 +125,6 @@ async function runCatching<T>(work: () => Promise<T>): Promise<{ ok: true; value
   }
 }
 
-/**
- * The set's target when it has one (src/lib/setTargets). Otherwise the shared
- * src/lib/setAutofill rule: set 1 starts from last workout's set 1, later
- * sets from the latest set logged in this workout. Numbers already saved on
- * the set always win.
- */
-function suggestedDraft(current: Current, previous: PreviousWorkoutSetMap, targets: SessionTargets, bodyweight: boolean): Draft {
-  const autofill = getSetAutofillValues({
-    exerciseId: current.movement.exerciseId,
-    setNumber: current.set.set_number,
-    currentExerciseSets: current.movement.sets,
-    previousWorkoutSetsByExercise: previous,
-  });
-  const target = setTargetFor(current.set, current.movement.sets, targets);
-  // RPE is never carried from last time or the set before: a carried value
-  // saved as if the person rated the set, and the targets read RPE.
-  const rpe = current.set.rpe;
-  return {
-    weight: setWeightText(current.set.weight ?? target?.weight ?? autofill?.weight, bodyweight),
-    reps: current.set.reps !== null ? String(current.set.reps) : target ? String(target.reps) : (autofill?.reps ?? ''),
-    rpe: rpe !== null && rpe !== undefined && Number.isFinite(rpe) ? rpe : null,
-  };
-}
-
 /** A field's value isn't last time's figure (or the field is empty), so last time's caption under it says something new. */
 function differsFromLast(text: string, last: number): boolean {
   const value = parseNumber(text);
@@ -193,7 +173,9 @@ function logScrollTrace(offsetY: number) {
 }
 
 export default function TrainScreen() {
-  const session = useSessionModel();
+  const live = useSessionModel();
+  // Just finished: it stays up until its finished block has faded in over it.
+  const session = useLeaving(({ page }) => live ?? page?.session ?? null);
   if (!session) return <StartWorkout />;
   // Open on the first set immediately. Switching movements still fades in.
   return (
@@ -254,7 +236,9 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   const [editing, setEditing] = useState<'weight' | 'reps' | null>(null);
   const [list, setList] = useState(false);
   const [logging, setLogging] = useState(false);
-  const rest = useRestStore((state) => adaptive && state.session?.workoutId === session.workoutId && state.session.status !== 'completed' ? state.session : null);
+  const timer = useRestStore((state) => adaptive && state.session?.workoutId === session.workoutId && state.session.status !== 'completed' ? state.session : null);
+  const lastRest = useLeaving(({ page }) => (page?.session.workoutId === session.workoutId ? page.rest : null));
+  const rest = timer ?? lastRest;
   const chooseMovement = useCallback((id: string) => {
     focus(id);
     setList(false);
@@ -310,6 +294,8 @@ function LiveWorkout({ session }: { session: SessionModel }) {
         setUndo((latest) => (latest?.key === key ? null : latest));
         if (wasCurrent && useFocusStore.getState().exerciseId === null) focus(movement.exerciseId);
       });
+      // The skip shows at once. With nothing left to rest for, the finish page comes up, not a countdown to nothing.
+      if (adaptive && !liveSessionModel()?.current) stopRest();
     },
     [currentId, focus, workoutId],
   );
@@ -458,7 +444,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
       onLogging={setLogging}
     />
   ) : null;
-  const movements = session.movements.length > 0 ? (
+  const movements = !adaptive && session.movements.length > 0 ? (
     <WorkoutMovementList
       drafts={drafts}
       workoutId={workoutId}
@@ -471,7 +457,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
       targets={targets}
       onSkip={skip}
       onBringBack={bringBack}
-      onFocus={adaptive ? chooseMovement : focus}
+      onFocus={focus}
     />
   ) : null;
   const undoBar = (
@@ -489,9 +475,11 @@ function LiveWorkout({ session }: { session: SessionModel }) {
       Keyboard.dismiss();
       setList(true);
     };
-    const next = rest && current
+    // The figures the set up now opens with, for the rest before it and the day's list.
+    const opening = (rest || list) && current
       ? drafts.getState()[draftKey(current.set)] ?? suggestedDraft(current, previous, targets, isBodyweight(current.set.exercise))
       : null;
+    const next = opening ? formatSet(parseNumber(opening.weight), parseNumber(opening.reps)) : '';
     const savedMoment = beat ? <BeatLine key={beat.key} text={beat.text} mark={beat.mark} /> : null;
     return (
       <>
@@ -510,7 +498,6 @@ function LiveWorkout({ session }: { session: SessionModel }) {
                 back={() => setList(false)}
                 finish={finishOnCard && !list && !rest ? undefined : finish}
                 rename={() => renameWorkout(workoutId, dayName)}
-                skip={current && !rest ? () => skip(current.movement) : undefined}
               />
             }
             showList={showList}
@@ -520,15 +507,28 @@ function LiveWorkout({ session }: { session: SessionModel }) {
             cancel={() => setCardRef.current?.cancel()}>
             {list ? (
               <Animated.View entering={FadeIn.duration(180)}>
-                {movements ?? <Capsule title="Add your first movement" fill onPress={addMovement} style={{ margin: 16 }} />}
+                {session.movements.length > 0 ? (
+                  <WorkoutDay
+                    session={session}
+                    resting={!!rest}
+                    next={next}
+                    drafts={drafts.getState()}
+                    previous={previous}
+                    targets={targets}
+                    onChoose={chooseMovement}
+                    onSkip={skip}
+                    onBringBack={(movement) => bringBack(movement, false)}
+                  />
+                ) : <Capsule title="Add your first movement" fill onPress={addMovement} style={{ margin: 16 }} />}
               </Animated.View>
             ) : rest ? (
               <RestBreak
                 rest={rest}
                 session={session}
                 moment={beat}
-                next={next ? formatSet(parseNumber(next.weight), parseNumber(next.reps)) : ''}
+                next={next}
                 showList={showList}
+                skip={skip}
               />
             ) : editor ?? (
               <FinishStage session={session} message={savedMoment} closing={closing} finish={finish} add={addMovement} />
@@ -891,6 +891,7 @@ function CurrentSetCard({
     const cue = note || (showTargetLine && target?.why.kind !== 'repeat' ? targetText : null);
     return (
       <WorkingSet
+        first={session.doneCount === 0}
         name={current.movement.name}
         line={line}
         spoken={speak([current.movement.name, line, targetText].filter(Boolean).join(', '))}
@@ -945,6 +946,7 @@ function CurrentSetCard({
               <SymbolView name="chevron.down" size={10} tintColor={c.graphite} />
             </Pressable>
             {helper ? <Pressable style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }} accessibilityRole="button"  accessibilityLabel={helper === 'Warm-up' ? 'Warm-up sets' : `Plates for ${weight} pounds`} onPress={openHelper}><BlancText variant="secondary" tone="graphite">{helper}</BlancText></Pressable> : null}
+            <SkipAction movement={current.movement} onSkip={onSkip} />
           </>
         )}
         message={failed || blocked ? (
@@ -1214,7 +1216,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
     if (reordering) return;
     const ids = moveMovementBlock(blocks, key, index);
     setReordering(true);
-    const result = await runCatching(() => reorderMovements(workoutId, ids, adaptive));
+    const result = await runCatching(() => reorderMovements(workoutId, ids));
     if (result.ok) {
       announce(spoken);
     } else {
@@ -1354,7 +1356,7 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
   };
 
   return (
-    <Section title="Movements" note={adaptive && blocks.length > 1 ? 'Hold\u00a0and\u00a0drag' : undefined}>
+    <Section title="Movements">
       {/* Hold a movement to lift it and drag it into place; hold and let
           go for its sets, note and swap. */}
       <Label>
@@ -1774,7 +1776,9 @@ function StartPlanned() {
   const { starting, start } = useStartSession();
   const plan = useTodayPlan();
   const header = useStartHeader('Train');
-  const [other, setOther] = useState(false);
+  // Another day looked at in place of today's: nothing starts until Start.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const height = usePageHeight() - 12;
   const { refreshing, refresh } = useAccountRefresh();
   // The account's day, as the card below: the week moves on with it overnight.
   const dayKey = useAccountDay((state) => state.dayKey);
@@ -1790,40 +1794,67 @@ function StartPlanned() {
         ? 'Finishing a different day shifts the sessions after it.'
         : 'Finishing a different day moves the next session on from it.';
   // The day the card above offers, or shows as done today, is not offered again.
-  const planned = plan.hero.kind === 'planned' ? plan.hero.day.id
-    : adaptive && plan.hero.kind === 'rest' ? plan.upNext?.id : null;
+  const planned = plan.hero.kind === 'planned' ? plan.hero.day.id : null;
   const finished = useFinishedToday(plan.hero.kind === 'done');
   // While the plan, or History's read of today's workout, loads the list waits,
   // so a day is never offered and then taken back.
   const holding = plan.hero.kind === 'loading' || (plan.hero.kind === 'done' && finished === undefined);
   const otherDays = split && !holding ? split.days.filter((day) => day.id !== planned && day.id !== finished?.splitDayId) : [];
 
+  if (adaptive) {
+    const offered = plan.hero.kind === 'planned' ? plan.hero.day : plan.hero.kind === 'rest' ? plan.upNext : null;
+    const other = split && !holding && chosen !== offered?.id ? split.days.find((day) => day.id === chosen) ?? null : null;
+    const day = other ?? offered;
+    const resting = !other && plan.hero.kind === 'rest';
+    return (
+      <>
+        {header}
+        <TabScroll masthead restoreTabsOnExit refresh={{ refreshing, refresh }}>
+          {/* The page fills the screen, with the plan's own links at its foot. */}
+          <View style={{ minHeight: height }}>
+            <TrainMasthead scheduled={Boolean(split)} />
+            {day ? (
+              // As tall as the working set's page, so its first lift sits where Start puts it.
+              <View style={{ minHeight: Math.min(height, WORKING_HEIGHT) - 60 }}>
+                <StartDay
+                  key={day.id}
+                  day={day}
+                  // "Tomorrow · Upper A" on a rest day; the day alone when it is today's.
+                  label={resting && plan.next ? plan.next : day.day_name}
+                  action={resting ? 'Start today' : 'Start'}
+                  note={other ? otherNote : null}
+                  back={other ? { title: offered ? `Back to ${offered.day_name}` : 'Back', onPress: () => setChosen(null) } : null}
+                />
+              </View>
+            ) : (
+              <View style={{ flexGrow: 1 }}>
+                <PlanCard hero={plan.hero} next={plan.next} upNext={plan.upNext} fixedDays={plan.schedule?.mode === 'fixed'} place="train" seeded={plan.seeded} />
+                {plan.hero.kind === 'done' && plan.upNext ? <NextDay key={plan.upNext.id} day={plan.upNext} when={nextWhen(plan)} /> : null}
+              </View>
+            )}
+            <View style={{ flexGrow: 1 }} />
+            {split ? <PlanLinks days={holding ? [] : split.days} shown={day?.id ?? null} planned={planned} choose={setChosen} /> : null}
+          </View>
+        </TabScroll>
+      </>
+    );
+  }
+
   return (
     <>
       {header}
-      <TabScroll masthead={adaptive} restoreTabsOnExit={adaptive} refresh={{ refreshing, refresh }}>
-        {adaptive ? <TrainMasthead scheduled={Boolean(split)} /> : null}
+      <TabScroll refresh={{ refreshing, refresh }}>
         {/* Without a program the card below says so. */}
-        {split && !adaptive ? (
+        {split ? (
           <BlancText variant="secondary" tone="graphite" style={{ marginHorizontal: space.gutter, marginTop: 2 }}>
-            {[split.name, week && week >= 1 ? `week ${week}` : null, adaptive && plan.hero.kind === 'rest' && plan.upNext ? 'Rest day' : null].filter(Boolean).join(' · ')}
+            {[split.name, week && week >= 1 ? `week ${week}` : null].filter(Boolean).join(' · ')}
           </BlancText>
         ) : null}
         <PlanCard hero={plan.hero} next={plan.next} upNext={plan.upNext} fixedDays={plan.schedule?.mode === 'fixed'} place="train" seeded={plan.seeded} />
-        {adaptive && plan.hero.kind === 'done' && plan.upNext ? (
-          <NextWorkout key={plan.upNext.id} day={plan.upNext} next={plan.schedule?.mode === 'fixed' ? plan.next : null} />
-        ) : null}
-        {adaptive && split ? (
-          <Animated.View layout={rowLayout} style={{ marginTop: plan.hero.kind === 'done' ? 0 : 22 }}>
-            <DailyLink title="Program" value={split.name} onPress={() => router.push('/train/program')} />
-            <DailyLink title="Schedule" value={week && week >= 1 ? 'Week ' + week : undefined} onPress={() => router.push('/schedule')} />
-            {otherDays.length > 0 ? <DailyLink title="Other days" expanded={other} onPress={() => setOther(!other)} /> : null}
-          </Animated.View>
-        ) : null}
-        {otherDays.length > 0 && (!adaptive || other) ? (
+        {otherDays.length > 0 ? (
           // Arrives with the card's fade, once its rows are known.
           <Animated.View entering={FadeIn.duration(220)}>
-            <Alternatives>
+            <Section page title="Other days">
               <Label>
                 {otherDays.map((day, index) => {
                   const startButton = (
@@ -1849,7 +1880,7 @@ function StartPlanned() {
                 })}
               </Label>
               {otherNote ? <FormNote>{otherNote}</FormNote> : null}
-            </Alternatives>
+            </Section>
           </Animated.View>
         ) : null}
       </TabScroll>
@@ -1857,8 +1888,10 @@ function StartPlanned() {
   );
 }
 
-function Alternatives({ children }: { children: React.ReactNode }) {
-  return adaptive ? <View>{children}</View> : <Section page title="Other days">{children}</Section>;
+/** When the next session is, on a fixed schedule: in order promises only which one it is. */
+function nextWhen(plan: Pick<ReturnType<typeof useTodayPlan>, 'next' | 'upNext' | 'schedule'>): string | null {
+  const suffix = plan.upNext ? ` · ${plan.upNext.day_name}` : '';
+  return plan.schedule?.mode === 'fixed' && suffix && plan.next?.endsWith(suffix) ? plan.next.slice(0, -suffix.length) : null;
 }
 
 const FLEX_NAME_LIMIT = 40;

@@ -140,7 +140,8 @@ export async function fetchPreviousSetTargets(input: PreviousTrainingQuery): Pro
 
 type PreviousTrainingQuery = {
   userId: string;
-  workoutId: string;
+  /** The workout to leave out; null before one starts. */
+  workoutId: string | null;
   date: string;
   beforeCreatedAt?: string | null;
   exerciseIds: string[];
@@ -163,8 +164,8 @@ export async function fetchPreviousTraining({ userId, workoutId, date, beforeCre
     .from('workouts')
     .select('id, date')
     .eq('user_id', userId)
-    .lte('date', date)
-    .neq('id', workoutId);
+    .lte('date', date);
+  if (workoutId !== null) query = query.neq('id', workoutId);
   if (beforeCreatedAt === null) query = query.lt('date', date);
   else if (beforeCreatedAt !== undefined) query = query.lt('created_at', beforeCreatedAt);
   const { data: completedWorkouts, error: workoutsError } = await query

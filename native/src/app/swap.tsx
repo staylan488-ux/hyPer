@@ -9,13 +9,15 @@ import { PROGRAM_PICKER_TITLES, pickerTargetFor, type ProgramPickMode } from '@/
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/appStore';
 import { useSplitEditStore } from '@/stores/splitEditStore';
-import type { Exercise } from '@/types';
+import type { Exercise, SplitDay } from '@/types';
 import { ExercisePicker } from '~/components/ExercisePicker';
 import { ToggleRow } from '~/components/Form';
 import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { editPastWorkout, useHistoryStore } from '~/lib/history';
+import { changeLineup, lineupOf, programDay } from '~/lib/lineup';
+import { withAdded, withSwap } from '~/lib/lineupModel';
 import { addMovement, addSupersetPartner, errorMessage, swapMovement } from '~/lib/movement';
 import { useSessionModel, type Movement, type SessionModel } from '~/lib/session';
 import { programExerciseIds, sessionMovementSets, weekFitFor } from '~/lib/weekFit';
@@ -84,12 +86,78 @@ async function pickInWorkout(session: SessionModel, mode: PickMode, movement: Mo
  * workout instead, as History does.
  */
 export default function PickExerciseSheet() {
-  const params = useLocalSearchParams<{ id?: string; mode?: string; workout?: string; program?: string; day?: string; from?: string }>();
+  const params = useLocalSearchParams<{ id?: string; mode?: string; workout?: string; program?: string; day?: string; from?: string; lineup?: string }>();
   if (params.program && params.day) {
     const mode: ProgramPickMode = params.program === 'swap' || params.program === 'superset' ? params.program : 'add';
     return <ProgramPick mode={mode} dayId={params.day} exerciseId={params.id} />;
   }
+  if (params.lineup) return <LineupPick dayId={params.lineup} exerciseId={params.mode === 'add' ? undefined : params.id} />;
   return <WorkoutPick params={params} />;
+}
+
+/** Saves an exercise typed in by hand, then makes the change to the day; the reason it failed, or null. */
+async function pickForLineup(day: SplitDay, exerciseId: string | undefined, exercise: Exercise): Promise<unknown> {
+  try {
+    const ready = await ensureLibraryExercise(exercise);
+    changeLineup(day, (items) => (exerciseId ? withSwap(items, day, exerciseId, ready) : withAdded(items, ready)), ready);
+    return null;
+  } catch (error) {
+    return error ?? new Error('Try again.');
+  }
+}
+
+/**
+ * A swap or an addition to a day before it starts, for that workout only. It
+ * is kept on this phone and saved with the workout when it starts.
+ */
+function LineupPick({ dayId, exerciseId }: { dayId: string; exerciseId?: string }) {
+  const copy = COPY[exerciseId ? 'swap' : 'add'];
+  // Read once: the list must not change under the finger as the pick lands.
+  const [target] = useState(() => {
+    const day = programDay(dayId);
+    if (!day) return null;
+    const { movements } = lineupOf(day);
+    const movement = movements.find((entry) => entry.exerciseId === exerciseId) ?? null;
+    return { day, movement, exclude: new Set(movements.map((entry) => entry.exerciseId)) };
+  });
+  const [created, setCreated] = useState<Exercise[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const leave = useLeaveGuard(busy !== null, undefined, { busy: true });
+  if (!target || (exerciseId && !target.movement)) return null;
+  const { day, movement, exclude } = target;
+  const source = movement?.sets[0]?.exercise ?? null;
+
+  const choose = async (exercise: Exercise) => {
+    if (busy) return;
+    if (isPendingExerciseId(exercise.id)) {
+      setCreated((current) => (current.some((entry) => entry.id === exercise.id) ? current : [exercise, ...current]));
+    }
+    setBusy(exercise.id);
+    const failure = await pickForLineup(day, exerciseId, exercise);
+    if (failure) {
+      haptics.error();
+      setBusy(null);
+      Alert.alert(copy.failed, errorMessage(failure, copy.fallback));
+      return;
+    }
+    haptics.success();
+    announce(`${copy.done} ${exercise.name}`);
+    leave();
+  };
+
+  return (
+    <ExercisePicker
+      title={copy.title}
+      subtitle={movement ? `Replacing ${movement.name}` : 'For this workout only'}
+      initialMuscle={source?.muscle_group}
+      replacing={source}
+      exclude={exclude}
+      extras={created}
+      allowCustom
+      busyId={busy}
+      onPick={(exercise) => void choose(exercise)}
+    />
+  );
 }
 
 function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout?: string; from?: string } }) {

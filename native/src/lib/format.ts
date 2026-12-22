@@ -61,3 +61,31 @@ export function formatMinutes(minutes: number): string {
   const m = minutes % 60;
   return h === 0 ? `${m} min` : m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
+
+/** What Skip drops from a movement: all of it, or the sets not logged yet. */
+export function skipLabel(done: number, total: number): string {
+  if (done === 0) return 'Skip movement';
+  const left = total - done;
+  return left === 1 ? 'Skip last set' : `Skip last ${left} sets`;
+}
+
+/**
+ * What was lifted for a movement: "80 lb × 8, 8, 9" at one weight, "12, 10, 8
+ * reps" with no load. Changing weights, or more sets than read at a glance,
+ * give the count and the heaviest: "4 sets, up to 100 lb × 5".
+ */
+export function loggedLine(sets: readonly { weight: number | null; reps: number | null; completed: boolean }[]): string {
+  const done = sets.filter((set) => set.completed);
+  if (done.length === 0) return '';
+  if (done.length === 1) return formatSet(done[0].weight, done[0].reps);
+  const load = done[0].weight ?? 0;
+  if (done.length <= 5 && done.every((set) => (set.weight ?? 0) === load && finite(set.reps))) {
+    const reps = done.map((set) => set.reps).join(', ');
+    return load > 0 ? `${formatLoad(load)} lb × ${reps}` : `${reps} reps`;
+  }
+  const top = done.reduce((best, set) => {
+    const [a, b] = [set.weight ?? 0, best.weight ?? 0];
+    return a > b || (a === b && (set.reps ?? 0) > (best.reps ?? 0)) ? set : best;
+  });
+  return `${done.length} sets, up to ${formatSet(top.weight, top.reps)}`;
+}

@@ -448,7 +448,8 @@ export default function FuelScreen() {
                 goal={goal}
                 live={live}
                 expanded={expanded}
-                toggle={() => setExpandedDay(expanded ? null : selected)}
+                press={{ accessibilityState: { expanded }, accessibilityHint: expanded ? 'Hides daily totals and targets' : 'Shows daily totals and targets' }}
+                open={() => setExpandedDay(expanded ? null : selected)}
                 log={() => logFood(selected)}
               />
             ) : null}
