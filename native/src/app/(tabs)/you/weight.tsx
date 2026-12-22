@@ -20,6 +20,7 @@ import { measuredLabel, WeighInRows } from '~/components/WeighInRows';
 import { WeightChart } from '~/components/WeightChart';
 import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
+import { adaptive } from '~/lib/adaptive';
 import { haptics } from '~/lib/haptics';
 import { figureLayout, rowLayout } from '~/lib/motion';
 import { bodyWeightLine, weightRangeSummary } from '~/lib/weightRate';
@@ -50,8 +51,8 @@ function removeWeighIn(entry: BodyWeightMeasurement) {
 
 /**
  * Body weight: the latest weigh-in, the smoothed trend over a month, three
- * months, six, a year or everything, and the weigh-ins before the latest,
- * which lead to every one.
+ * months, six, a year or everything, and the way to every weigh-in. The
+ * previous layout lists the ones before the latest here as well.
  */
 export default function WeightScreen() {
   const history = useWeightStore((state) => state.history);
@@ -237,7 +238,7 @@ export default function WeightScreen() {
         ) : null}
 
         {/* All weigh-ins is always offered: the latest one's row, and its Delete, are there now. Row plays the tap's haptic itself. */}
-        {latest ? (
+        {latest && !adaptive ? (
           <Animated.View layout={rowLayout}>
             {recent.length > 0 ? (
               <Section title="Recent">
@@ -260,6 +261,13 @@ export default function WeightScreen() {
         {/* Slides up with the list as a weigh-in leaves it. */}
         <Animated.View layout={rowLayout}>
           <Label style={{ marginTop: space.section }}>
+            {/* The chart shows the recent ones; one of them is looked up, or deleted, among them all. */}
+            {latest && adaptive ? (
+              <>
+                <Row title="All weigh-ins" chevron onPress={() => router.push('/you/weigh-ins')} />
+                <Hairline />
+              </>
+            ) : null}
             <UnitRow unit={unit} />
             <Hairline />
             <Row title="Apple Health" value={health ? 'On' : 'Off'} chevron onPress={() => router.push('/you/connections')} />
@@ -286,7 +294,7 @@ function UnitRow({ unit }: { unit: WeightUnit }) {
           ? { alignItems: 'flex-start', minHeight: 60, paddingVertical: 12, paddingLeft: 18, paddingRight: 16, gap: 8 }
           : { flexDirection: 'row', alignItems: 'center', minHeight: 60, paddingLeft: 18, paddingRight: 16, gap: 12 }
       }>
-      <BlancText variant="bodyStrong" style={large ? undefined : { flex: 1 }}>
+      <BlancText variant={adaptive ? 'body' : 'bodyStrong'} style={large ? undefined : { flex: 1 }}>
         Units
       </BlancText>
       {/* The chart range's segmented control, at the row's trailing edge: the host gives

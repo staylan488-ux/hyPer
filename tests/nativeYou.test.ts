@@ -820,6 +820,8 @@ type SectionListSeen = {
 };
 type SwipeSeen = { name: string; actions: Array<{ label: string; destructive?: boolean; onPress: () => void }> };
 type Seen = {
+  /** The Adaptive layout, instead of the previous one. */
+  adaptive?: boolean;
   charts?: ChartProps[];
   rows?: RowSeen[];
   pickers?: PickerSeen[];
@@ -975,6 +977,7 @@ function weightScreenImports(you: YouModule, seen: Seen) {
     '~/components/WeighInRows': weighInRows,
     '~/components/WeightChart': { WeightChart: (props: ChartProps) => { seen.charts?.push(props); return null; } },
     '~/lib/accountData': { useCurrentDayKey: clockKey },
+    '~/lib/adaptive': { adaptive: seen.adaptive ?? false },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/haptics': { haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() } },
     '~/lib/motion': motion,
@@ -1300,13 +1303,13 @@ describe("Body weight's Recent", () => {
   const listed = (rows: RowSeen[]) => [...new Set(rows.filter((row) => row.accessibilityLabel?.includes(' lb, ')).map((row) => row.accessibilityLabel))];
   const three = () => [weighIn('w3', 81, at(5, 8)), weighIn('w2', 80.5, at(4, 8)), weighIn('w1', 80, at(3, 8))];
 
-  async function open(entries: ReturnType<typeof weighIn>[]) {
+  async function open(entries: ReturnType<typeof weighIn>[], adaptive = false) {
     clock.key = '2026-11-05';
     const { harness, you } = youWeights();
     harness.getAllBodyWeights.mockResolvedValue(entries);
     const rows: RowSeen[] = [];
     const sections: NonNullable<Seen['sections']> = [];
-    const Screen = loadWeightScreen(you, { rows, sections });
+    const Screen = loadWeightScreen(you, { rows, sections, adaptive });
     const page = await mount(createElement(Screen));
     rows.length = 0;
     sections.length = 0;
@@ -1323,6 +1326,19 @@ describe("Body weight's Recent", () => {
     expect(sections.map((section) => section.title)).toContain('Recent');
     // Everything fits in Recent, but the latest weigh-in's row (and its Delete) is in All weigh-ins.
     expect(rows.some((row) => row.title === 'All weigh-ins')).toBe(true);
+  });
+
+  it('is left to All weigh-ins in the Adaptive layout, where the chart already shows the recent ones', async () => {
+    const { rows, sections, page } = await open(three(), true);
+    expect(page.textContent).toContain('Today, 8:00 AM');
+    expect(sections.map((section) => section.title)).not.toContain('Recent');
+    expect(listed(rows)).toEqual([]);
+    expect(rows.map((row) => row.title)).toEqual(['All weigh-ins', 'Apple Health']);
+  });
+
+  it('offers no weigh-ins to open in the Adaptive layout until there is one', async () => {
+    const { rows } = await open([], true);
+    expect(rows.map((row) => row.title)).toEqual(['Apple Health']);
   });
 
   it('is left out with only one weigh-in, while All weigh-ins still opens it', async () => {

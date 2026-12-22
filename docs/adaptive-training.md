@@ -159,6 +159,11 @@ weigh-in just logged flares and moves it to its new shape. With one weigh-in it
 lies level and lit, with none level and cold. The previous layout and older
 binaries keep the small chart.
 
+Body weight is the latest weigh-in, its chart and three rows: All weigh-ins,
+Units and Apple Health. It doesn't list the recent ones again, since the chart
+shows them and All weigh-ins holds them all. A mistyped one is deleted by
+holding the latest, or by swiping it in All weigh-ins.
+
 ## Program
 
 It opens on the day that is up next, as a block of glass: a layer for every set
