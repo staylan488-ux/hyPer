@@ -23,6 +23,19 @@ Whole Day shows Late night, Evening, Afternoon and Morning in that order, skippi
 
 Late night covers local midnight through 3:59 AM. This grouping only affects the display. A snack logged to Yesterday at 12:30 AM still counts toward Yesterday, with the time preserved. There is no automatic change of diary date.
 
+## Tide
+
+Tide is the day's calories in the same smoked glass as the workout's block. The
+food logged last glows at the surface and the heat soaks down through the
+layers under it as the day fills, so a fuller orb is a hotter one. The whole
+orb is lit just before the target, and reaching it presses the P into the glass
+for a moment. Its fire (`ember` in
+[TideShaders](../native/modules/hyper-glass-field/ios/TideShaders.swift)) is a
+deeper version of the block's in
+[PourShaders](../native/modules/hyper-glass-field/ios/PourShaders.swift): a set
+glows for seconds, the orb all day. Avoid white or silver bands turning in the
+red, which made the orb look like a peppermint.
+
 ## The workout's glass
 
 A workout is a block of glass, built one logged set at a time
