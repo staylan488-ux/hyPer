@@ -5,12 +5,12 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 type Option = { options: string[]; cancelButtonIndex: number; destructiveButtonIndex: number };
 type Page = { config: Option; choose: (index: number) => void };
 type Choices = {
-  presentChoices: (options: Option, choose: Page['choose']) => void;
+  presentChoices: (options: Option, choose: Page['choose'], over?: boolean) => void;
   currentChoices: () => Page | undefined;
   resolveChoices: (page: Page, index?: number) => void;
 };
 
-function open() {
+function open(over?: boolean) {
   const push = vi.fn();
   const showActionSheetWithOptions = vi.fn();
   const module = loadNativeModule<Choices>('lib/choices.ts', {
@@ -19,7 +19,7 @@ function open() {
     'react-native': { Keyboard: { dismiss: vi.fn() }, ActionSheetIOS: { showActionSheetWithOptions } },
   });
   const choose = vi.fn();
-  module.presentChoices({ options: ['Save', 'Delete', 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: 1 }, choose);
+  module.presentChoices({ options: ['Save', 'Delete', 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: 1 }, choose, over);
   const page = module.currentChoices()!;
   return { module, page, choose, push, showActionSheetWithOptions };
 }
@@ -33,6 +33,10 @@ describe('Adaptive choice pages', () => {
     module.resolveChoices(page, 1);
     expect(choose).toHaveBeenCalledExactlyOnceWith(0);
     expect(module.currentChoices()).toBeUndefined();
+  });
+
+  it('says when it is asked over a full-screen page, which would otherwise cover it', () => {
+    expect(open(true).push).toHaveBeenCalledWith('/choices?over=1');
   });
 
   it('treats swipe-back as Cancel and never dispatches the destructive choice', () => {

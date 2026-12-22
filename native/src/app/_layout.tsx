@@ -73,6 +73,9 @@ void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 type SheetDetents = NativeStackNavigationOptions['sheetAllowedDetents'];
 
+/** A choice asked for over a full-screen page (lib/choices). */
+const openedOver = (params: unknown) => Boolean((params as { over?: string } | undefined)?.over);
+
 export default function RootLayout() {
   return (
     <BlancThemeProvider>
@@ -123,10 +126,16 @@ function RootShell() {
             that are no longer allowed and index sends you to the right one. */}
         <Stack
           screenOptions={{ headerShown: false }}
-          screenLayout={({ children, route }) => isEditorPage(route.name) ? <EditorPage>{children}</EditorPage> : children}>
+          screenLayout={({ children, route }) => isEditorPage(route.name) ? <EditorPage over={openedOver(route.params)}>{children}</EditorPage> : children}>
           <Stack.Screen name="index" />
           <Stack.Protected guard={adaptive}>
-            <Stack.Screen name="choices" options={editor('choices', [1])} />
+            <Stack.Screen
+              name="choices"
+              options={({ route }) => ({
+                ...editor('choices', [1]),
+                ...(openedOver(route.params) ? { presentation: 'fullScreenModal' } : null),
+              })}
+            />
           </Stack.Protected>
           <Stack.Protected guard={screen === 'app'}>
             <Stack.Screen name="(tabs)" options={{ contentStyle: { backgroundColor: 'transparent' } }} />

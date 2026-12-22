@@ -249,6 +249,31 @@ take no taps and drop a hold already under way: one that got through offered to
 delete another day's workout. With Reduce Motion the two fade. Older binaries
 and the old layout keep the calendar and its list.
 
+## Run
+
+Before a run, the way ahead is a path of glass. A long run is one unbroken path
+with your last run's distance beside it. Splits cut it into stones, each as long
+as its split, and every length is in one row over Start: 100, 200, 400, 1600, a
+distance you type, or By hand, where only the first stone is cut because you cut
+the rest as you go. Light drifts through the glass and now and then a glint sets
+off down it.
+
+Start sends heat up the path from your feet, and the run's numbers come in over
+it. The clock starts with the tap, not with the numbers. An interrupted run lies
+whole and still warm at your feet, and Resume sends the heat on from there. With
+Reduce Motion, VoiceOver or large text the numbers come at once. What stops a
+run from starting, location being off or a distance that can't be a split, is
+said under the title and the path moves down to make room. During a run and
+after it, the pages are as they were.
+
+HyperPathView draws the path, and only marches through the glass between where a
+line of sight enters and leaves it, which keeps it as light as the other pieces.
+runPath.ts holds where it stands and what the page says, runSetup.ts what a run
+is set up with (shared with the old layout, which older binaries keep), and
+RunAhead.tsx the page. The page covers the screen, so a choice asked from it is
+presented with `presentChoices(…, true)`; without that it opens underneath,
+where nobody can see it.
+
 ## Rest length
 
 Minus and plus change just this rest by 30 seconds. Minus dims with 30 seconds

@@ -152,6 +152,27 @@ export async function fetchActivitySessionsByMonth(month: Date): Promise<Activit
   return (data || []) as ActivitySession[];
 }
 
+/** How far the latest run with a distance went, in metres; null without one. Throws when it can't be read. */
+export async function fetchLastRunDistance(): Promise<number | null> {
+  const userId = await getSessionUserId();
+  if (!userId) return null;
+
+  const { data, error } = await supabase
+    .from('activity_sessions')
+    .select('distance_m')
+    .eq('user_id', userId)
+    .in('activity_type', ['run', 'interval_run', 'sprint_session'])
+    .is('dismissed_at', null)
+    .gt('distance_m', 0)
+    .order('date', { ascending: false })
+    .order('started_at', { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data ? Number(data.distance_m) : null;
+}
+
 export async function createActivitySession(input: ActivitySessionInput): Promise<ActivitySession | null> {
   const userId = await getSessionUserId();
   if (!userId) return null;

@@ -46,6 +46,19 @@ let root: Root;
 let host: HTMLDivElement;
 
 async function renderRunScreen() {
+  const haptics = { error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn() };
+  const useRunTracker = { createSimulatedSource: vi.fn(), useRunTracker: () => tracker };
+  const NativeRun = { requestPermissions, syncLiveActivity: vi.fn(async () => undefined) };
+  const runSetup = loadNativeModule<Record<string, unknown>>('lib/runSetup.ts', {
+    'react-native': { Alert: { alert: vi.fn() } },
+    '@/hooks/useRunTracker': useRunTracker,
+    '@/lib/gpsScenarios': { gpsScenarios: [] },
+    '@/lib/nativeBridge': { NativeRun },
+    '@/lib/runDisplay': runDisplay,
+    '~/platform/previewFlag': { isPreviewActive: () => false },
+    './accessibility': silentAccessibility,
+    './haptics': { haptics },
+  });
   const { default: RunScreen } = loadNativeModule<{ default: () => ReactNode }>('app/run.tsx', {
     '~/lib/adaptive': { adaptive: false },
     '~/lib/choices': { presentChoices: vi.fn() },
@@ -54,7 +67,6 @@ async function renderRunScreen() {
     'date-fns': { format: () => '', parseISO, startOfMonth },
     'expo-router': { router },
     'react-native': {
-      ActionSheetIOS: { showActionSheetWithOptions: vi.fn() },
       Alert: { alert: vi.fn() },
       Linking: { openSettings },
       Pressable: box,
@@ -66,15 +78,15 @@ async function renderRunScreen() {
     'react-native-reanimated': {
       default: { View: box },
       Easing: { linear: () => 0 },
+      ReduceMotion: {},
       useAnimatedStyle: () => ({}),
       useSharedValue: (value: number) => ({ value }),
       withTiming: (value: number) => value,
     },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
-    '@/hooks/useRunTracker': { createSimulatedSource: vi.fn(), useRunTracker: () => tracker },
+    '@/hooks/useRunTracker': useRunTracker,
     '@/lib/activitySessions': activitySessions,
-    '@/lib/gpsScenarios': { gpsScenarios: [] },
-    '@/lib/nativeBridge': { NativeRun: { requestPermissions, syncLiveActivity: vi.fn(async () => undefined) } },
+    '@/lib/nativeBridge': { NativeRun },
     '@/lib/runDisplay': runDisplay,
     '@/lib/runTracker': runTracker,
     '@/stores/appStore': { useAppStore: { getState: () => ({ saveTrackedRun }) } },
@@ -83,15 +95,17 @@ async function renderRunScreen() {
       Capsule: ({ title, onPress }: { title: string; onPress?: () => void }) => createElement('button', { onClick: onPress }, title),
     },
     '~/components/Form': { FieldRow: () => null, FormNote: ({ children }: { children?: ReactNode }) => createElement('p', null, children) },
-    '~/components/GlassButton': { GlassButton: () => null },
     '~/components/Label': { Label: box },
     '~/components/Row': { Hairline: () => null, Row: () => null },
+    '~/components/RunAhead': { RunAhead: () => null },
+    '~/components/RunTopBar': { closeRun: () => router.dismiss(), RunTopBar: () => null },
     '~/components/Section': { Section: box },
     '~/lib/accessibility': silentAccessibility,
-    '~/lib/haptics': { haptics: { error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn() } },
+    '~/lib/haptics': { haptics },
     '~/lib/history': { loadHistoryMonth, selectHistoryDay },
     '~/lib/launchLink': launchLink,
-    '~/platform/previewFlag': { isPreviewActive: () => false },
+    '~/lib/runSetup': runSetup,
+    '../../modules/hyper-glass-field': { HyperPathView: null },
     '~/theme/blanc': { space: { gutter: 16, inset: 16 }, useBlanc: () => ({}) },
   });
   await act(async () => { root.render(createElement(RunScreen)); });

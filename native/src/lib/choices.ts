@@ -6,12 +6,13 @@ import { adaptive } from './adaptive';
 type Request = { config: ActionSheetIOSOptions; choose: (index: number) => void };
 let request: Request | undefined;
 
-export function presentChoices(config: ActionSheetIOSOptions, choose: Request['choose']) {
+/** `over`: asked from a full-screen page (a run), which an ordinary page would open underneath. */
+export function presentChoices(config: ActionSheetIOSOptions, choose: Request['choose'], over = false) {
   if (!adaptive) return ActionSheetIOS.showActionSheetWithOptions(config, choose);
   if (request) return;
   Keyboard.dismiss();
   request = { config, choose };
-  router.push('/choices');
+  router.push(over ? '/choices?over=1' : '/choices');
 }
 
 export function currentChoices() {

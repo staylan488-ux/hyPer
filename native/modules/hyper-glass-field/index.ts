@@ -216,3 +216,22 @@ type SharesProps = ViewProps & {
 export const HyperSharesView = hasGlassField && requireOptionalNativeModule('HyperShares')
   ? requireNativeView<SharesProps>('HyperShares')
   : null;
+
+type PathProps = ViewProps & {
+  /** How long a stone is along the path (native/src/lib/runPath.ts). */
+  stone: number;
+  /** 0 whole, 1 cut into stones all the way, 2 with only the first cut made. */
+  cut: 0 | 1 | 2;
+  /** 0 cold, 1 still warm underfoot, 2 heat runs off along it. */
+  heat: 0 | 1 | 2;
+  /** The horizon and where it fades out underfoot, from the top of this view, and how near things look, in points. */
+  stage: number[];
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the segmented control and its menu stand in. */
+export const HyperPathView = hasGlassField && requireOptionalNativeModule('HyperPath')
+  ? requireNativeView<PathProps>('HyperPath')
+  : null;
