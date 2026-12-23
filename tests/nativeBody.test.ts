@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { movementsLine, trainedTodayLine } from '@/lib/muscleProgress';
 import { shapesDigest } from '../native/scripts/bake-body.mjs';
 import { BODY_MUSCLES, FIGURE, GLASS_FIGURE, REGIONS } from '../native/src/lib/anatomy';
-import { BODY_BOX, bodyGlass, bodyMuscleAt, glassShare, warmthOf } from '../native/src/lib/bodyGlass';
+import { BODY_BOX, bodyGlass, bodyMuscleAt, glassShare, trainedToday, warmthOf } from '../native/src/lib/bodyGlass';
 
 const at = (hour: number, day = 21) => new Date(2026, 11, day, hour).getTime();
 const iso = (hour: number, day = 21) => new Date(at(hour, day)).toISOString();
@@ -41,6 +41,13 @@ describe("Progress's glass body", () => {
     expect(warmthOf(iso(9), at(13))).toBeGreaterThan(warmthOf(iso(9), at(16)));
     expect(warmthOf(iso(7), at(23))).toBe(0.3);
     expect(warmthOf(iso(20), at(9, 22))).toBe(0);
+    // Yesterday's late-night sets (23:00) cool to 0 past midnight even within 10 hours, aligned with trainedToday.
+    expect(trainedToday(iso(23, 21), at(1, 22))).toBe(false);
+    expect(warmthOf(iso(23, 21), at(1, 22))).toBe(0);
+    expect(warmthOf(iso(23, 21), at(6, 22))).toBe(0);
+    // A live late-night set finished after midnight today (00:15) stays warm today.
+    expect(trainedToday(new Date(2026, 11, 22, 0, 15).toISOString(), at(8, 22))).toBe(true);
+    expect(warmthOf(new Date(2026, 11, 22, 0, 15).toISOString(), at(8, 22))).toBeGreaterThanOrEqual(0.3);
     expect(warmthOf(undefined, at(9))).toBe(0);
     expect(warmthOf('not a time', at(9))).toBe(0);
     // A phone clock a little behind the server's.

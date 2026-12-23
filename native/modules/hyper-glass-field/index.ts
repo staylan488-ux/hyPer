@@ -55,6 +55,7 @@ type TideProps = ViewProps & {
   revision: number;
   active: boolean;
   light: boolean;
+  contrast?: boolean;
   expanded: boolean;
 };
 
@@ -84,6 +85,7 @@ type PourProps = ViewProps & {
   finished: boolean;
   active: boolean;
   light: boolean;
+  contrast?: boolean;
 };
 
 /** Null in an older binary: logging and resting work the same without it. */
@@ -136,6 +138,8 @@ type TrendProps = ViewProps & {
   marks: number[];
   /** Whether there is a reading at all: without one the glass lies cold. */
   lit: boolean;
+  /** Increments only when a brand-new weigh-in is saved, triggering the flare. */
+  revision?: number;
   active: boolean;
   light: boolean;
   contrast: boolean;

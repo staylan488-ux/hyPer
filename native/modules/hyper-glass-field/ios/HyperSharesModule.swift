@@ -33,6 +33,7 @@ final class HyperSharesView: LiveGlassView {
   private var lit = SIMD3<Double>()
   /// The layers rock when they are moved, and come to rest.
   private var sway = 0.0, swaySpeed = 0.0, tops = SIMD3<Double>(repeating: -1)
+  private var topsFor: SIMD3<Double>?
 
   override var pen: GlassPen? { loaded }
   override var resting: Float { 30 }
@@ -50,18 +51,8 @@ final class HyperSharesView: LiveGlassView {
     if next != .zero { goal = next } else if goal != .zero { goal = .zero }
   }
 
-  /// How high glass stands in an orb when it takes up this much of its face, from -1 to 1.
-  private static func height(_ share: Double) -> Double {
-    var low = -1.0, high = 1.0
-    for _ in 0..<26 {
-      let h = (low + high) / 2
-      if (h * (1 - h * h).squareRoot() + asin(h)) / .pi + 0.5 < share { low = h } else { high = h }
-    }
-    return (low + high) / 2
-  }
-
   override func frame(_ dt: Double, still: Bool, size: CGSize) -> (moving: Bool, draw: (CAMetalLayer) -> Void)? {
-    guard let pen = loaded, orb.count == 3 else { return nil }
+    guard let pen = loaded, orb.count == 3, orb.allSatisfy(\.isFinite), orb[2] > 0 else { return nil }
     let wanted = SIMD3<Double>((0..<3).map { chosen < 0 ? 0 : chosen == 3 ? 0.35 : chosen == $0 ? 1 : -1 })
     let brim = goal == .zero ? 0.0 : 1
     var moving = false
@@ -85,10 +76,16 @@ final class HyperSharesView: LiveGlassView {
       if abs(wanted - lit).max() < 0.004 { lit = wanted } else { moving = true }
       if abs(sway) + abs(swaySpeed) * 0.1 < 0.004 { (sway, swaySpeed) = (0, 0) } else { moving = true }
     }
-    let part = shown * min(1, max(0, full)), all = part.x + part.y + part.z
-    tops = SIMD3(all > 0.998 ? 1.2 : all < 0.002 ? -1.2 : Self.height(all), Self.height(part.z + part.y), Self.height(part.z))
-    if part.z + part.y < 0.001 { tops.y = -1.2 }
-    if part.z < 0.001 { tops.z = -1.2 }
+    let part = shown * min(1, max(0, full))
+    if topsFor != part {
+      let all = part.x + part.y + part.z
+      tops = SIMD3(
+        all > 0.998 ? 1.2 : all < 0.002 ? -1.2 : orbFillHeight(all),
+        part.z + part.y < 0.001 ? -1.2 : orbFillHeight(part.z + part.y),
+        part.z < 0.001 ? -1.2 : orbFillHeight(part.z)
+      )
+      topsFor = part
+    }
 
     let scale = Double(traitCollection.displayScale)
     let uniforms = [orb[0] * scale, orb[1] * scale, orb[2] * scale, scale, clock, light ? 1 : 0, contrast ? 1 : 0, min(0.6, max(-0.6, sway))].map { Float($0) }

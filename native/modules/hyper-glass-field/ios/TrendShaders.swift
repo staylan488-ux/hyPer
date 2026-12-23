@@ -111,12 +111,15 @@ fragment float4 trendFragment(float4 position [[position]],
   if(light)c=over(c,mix(float3(.30,.31,.33),float3(.98,.52,.24),heat),sat(edge)*(.55+.45*heat)*mix(.25,1.,after));
   else c.rgb+=mix(float3(.74,.80,.88),float3(1.,.80,.62),heat)*edge*((.40+.60*heat+.30*v.contrast)*flick*mix(.10,1.,after)+.10);
   // The weigh-ins it was drawn from, fainter the older they are.
-  float q=u*(v.count-1.);
-  int near=int(round(q));
-  for(int i=max(0,near-1);i<=min(int(v.count)-1,near+1);i++){
-    float r=length(p-float2(float(i)/max(1.,v.count-1.)*v.ends*size.x,days[i].mark));
-    float dot=smoothstep(1.55,.55,r)*days[i].has*(.30+.70*sat(u))*(.40+.35*v.contrast);
-    if(dot>.001)c=over(c,mix(light&&body<.5?float3(.24,.24,.25):float3(.72,.76,.82),float3(1.,.82,.66),light&&body<.5?0.:sat(u*u)*v.glow),dot);
+  // A single weigh-in is already marked by the bright tip at v.ends.
+  if(v.count>1.5){
+    float q=u*(v.count-1.);
+    int near=int(round(q));
+    for(int i=max(0,near-1);i<=min(int(v.count)-1,near+1);i++){
+      float r=length(p-float2(float(i)/max(1.,v.count-1.)*v.ends*size.x,days[i].mark));
+      float dot=smoothstep(1.55,.55,r)*days[i].has*(.30+.70*sat(u))*(.40+.35*v.contrast);
+      if(dot>.001)c=over(c,mix(light&&body<.5?float3(.24,.24,.25):float3(.72,.76,.82),float3(1.,.82,.66),light&&body<.5?0.:sat(u*u)*v.glow),dot);
+    }
   }
   // The latest of them.
   c=over(c,float3(1.,.95,.89),sat(bell(far,2.9*(1.+.5*v.flare))*1.35)*v.glow);

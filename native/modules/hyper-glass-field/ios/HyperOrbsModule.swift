@@ -31,6 +31,8 @@ final class HyperOrbsView: LiveGlassView {
   private var loaded: GlassPen?
   /// Level, ember, red and quiet for each day, on their way to what the page says.
   private var shown: [SIMD4<Double>] = []
+  /// Cached circular-area heights for `shown[i].x`, avoiding per-frame binary searches at rest.
+  private var heights: [Float] = [], heightsFor: [Double] = []
   /// Since the row was first seen: the days fill one after another.
   private var seen: Double?
 
@@ -51,8 +53,11 @@ final class HyperOrbsView: LiveGlassView {
       shown = goal.map { SIMD4(0, 0, $0.z, $0.w) }
       seen = nil
     }
-    // They wait for the row to be properly in sight, above what floats at the foot of the page.
-    if seen == nil, let window, convert(bounds, to: window).maxY < window.bounds.height - 110 { seen = clock }
+    // Pour once the row's midpoint enters the visible safe area above the tab bar.
+    if seen == nil, let window {
+      let rect = convert(bounds, to: window)
+      if rect.midY < window.bounds.height - window.safeAreaInsets.bottom - 49 { seen = clock }
+    }
     let age = seen.map { clock - $0 } ?? -1
     var moving = false
     for index in shown.indices where shown[index] != goal[index] {
@@ -62,9 +67,18 @@ final class HyperOrbsView: LiveGlassView {
       let left = goal[index] - shown[index]
       if max(abs(left.x), abs(left.y), abs(left.w)) < 0.003 { shown[index] = goal[index] } else if seen != nil || left.w != 0 { moving = true }
     }
+    if heightsFor.count != shown.count {
+      heightsFor = Array(repeating: -1, count: shown.count)
+      heights = Array(repeating: -1.02, count: shown.count)
+    }
+    for index in shown.indices where heightsFor[index] != shown[index].x {
+      let level = shown[index].x
+      heightsFor[index] = level
+      heights[index] = Float(level <= 0 ? -1.02 : level >= 1 ? 1.02 : orbFillHeight(level))
+    }
     let scale = Double(traitCollection.displayScale)
     let uniforms = [size.width, size.height, Double(levels.count), gap * scale, clock, light ? 1 : 0, contrast ? 1 : 0].map { Float($0) }
-    let orbs = shown.map { SIMD4<Float>($0) }
+    let orbs = shown.indices.map { SIMD4<Float>(heights[$0], Float(shown[$0].y), Float(shown[$0].z), Float(shown[$0].w)) }
     return (moving, { pen.draw($0, uniforms: uniforms, each: orbs) })
   }
 }

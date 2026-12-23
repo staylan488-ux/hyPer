@@ -19,6 +19,7 @@ public class HyperPourModule: Module {
       Prop("finished") { (v: HyperPourView, value: Bool) in v.finished = value }
       Prop("active") { (v: HyperPourView, value: Bool) in v.active = value }
       Prop("light") { (v: HyperPourView, value: Bool) in v.light = value }
+      Prop("contrast") { (v: HyperPourView, value: Bool) in v.contrast = value }
       OnViewDidUpdateProps { (view: HyperPourView) in view.update() }
     }
   }
@@ -98,7 +99,7 @@ final class HyperPourView: ExpoView {
   var cooling = Cooling()
   /// Nothing left to log: light moves through the block, so it never looks switched off.
   var finished = false
-  var active = false, light = false
+  var active = false, light = false, contrast = false
 
   private let surface = GlassMetalView()
   private var renderer: PourRenderer?
@@ -119,6 +120,10 @@ final class HyperPourView: ExpoView {
   private var kept = 0.0
   private var drawing = false
   private var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
+  private var hasDrawableSize: Bool {
+    let size = surface.metalLayer.drawableSize
+    return size.width > 0 && size.height > 0
+  }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -134,6 +139,7 @@ final class HyperPourView: ExpoView {
     center.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(update), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    center.addObserver(self, selector: #selector(powerChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
     PourRenderer.worker.async { [weak self] in
       guard let renderer = PourRenderer.shared else { return }
       DispatchQueue.main.async { [weak self] in
@@ -142,6 +148,10 @@ final class HyperPourView: ExpoView {
         self?.update()
       }
     }
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
   }
 
   override func layoutSubviews() {
@@ -160,6 +170,7 @@ final class HyperPourView: ExpoView {
 
   @objc private func suspend() { foreground = false; update() }
   @objc private func resume() { foreground = true; update() }
+  @objc private func powerChanged() { DispatchQueue.main.async { [weak self] in self?.update() } }
 
   private func stop() {
     link?.invalidate()
@@ -169,7 +180,7 @@ final class HyperPourView: ExpoView {
   }
 
   @objc func update() {
-    guard active, foreground, window != nil, renderer != nil, !bounds.isEmpty else {
+    guard active, foreground, window != nil, renderer != nil, !bounds.isEmpty, hasDrawableSize else {
       driftFrom = nil
       stop()
       return
@@ -198,28 +209,37 @@ final class HyperPourView: ExpoView {
   }
 
   /// The pour runs at the display's own rate. As the glass thickens it moves less and needs fewer frames.
-  private func pace(_ now: Double, _ heat: Double) {
+  private func pace(_ now: Double, _ heat: Double, _ easing: Bool = false) {
     let glint = cooling.glint(Date().timeIntervalSince1970)
     let next: Float = reduced ? 10
       : ProcessInfo.processInfo.isLowPowerModeEnabled ? 30
       : pouring != nil ? 120
-      : now < livelyUntil || (glint > 0 && glint < 1) ? 60 : heat > 0.35 || finished ? 30 : 20
+      : easing || now < livelyUntil || (glint > 0 && glint < 1) ? 60 : heat > 0.35 || finished ? 30 : 20
     guard next != rate else { return }
     rate = next
     link?.preferredFrameRateRange = CAFrameRateRange(minimum: min(10, next), maximum: next, preferred: next)
   }
 
+  private func paceOffscreen() {
+    guard rate != 10 else { return }
+    rate = 10
+    link?.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 10, preferred: 10)
+  }
+
   @objc private func tick(_ display: CADisplayLink) {
-    guard let window, convert(bounds, to: window).intersects(window.bounds) else {
+    guard let window, convert(bounds, to: window).intersects(window.bounds.inset(by: UIEdgeInsets(top: window.safeAreaInsets.top, left: 0, bottom: 0, right: 0))) else {
       previous = 0
+      paceOffscreen()
       return
     }
     render(display.targetTimestamp)
   }
 
   private func render(_ now: Double) {
-    guard let renderer, !drawing else { return }
-    let dt = previous > 0 ? min(0.1, max(0, now - previous)) : 0
+    let metal = surface.metalLayer
+    guard let renderer, !drawing, metal.drawableSize.width > 0, metal.drawableSize.height > 0 else { return }
+    // After resting, step with a normal frame interval instead of 0 so skipped movements ease smoothly.
+    let dt = previous > 0 ? min(0.1, max(0, now - previous)) : (shownTotal != nil ? 1.0 / 60.0 : 0)
     previous = now
     var frame = Pouring.Frame(level: shown ?? 0)
     if let pouring {
@@ -232,11 +252,13 @@ final class HyperPourView: ExpoView {
     }
     // Time added to a rest warms the layer again, and a skipped movement makes the block shorter. Neither jumps.
     func follow(_ value: Double?, _ target: Double, _ pace: Double) -> Double {
-      guard let value, dt > 0, !reduced else { return target }
+      guard let value, !reduced else { return target }
+      guard dt > 0 else { return value }
       return value + (target - value) * (1 - exp(-dt * pace))
     }
     let wall = Date().timeIntervalSince1970
-    let heat = follow(shownHeat, cooling.heat(wall), 3.4), whole = follow(shownTotal, max(total, Double(tones.count)), 6)
+    let targetHeat = cooling.heat(wall), targetTotal = max(total, Double(tones.count))
+    let heat = follow(shownHeat, targetHeat, 3.4), whole = follow(shownTotal, targetTotal, 6)
     shownHeat = heat
     shownTotal = whole
     let settled = pausedAt.map { min(1, max(0, (now - $0 - 12) / 3)) } ?? 0
@@ -247,15 +269,15 @@ final class HyperPourView: ExpoView {
     // The last layer sets first, then the records light up.
     if lit.isEmpty { kept = 0 } else if reduced { kept = 1 } else if heat < 0.3 { kept = min(1, kept + dt / 1.6) }
     // Between sets, glass that has set is still. It draws again when a set or the rest changes.
-    let cold = cooling.heat(wall) == 0 && heat < 0.004 && (cooling.endsAt == nil || cooling.left(wall) == 0)
-    if pouring == nil, abs(whole - max(total, Double(tones.count))) < 0.004, (cold && ebb == 1) || settled == 1 { stop() } else { pace(now, heat) }
-    let size = surface.metalLayer.drawableSize
+    let cold = targetHeat == 0 && heat < 0.004 && (cooling.endsAt == nil || cooling.left(wall) == 0)
+    let easing = abs(whole - targetTotal) >= 0.004 || abs(heat - targetHeat) >= 0.004
+    if pouring == nil, abs(whole - max(total, Double(tones.count))) < 0.004, (cold && ebb == 1) || settled == 1 { stop() } else { pace(now, heat, easing) }
+    let size = metal.drawableSize
     let values = [size.width, size.height, clock, frame.level, max(whole, frame.level), molten, heat * frame.lit, frame.slosh,
-                  frame.threadTop, frame.threadFoot, light ? 1 : 0, reduced ? 0 : cooling.glint(wall), drift, kept * kept * (3 - 2 * kept), ahead.isEmpty ? 0 : 1].map { Float($0) }
+                  frame.threadTop, frame.threadFoot, light ? 1 : 0, reduced ? 0 : cooling.glint(wall), drift, kept * kept * (3 - 2 * kept), ahead.isEmpty ? 0 : 1, contrast ? 1 : 0].map { Float($0) }
     let coming = ahead.prefix(HyperPourModule.layers - tones.count)
     var colors = tones + coming + [UInt8](repeating: 0, count: HyperPourModule.layers - tones.count - coming.count)
     for layer in lit where tones.indices.contains(layer) { colors[layer] |= 128 }
-    let metal = surface.metalLayer
     drawing = true
     PourRenderer.worker.async { [weak self, colors] in
       renderer.draw(metal, uniforms: values, tones: colors)

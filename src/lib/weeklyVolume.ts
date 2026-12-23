@@ -59,11 +59,17 @@ export function computeWeeklyVolume(workouts: WeeklyVolumeWorkoutRow[]): MuscleV
   });
 }
 
-/** Whether a set was logged as it was done: on its workout's day, or after midnight in a late one. A past workout filled in later was not. */
+/** Late night ends at 04:00 local (00:00–03:59), matching docs/adaptive-training.md. */
+const LATE_NIGHT_END_HOUR = 4;
+
+/** Whether a set was logged as it was done: on its workout's day, or before 04:00 after midnight in a late one. A past workout filled in later was not. */
 function loggedLive(date: string | undefined, completedAt: string | null | undefined): boolean {
   if (!date || !completedAt) return false;
-  const after = differenceInCalendarDays(parseISO(completedAt), parseISO(date));
-  return after === 0 || after === 1;
+  const completed = parseISO(completedAt);
+  const workoutDay = parseISO(date);
+  if (Number.isNaN(completed.getTime()) || Number.isNaN(workoutDay.getTime())) return false;
+  const after = differenceInCalendarDays(completed, workoutDay);
+  return after === 0 || (after === 1 && completed.getHours() < LATE_NIGHT_END_HOUR);
 }
 
 /** A week's volume list as counts per muscle. */

@@ -10,7 +10,7 @@ vertex float4 tideVertex(uint i [[vertex_id]]) {
 }
 
 struct Tide {
-  float sizePx, time, progress, height, surge, rock, seal, pulse, lightMode, age;
+  float sizePx, time, progress, height, surge, rock, seal, pulse, lightMode, age, contrast;
   texture2d<float> glyph;
 
 
@@ -124,11 +124,12 @@ struct Tide {
     float glint=bell(a-2.04,.41)+.78*bell(a+.64,.32);
     float curve=sin(x*3.42+y*1.78+t*.61)*.12+.057*sin(y*5.09-x*4.4-t*.75);
     float eta=.075*sin(5.*x+t*1.41+y*1.7)+.037*cos(7.64*x-.8*t-3.2*y);
+    float hi=sat(contrast);
     float3 voidColor=mix(float3(.039,.042,.05),float3(.867,.867,.846),lightMode);
     float3 air=voidColor+(.039+.033*y+.023*sin(2.6*x))*r*r;
     air+=.07*bell(.8*y-.5*x-.83,.17)*r;
-    air+=.09*bell(edge-.011,.009+w);
-    air-=float3(.052)*bell(edge-.046,.034);
+    air+=(.09+mix(.14,-.27,lightMode)*hi)*bell(edge-.011,.009+w);
+    air-=float3(.052+mix(.02,.16,lightMode)*hi)*bell(edge-.046,.034);
     float shine=bell(x-.58*sin(t*.77),.31);
     float waterline=bell(delta,.006+aa)*gain;
     float high=bell(peak-y,.004+aa)*gain;
@@ -209,13 +210,21 @@ struct Tide {
     float3 accent=mix(float3(1.),float3(1.,mix(.62,.51,done),mix(.44,.35,done)),mix(.7,1.,done)*warmth);
     float3 c=mix(air,top,smoothstep(-aa,aa,peak-y));
     c=mix(c,fill,smoothstep(-aa,aa,delta));
-    c+=lip*(waterline*(.22+.49*shine)+high*.56);
+    c+=lip*(waterline*(.22+.49*shine)+high*.56)*(1.+.55*hi*(1.-.5*lightMode));
+    c*=1.-.28*hi*lightMode*bell(delta-.012,.015+aa)*gain;
     {
-      c=mix(c,accent,(.144+.64*glint)*ice);
-      c+=accent*glint*.25*bell(edge-.036,.007+w*.5);
+      float3 rimTone=mix(accent,float3(.08),hi*lightMode);
+      c=mix(c,rimTone,sat(.144+.32*hi+.64*glint*(1.-hi*lightMode))*ice);
+      c+=accent*glint*.25*bell(edge-.036,.007+w*.5)*(1.-.6*hi*lightMode);
       c+=.14*glint*bell(edge-.071,.047);
+      if(lightMode>.5&&hi>.001)c-=float3(.20*hi)*bell(edge-.014,.022+w);
     }
     if(seal>.0001)c=mix(c,finishGlass(c,p,t,w),seal);
+    if(hi>.001&&seal>.0001){
+      float3 rimTone=mix(accent,float3(.08),lightMode);
+      c=mix(c,rimTone,sat(.24*hi*seal)*ice);
+      if(lightMode>.5)c-=float3(.16*hi*seal)*bell(edge-.014,.022+w);
+    }
     return c;
   }
   float4 draw(float2 pixel){
@@ -249,7 +258,7 @@ struct Tide {
 fragment float4 tideFragment(float4 position [[position]],
                              constant float *v [[buffer(0)]],
                              texture2d<float> glyph [[texture(0)]]) {
-  Tide tide = {v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],glyph};
+  Tide tide = {v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],glyph};
   return tide.draw(position.xy);
 }
 """

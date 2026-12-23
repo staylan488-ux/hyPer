@@ -36,7 +36,7 @@ export function FuelOverview({ scope, totals, target, protein, goal, live, expan
   open: () => void;
   log: () => void;
 }) {
-  const { dark } = useBlancTheme();
+  const { dark, contrast = false } = useBlancTheme();
   const focused = useIsFocused();
   const revision = useFuelStore((state) => state.writeRevision);
   const size = useObjectSize();
@@ -62,6 +62,7 @@ export function FuelOverview({ scope, totals, target, protein, goal, live, expan
       active={focused}
       expanded={expanded}
       light={!dark}
+      contrast={contrast}
     />
   ) : null;
   return (

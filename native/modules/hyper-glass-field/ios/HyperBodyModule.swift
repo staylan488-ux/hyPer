@@ -28,21 +28,43 @@ private final class BodyGlass {
   let pen: GlassPen
   let figure: BodyFigure
   let textures: [MTLTexture]
+  /// Lightweight 1x1x2 zero texture reused whenever all muscles are cold.
+  let emptyGlow: MTLTexture
 
   private init?() {
     guard let pen = GlassPen("body", source: bodySource, vertex: "bodyVertex", fragment: "bodyFragment") else { return nil }
     let home = Bundle(for: HyperBodyView.self)
     let bundle = home.url(forResource: "HyperGlassFieldResources", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? home
     guard let url = bundle.url(forResource: "body", withExtension: "bin"), let data = try? Data(contentsOf: url),
-          let figure = BodyFigure(data), let textures = figure.textures(pen.device) else {
+          let loaded = BodyFigure.load(data, device: pen.device),
+          let emptyGlow = Self.makeEmptyGlow(pen.device) else {
       NSLog("hyPer Body could not read its figure")
       return nil
     }
-    (self.pen, self.figure, self.textures) = (pen, figure, textures)
+    (self.pen, self.figure, self.textures, self.emptyGlow) = (pen, loaded.figure, loaded.textures, emptyGlow)
   }
 
-  /// The warmth around the muscles that hold some.
+  private static func makeEmptyGlow(_ device: MTLDevice) -> MTLTexture? {
+    let descriptor = MTLTextureDescriptor()
+    descriptor.textureType = .type2DArray
+    descriptor.pixelFormat = .r16Float
+    descriptor.width = 1
+    descriptor.height = 1
+    descriptor.arrayLength = 2
+    guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+    let zero: [Float16] = [0]
+    for slice in 0..<2 {
+      zero.withUnsafeBytes {
+        texture.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, slice: slice,
+                        withBytes: $0.baseAddress!, bytesPerRow: 2, bytesPerImage: 2)
+      }
+    }
+    return texture
+  }
+
+  /// The warmth around the muscles that hold some. Safe to call off the main thread.
   func glow(_ heat: [Float]) -> MTLTexture? {
+    guard heat.contains(where: { $0 > 0.001 }) else { return emptyGlow }
     let glow = figure.glow(heat)
     let descriptor = MTLTextureDescriptor()
     descriptor.textureType = .type2DArray
@@ -73,7 +95,8 @@ final class HyperBodyView: LiveGlassView {
   private var glass: BodyGlass?
   /// What is on screen on its way to what the page says: share, heat and quiet for each muscle.
   private var shown: [SIMD3<Double>]?
-  private var glow: MTLTexture?, glowFor: [Double]?, glowUp = 0.0
+  private var glow: MTLTexture?, glowFor: [Double]?, glowWarm = false, glowUp = 0.0
+  private var glowGeneration = 0
 
   override var pen: GlassPen? { glass?.pen }
   override func load() -> (() -> Void)? {
@@ -82,11 +105,41 @@ final class HyperBodyView: LiveGlassView {
   }
 
   override func prepare() {
+    guard let glass else { return }
     let heat = zip(shares, warmth).map { $1 * (0.4 + 0.6 * $0) }
-    guard glowFor != heat else { return }
-    glow = glass?.glow(heat.map { Float($0) })
+    let hasWarmth = heat.contains { $0 > 0.001 }
+    if !hasWarmth {
+      if glowFor != nil, !glowWarm, glow != nil { return }
+      glowGeneration += 1
+      glow = glass.emptyGlow
+      glowFor = heat
+      glowWarm = false
+      glowUp = 1
+      return
+    }
+    if let previous = glowFor, glow != nil {
+      let significant = zip(previous, heat).contains { old, new in
+        (old <= 0.001) != (new <= 0.001) || abs(old - new) > 0.02
+      }
+      if !significant { return }
+    }
+    let wasCold = !glowWarm
     glowFor = heat
-    glowUp = 0
+    if glow == nil { glow = glass.emptyGlow }
+    glowGeneration += 1
+    let generation = glowGeneration
+    let floats = heat.map { Float($0) }
+    GlassPen.worker.async { [weak self] in
+      let texture = glass.glow(floats)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.glowGeneration == generation, let texture else { return }
+        self.glow = texture
+        self.glowWarm = true
+        // Only fade the halo in from 0 when warmth first appears; cooling updates swap smoothly without blinking.
+        if wasCold { self.glowUp = 0 }
+        self.wake()
+      }
+    }
   }
 
   override func frame(_ dt: Double, still: Bool, size: CGSize) -> (moving: Bool, draw: (CAMetalLayer) -> Void)? {
@@ -103,7 +156,12 @@ final class HyperBodyView: LiveGlassView {
       if max(abs(left.x), abs(left.y), abs(left.z)) > 0.004 { moving = true } else { next[index] = goal[index] }
     }
     shown = next
-    glowUp = still ? 1 : glowUp + (1 - glowUp) * (1 - exp(-dt * 2.6))
+    if still {
+      glowUp = 1
+    } else if glowUp < 1 {
+      glowUp += (1 - glowUp) * (1 - exp(-dt * 2.6))
+      if 1 - glowUp > 0.004 { moving = true } else { glowUp = 1 }
+    }
     let figure = glass.figure
     let half = Double(Float(figure.width) / figure.density), tall = Double(Float(figure.height) / figure.density)
     let scale = min(size.width / (4 * half + Double(figure.gap)), size.height / tall)

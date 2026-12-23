@@ -74,6 +74,8 @@ describe('useWeeklyNutrition', () => {
     const week = await read('2026-11-04');
     expect(fetchNutritionLogsWithFoods.mock.calls[0][1]).toEqual({ from: '2026-10-29', to: '2026-11-04' });
     expect(week.loading).toBe(false);
+    expect(week.firstKey).toBe('2026-10-29');
+    expect(week.lastKey).toBe('2026-11-04');
     expect(week.weeklyNutrition.map((day) => day.date)).toEqual(['2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04']);
     // Today's 700 (Nov 5) and the day before the seven are left out of the average.
     expect(averageLoggedDays(week.weeklyNutrition, 'calories')).toBe((1800 + 2400 + 2000) / 3);
@@ -84,7 +86,24 @@ describe('useWeeklyNutrition', () => {
     logs = [log('2026-11-05', 700)];
     const week = await read('2026-11-04');
     expect(week.weeklyNutrition).toEqual([]);
+    expect(week.firstKey).toBe('2026-10-29');
+    expect(week.lastKey).toBe('2026-11-04');
     expect(week.error).toBeNull();
+  });
+
+  it('keeps the loaded date range anchored to stale data if a midnight rollover read fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    logs = [log('2026-11-04', 2100, 150)];
+    const initial = await read('2026-11-04');
+    expect(initial.firstKey).toBe('2026-10-29');
+    expect(initial.lastKey).toBe('2026-11-04');
+
+    fetchNutritionLogsWithFoods.mockImplementationOnce(async () => ({ data: [], error: new Error('offline') as never }));
+    const afterMidnight = await read('2026-11-05');
+    expect(afterMidnight.error).toContain('Couldn’t load nutrition totals');
+    expect(afterMidnight.firstKey).toBe('2026-10-29');
+    expect(afterMidnight.lastKey).toBe('2026-11-04');
+    expect(afterMidnight.weeklyNutrition.at(-1)?.date).toBe('2026-11-04');
   });
 
   it('still ends today when no day is given', async () => {

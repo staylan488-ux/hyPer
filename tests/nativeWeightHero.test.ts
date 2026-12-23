@@ -3,6 +3,7 @@
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from 'zustand';
 
 import * as weightDisplayCore from '@/lib/weightDisplayCore';
 import type { WeightChartPoint, WeightChartWindow } from '@/lib/weightHistory';
@@ -59,7 +60,8 @@ describe("You's weight", () => {
   let host: HTMLElement;
   let root: Root;
   let focused = true;
-  let glass: { line: number[]; lit: boolean; active: boolean } | null = null;
+  let glass: { line: number[]; lit: boolean; revision?: number; active: boolean } | null = null;
+  const weightStore = create(() => ({ loggedRevision: 0 }));
   const onOpen = vi.fn();
   const onLog = vi.fn();
 
@@ -70,19 +72,22 @@ describe("You's weight", () => {
       root.render(createElement(WeightHero, { weight: null, unit: 'lb', line: null, calendar: days(), loading: false, failed: false, onOpen, onLog, ...props }));
     });
   };
+  let large = false;
+  const wraps: unknown[] = [];
   const load = (compile = false) => {
     const text = ({ children }: { children: ReactNode }) => createElement('span', null, children);
     ({ WeightHero } = loadNativeModule<{ WeightHero: Hero }>('components/WeightHero.tsx', {
       'expo-router': { useIsFocused: () => focused },
       'react-native': {
-        View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+        View: ({ children, style }: { children?: ReactNode; style?: { flexWrap?: string } | unknown[] }) => { if (style && 'flexWrap' in style) wraps.push(style); return createElement('div', null, children); },
         Pressable: ({ children, onPress, accessibilityLabel, accessibilityHint }: { children: ReactNode; onPress: () => void; accessibilityLabel: string; accessibilityHint: string }) =>
           createElement('button', { onClick: onPress, 'aria-label': accessibilityLabel, title: accessibilityHint }, children),
       },
       '@/lib/weightDisplayCore': weightDisplayCore,
-      '~/lib/accessibility': { speak: (value: string) => value },
+      '~/lib/accessibility': { speak: (value: string) => value, useLargeText: () => large },
       '~/lib/weightGlass': { weightGlass },
       '~/lib/weightChartScale': weightChartScale,
+      '~/lib/you': { useWeightStore: weightStore },
       '~/theme/blanc': { restingFigure: {}, useBlancTheme: () => ({ dark: true, contrast: false }) },
       '../../modules/hyper-glass-field': { HyperTrendView: (given: NonNullable<typeof glass>) => { glass = given; return null; } },
       './BlancText': { BlancText: text },
@@ -100,6 +105,9 @@ describe("You's weight", () => {
   beforeEach(() => {
     glass = null;
     focused = true;
+    large = false;
+    wraps.length = 0;
+    weightStore.setState({ loggedRevision: 0 });
     load();
     onOpen.mockReset();
     onLog.mockReset();
@@ -166,6 +174,38 @@ describe("You's weight", () => {
     expect(buttons()[0].getAttribute('aria-label')).toBe('Body weight, loading');
     await show({ failed: true });
     expect(host.textContent).toContain('Weight not loaded');
-    expect(buttons()[0].title).toBe('Tries again');
+    // The page it opens is what tries again.
+    expect(host.textContent).toContain('Open to try again.');
+    expect(buttons()[0].title).toBe('Opens weight history to try again');
+  });
+
+  it('lets the unit go under the figure at the largest text sizes, and only there', async () => {
+    await show({ weight: '172.8', line: 'Today' });
+    expect(wraps).toEqual([]);
+    large = true;
+    load();
+    await show({ weight: '172.8', line: 'Today' });
+    expect(wraps.at(-1)).toMatchObject({ flexWrap: 'wrap', justifyContent: 'center' });
+  });
+
+  it('wires loggedRevision to HyperTrendView in sync with slide-back arrival, and keeps it steady on corrections', async () => {
+    vi.useFakeTimers();
+    await show({ weight: '172.8', line: 'Today', calendar: days(point(0, 78)) });
+    expect(glass).toMatchObject({ revision: 0 });
+    // User opens Log weight (behind), saves a new weigh-in quickly (< 2.5s), and comes back.
+    focused = false;
+    await act(async () => { weightStore.setState({ loggedRevision: 1 }); });
+    const next = { weight: '173.2', line: 'Today', calendar: days(point(0, 78), point(1, 78.6)) };
+    await show(next);
+    expect(glass).toMatchObject({ revision: 0 });
+    focused = true;
+    await show(next);
+    // Still held during the 380 ms slide-back so digits, line and flare arrive together.
+    expect(glass).toMatchObject({ revision: 0 });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(glass).toMatchObject({ revision: 1 });
+    // Deleting or refreshing does not increment loggedRevision: revision stays steady (no flare).
+    await show({ weight: '172.8', line: 'Today', calendar: days(point(0, 78)) });
+    expect(glass).toMatchObject({ revision: 1 });
   });
 });

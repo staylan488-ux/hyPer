@@ -47,10 +47,13 @@ fragment float4 planFragment(SlabAt in [[stage_in]], constant float4 &page [[buf
     at.y = 2. * foot - at.y;
     if (below <= 0. || at.y < 0.) return float4(0.);
   }
-  Pour pour = {size.x, size.y, 8., 0., max(1., s.look.x), 0., 0., 0., 0., 0., light, 0., s.look.z, 0., s.look.y, 0., 1.,
-               tones + uint(s.more.x), each + uint(s.more.y), s.more.z, .9};
+  float count = s.look.x;
+  float etched = count > .5 ? s.look.y : 0.;
+  float live = count > .5 ? s.more.z : 0.;
+  Pour pour = {size.x, size.y, 8., 0., max(1., count), 0., 0., 0., 0., 0., light, 0., s.look.z, 0., etched, 0., 1.,
+               tones + uint(s.more.x), each + uint(s.more.y), live, .9, page.w};
   float4 c = pour.draw(at);
-  if (s.more.z > 0. && c.a > 0.) {
+  if (count > .5 && live > 0. && c.a > 0.) {
     float z = pour.shine(at);
     // The others step back, and the one chosen has the light.
     float back = 1. - .70 * max(0., -z);

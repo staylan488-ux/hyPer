@@ -13,6 +13,9 @@ export interface DailyNutrition {
 
 export interface WeeklyNutritionData {
   weeklyNutrition: DailyNutrition[];
+  /** The inclusive 'yyyy-MM-dd' date range `weeklyNutrition` was loaded for, or null before the first read lands. */
+  firstKey: string | null;
+  lastKey: string | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -29,6 +32,8 @@ const LOAD_ERROR = "Couldn’t load nutrition totals. Reopen Progress to try aga
 export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionData {
   const [data, setData] = useState<Omit<WeeklyNutritionData, 'refetch'>>({
     weeklyNutrition: [],
+    firstKey: null,
+    lastKey: null,
     loading: true,
     refreshing: false,
     error: null,
@@ -51,6 +56,8 @@ export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionD
       if (result) {
         setData({
           weeklyNutrition: result.weeklyNutrition,
+          firstKey: result.firstKey,
+          lastKey: result.lastKey,
           loading: false,
           refreshing: false,
           error: null,
@@ -91,6 +98,8 @@ export async function fetchWeeklyNutrition(lastDay?: string, days = 7) {
 
     const end = lastDay ? parseISO(lastDay) : new Date();
     const count = Math.max(1, Math.round(days));
+    const firstKey = localDateKey(subDays(end, count - 1));
+    const lastKey = localDateKey(end);
 
     // The logs in those days, each with its food, chunked in 28-day windows.
     const nutritionLogs = await fetchChunkedNutritionLogsWithFoods<DayLog, DayFood>(
@@ -121,6 +130,8 @@ export async function fetchWeeklyNutrition(lastDay?: string, days = 7) {
 
     return {
       weeklyNutrition,
+      firstKey,
+      lastKey,
       loading: false,
       error: null,
     };

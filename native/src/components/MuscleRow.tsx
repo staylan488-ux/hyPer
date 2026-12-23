@@ -15,20 +15,16 @@ import { Track } from './Track';
  * program's week with its band word and, when there is one, the usual week as
  * a plain figure with no band and no comparison.
  */
-export function MuscleRow({ row, program, usual, open, onToggle }: { row: MuscleProgressRow; program: number | null; usual: number | undefined; open: boolean; onToggle: () => void }) {
+export function MuscleRow({ row, program, usual, open, onToggle }: { row: MuscleProgressRow; program: number | null; usual: number | undefined; open: boolean; onToggle?: () => void }) {
   const c = useBlanc();
   const large = useLargeText();
   const figure = doneOfPlanned(row.done, row.planned);
   const share = plannedShare(row.done, row.planned);
   const details = [program !== null ? programWeekLine(row.muscle, program) : null, usualWeekLine(usual)].filter((line): line is string => Boolean(line));
-  const spoken = [`${row.label}, ${figure}`, ...(open ? details : [])].join('. ');
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={details.length ? { expanded: open } : { selected: open }}
-      accessibilityLabel={inWords(spoken)}
-      onPress={onToggle}
-      style={({ pressed }) => ({ paddingLeft: 18, paddingRight: 16, paddingVertical: 12, backgroundColor: pressed ? c.pressed : 'transparent' })}>
+  const expandable = details.length > 0 && Boolean(onToggle);
+  const spoken = [`${row.label}, ${figure}`, ...(open && expandable ? details : [])].join('. ');
+  const content = (
+    <>
       {/* At the accessibility text sizes the figure wraps under a long name. */}
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) }}>
         {/* The name with a small chevron that turns as the row opens, so the row reads as one that expands. */}
@@ -36,7 +32,7 @@ export function MuscleRow({ row, program, usual, open, onToggle }: { row: Muscle
           <BlancText variant="bodyStrong" style={{ flexShrink: 1 }} numberOfLines={large ? undefined : 1}>
             {row.label}
           </BlancText>
-          {details.length ? <Disclosure open={open} /> : null}
+          {expandable ? <Disclosure open={open} /> : null}
         </View>
         <BlancText variant="secondary" style={{ fontVariant: ['tabular-nums'] }}>
           {figure}
@@ -47,7 +43,7 @@ export function MuscleRow({ row, program, usual, open, onToggle }: { row: Muscle
           <Track progress={share} warnOver={false} />
         </View>
       ) : null}
-      {open && details.length ? (
+      {open && expandable ? (
         <Animated.View entering={FadeIn.duration(180)} style={{ marginTop: 8, gap: 2 }}>
           {details.map((detail) => (
             <BlancText key={detail} variant="footnote" tone="graphite">
@@ -56,6 +52,26 @@ export function MuscleRow({ row, program, usual, open, onToggle }: { row: Muscle
           ))}
         </Animated.View>
       ) : null}
+    </>
+  );
+  if (!expandable) {
+    return (
+      <View
+        accessible
+        accessibilityLabel={inWords(spoken)}
+        style={{ paddingLeft: 18, paddingRight: 16, paddingVertical: 12 }}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={inWords(spoken)}
+      onPress={onToggle}
+      style={({ pressed }) => ({ paddingLeft: 18, paddingRight: 16, paddingVertical: 12, backgroundColor: pressed ? c.pressed : 'transparent' })}>
+      {content}
     </Pressable>
   );
 }

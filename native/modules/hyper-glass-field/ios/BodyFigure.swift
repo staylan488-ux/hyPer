@@ -12,20 +12,18 @@ struct BodyFigure {
   let density: Float, top: Float, gap: Float
   /// Front, then back. `ids`: the muscle at each point, 255 for none.
   let ids: [[UInt8]]
-  /// From the body's edge, the muscle's and its part's, and how thick the muscle is.
-  let edges: [[UInt8]]
-  /// Which way the glass faces: bare, then with its muscles.
-  let normals: [[Int16]]
 
-  init?(_ data: Data) {
+  /// Reads the baked figure and uploads its Metal textures immediately so the raw edge and normal
+  /// buffers (~4.8 MB) are discarded right after upload rather than kept in RAM.
+  static func load(_ data: Data, device: MTLDevice) -> (figure: BodyFigure, textures: [MTLTexture])? {
     let start = data.startIndex, header = 32
     guard data.count > header else { return nil }
     func number<T>(_ offset: Int, _ type: T.Type) -> T { data[(start + offset)...].withUnsafeBytes { $0.loadUnaligned(as: type) } }
-    width = Int(number(16, UInt16.self))
-    height = Int(number(18, UInt16.self))
-    density = number(20, Float.self)
-    top = number(24, Float.self)
-    gap = number(28, Float.self)
+    let width = Int(number(16, UInt16.self))
+    let height = Int(number(18, UInt16.self))
+    let density = number(20, Float.self)
+    let top = number(24, Float.self)
+    let gap = number(28, Float.self)
     let cells = width * height, planes = 13
     guard cells > 0, let raw = try? (data[(start + header)...] as NSData).decompressed(using: .zlib), raw.length == cells * planes * 2 else { return nil }
     let bytes = [UInt8](raw as Data)
@@ -49,11 +47,6 @@ struct BodyFigure {
       edges.append(edge)
       normals.append(normal)
     }
-    (self.ids, self.edges, self.normals) = (ids, edges, normals)
-  }
-
-  /// Both views as one texture each, the back under the front.
-  func textures(_ device: MTLDevice) -> [MTLTexture]? {
     func make<T>(_ format: MTLPixelFormat, _ values: [[T]]) -> MTLTexture? {
       let descriptor = MTLTextureDescriptor()
       descriptor.textureType = .type2DArray
@@ -71,7 +64,8 @@ struct BodyFigure {
       return texture
     }
     guard let id = make(.r8Uint, ids), let edge = make(.rgba8Unorm, edges), let normal = make(.rgba16Snorm, normals) else { return nil }
-    return [id, edge, normal]
+    let figure = BodyFigure(width: width, height: height, density: density, top: top, gap: gap, ids: ids)
+    return (figure, [id, edge, normal])
   }
 
   /// What the warm muscles throw into the glass around them: their heat, blurred, one sample to a unit.

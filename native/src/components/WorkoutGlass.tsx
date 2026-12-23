@@ -17,7 +17,7 @@ const SET = { endsAt: null, held: 0, duration: 0 };
 export function Glass({ height, width, tones, total, from, finished = false, ...pour }:
   { height: number; width?: number; tones: number[]; total: number; from?: number; finished?: boolean }
   & Partial<Pick<ComponentProps<NonNullable<typeof HyperPourView>>, 'ahead' | 'lit' | 'endsAt' | 'held' | 'duration'>>) {
-  const { dark } = useBlancTheme();
+  const { dark, contrast = false } = useBlancTheme();
   const focused = useIsFocused();
   if (!HyperPourView) return null;
   return (
@@ -31,6 +31,7 @@ export function Glass({ height, width, tones, total, from, finished = false, ...
       {...pour}
       active={focused}
       light={!dark}
+      contrast={contrast}
     />
   );
 }

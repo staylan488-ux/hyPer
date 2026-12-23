@@ -26,12 +26,18 @@ const HOUR = 3_600_000;
 /** The glow today's muscles keep until the day is out. */
 const EMBER = 0.3;
 
+/** Whether a muscle's last live set was trained on the same local calendar day as `now`. */
+export function trainedToday(lastSetAt: string | undefined, now: number): boolean {
+  const at = lastSetAt ? Date.parse(lastSetAt) : NaN;
+  return !Number.isNaN(at) && isSameDay(at, now);
+}
+
 /** How warm a muscle still is, 0 to 1: hot after its last set, cooling over ten hours, and cold by the next day. */
 export function warmthOf(lastSetAt: string | undefined, now: number): number {
-  const at = lastSetAt ? Date.parse(lastSetAt) : NaN;
-  if (Number.isNaN(at)) return 0;
+  if (!trainedToday(lastSetAt, now)) return 0;
+  const at = Date.parse(lastSetAt!);
   const cooled = Math.min(1, Math.max(0, (now - at) / HOUR - 0.5) / 9.5);
-  return Math.max(isSameDay(at, now) ? EMBER : 0, 1 - cooled * cooled * (3 - 2 * cooled));
+  return Math.max(EMBER, 1 - cooled * cooled * (3 - 2 * cooled));
 }
 
 /** The body's muscles in the order the glass numbers them. */

@@ -78,9 +78,83 @@ final class GlassPen {
   }
 }
 
+/// Triple-buffered Metal storage for payloads past `set*Bytes`'s 4 KB inline limit.
+/// Used exclusively on `GlassPen.worker` so slots never race with in-flight GPU work.
+final class ScratchBuffer {
+  private var slots: [MTLBuffer?] = [nil, nil, nil]
+  private var next = 0
+
+  func bind<T>(_ values: [T], device: MTLDevice, encoder: MTLRenderCommandEncoder, vertex: Int? = nil, fragment: Int? = nil) -> Bool {
+    let length = values.count * MemoryLayout<T>.stride
+    guard length > 0 else { return false }
+    if length <= 4096 {
+      values.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        if let vertex { encoder.setVertexBytes(base, length: length, index: vertex) }
+        if let fragment { encoder.setFragmentBytes(base, length: length, index: fragment) }
+      }
+      return true
+    }
+    let slot = next
+    next = (next + 1) % slots.count
+    if slots[slot] == nil || slots[slot]!.length < length {
+      let capacity = max(8192, 1 << (Int.bitWidth - (length - 1).leadingZeroBitCount))
+      slots[slot] = device.makeBuffer(length: capacity, options: .storageModeShared)
+    }
+    guard let buffer = slots[slot] else { return false }
+    values.withUnsafeBytes { raw in
+      if let base = raw.baseAddress { buffer.contents().copyMemory(from: base, byteCount: length) }
+    }
+    if let vertex { encoder.setVertexBuffer(buffer, offset: 0, index: vertex) }
+    if let fragment { encoder.setFragmentBuffer(buffer, offset: 0, index: fragment) }
+    return true
+  }
+}
+
+/// Notices any touch on the window without claiming or delaying it, so resting glass wakes up.
+private final class WakeRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+  private static var attached = NSMapTable<UIWindow, WakeRecognizer>(keyOptions: .weakMemory, valueOptions: .weakMemory)
+
+  static func attach(to window: UIWindow) {
+    guard attached.object(forKey: window) == nil else { return }
+    let recognizer = WakeRecognizer()
+    recognizer.cancelsTouchesInView = false
+    recognizer.delaysTouchesBegan = false
+    recognizer.delaysTouchesEnded = false
+    recognizer.delegate = recognizer
+    window.addGestureRecognizer(recognizer)
+    attached.setObject(recognizer, forKey: window)
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesBegan(touches, with: event)
+    LiveGlassView.wakeAll()
+    state = .failed
+  }
+
+  override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+  override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+}
+
 /// Glass on a page that answers at the display's full rate and then wanders slowly, as Tide does at
-/// rest. It holds still with Reduce Motion, and stops off screen, behind another page or in the background.
+/// rest. It holds still with Reduce Motion, rests after three minutes idle, and stops off screen,
+/// behind another page or in the background.
 class LiveGlassView: ExpoView {
+  private static let all = NSHashTable<LiveGlassView>.weakObjects()
+  /// Rest after three minutes without interaction or animation, matching HyperPourView.
+  private static let restAfter = 180.0
+
+  static func wakeAll() {
+    for view in all.allObjects {
+      view.idleSince = nil
+      if view.sleeping {
+        view.sleeping = false
+        view.update()
+      }
+    }
+  }
+
   var active = false, light = false, contrast = false
   /// Seconds it has been moving.
   private(set) var clock = 14.0
@@ -91,16 +165,29 @@ class LiveGlassView: ExpoView {
   private var previous = 0.0
   private var rate: Float = 0
   private var drawing = false
+  private var onscreen = true
+  private var idleSince: Double?
+  private var sleeping = false
   private var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
+  private var hasDrawableSize: Bool {
+    let size = surface.metalLayer.drawableSize
+    return size.width > 0 && size.height > 0
+  }
 
   /// Frames a second while it only wanders.
-  var resting: Float { 60 }
+  var resting: Float { 30 }
+  /// Whether the glass keeps running a gentle loop while settled. False suspends after drawing.
+  var keepsAnimating: Bool { true }
+  /// Whether a static draw is needed when not animating (e.g. Reduce Motion or an empty shelf).
+  var needsFrame: Bool { true }
   /// What draws it, once `load` has found it.
   var pen: GlassPen? { nil }
   /// Off the main thread, once: returns what keeps the result, to run on it.
   func load() -> (() -> Void)? { nil }
   /// Before drawing, when something about it changed.
   func prepare() {}
+  /// Called when the Metal layer's pixel size changes.
+  func surfaceResized() {}
   /// The next frame `dt` seconds on, or at once where it is going when `still`: whether it is on its way
   /// somewhere, and how to draw it. In the size given, in pixels.
   func frame(_ dt: Double, still: Bool, size: CGSize) -> (moving: Bool, draw: (CAMetalLayer) -> Void)? { nil }
@@ -115,6 +202,7 @@ class LiveGlassView: ExpoView {
     metal.isOpaque = false
     metal.pixelFormat = .bgra8Unorm
     metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+    Self.all.add(self)
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -130,18 +218,42 @@ class LiveGlassView: ExpoView {
     }
   }
 
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     surface.frame = bounds
     let scale = traitCollection.displayScale
     let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
-    if size.width > 0, size.height > 0 { surface.metalLayer.drawableSize = size }
+    if size.width > 0, size.height > 0, surface.metalLayer.drawableSize != size {
+      surface.metalLayer.drawableSize = size
+      surfaceResized()
+    }
     update()
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    if let window { WakeRecognizer.attach(to: window) }
     update()
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    guard let previousTraitCollection else { return }
+    if traitCollection.displayScale != previousTraitCollection.displayScale {
+      let scale = traitCollection.displayScale
+      let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+      if size.width > 0, size.height > 0, surface.metalLayer.drawableSize != size {
+        surface.metalLayer.drawableSize = size
+        surfaceResized()
+      }
+      update()
+    } else if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+      update()
+    }
   }
 
   @objc private func suspend() { foreground = false; update() }
@@ -152,17 +264,25 @@ class LiveGlassView: ExpoView {
     link?.invalidate()
     link = nil
     previous = 0
+    rate = 0
+  }
+
+  /// Wakes the view (e.g. after async texture preparation completes).
+  func wake() {
+    update()
   }
 
   @objc func update() {
-    guard active, foreground, window != nil, pen != nil, !bounds.isEmpty else {
+    idleSince = nil
+    sleeping = false
+    guard active, foreground, window != nil, pen != nil, !bounds.isEmpty, hasDrawableSize else {
       stop()
       return
     }
     prepare()
-    if reduced {
+    if reduced || !keepsAnimating {
       stop()
-      render(CACurrentMediaTime())
+      if needsFrame { render(CACurrentMediaTime()) }
       return
     }
     if link == nil {
@@ -171,34 +291,64 @@ class LiveGlassView: ExpoView {
       link = display
       rate = 0
     }
-    pace(120)
+    pace(onscreen ? 120 : 10)
   }
 
   private func pace(_ wanted: Float) {
-    let next: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : wanted
+    let next: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(wanted, 30) : wanted
     guard let link, next != rate else { return }
     rate = next
-    link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: next, preferred: next)
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, next), maximum: next, preferred: next)
   }
 
   @objc private func tick(_ display: CADisplayLink) {
+    let now = display.targetTimestamp
     // Behind the status bar is out of sight, and what is out of sight asks nothing of the display.
     guard let window, convert(bounds, to: window).intersects(window.bounds.inset(by: UIEdgeInsets(top: window.safeAreaInsets.top, left: 0, bottom: 0, right: 0))) else {
+      onscreen = false
       previous = 0
-      pace(30)
+      pace(10)
+      if idleSince == nil {
+        idleSince = now
+      } else if now - idleSince! >= Self.restAfter {
+        sleeping = true
+        stop()
+      }
       return
     }
-    render(display.targetTimestamp)
+    if !onscreen {
+      onscreen = true
+      idleSince = nil
+    }
+    render(now)
   }
 
   private func render(_ now: Double) {
-    guard !drawing || reduced else { return }
-    let dt = previous > 0 ? min(0.083, max(0, now - previous)) : 0
     let metal = surface.metalLayer
+    guard (!drawing || reduced || !keepsAnimating), metal.drawableSize.width > 0, metal.drawableSize.height > 0 else { return }
+    let dt = previous > 0 ? min(0.083, max(0, now - previous)) : 0
     clock += dt
-    guard let next = frame(dt, still: reduced, size: metal.drawableSize) else { return }
+    guard let next = frame(dt, still: reduced, size: metal.drawableSize) else {
+      if !keepsAnimating { stop() }
+      return
+    }
     previous = now
-    pace(next.moving ? 120 : resting)
+    if next.moving {
+      idleSince = nil
+      pace(120)
+    } else if !keepsAnimating {
+      stop()
+    } else {
+      pace(resting)
+      if !reduced {
+        if idleSince == nil {
+          idleSince = now
+        } else if now - idleSince! >= Self.restAfter {
+          sleeping = true
+          stop()
+        }
+      }
+    }
     drawing = true
     GlassPen.worker.async { [weak self] in
       next.draw(metal)

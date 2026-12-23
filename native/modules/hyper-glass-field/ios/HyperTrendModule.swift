@@ -8,6 +8,7 @@ public class HyperTrendModule: Module {
       Prop("line") { (v: HyperTrendView, value: [Double]) in v.line = value.map { $0.isFinite ? min(1, max(0, $0)) : 0.5 } }
       Prop("marks") { (v: HyperTrendView, value: [Double]) in v.marks = value }
       Prop("lit") { (v: HyperTrendView, value: Bool) in v.lit = value }
+      Prop("revision") { (v: HyperTrendView, value: Int) in v.revision = value }
       Prop("active") { (v: HyperTrendView, value: Bool) in v.active = value }
       Prop("light") { (v: HyperTrendView, value: Bool) in v.light = value }
       Prop("contrast") { (v: HyperTrendView, value: Bool) in v.contrast = value }
@@ -22,6 +23,8 @@ final class HyperTrendView: LiveGlassView {
   var line: [Double] = [], marks: [Double] = []
   /// Whether there is anything to be hot: false before the first reading.
   var lit = false
+  /// Increments only when the person saves a brand-new weigh-in.
+  var revision = 0
 
   /// As many days as one draw takes.
   private static let most = 240
@@ -33,6 +36,7 @@ final class HyperTrendView: LiveGlassView {
   private var glow = 0.0, flare = 0.0
   /// When it was first seen: it settles into its shape, the oldest days first.
   private var seen: Double?
+  private var shownRevision: Int?
 
   override var pen: GlassPen? { loaded }
   override func load() -> (() -> Void)? {
@@ -46,9 +50,11 @@ final class HyperTrendView: LiveGlassView {
       let mark = place < marks.count && marks[place].isFinite ? marks[place] : -1
       return SIMD3(level, mark < 0 ? level : min(1, mark), mark < 0 ? 0 : 1)
     }
+    // Only a newly saved weigh-in flares; deletions, corrections and refreshes settle quietly.
+    let logged = shownRevision.map { revision > $0 } ?? false
+    if shownRevision != revision { shownRevision = revision }
+    if logged, lit { flare = 1 }
     guard next != goal else { return }
-    // A reading logged while it is up flares; one that arrives as the page loads just settles.
-    if let seen, clock - seen > 2.5, lit { flare = 1 }
     if !shown.isEmpty, next.count != shown.count, !next.isEmpty {
       // A day more or less: what is shown keeps its shape across the new days.
       let old = shown

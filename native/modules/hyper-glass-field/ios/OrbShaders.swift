@@ -14,8 +14,8 @@ struct Orbs {
   float count, gap;
   float time, light, contrast;
 };
-// How full, how much of an ember it holds, how red that is, and how far it has stepped back for a chosen one.
-struct Orb { float level, ember, over, quiet; };
+// Circular-area fill height (-1.02 empty to 1.02 full), ember, red, and quiet.
+struct Orb { float height, ember, over, quiet; };
 
 static float sat(float x){return clamp(x,0.,1.);}
 static float bell(float x,float s){float p=x/s;return exp(-p*p);}
@@ -56,14 +56,12 @@ fragment float4 orbFragment(float4 position [[position]],
   clear+=(light?float3(.09):float3(.075,.079,.086))*bell(.8*y-.5*x-.72+sway,.20)*r;
   float3 c=clear;
 
-  // What was eaten, level but for a slow sway, seen from a little above.
-  float h=mix(-1.02,1.02,orb.level);
+  // Past days hold still: level filled glass seen from a little above, while only light drifts inside.
+  float h=orb.height;
   float wide=sqrt(max(0.,1.-h*h)),calm=smoothstep(0.,.45,wide);
-  float slope=(.045*sin(t*.62)+.018*sin(t*1.13))*calm*x;
-  float ripple=.012*sin(5.*x+t*.9)*calm;
   float open=.13*wide*sqrt(max(0.,1.-x*x/max(.0001,wide*wide)));
-  float front=h+slope+ripple-open,rear=h+slope+ripple+open;
-  float aa=w*1.1,has=smoothstep(.004,.02,orb.level);
+  float front=h-open,rear=h+open;
+  float aa=w*1.1,has=smoothstep(-1.015,-.96,h);
   float under=smoothstep(-aa,aa,front-y)*has,face=smoothstep(-aa,aa,rear-y)*has*(1.-under);
   float3 smoke=tone(index);
   if(light)smoke=mix(float3(.44,.455,.475),smoke,.6)*.86;
@@ -72,7 +70,7 @@ fragment float4 orbFragment(float4 position [[position]],
   float up=sat(.5+.5*y);
   float3 glass=smoke*(.24+.12*up+.98*shine)*(1.-.46*limb*limb);
   // The layers it was laid down in.
-  float layer=(y-slope+.05*sin(2.6*x+float(index)))*2.6+float(index)*.37,into=fract(layer);
+  float layer=(y+.05*sin(2.6*x+float(index)))*2.6+float(index)*.37,into=fract(layer);
   glass*=.88+.20*hash(float2(floor(layer),float(index)));
   glass+=smoke*.30*bell(min(into,1.-into),.03+w*2.6)*(.25+shine);
   if(orb.ember>.002){

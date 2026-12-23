@@ -91,12 +91,21 @@ type Choosing = {
 
 /** Choosing a muscle on a figure: what a touch on one does, and the figure as one adjustable element for VoiceOver. */
 export function choosing({ done, planned, muscles, selected, onPick }: Choosing) {
-  const choices = [...muscles].sort((a, b) => drawnPlace(a) - drawnPlace(b));
+  const choices = (muscles.length ? [...muscles] : [...DRAWN]).sort((a, b) => drawnPlace(a) - drawnPlace(b));
   const step = (direction: 1 | -1) => {
+    if (selected && !choices.includes(selected)) {
+      onPick(direction > 0 && choices.length > 0 ? choices[0] : null);
+      return;
+    }
     const next = (selected ? choices.indexOf(selected) : -1) + direction;
     if (next >= -1 && next < choices.length) onPick(next === -1 ? null : choices[next]);
   };
   const plannedFor = (muscle: string) => (planned ? planned.get(muscle) ?? 0 : null);
+  const selectedDone = selected ? done.get(selected) ?? 0 : 0;
+  const selectedPlanned = selected ? plannedFor(selected) : null;
+  const selectedSummary = selectedDone === 0 && !(selectedPlanned && selectedPlanned > 0)
+    ? 'nothing this week'
+    : doneOfPlanned(selectedDone, selectedPlanned);
   return {
     touch: (muscle: string | null) => {
       if (muscle) onPick(selected === muscle ? null : muscle);
@@ -108,12 +117,15 @@ export function choosing({ done, planned, muscles, selected, onPick }: Choosing)
       accessibilityLabel: 'Muscle figure',
       accessibilityHint: 'Swipe up or down to choose a muscle.',
       accessibilityValue: {
-        text: selected ? `${muscleLabel(selected)}, ${doneOfPlanned(done.get(selected) ?? 0, plannedFor(selected))}` : 'None chosen',
+        text: selected ? `${muscleLabel(selected)}, ${selectedSummary}` : 'None chosen',
       },
-      accessibilityActions: [{ name: 'increment' }, { name: 'decrement' }],
+      accessibilityActions: selected
+        ? [{ name: 'increment' }, { name: 'decrement' }, { name: 'summary', label: 'Show summary' }]
+        : [{ name: 'increment' }, { name: 'decrement' }],
       onAccessibilityAction: (event: AccessibilityActionEvent) => {
         if (event.nativeEvent.actionName === 'increment') step(1);
         if (event.nativeEvent.actionName === 'decrement') step(-1);
+        if (event.nativeEvent.actionName === 'summary' && selected !== null) onPick(null);
       },
       // A double tap would land between the two figures and clear the
       // choice by chance; the figure is chosen by swiping.

@@ -42,14 +42,44 @@ function contrast(a: string, b: string): number {
 }
 
 type Style = { backgroundColor?: string; borderColor?: string; opacity?: number };
+type AccessibilityAction = (event: { nativeEvent: { actionName: string } }) => void;
+const chartActions = new WeakMap<Element, AccessibilityAction>();
 // A view that has a layout reports one, so the chart draws at a width.
-const View = ({ children, style, onLayout }: PropsWithChildren<{ style?: Style; onLayout?: (event: { nativeEvent: { layout: { width: number; height: number } } }) => void }>) => {
+const View = ({
+  children,
+  style,
+  onLayout,
+  accessibilityLabel,
+  accessibilityRole,
+  accessibilityValue,
+  accessibilityActions,
+  onAccessibilityAction,
+}: PropsWithChildren<{
+  style?: Style;
+  onLayout?: (event: { nativeEvent: { layout: { width: number; height: number } } }) => void;
+  accessibilityLabel?: string;
+  accessibilityRole?: string;
+  accessibilityValue?: { text?: string };
+  accessibilityActions?: Array<{ name: string; label?: string }>;
+  onAccessibilityAction?: AccessibilityAction;
+}>) => {
   useEffect(() => {
     onLayout?.({ nativeEvent: { layout: { width: 320, height: 160 } } });
   }, [onLayout]);
   return createElement(
     'div',
-    { 'data-bg': style?.backgroundColor, 'data-border': style?.borderColor, 'data-opacity': style?.opacity === undefined ? undefined : String(style.opacity) },
+    {
+      'data-bg': style?.backgroundColor,
+      'data-border': style?.borderColor,
+      'data-opacity': style?.opacity === undefined ? undefined : String(style.opacity),
+      ...(accessibilityLabel !== undefined ? { 'aria-label': accessibilityLabel } : null),
+      ...(accessibilityRole !== undefined ? { 'data-role': accessibilityRole } : null),
+      ...(accessibilityValue?.text !== undefined ? { 'data-value': accessibilityValue.text } : null),
+      ...(accessibilityActions !== undefined ? { 'data-actions': accessibilityActions.map((a) => `${a.name}:${a.label ?? ''}`).join(',') } : null),
+      ref: (element: Element | null) => {
+        if (element && onAccessibilityAction) chartActions.set(element, onAccessibilityAction);
+      },
+    },
     children,
   );
 };
@@ -355,5 +385,43 @@ describe('Chart scrub isolation', () => {
     });
     expect(exclusiveCalls).toBe(0);
     expect(circleRenders).toBe(3);
+  });
+});
+
+describe("Body weight chart VoiceOver summary exit & empty guard", () => {
+  it('exposes Show summary action, clears selection on stepping past latest day, and omits adjustable role when empty', async () => {
+    await draw(LOOKS[0], { points, unit: 'kg', height: 160, summary: 'Down 0.4 kg' });
+    const el = host.querySelector<HTMLElement>('[aria-label^="Body weight trend"]')!;
+    const run = (actionName: string) => act(() => { chartActions.get(el)!({ nativeEvent: { actionName } }); });
+    expect(el.dataset.role).toBe('adjustable');
+    expect(el.dataset.value).toBe('Down 0.4 kilograms');
+    expect(el.dataset.actions).not.toContain('summary:');
+
+    // First swipe reads latest day and adds "Show summary" custom action.
+    run('decrement');
+    expect(el.dataset.value).toContain('October 29');
+    expect(el.dataset.actions).toContain('summary:Show summary');
+
+    // Stepping past the latest point returns cleanly to the summary.
+    run('increment');
+    expect(el.dataset.value).toBe('Down 0.4 kilograms');
+    expect(el.dataset.actions).not.toContain('summary:');
+
+    // Custom action "Show summary" clears selection from any earlier day.
+    run('decrement');
+    run('decrement');
+    expect(el.dataset.value).toContain('October 28');
+    run('summary');
+    expect(el.dataset.value).toBe('Down 0.4 kilograms');
+
+    // Empty calendar window exposes no adjustable role or adjustment actions.
+    act(() => root.unmount());
+    root = createRoot(host);
+    const emptyCalendar = weightHistory.weightChartWindow([], 30, '2026-11-06');
+    await draw(LOOKS[0], { points: [], calendar: emptyCalendar, span: 'last month', unit: 'kg', height: 160, summary: 'No weigh-ins' });
+    const emptyEl = host.querySelector<HTMLElement>('[aria-label^="Body weight trend"]')!;
+    expect(emptyEl.dataset.role).toBeUndefined();
+    expect(emptyEl.dataset.actions).toBeUndefined();
+    expect(emptyEl.dataset.value).toBe('No weigh-ins');
   });
 });

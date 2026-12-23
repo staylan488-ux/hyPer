@@ -100,6 +100,7 @@ final class HyperPlanView: LiveGlassView {
   private var standing: [Standing] = []
   private var changed = false, shownScene: String?
   private var stirred = 0.0, busy = 0.0
+  private let slabBuffer = ScratchBuffer(), toneBuffer = ScratchBuffer(), placeBuffer = ScratchBuffer()
 
   override var pen: GlassPen? { loaded }
   override var resting: Float { 30 }
@@ -246,19 +247,16 @@ final class HyperPlanView: LiveGlassView {
     let moving = settle(dt, still: still) || clock - stirred < 0.3
     let scale = Double(traitCollection.displayScale)
     let (slabs, tones, each) = arrange(width: size.width / scale, scale: scale)
-    let page = SIMD4(Float(size.width), Float(size.height), light ? 1 : 0, 0)
+    let page = SIMD4(Float(size.width), Float(size.height), light ? 1 : 0, contrast ? 1 : 0)
+    let (sb, tb, pb) = (slabBuffer, toneBuffer, placeBuffer)
     return (moving, { layer in
       pen.paint(layer, clear: true) { encoder in
         guard !slabs.isEmpty,
-              let slab = pen.device.makeBuffer(bytes: slabs, length: slabs.count * MemoryLayout<Slab>.stride),
-              let tone = pen.device.makeBuffer(bytes: tones, length: tones.count),
-              let place = pen.device.makeBuffer(bytes: each, length: each.count * MemoryLayout<SIMD4<Float>>.stride) else { return }
+              sb.bind(slabs, device: pen.device, encoder: encoder, vertex: 1, fragment: 1),
+              tb.bind(tones, device: pen.device, encoder: encoder, fragment: 2),
+              pb.bind(each, device: pen.device, encoder: encoder, fragment: 3) else { return }
         encoder.setVertexBytes([page], length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-        encoder.setVertexBuffer(slab, offset: 0, index: 1)
         encoder.setFragmentBytes([page], length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-        encoder.setFragmentBuffer(slab, offset: 0, index: 1)
-        encoder.setFragmentBuffer(tone, offset: 0, index: 2)
-        encoder.setFragmentBuffer(place, offset: 0, index: 3)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: slabs.count)
       }
     })
@@ -271,7 +269,7 @@ final class HyperPlanView: LiveGlassView {
   private static let cool = SIMD3<Float>(0.52, 0.58, 0.68), bright = SIMD3<Float>(0.70, 0.76, 0.86), white = SIMD3<Float>(1, 1, 1)
 
   private func arrange(width: Double, scale: Double) -> ([Slab], [UInt8], [SIMD4<Float>]) {
-    var slabs: [Slab] = [], tones: [UInt8] = [], each: [SIMD4<Float>] = [.zero]
+    var slabs: [Slab] = [], tones: [UInt8] = [0], each: [SIMD4<Float>] = [.zero]
     func glow(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double, _ color: SIMD3<Float>, _ strength: Double) {
       guard strength > 0.004 else { return }
       slabs.append(Slab(rect: SIMD4(Float((x - rx) * scale), Float((y - ry) * scale), Float(rx * 2 * scale), Float(ry * 2 * scale)),

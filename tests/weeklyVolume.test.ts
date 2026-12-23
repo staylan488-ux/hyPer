@@ -49,13 +49,21 @@ describe('computeWeeklyVolume', () => {
       ({ completed: true, completed_at, exercise: { name, muscle_group, muscle_group_secondary } });
     const evening = new Date(2026, 11, 21, 23, 50).toISOString();
     const pastMidnight = new Date(2026, 11, 22, 0, 10).toISOString();
+    const lateCutoff = new Date(2026, 11, 22, 3, 59).toISOString();
+    const backfilledAfternoon = new Date(2026, 11, 22, 15, 0).toISOString();
+    const backfilledAtFour = new Date(2026, 11, 22, 4, 0).toISOString();
     expect(computeWeeklyVolume([
       { date: '2026-12-21', sets: [set('Row', pastMidnight, 'back', 'biceps'), set('Pull-Up', evening, 'back', 'biceps'), set('Pull-Up', evening, 'back')] },
+      // Still before 04:00 local: counts as late-night live training.
+      { date: '2026-12-21', sets: [set('Curl', lateCutoff, 'biceps')] },
+      // Backfilled yesterday's workout today at 04:00 or 3 PM: sets count, but never warm as trained today.
+      { date: '2026-12-21', sets: [set('Bench', backfilledAfternoon, 'chest'), set('Fly', backfilledAtFour, 'chest')] },
       // Filled in days later: it counts, but nothing was trained when it was saved.
       { date: '2026-12-15', sets: [set('Squat', evening, 'quads')] },
     ])).toEqual([
       { muscle_group: 'back', weekly_sets: 3, last_set_at: pastMidnight, movements: ['Pull-Up', 'Row'] },
-      { muscle_group: 'biceps', weekly_sets: 1, last_set_at: pastMidnight, movements: ['Row', 'Pull-Up'] },
+      { muscle_group: 'biceps', weekly_sets: 2, last_set_at: lateCutoff, movements: ['Curl', 'Row', 'Pull-Up'] },
+      { muscle_group: 'chest', weekly_sets: 2, movements: ['Bench', 'Fly'] },
       { muscle_group: 'quads', weekly_sets: 1, movements: ['Squat'] },
     ]);
   });

@@ -43,16 +43,21 @@ function WeekOrbs({ ref, todayKey }: Props) {
   const focused = useIsFocused();
   const width = Math.min(useWindowDimensions().width, 520) - 2 * space.gutter;
   const span = nutritionRangeSpan(todayKey, 'week');
-  const { weeklyNutrition: read, loading, error, refetch } = useWeeklyNutrition(span.lastKey, DAYS);
+  const { weeklyNutrition: read, firstKey: loadedFirstKey, lastKey: loadedLastKey, loading, error, refetch } = useWeeklyNutrition(span.lastKey, DAYS);
   useImperativeHandle(ref, () => ({ refetch }), [refetch]);
   const calories = useAppStore((state) => state.macroTarget?.calories ?? 0);
   const protein = useAppStore((state) => state.macroTarget?.protein ?? 0);
   const goal = useAppStore((state) => state.nutritionProfile?.goal);
   const warns = warnsOverTarget('calories', goal);
 
+  // Heading, weekday labels and spoken values always follow the 7 days actually displayed,
+  // never pairing yesterday's loaded orbs with today's heading after midnight.
+  const shownFirstKey = read.length ? read[0].date : loadedFirstKey ?? span.firstKey;
+  const shownLastKey = read.length ? read[read.length - 1].date : loadedLastKey ?? span.lastKey;
+
   // Nothing logged reads back as no days at all: the row still stands, empty.
   const days: DailyNutrition[] = read.length ? read : Array.from({ length: DAYS }, (_, index) => ({
-    date: format(addDays(parseISO(span.firstKey), index), 'yyyy-MM-dd'), calories: 0, protein: 0,
+    date: format(addDays(parseISO(shownFirstKey), index), 'yyyy-MM-dd'), calories: 0, protein: 0,
   }));
   const logged = loggedDays(days);
   const failed = error && !read.length ? "Couldn't load your nutrition. Pull down to try again." : null;
@@ -60,8 +65,9 @@ function WeekOrbs({ ref, todayKey }: Props) {
   // The days arrive after the screen does; a failure would pass unheard.
   useAnnounce(loading ? null : failed ?? stale);
 
-  const reading = useBarReading(days.map((day) => day.date), GAP);
-  const chosen = reading.index >= 0 ? days[reading.index] : null;
+  const readable = !loading && logged > 0;
+  const reading = useBarReading(days.map((day) => day.date), GAP, readable);
+  const chosen = readable && reading.index >= 0 ? days[reading.index] : null;
   const only = logged === 1 ? days.find((day) => day.calories > 0 || day.protein > 0) ?? null : null;
   const past = chosen && isOverTarget(chosen.calories, calories, warns) ? `${formatWhole(chosen.calories - calories)} over` : null;
   const of = (amount: number, target: number) => (target > 0 ? `${formatWhole(amount)} of ${formatWhole(target)}` : formatWhole(amount));
@@ -78,7 +84,7 @@ function WeekOrbs({ ref, todayKey }: Props) {
     lines[0], past, lines[1],
   ].filter(Boolean).join(', '));
 
-  const words = spanWords(span.firstKey, span.lastKey);
+  const words = spanWords(shownFirstKey, shownLastKey);
   const some = !loading && logged > 0 && logged < DAYS;
   const { levels, lit, over } = orbDays(days, calories, warns);
   return (
@@ -90,7 +96,7 @@ function WeekOrbs({ ref, todayKey }: Props) {
           <View
             accessible
             accessibilityLabel="Calories by day"
-            accessibilityHint={logged ? 'Swipe up or down to read a day.' : undefined}
+            accessibilityHint={readable ? 'Swipe up or down to read a day.' : undefined}
             accessibilityValue={{ text: loading ? 'Loading' : logged ? spoken : 'Nothing logged' }}
             {...reading.adjustable}
             style={{ paddingTop: 10 }}>

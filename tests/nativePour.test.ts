@@ -140,7 +140,7 @@ describe('on screen', () => {
   type Props = Record<string, unknown> & { children?: ReactNode };
   type Workout = { id: string; sets: WorkoutSet[] } | null;
 
-  function glass(workout: Workout, { drawn = true, focused = true } = {}) {
+  function glass(workout: Workout, { drawn = true, focused = true, contrast = false } = {}) {
     let state = { currentWorkout: workout };
     const listeners = new Set<(next: typeof state) => void>();
     const useAppStore = { getState: () => state, subscribe: (listener: (next: typeof state) => void) => listeners.add(listener) };
@@ -161,7 +161,7 @@ describe('on screen', () => {
       },
       '~/lib/pourModel': pourModel,
       '~/lib/workoutGlass': memory,
-      '~/theme/blanc': { useBlancTheme: () => ({ dark: true }) },
+      '~/theme/blanc': { useBlancTheme: () => ({ dark: true, contrast }) },
       '../../modules/hyper-glass-field': { HyperPourView: drawn ? (props: Props) => { views.push(props); return null; } : null },
     }, { compile: true });
     return {
@@ -238,6 +238,11 @@ describe('on screen', () => {
     const behind = glass({ id: 'w', sets: [set('a1', 'row', 1)] }, { focused: false });
     behind.show(null, () => behind.memory.keepGlassPlace('w', null));
     expect(behind.memory.glassPlace('w')).toBeNull();
+  });
+
+  it('passes Increase Contrast from the theme into HyperPourView', () => {
+    expect(glass({ id: 'w', sets: [set('a1', 'row', 1)] }, { contrast: false }).show().view).toMatchObject({ contrast: false });
+    expect(glass({ id: 'w', sets: [set('a1', 'row', 1)] }, { contrast: true }).show().view).toMatchObject({ contrast: true });
   });
 });
 

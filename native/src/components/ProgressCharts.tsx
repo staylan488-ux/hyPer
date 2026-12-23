@@ -2,7 +2,7 @@
 // three months. A bar reads by tap, by holding and sliding, or by VoiceOver.
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
-import { format, parseISO } from 'date-fns';
+import { addDays, format, parseISO } from 'date-fns';
 import { useCallback, useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { ActivityIndicator, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
@@ -197,18 +197,18 @@ export function Waiting({ height, label }: { height: number; label: string }) {
  * oldest first; `gap` is the room between them, so a finger picks the
  * nearest bar, in a gap too.
  */
-export function useBarReading(keys: string[], gap: number) {
+export function useBarReading(keys: string[], gap: number, enabled = true) {
   const [reading, setReading] = useState<string | null>(null);
   // The bars' width, gaps included, as laid out.
   const [width, setWidth] = useState(0);
-  const index = reading === null ? -1 : keys.indexOf(reading);
+  const index = enabled && reading !== null ? keys.indexOf(reading) : -1;
   // Each bar owns its width and half the gap either side; past either end is the end bar.
   const barAt = useCallback(
     (x: number) => {
-      if (width <= 0 || keys.length === 0) return null;
+      if (!enabled || width <= 0 || keys.length === 0) return null;
       return Math.min(keys.length - 1, Math.max(0, Math.floor(((x + gap / 2) * keys.length) / (width + gap))));
     },
-    [keys.length, width, gap],
+    [enabled, keys.length, width, gap],
   );
   const select = useCallback(
     (x: number) => {
@@ -234,17 +234,45 @@ export function useBarReading(keys: string[], gap: number) {
     [barAt, keys],
   );
   const step = (direction: 1 | -1) => {
-    if (keys.length === 0) return;
+    if (!enabled || keys.length === 0) return;
     const last = keys.length - 1;
-    const next = index === -1 ? last : Math.min(last, Math.max(0, index + direction));
-    if (next !== index) haptics.select();
-    setReading(keys[next]);
+    if (index === -1) {
+      haptics.select();
+      setReading(keys[last]);
+      return;
+    }
+    if (direction > 0 && index === last) {
+      haptics.select();
+      setReading(null);
+      return;
+    }
+    const next = Math.min(last, Math.max(0, index + direction));
+    if (next !== index) {
+      haptics.select();
+      setReading(keys[next]);
+    }
   };
   const gesture = useMemo(() => chartGesture(select, tap, () => setReading(null)), [select, tap]);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     const next = event.nativeEvent.layout.width;
     setWidth((current) => (current === next ? current : next));
   }, []);
+  const adjustable = enabled && keys.length > 0
+    ? {
+        accessibilityRole: 'adjustable' as const,
+        accessibilityActions: index >= 0
+          ? [{ name: 'increment' }, { name: 'decrement' }, { name: 'summary', label: 'Show summary' }]
+          : [{ name: 'increment' }, { name: 'decrement' }],
+        onAccessibilityAction: (event: AccessibilityActionEvent) => {
+          if (event.nativeEvent.actionName === 'increment') step(1);
+          if (event.nativeEvent.actionName === 'decrement') step(-1);
+          if (event.nativeEvent.actionName === 'summary' && index >= 0) {
+            haptics.select();
+            setReading(null);
+          }
+        },
+      }
+    : {};
   return {
     /** The bar read, or -1 while the chart shows its summary. */
     index,
@@ -252,14 +280,7 @@ export function useBarReading(keys: string[], gap: number) {
     /** For the view the bars are laid out in, from the first bar's left edge. */
     onLayout,
     /** For the chart's one accessible element. */
-    adjustable: {
-      accessibilityRole: 'adjustable' as const,
-      accessibilityActions: [{ name: 'increment' }, { name: 'decrement' }],
-      onAccessibilityAction: (event: AccessibilityActionEvent) => {
-        if (event.nativeEvent.actionName === 'increment') step(1);
-        if (event.nativeEvent.actionName === 'decrement') step(-1);
-      },
-    },
+    adjustable,
   };
 }
 
@@ -309,11 +330,12 @@ const hoursScale = (peak: number) => Math.max(60, Math.ceil(peak / 60) * 60);
  * reads in the header line (useBarReading), in ink while it is read; the
  * dates under the plot are its two ends.
  */
-function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
+function HoursChart({ points, currentWeekKey }: { points: TrainingHoursPoint[]; currentWeekKey?: string }) {
   const c = useBlanc();
   const large = useLargeText();
   const top = hoursScale(Math.max(0, ...points.map((point) => point.totalMinutes)));
   const current = points[points.length - 1];
+  const isCurrentWeek = !currentWeekKey || !current || current.weekStart >= currentWeekKey;
   // The scale's figure sits on its line over the last two weeks' bars; one
   // that reaches up under it lifts it above the line.
   const lifted = (Math.max(0, ...points.slice(-2).map((point) => point.totalMinutes)) / top) * HOURS_PLOT > HOURS_PLOT - SCALE_CLEAR;
@@ -321,8 +343,8 @@ function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
   const wrap = large ? ({ flexWrap: 'wrap', columnGap: 12 } as const) : null;
   const right = large ? ({ flexGrow: 1, textAlign: 'right' } as const) : undefined;
   const weekKeys = useMemo(() => points.map((point) => point.weekStart), [points]);
-  const read = useBarReading(weekKeys, HOURS_BAR_GAP);
-  // The week read; with none, the header reads this week so far.
+  const read = useBarReading(weekKeys, HOURS_BAR_GAP, points.length > 0);
+  // The week read; with none, the header reads this week so far (or the latest loaded week if offline past Monday).
   const chosen = read.index >= 0 ? points[read.index] : null;
   // The one ink bar: the week read, or else this week.
   const inked = chosen ? read.index : points.length - 1;
@@ -330,7 +352,9 @@ function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
   const headed = chosen ?? current;
   const spokenValue = chosen
     ? `Week of ${format(parseISO(chosen.weekStart), 'MMMM d')}, ${spokenMinutes(chosen.totalMinutes)}`
-    : `Week to date, ${spokenMinutes(current?.totalMinutes ?? 0)}`;
+    : isCurrentWeek
+      ? `Week to date, ${spokenMinutes(current?.totalMinutes ?? 0)}`
+      : `Week of ${format(parseISO(current.weekStart), 'MMMM d')}, ${spokenMinutes(current.totalMinutes)}`;
   return (
     <View
       accessible
@@ -339,9 +363,9 @@ function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
       accessibilityValue={{ text: spokenValue }}
       {...read.adjustable}>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', ...wrap }}>
-        {/* This week is still under way; a week read is named by its Monday. */}
+        {/* This week is still under way; a week read (or a stale week offline) is named by its Monday. */}
         <BlancText variant="secondary" tone="graphite">
-          {chosen ? `Week of ${chosen.label}` : 'Week to date'}
+          {chosen ? `Week of ${chosen.label}` : isCurrentWeek ? 'Week to date' : `Week of ${current.label}`}
         </BlancText>
         <BlancText variant="secondary" tone="graphite" style={[{ fontVariant: ['tabular-nums'] }, right]}>
           {(headed?.totalMinutes ?? 0) <= 0 ? 'No time logged' : <FigureWithUnits text={formatMinutes(headed?.totalMinutes ?? 0)} />}
@@ -395,13 +419,13 @@ function HoursChart({ points }: { points: TrainingHoursPoint[] }) {
 }
 
 /** The training time chart, the wait for it, or what happened and a way to try again. Over a chart already drawn, a line says it couldn't refresh. */
-export function HoursSection({ title, note, time: { hours, failed, retry } }: { title: string; note?: string; time: ReturnType<typeof useTrainingHours> }) {
+export function HoursSection({ title, note, time: { hours, currentWeekKey, failed, retry } }: { title: string; note?: string; time: ReturnType<typeof useTrainingHours> }) {
   return (
     <Section title={title} note={note}>
       <Label style={{ paddingLeft: 18, paddingRight: 16, paddingVertical: 16 }}>
         {hours ? (
           <>
-            <HoursChart points={hours} />
+            <HoursChart points={hours} currentWeekKey={currentWeekKey} />
             {failed ? (
               <BlancText variant="footnote" tone="graphite" style={{ marginTop: 10 }}>
                 Couldn’t refresh. Pull down to try again.
@@ -427,6 +451,11 @@ export function HoursSection({ title, note, time: { hours, failed, retry } }: { 
 /** The range the nutrition charts show: a week until another is chosen, kept while the app runs. */
 const useNutritionRange = create<{ range: NutritionRange }>(() => ({ range: 'week' }));
 
+/** Resets the selected nutrition chart range to a week on sign-out. */
+export function resetNutritionRange() {
+  useNutritionRange.setState({ range: 'week' });
+}
+
 /** Between bars, by range: fewer, wider bars sit further apart. */
 const RANGE_BAR_GAP: Record<NutritionRange, number> = { week: MACRO_BAR_GAP, twoWeeks: 6, month: 3, threeMonths: 6 };
 
@@ -440,7 +469,7 @@ const RANGE_BAR_GAP: Record<NutritionRange, number> = { week: MACRO_BAR_GAP, two
  */
 export function NutritionSection({ ref, todayKey }: { ref?: Ref<{ refetch: () => Promise<void> }>; todayKey: string }) {
   const longest = longestNutritionSpan(todayKey);
-  const { weeklyNutrition: read, loading, error, refetch } = useWeeklyNutrition(longest.lastKey, longest.days);
+  const { weeklyNutrition: read, lastKey: loadedLastKey, loading, error, refetch } = useWeeklyNutrition(longest.lastKey, longest.days);
   useImperativeHandle(ref, () => ({ refetch: () => (refetch ? refetch() : Promise.resolve()) }), [refetch]);
   const range = useNutritionRange((state) => state.range);
   const target = useAppStore((state) => state.macroTarget);
@@ -450,8 +479,9 @@ export function NutritionSection({ ref, todayKey }: { ref?: Ref<{ refetch: () =>
   const refreshFailed = 'Couldn’t refresh. Pull down to try again.';
   // The days arrive after the screen does; a failure would pass unheard.
   useAnnounce(!loading && error ? (hasData ? refreshFailed : failed) : null);
-  const span = nutritionRangeSpan(todayKey, range);
-  const inRange = daysInRange(read, todayKey, range);
+  const effectiveTodayKey = loadedLastKey ? format(addDays(parseISO(loadedLastKey), 1), 'yyyy-MM-dd') : todayKey;
+  const span = nutritionRangeSpan(effectiveTodayKey, range);
+  const inRange = daysInRange(read, effectiveTodayKey, range);
   const days = range === 'week' ? inRange : fromFirstLogged(inRange);
   const logged = loggedDays(days);
   // Started later than the range: named by its first day.
@@ -590,7 +620,7 @@ function MacroBars({
   // plot's right, so it names the right height and no bar can reach it.
   const column = target > 0 ? TARGET_COLUMN : 0;
   const barKeys = useMemo(() => bars.map((bar) => bar.date), [bars]);
-  const read = useBarReading(barKeys, gap);
+  const read = useBarReading(barKeys, gap, bars.length > 0);
   // The bar read; with none, the header reads the average.
   const chosen = read.index >= 0 ? bars[read.index] : null;
   const spokenValue = speak(

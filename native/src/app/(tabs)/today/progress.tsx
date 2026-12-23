@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import Animated, { LinearTransition } from 'react-native-reanimated';
 
-import { doneOfPlanned, weekLine } from '@/lib/muscleProgress';
+import { doneOfPlanned, weekLine, type MuscleProgressRow } from '@/lib/muscleProgress';
+import { isMainMuscle, muscleLabel } from '@/lib/muscleVolume';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import { BlancText } from '~/components/BlancText';
@@ -34,7 +35,7 @@ import { useWeekMuscles } from '~/lib/weekMuscles';
  * The week says what is done and what is next, never what was missed.
  */
 export default function ProgressScreen() {
-  const week = useWeekMuscles();
+  const week = useWeekMuscles({ includeUsual: !adaptive });
   const { dayKey, plan, done, planned, program, usual, rows, loaded: volumeRead, failed: musclesFailed, read: readMuscles, retry: retryVolume } = week;
   const time = useTrainingHours();
   const [open, setOpen] = useState<string | null>(null);
@@ -75,13 +76,26 @@ export default function ProgressScreen() {
     haptics.select();
     setOpen(muscle);
   };
-  const chosen = open ? rows.find((row) => row.muscle === open) ?? null : null;
+  const chosen: MuscleProgressRow | null = open
+    ? rows.find((row) => row.muscle === open) ?? {
+        muscle: open,
+        label: muscleLabel(open),
+        done: done.get(open) ?? 0,
+        planned: planned ? planned.get(open) ?? 0 : null,
+        main: isMainMuscle(open),
+      }
+    : null;
   // What is done and what is next; never what was missed.
   const line = weekLine({ done: plan.weekDone, target: plan.weekTarget, next: plan.upNext?.day_name });
   // Sets count immediately, even before the first session is finished.
   const trained = rows.filter((row) => row.done > 0).length;
   const summary = trained ? `${trained} muscle ${trained === 1 ? 'group' : 'groups'} trained` : 'Nothing logged yet this week';
-  const caption = chosen ? `${chosen.label} · ${doneOfPlanned(chosen.done, chosen.planned)}` : line ?? summary;
+  const chosenSummary = chosen
+    ? chosen.done === 0 && !(chosen.planned && chosen.planned > 0)
+      ? 'nothing this week'
+      : doneOfPlanned(chosen.done, chosen.planned)
+    : null;
+  const caption = chosen ? `${chosen.label} · ${chosenSummary}` : line ?? summary;
 
   return (
     <>
@@ -153,7 +167,7 @@ export default function ProgressScreen() {
         {adaptive ? (
           <DailyLink
             title="Training time"
-            value={time.hours ? hoursLine(time.hours) ?? 'Last 8 weeks' : time.failed ? 'Couldn’t load' : undefined}
+            value={time.hours ? hoursLine(time.hours, time.currentWeekKey) ?? 'Last 8 weeks' : time.failed ? 'Couldn’t load' : undefined}
             onPress={() => router.push('/today/training-time')}
           />
         ) : <HoursSection title="Training time" note="Last 8 weeks" time={time} />}

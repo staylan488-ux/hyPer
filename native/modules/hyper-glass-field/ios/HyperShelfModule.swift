@@ -54,8 +54,8 @@ private func ramp(_ from: Double, _ to: Double, _ x: Double) -> Double {
 /// folded into a strip under it, and `at` is which piece that is. The page moves both, with its words.
 final class HyperShelfView: LiveGlassView {
   /// The pieces, as JSON: `open` and `at` bring every prop here again many times a second, and one string is cheap to bring.
-  var pieces = "" { didSet { changed = true } }
-  var scene = "" { didSet { changed = true } }
+  var pieces = "" { didSet { changed = changed || pieces != oldValue } }
+  var scene = "" { didSet { changed = changed || scene != oldValue } }
   var floor = 0.0
   var open = 0.0 { didSet { if open != oldValue { stirred = clock } } }
   var at = 0.0 { didSet { if at != oldValue { stirred = clock } } }
@@ -81,9 +81,14 @@ final class HyperShelfView: LiveGlassView {
   private var tones: MTLBuffer?
   private var changed = false, shownScene: String?
   private var stirred = 0.0
+  private var cleared = false
+  private let quadBuffer = ScratchBuffer()
 
   override var pen: GlassPen? { loaded }
   override var resting: Float { 30 }
+  override var keepsAnimating: Bool { !standing.isEmpty || changed }
+  override var needsFrame: Bool { !standing.isEmpty || !cleared }
+  override func surfaceResized() { cleared = false }
   override func load() -> (() -> Void)? {
     guard let pen = Self.shared else { return nil }
     return { [weak self] in self?.loaded = pen }
@@ -122,6 +127,7 @@ final class HyperShelfView: LiveGlassView {
       next[index].small = keep(next[index].piece.small, next[index].piece.smallLit)
     }
     standing = next
+    if !standing.isEmpty { cleared = false }
     // Room past the last one, as the shader may look a layer ahead.
     bytes += [UInt8](repeating: 0, count: 8)
     tones = loaded.device.makeBuffer(bytes: bytes, length: bytes.count)
@@ -157,18 +163,23 @@ final class HyperShelfView: LiveGlassView {
 
   override func frame(_ dt: Double, still: Bool, size: CGSize) -> (moving: Bool, draw: (CAMetalLayer) -> Void)? {
     guard let pen = loaded else { return nil }
-    let moving = settle(dt, still: still) || clock - stirred < 0.3
+    let moving = settle(dt, still: still) || (!standing.isEmpty && clock - stirred < 0.3)
     let scale = Double(traitCollection.displayScale)
     let quads = arrange(width: size.width / scale, scale: scale)
+    if quads.isEmpty {
+      guard !cleared else { return nil }
+      cleared = true
+      return (false, { layer in pen.paint(layer, clear: true) { _ in } })
+    }
+    cleared = false
     let page = SIMD4(Float(size.width), Float(size.height), light ? 1 : 0, 0), tones = self.tones
+    let buffer = quadBuffer
     return (moving, { layer in
       pen.paint(layer, clear: true) { encoder in
-        guard !quads.isEmpty, let tones,
-              let each = pen.device.makeBuffer(bytes: quads, length: quads.count * MemoryLayout<Quad>.stride) else { return }
+        guard let tones,
+              buffer.bind(quads, device: pen.device, encoder: encoder, vertex: 1, fragment: 1) else { return }
         encoder.setVertexBytes([page], length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-        encoder.setVertexBuffer(each, offset: 0, index: 1)
         encoder.setFragmentBytes([page], length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-        encoder.setFragmentBuffer(each, offset: 0, index: 1)
         encoder.setFragmentBuffer(tones, offset: 0, index: 2)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: quads.count)
       }
