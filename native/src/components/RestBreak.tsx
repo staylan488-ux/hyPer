@@ -171,6 +171,9 @@ export function RestBreak({ rest, session, next, moment, showList, skip }: {
               </BlancText>
               <SymbolView name="chevron.right" size={12} tintColor={c.graphite} />
             </Pressable>
+            {outcome !== 'Logged' ? (
+              <BlancText variant="secondary" weight="500" spoken={false} accessibilityElementsHidden style={{ textAlign: 'center' }}>{outcome}</BlancText>
+            ) : null}
           </Animated.View>
         ) : null}
         <Animated.View

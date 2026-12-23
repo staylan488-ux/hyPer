@@ -11,6 +11,7 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const empty: MovementRecords = { estMax: null, heaviest: null, mostReps: null };
+let app = create(() => ({ historyRevision: 0 }));
 const read = vi.fn<typeof fetchPriorRecords>();
 type Prior = Record<string, MovementRecords>;
 let records: {
@@ -23,11 +24,13 @@ let records: {
 describe('prior records for a live workout', () => {
   beforeEach(() => {
     read.mockReset();
+    app = create(() => ({ historyRevision: 0 }));
     records = loadNativeModule('lib/records.ts', {
       'expo-router': {},
       zustand: { create },
       '@/lib/accountScope': { captureAccountScope },
       '@/lib/movementHistory': { fetchPriorRecords: read },
+      '@/stores/appStore': { useAppStore: app },
       '@/stores/authStore': { useAuthStore: () => 'owner' },
     });
   });
@@ -85,6 +88,20 @@ describe('prior records for a live workout', () => {
     } finally {
       act(() => root.unmount());
     }
+  });
+
+  it('invalidates cached and in-flight bests on a history edit before Finish', async () => {
+    records.usePriorRecordsStore.setState({ workoutId: 'w', records: { row: empty } });
+    let resolve!: (value: Prior) => void;
+    read.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const before = records.ensurePriorRecords('w', ['curl'], 'owner');
+    app.setState({ historyRevision: 1 });
+    resolve({ curl: empty });
+    expect(await before).toEqual({});
+    const fresh = { row: { ...empty, heaviest: { weight: 225, reps: 4, day: '2026-11-01', workoutId: 'prior' } }, curl: empty };
+    read.mockResolvedValueOnce(fresh);
+    expect(await records.ensurePriorRecords('w', ['row', 'curl'], 'owner')).toEqual(fresh);
+    expect(read).toHaveBeenLastCalledWith(['row', 'curl'], 'w', 'owner');
   });
 
   it('drops results from an invalidated account', async () => {

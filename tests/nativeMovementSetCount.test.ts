@@ -84,6 +84,7 @@ beforeEach(() => {
     'react-native': { Alert: { alert: vi.fn() } },
     '@/stores/appStore': { useAppStore: { getState: () => store } },
     './haptics': { haptics: { error: vi.fn(), success: vi.fn() } },
+    './rest': { syncSkipRest: vi.fn() },
     './notes': { afterNotes: (workoutId: string, write: () => Promise<unknown>) => saver.runAfterFlush(workoutId, write) },
     './session': { liveSessionModel, useFocusStore: { getState: () => choice }, usePendingSkips: { setState: vi.fn() } },
   });

@@ -258,3 +258,56 @@ describe('a program changed in place, which saves by itself', () => {
     expect(store()).toMatchObject({ isDirty: true, error: 'offline', live: true });
   });
 });
+
+
+describe('a pending program write', () => {
+  beforeEach(() => {
+    store().startEdit(split, { userId: 'user-1', live: true });
+    store().renameSplit('Changed');
+    writeSplitDraft('user-1', store().draft!, null);
+  });
+
+  it('clears only the sent copy when another program opens during the write', async () => {
+    backend.rpc.mockImplementationOnce(async () => {
+      store().startEdit({ ...split, id: 'other' }, { userId: 'user-1', live: true });
+      store().renameSplit('Other');
+      writeSplitDraft('user-1', store().draft!, null);
+      return { error: null };
+    });
+    await store().saveEdit();
+    expect(readSplitDraft('user-1', split.id)).toBeNull();
+    expect(readSplitDraft('user-1', 'other')?.draft.name).toBe('Other');
+    expect(store().isDirty).toBe(true);
+  });
+
+  it.each([true, false])('only keeps a newer local copy after switching (newer = %s)', async (newer) => {
+    store().renameSplit('Immediate save');
+    backend.rpc.mockImplementationOnce(async () => {
+      if (newer) {
+        store().renameSplit('Still editing');
+        writeSplitDraft('user-1', store().draft!, null);
+      }
+      store().startEdit({ ...split, id: 'other' }, { userId: 'user-1', live: true });
+      return { error: null };
+    });
+    await store().saveEdit();
+    expect(readSplitDraft('user-1', split.id)?.draft.name).toBe(newer ? 'Still editing' : undefined);
+  });
+
+  it('cancels a save still preparing when deletion is confirmed', async () => {
+    const saving = store().saveEdit();
+    store().discardProgram(split.id, 'user-1');
+    expect(await saving).toBeNull();
+    expect(store().draft).toBeNull();
+    expect(backend.rpc).not.toHaveBeenCalled();
+    expect(readSplitDraft('user-1', split.id)).toBeNull();
+  });
+
+  it('does not send if Undo appears during preparation', async () => {
+    const saving = store().saveEdit();
+    store().removeExercise('day-1', 'row-1');
+    expect(await saving).toBeNull();
+    expect(backend.rpc).not.toHaveBeenCalled();
+    expect(store().undo).not.toBeNull();
+  });
+});

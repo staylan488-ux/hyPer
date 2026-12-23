@@ -738,7 +738,7 @@ describe('adaptive set logging', () => {
     expect(stopRest).not.toHaveBeenCalled();
   });
 
-  it('ends the rest when the skip leaves nothing to rest for', async () => {
+  it('leaves rest handling to the shared skip so Undo can restore it', async () => {
     fresh = true;
     await open({ adaptive: true });
     setSkipped.mockImplementationOnce(async () => {
@@ -746,7 +746,8 @@ describe('adaptive set logging', () => {
       return true;
     });
     await act(async () => control('Skip movement').click());
-    expect(stopRest).toHaveBeenCalledTimes(1);
+    expect(setSkipped).toHaveBeenCalledOnce();
+    expect(stopRest).not.toHaveBeenCalled();
   });
 });
 

@@ -213,7 +213,7 @@ function ThenSentence({ session, onPress }: { session: SessionModel; onPress: ()
   const large = useLargeText();
   const { then, skipped } = restOfDay(session);
   const names = (list: string[], color: string) => list.map((name, index) => (
-    <Text key={name}>
+    <Text key={`${name}:${index}`}>
       {joiner(index, list.length)}
       {/* A name keeps to one line unless it is too long for one. */}
       <Text style={{ color }}>{!large && name.length < 26 ? name.replace(/ /g, '\u00a0') : name}</Text>

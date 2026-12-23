@@ -7,6 +7,7 @@ import { pieceHeight } from '~/lib/pourModel';
 import { useWeekBlocks } from '~/lib/weekBlocks';
 import { useBlanc } from '~/theme/blanc';
 
+import { HyperPourView } from '../../modules/hyper-glass-field';
 import { BlancText } from './BlancText';
 import { Rule } from './DailyPage';
 import { Glass } from './WorkoutGlass';
@@ -35,7 +36,7 @@ export function WeekShelf({ dates, weekdays }: { dates: string[]; weekdays?: num
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: days.some(({ done, planned }) => done || planned) ? SHELF : 0 }}>
         {days.map(({ key, done, planned, pieces }) => (
           <View key={key} style={{ flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end', gap: 3 }}>
-            {done && pieces.length ? pieces.slice(-2).map(({ id, tones }) => (
+            {done && HyperPourView && pieces.length ? pieces.slice(-2).map(({ id, tones }) => (
               <Animated.View key={id} entering={FadeIn.duration(320)}>
                 <Glass width={PIECE} height={pieceHeight(tones.length)} tones={tones} total={tones.length} />
               </Animated.View>

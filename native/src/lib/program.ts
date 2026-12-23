@@ -33,15 +33,30 @@ const userId = () => useAuthStore.getState().user?.id ?? null;
 export function promptDayName(id: string, name: string, index: number) {
   const label = dayLabel({ day_name: name }, index);
   const generated = label === `Day ${index + 1}`;
+  const { live, draft } = useSplitEditStore.getState();
+  if (live) useSplitEditStore.setState({ child: 'prompt' });
+  const release = () => {
+    const state = useSplitEditStore.getState();
+    if (state.child === 'prompt' && state.draft?.id === draft?.id) useSplitEditStore.setState({ child: null });
+  };
   Alert.prompt(generated ? `Rename ${label}` : 'Day name', undefined, [
-    { text: 'Cancel', style: 'cancel' },
+    { text: 'Cancel', style: 'cancel', onPress: release },
     {
       text: 'Save',
       onPress: (text?: string) => {
         const next = (text ?? '').trim().slice(0, 40);
-        if ((!next && generated) || next === name) return;
+        if ((!next && generated) || next === name) return release();
+        const edit = useSplitEditStore.getState();
+        const day = edit.draft?.days.find((entry) => entry.id === id);
+        if (day && draft?.id === edit.draft?.id && day.day_name !== next) edit.renameDay(id, next);
+        const renamed = useSplitEditStore.getState().draft?.days.find((entry) => entry.id === id);
+        release();
+        if (!renamed || renamed === day || renamed.day_name !== next) {
+          haptics.error();
+          Alert.alert('Day not renamed', 'Open the program and try again.');
+          return;
+        }
         haptics.select();
-        useSplitEditStore.getState().renameDay(id, next);
       },
     },
   ], 'plain-text', generated ? '' : name);
@@ -50,8 +65,18 @@ export function promptDayName(id: string, name: string, index: number) {
 // The caller's control plays the tap (a row, a capsule, a swipe action, or
 // the screen's own tap for a header item), so these two stay silent.
 
+/** The inline page saves before handing the draft to another editor. */
+function readyForEditor() {
+  const { live, isDirty, saving, child, awaitingRefresh } = useSplitEditStore.getState();
+  if (!live || !(isDirty || saving || child || awaitingRefresh)) return true;
+  haptics.error();
+  Alert.alert('Changes still pending', 'Finish saving the changes in Program first.');
+  return false;
+}
+
 /** Opens the editor on a saved program. */
 export function editProgram(split: Split, dayId?: string) {
+  if (!readyForEditor()) return;
   useSplitEditStore.getState().startEdit(split, { userId: userId() });
   router.push({ pathname: '/program-edit', params: dayId ? { mode: 'edit', day: dayId } : { mode: 'edit' } });
 }
@@ -63,6 +88,7 @@ export function editProgramDay(split: Split, dayId: string) {
 
 /** Opens the new-program chooser. */
 export function newProgram() {
+  if (!readyForEditor()) return;
   useSplitEditStore.getState().cancelEdit();
   router.push({ pathname: '/program-edit', params: { mode: 'new' } });
 }
@@ -188,7 +214,8 @@ export async function deleteProgram(split: Split, onConfirmed?: () => void): Pro
     confirmLabel: 'Delete',
     destructive: true,
   });
-  if (!confirmed || refuseUntilWorkoutLoaded()) return false;
+  if (!confirmed || userId() !== split.user_id || refuseUntilWorkoutLoaded() || programInUse(split)) return false;
+  useSplitEditStore.getState().discardProgram(split.id, split.user_id);
   markDeleting(split.id, true);
   onConfirmed?.();
   const result = await useAppStore

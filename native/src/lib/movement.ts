@@ -9,6 +9,7 @@ import type { Exercise } from '@/types';
 
 import { haptics } from './haptics';
 import { afterNotes } from './notes';
+import { syncSkipRest } from './rest';
 import { liveSessionModel, useFocusStore, usePendingSkips, type SessionModel } from './session';
 
 const setCount = (exerciseId: string) =>
@@ -104,6 +105,7 @@ export async function setSkipped(
   // A skipped movement is no longer the one chosen to do next.
   const focus = useFocusStore.getState();
   if (skipped && focus.exerciseId === exerciseId) focus.focus(null);
+  syncSkipRest(workoutId, skipped);
   const write = skipWrites
     .catch(() => undefined)
     .then(() => changeWorkout(workoutId, () => useAppStore.getState().skipWorkoutExercise(workoutId, exerciseId, skipped)));
@@ -126,6 +128,7 @@ export async function setSkipped(
     if (latestSkip.get(exerciseId) === turn) {
       latestSkip.delete(exerciseId);
       showPendingSkip(workoutId, exerciseId, null);
+      syncSkipRest(workoutId, !skipped);
     }
   }
 }

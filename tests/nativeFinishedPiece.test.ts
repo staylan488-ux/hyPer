@@ -101,12 +101,14 @@ describe('the page', () => {
     createElement('div', { 'data-stop': accessible ? 'true' : undefined, 'aria-label': accessibilityLabel as string, 'data-role': accessibilityRole as string }, children);
   const Text = ({ children, accessibilityLabel }: Props) => createElement('span', { 'aria-label': accessibilityLabel as string }, children);
   const views: Props[] = [];
+  const delays: number[] = [];
   let root: Root;
   let host: HTMLDivElement;
 
   beforeEach(() => {
     vi.useFakeTimers();
     views.length = 0;
+    delays.length = 0;
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);
   });
@@ -119,7 +121,7 @@ describe('the page', () => {
   function show({ sets, beats = null, place = null, drawn = true, reduceMotion = false }: {
     sets: WorkoutSet[]; beats?: string | null; place?: object | null; drawn?: boolean; reduceMotion?: boolean;
   }) {
-    const animation = { delay: () => animation, duration: () => animation };
+    const animation = { delay: (ms: number) => { delays.push(ms); return animation; }, duration: () => animation };
     const value = (initial: unknown) => ({ get: () => initial, set: () => undefined });
     const { FinishedPiece } = loadNativeModule<{ FinishedPiece: (props: Props) => ReactNode }>('components/FinishedPiece.tsx', {
       'date-fns': dates,
@@ -151,18 +153,19 @@ describe('the page', () => {
   const sets = [set('a1', 'bench', 1), set('a2', 'bench', 5, 105, 6), set('b1', 'row', 8, 80, 10), set('b2', 'row', null)];
   const place = { x: 1, y: 1, width: 148, height: 224, rest: null };
 
-  it('reads as the workout: how it ended, the block, each movement as trained, then what it came to', () => {
+  it('reads as the workout: how it ended, the block, each movement top to bottom, then what it came to', () => {
     show({ sets, beats: '2 targets hit' });
     expect(stops()).toEqual([
       expect.stringMatching(/^Upper A\. 3 of 4 sets, Monday, December 21, /),
       '3 of 4 sets logged',
-      'Bench Press, Heaviest yet, 105 pounds × 6, 2 sets, best 100 pounds × 8',
       'Barbell Row, 80 pounds × 10',
+      'Bench Press, Heaviest yet, 105 pounds × 6, 2 sets, best 100 pounds × 8',
       '2 targets hit',
       '2,230 pounds lifted in 8 minutes',
       'Saved to History',
       'Done',
     ]);
+    expect(delays[0] - delays[1]).toBe(90);
   });
 
   it('carries the glass over as it was, then closes it over what was never logged and lights the record', () => {

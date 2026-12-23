@@ -23,7 +23,11 @@ export function useWeekBlocks(dates: readonly string[] | null): WeekBlock[] {
   const week = userId ? `${userId}:${trainingWeekRange(dayKey).from}` : null;
   const trained = dates?.join() ?? '';
   useEffect(() => {
-    if (!userId || !week || !trained) return;
+    if (!userId || !week) return;
+    if (!trained) {
+      useBlocks.setState({ week, blocks: [] });
+      return;
+    }
     let cancelled = false;
     readWeekWorkouts(userId, dayKey)
       .then((workouts) => {

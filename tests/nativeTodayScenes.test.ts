@@ -51,7 +51,7 @@ const exercise = (id: string, name: string, order: number, sets: number) => ({
 });
 const upper = { id: 'upper', split_id: 's', day_name: 'Upper A', day_order: 1, exercises: [exercise('row', 'Barbell Row', 0, 3), exercise('curl', 'Curl', 1, 2)] } as unknown as SplitDay;
 
-function training(rest: object | null = null) {
+function training(rest: object | null = null, glassAvailable = true) {
   const page = { row: {}, pageInset: {}, tap: (run: () => void) => run(), moveActions: () => ({}), MainAction, Headline: Text, ActionLine: ({ children, action }: { children: ReactNode; action: ReactNode }) => createElement('div', null, children, action) };
   const shared = {
     'expo-symbols': { SymbolView: () => null },
@@ -65,6 +65,8 @@ function training(rest: object | null = null) {
     ...shared,
     'react-native-reanimated': { default: { View }, FadeIn: { duration: () => undefined } },
     '~/lib/finished': {},
+    '../../modules/hyper-glass-field': { HyperPourView: glassAvailable ? View : null },
+    '@/lib/movementHistory': {}, '~/lib/history': {}, '~/lib/historyShelves': {},
     '~/lib/format': format,
     '~/lib/lineup': { useLineup: (day?: SplitDay) => (day ? { session: lineupSession(day, null, '2026-11-04') } : null) },
     '~/lib/openTrain': { openTrain },
@@ -104,6 +106,13 @@ describe('Today’s training', () => {
     expect(glass).toEqual([]);
   });
 
+  it('has no empty glass button or column on older builds', async () => {
+    await show(createElement(training(null, false).WorkoutPlan, { ...plan, day: upper }));
+    expect(glass).toEqual([]);
+    expect(host.querySelector('button[aria-hidden]')).toBeNull();
+    expect(host.textContent).toContain('Barbell Row');
+  });
+
   it('shows the live workout at its level, counting down a rest', async () => {
     const session = { ...lineupSession(upper, null, '2026-11-04'), workoutId: 'w', doneCount: 2 };
     const live = { session, title: 'Barbell Row', line: 'Set 3 of 3 · 80 lb × 9', action: { title: 'Resume', onPress: openTrain } };
@@ -119,13 +128,14 @@ describe('Today’s training', () => {
 
 describe('the week’s shelf', () => {
   const block = (date: string, tones: number[], id = date) => ({ id, date, tones });
-  function shelf(blocks: ReturnType<typeof block>[]) {
+  function shelf(blocks: ReturnType<typeof block>[], glassAvailable = true) {
     return loadNativeModule<{ WeekShelf: (props: Props) => ReactNode }>('components/WeekShelf.tsx', {
       'date-fns': dates,
       'react-native': { View: ({ children, style, ...props }: Props) => createElement('div', { ...props, 'data-place': (style as { borderWidth?: number })?.borderWidth ? 'true' : undefined, 'data-height': (style as { height?: number })?.height }, children) },
       'react-native-reanimated': { default: { View }, FadeIn: { duration: () => undefined } },
       '~/lib/accountData': { useCurrentDayKey: () => '2026-11-04' },
       '~/lib/pourModel': pourModel,
+      '../../modules/hyper-glass-field': { HyperPourView: glassAvailable ? View : null },
       '~/lib/weekBlocks': { useWeekBlocks: () => blocks },
       '~/theme/blanc': { useBlanc: () => ({}) },
       './BlancText': { BlancText: Text },
@@ -153,6 +163,33 @@ describe('the week’s shelf', () => {
     await show(createElement(shelf([]), { dates: ['2026-11-02'] }));
     expect(places()).toBe(1);
     expect(glass).toEqual([]);
+  });
+
+  it('keeps the fallback tile for a completed day on an older build', async () => {
+    await show(createElement(shelf([block('2026-11-02', [0, 1])], false), { dates: ['2026-11-02'] }));
+    expect(places()).toBe(1);
+    expect(glass).toEqual([]);
+  });
+
+  it('evicts stale glass after deletion of the week’s last workout', async () => {
+    const read = vi.fn().mockResolvedValueOnce([{ id: 'workout', date: '2026-11-02', sets: [] }])
+      .mockReturnValueOnce(new Promise(() => {}));
+    const { useWeekBlocks } = loadNativeModule<{ useWeekBlocks: (days: string[]) => object[] }>('lib/weekBlocks.ts', {
+      zustand: { create },
+      '@/lib/weekSessions': { readWeekWorkouts: read, trainingWeekRange: () => ({ from: '2026-11-02' }) },
+      '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'u' } })) },
+      './accountData': { useAccountDay: create(() => ({ dayKey: '2026-11-04', refreshedAt: 1 })), useWorkoutsRevision: () => 0 },
+      './pourModel': pourModel,
+    }, { compile: true });
+    function Count({ dates }: { dates: string[] }) {
+      return createElement('span', null, useWeekBlocks(dates).length);
+    }
+    await show(createElement(Count, { dates: ['2026-11-02'] }));
+    expect(host.textContent).toBe('1');
+    await show(createElement(Count, { dates: [] }));
+    expect(host.textContent).toBe('0');
+    await show(createElement(Count, { dates: ['2026-11-03'] }));
+    expect(host.textContent).toBe('0');
   });
 
   it('takes no room before there is anything to put on it', async () => {

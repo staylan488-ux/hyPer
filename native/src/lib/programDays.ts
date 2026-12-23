@@ -7,7 +7,7 @@ import { plural, visibleTemplateItems } from '@/lib/programSummary';
 import type { FlexDayTemplate } from '@/types';
 
 import { BLOCK_WIDTH, spread } from './pourModel';
-import { planTarget, targetsLine } from './programTargets';
+import { planTarget, targetsLine, targetWords } from './programTargets';
 
 export type PlanRow = {
   /** The movement itself, so its layers and words stay the same ones through a save, which gives its row a new id. */
@@ -25,9 +25,7 @@ export type PlanRow = {
 /** A day of the program, or a quick start. */
 export type PlanStop = { id: string; name: string; rows: PlanRow[]; sets: number };
 
-/** "4 × 6–8" as "4 sets of 6–8". */
-export const targetWords = (target: string) =>
-  target.replace(/^(\S+) × /, (_match, sets: string) => `${sets} ${sets === '1' ? 'set' : 'sets'} of `);
+export { targetWords };
 
 /** A movement is in a day once. An old program that has it twice keeps both apart. */
 function keysOf(ids: readonly string[]): string[] {
@@ -87,7 +85,7 @@ export const stopLine = ({ rows, sets }: PlanStop, when: string | null) =>
   [when, ...(rows.length > 0 ? [plural(rows.length, 'movement'), plural(sets, 'set')] : ['No movements yet'])].filter(Boolean).join(' · ');
 
 /** When each day comes next, going by the schedule from `first` on: "Today", "Tomorrow", "Friday", and by its date from a week out. */
-export function comingUp(days: number, planned: (date: Date) => { id: string } | null, first: Date, now = new Date()): Map<string, string> {
+export function comingUp(days: number, planned: (date: Date) => { id: string } | null, first: Date, now: Date): Map<string, string> {
   const when = new Map<string, string>();
   for (let offset = 0; offset < Math.min(days, 7) * 7 && when.size < days; offset += 1) {
     const date = addDays(first, offset), day = planned(date);

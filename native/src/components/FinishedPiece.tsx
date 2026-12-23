@@ -94,19 +94,18 @@ function Piece({ summary }: { summary: FinishedSummary }) {
   const firstLine = 10 * fontScale;
   // The floor of the block is the first movement, so the words run from the last one down.
   const placed = block.movements
-    .map((movement) => ({ movement, size: sizes[movement.exerciseId], center: layerCenter(layerFor(movement.layers, movement.recordLayer), layers, height) }))
+    .map((movement, index) => ({ movement, index, size: sizes[movement.exerciseId], center: layerCenter(layerFor(movement.layers, movement.recordLayer), layers, height) }))
     .sort((a, b) => a.center - b.center);
   const heights = placed.map(({ size, movement }) => size?.height ?? (movement.record ? 58 : 40) * fontScale);
   const room = Math.max(height, heights.reduce((sum, value) => sum + value + WORDS_GAP, -WORDS_GAP));
   const above = (room - height) / 2;
   const tops = spread(placed.map(({ center }) => above + center - firstLine), heights, room, WORDS_GAP);
-  const spot = new Map(placed.map((entry, index) => [entry.movement.exerciseId, { ...entry, top: tops[index] }]));
 
   return (
     <View style={{ height: room }}>
       <View style={{ position: 'absolute', right: 0, top: above }}>{glass}</View>
-      {block.movements.map((movement, index) => {
-        const { top, center, size } = spot.get(movement.exerciseId)!;
+      {placed.map(({ movement, index, center, size }, position) => {
+        const top = tops[position];
         return (
           <Animated.View
             key={movement.exerciseId}

@@ -28,3 +28,9 @@ export function planTarget(item: {
   if (range.minSets === range.maxSets) return formatTarget(item.target_sets, item.target_reps_min, item.target_reps_max);
   return formatTarget(range.targetSets, item.target_reps_min, item.target_reps_max, { min: range.minSets, max: range.maxSets });
 }
+
+/** "4 × 6–8" as "4 sets of 6–8", optionally naming the reps for VoiceOver. */
+export function targetWords(target: string, withReps = false) {
+  return target.replace(/^(\S+)(?: sets)? × (\S+)$/, (_match, sets: string, reps: string) =>
+    `${sets} ${sets === '1' ? 'set' : 'sets'} of ${reps}${withReps ? (reps === '1' ? ' rep' : ' reps') : ''}`);
+}

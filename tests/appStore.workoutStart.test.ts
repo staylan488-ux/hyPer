@@ -141,7 +141,7 @@ describe('starting a program day changed before it started', () => {
     answer('sets', []);
     answer('workout_day_plans', saved);
     expect(await useAppStore.getState().startWorkout('split-day-1', items)).toEqual(started);
-    expect([...backend.writes].sort()).toEqual(['sets.insert', 'workout_day_plans.insert', 'workouts.insert']);
+    expect(backend.writes).toEqual(['workouts.insert', 'workout_day_plans.insert', 'sets.insert']);
     expect(backend.reads).not.toContain('split_exercises');
     expect(backend.inserted.sets).toEqual([
       ...[1, 2].map((set_number) => expect.objectContaining({ exercise_id: 'row', set_number })),
@@ -149,6 +149,31 @@ describe('starting a program day changed before it started', () => {
     ]);
     expect(backend.inserted.workout_day_plans).toMatchObject({ workout_id: started.id, items: [{ exercise_id: 'row' }, { exercise_id: 'bench', skipped: true }] });
     expect(useAppStore.getState().currentWorkoutDayPlan?.items.map((entry) => [entry.exercise_id, Boolean(entry.skipped)])).toEqual([['row', false], ['bench', true]]);
+  });
+
+  it('waits for the customized plan before creating sets and acknowledges only the created workout', async () => {
+    answer('workouts', null);
+    answer('workouts', started);
+    const release = hold('workout_day_plans');
+    answer('sets', []);
+    const created = vi.fn();
+    const starting = useAppStore.getState().startWorkout('split-day-1', [...items, items[0]], created);
+    await flush();
+    expect(backend.writes).toEqual(['workouts.insert', 'workout_day_plans.insert']);
+    expect(created).not.toHaveBeenCalled();
+    release({ data: { ...plan, items }, error: null });
+    await starting;
+    expect(created).toHaveBeenCalledWith(started.id);
+    expect(backend.inserted.sets).toHaveLength(4);
+    expect(useAppStore.getState().currentWorkoutDayPlan?.items).toHaveLength(2);
+  });
+
+  it('never consumes a local plan when resuming another device’s session', async () => {
+    const created = vi.fn();
+    answer('workouts', { ...started, created_at: new Date().toISOString(), sets: [{ id: 'saved' }] });
+    await useAppStore.getState().startWorkout('split-day-1', items, created);
+    expect(created).not.toHaveBeenCalled();
+    expect(backend.writes).toEqual([]);
   });
 
   it('leaves no workout behind when the changes cannot be saved', async () => {
@@ -159,6 +184,7 @@ describe('starting a program day changed before it started', () => {
     answer('workout_day_plans', null, new Error('offline'));
     await expect(useAppStore.getState().startWorkout('split-day-1', items)).rejects.toThrow();
     expect(backend.writes).toContain('workouts.delete');
+    expect(backend.writes).not.toContain('sets.insert');
     expect(useAppStore.getState().currentWorkout).toBeNull();
     quiet.mockRestore();
   });

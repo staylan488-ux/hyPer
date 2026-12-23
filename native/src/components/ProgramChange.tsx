@@ -53,11 +53,6 @@ export function ProgramChange({ row, paired, onChange, onSwap, onPair, onRemove 
     const range = normalizeSetRange(min, sets, max);
     onChange({ target_sets_min: range.minSets, target_sets: range.targetSets, target_sets_max: range.maxSets });
   };
-  const openRange = () => {
-    // A session may then run a set shorter or longer.
-    if (!ranged) setRange(Math.max(1, sets - 1), Math.min(SET_LIMIT, sets + 1));
-    turn('range');
-  };
   const reps = from === to ? String(from) : `${from}–${to}`;
   const back = <Foot label="Sets" symbol="chevron.left" onPress={() => turn('sets')} />;
 
@@ -87,9 +82,8 @@ export function ProgramChange({ row, paired, onChange, onSwap, onPair, onRemove 
         </Between>
       ) : (
         <Between key="range" large={large}>
-          {/* The fewest stays under the most, so the range never closes up under the finger. */}
-          <Steps label="Fewest sets" value={fewest} min={1} max={most - 1} onChange={(value) => setRange(value, most)} />
-          <Steps label="Most sets" value={most} min={fewest + 1} max={SET_LIMIT} onChange={(value) => setRange(fewest, value)} />
+          <Steps label="Fewest sets" value={fewest} min={1} max={most} onChange={(value) => setRange(value, most)} />
+          <Steps label="Most sets" value={most} min={fewest} max={SET_LIMIT} onChange={(value) => setRange(fewest, value)} />
         </Between>
       )}
       <View style={[line, { marginTop: 8 }, large && stack]}>
@@ -97,7 +91,7 @@ export function ProgramChange({ row, paired, onChange, onSwap, onPair, onRemove 
           <>
             <Foot label="Swap" onPress={() => { haptics.tap(); onSwap(); }} />
             <Foot label={paired ? 'Unlink' : 'Superset'} spoken={paired ? 'Unlink superset' : 'Add superset'} onPress={() => { haptics.tap(); onPair(); }} />
-            <Foot label={ranged ? `${fewest}–${most} sets` : 'Set range'} spoken={ranged ? `Set range, ${fewest} to ${most}` : undefined} onPress={openRange} />
+            <Foot label={ranged ? `${fewest}–${most} sets` : 'Set range'} spoken={ranged ? `Set range, ${fewest} to ${most}` : undefined} onPress={() => turn('range')} />
             <Foot label="Remove" onPress={() => { haptics.tap(); onRemove(); }} />
           </>
         ) : page === 'reps' ? (
@@ -109,7 +103,7 @@ export function ProgramChange({ row, paired, onChange, onSwap, onPair, onRemove 
           <>
             {back}
             <BlancText variant="footnote" tone="graphite">Fewest and most sets</BlancText>
-            <Foot label="Turn off" spoken="Turn off the set range" onPress={() => { onChange({ target_sets_min: sets, target_sets_max: sets }); turn('sets'); }} />
+            {ranged ? <Foot label="Turn off" spoken="Turn off the set range" onPress={() => { onChange({ target_sets_min: sets, target_sets_max: sets }); turn('sets'); }} /> : null}
           </>
         )}
       </View>

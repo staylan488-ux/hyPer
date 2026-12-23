@@ -1,12 +1,14 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import type { NewRecord } from '@/lib/movementHistory';
-import type { SplitDay } from '@/types';
+import { fetchMovementSets, recordsOnTheDay, type NewRecord } from '@/lib/movementHistory';
+import type { SplitDay, WorkoutSet } from '@/types';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { recordWords, useFinishedStore } from '~/lib/finished';
 import { formatClock, formatMinutes } from '~/lib/format';
+import { loadHistoryBests, useHistoryStore } from '~/lib/history';
+import { bestsOf, type UnnamedBest } from '~/lib/historyShelves';
 import { useLineup } from '~/lib/lineup';
 import { openTrain } from '~/lib/openTrain';
 import { aheadOf, pourOf } from '~/lib/pourModel';
@@ -15,6 +17,7 @@ import type { SessionModel } from '~/lib/session';
 import type { FinishedToday } from '~/lib/today';
 import { useBlanc } from '~/theme/blanc';
 
+import { HyperPourView } from '../../modules/hyper-glass-field';
 import { BlancText } from './BlancText';
 import { ActionLine, Headline, MainAction, moveActions, pageInset, row, tap, type MoveActions } from './DailyPage';
 import { DayScene, SceneTitle, useObjectSize } from './DayScene';
@@ -79,7 +82,7 @@ function Scene({ title, lines, hint, actions, open, action, tone, glass }: {
           onPress: () => tap(open),
         }}
         action={action ? <MainAction {...action} tone={tone} symbol={action.title === 'Start' ? 'play.fill' : undefined} style={{ alignSelf: 'flex-start' }} /> : null}
-        object={glass(size)}
+        object={HyperPourView ? glass(size) : null}
       />
     </Animated.View>
   );
@@ -176,6 +179,30 @@ function Notice({ title, detail, action, actions, open }: {
   );
 }
 
+function useTodayBests(record: FinishedToday, recent: NewRecord[] | undefined) {
+  const workouts = useHistoryStore((state) => state.workouts);
+  const historyBests = useHistoryStore((state) => state.bests[record.id]);
+  const [own, setOwn] = useState<{ record: FinishedToday; bests: UnnamedBest[] } | null>(null);
+  const inMonth = workouts.some((workout) => workout.id === record.id);
+  useEffect(() => {
+    if (recent || !record.logged.length) return;
+    if (inMonth) {
+      // A read replaces History's entire batch. Keep its other workouts too.
+      void loadHistoryBests(workouts);
+      return;
+    }
+    // History can be looking at a different month. Leave that month alone.
+    let cancelled = false;
+    const ids = [...new Set(record.logged.map((set) => set.exercise_id))];
+    void fetchMovementSets(ids).then((rows) => {
+      if (!cancelled && rows) setOwn({ record, bests: recordsOnTheDay(rows).get(record.id) ?? [] });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [recent, record, workouts, inMonth]);
+  // useFinishedToday retains the full History sets, including exercise names.
+  return recent ?? bestsOf(record.logged as WorkoutSet[], inMonth ? historyBests : own?.record === record ? own.bests : undefined);
+}
+
 export function FinishedCover({ record, actions, next, open }: {
   record: FinishedToday;
   actions?: MoveActions;
@@ -184,14 +211,15 @@ export function FinishedCover({ record, actions, next, open }: {
 }) {
   const summary = useFinishedStore((state) => state.summary);
   const just = summary?.workoutId === record.id && summary.sets === record.sets ? summary : null;
+  const bests = useTodayBests(record, just?.records);
   const { sets, tones } = pourOf({ sets: record.logged, flexible: false });
   const byId = new Map(record.logged.map((set) => [set.id, set]));
   // Only claim a record if the saved set still exists after corrections.
   const layerOf = (pr: NewRecord) => sets.findIndex((id) => {
     const set = byId.get(id)!;
-    return set.exercise_id === pr.exerciseId && Number(set.weight) === pr.set.weight && set.reps === pr.set.reps;
+    return set.exercise_id === pr.exerciseId && Number(set.weight ?? 0) === pr.set.weight && Number(set.reps ?? 0) === pr.set.reps;
   });
-  const records = (just?.records ?? []).map((pr) => ({ pr, layer: layerOf(pr) })).filter(({ layer }) => layer >= 0);
+  const records = bests.map((pr) => ({ pr, layer: layerOf(pr) })).filter(({ layer }) => layer >= 0);
   const best = records[0]?.pr;
   const count = record.sets < record.marks.length
     ? record.sets + ' of ' + record.marks.length + ' sets'
@@ -207,10 +235,10 @@ export function FinishedCover({ record, actions, next, open }: {
         // On set days it already says when: "Tomorrow · Lower A".
         next ? { text: next.includes(' · ') ? next : 'Next · ' + next } : null,
       ]}
-      hint="Opens the summary"
+      hint="Opens the workout"
       actions={actions}
       open={open}
-      action={{ title: 'View summary', onPress: open }}
+      action={null}
       glass={(height) => tones.length > 0 ? <Glass height={height} tones={tones} total={tones.length} lit={records.map(({ layer }) => layer)} finished /> : null}
     />
   );

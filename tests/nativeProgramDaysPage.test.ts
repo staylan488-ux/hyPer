@@ -11,6 +11,7 @@ import { memoryStorage } from './memoryStorage';
 const backend = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ supabase: { rpc: backend.rpc } }));
 
+import { useSplitDraftAutosave } from '@/hooks/useSplitDraftAutosave';
 import * as muscleVolume from '@/lib/muscleVolume';
 import * as programSummary from '@/lib/programSummary';
 import * as splitDraft from '@/lib/splitDraft';
@@ -56,6 +57,24 @@ const split = (id: string, name: string, active: boolean): Split => ({
 });
 
 const fetchSplits = vi.fn(async () => {});
+const clock = create(() => ({ day: '2026-12-21' }));
+const resolver = vi.fn(() => (date: Date) => ({ id: dates.format(date, 'yyyy-MM-dd') === '2026-12-21' ? 's1-a' : 's1-b' }));
+const alert = vi.fn();
+let focus: () => void;
+let saved: () => Promise<boolean>;
+let undoLabel: string | null;
+function reflectWrite() {
+  const accepted = useSplitEditStore.getState().awaitingRefresh!;
+  const fresh = {
+    ...app.getState().splits[0], days: accepted.days.map((day, index) => ({
+      ...day, id: day._isNew ? `saved-day-${index}` : day.id, day_name: splitDraft.dayLabel(day, index), split_id: accepted.id,
+      exercises: day.exercises.map((entry, slot) => ({
+        ...entry, id: entry._isNew ? `saved-row-${slot}` : entry.id, split_day_id: day.id,
+      })),
+    })),
+  };
+  app.setState((state) => ({ splits: [fresh, ...state.splits.slice(1)] }));
+}
 const setWorkoutMode = vi.fn(async () => ({ ok: true }));
 const deleteFlexTemplate = vi.fn(async () => {});
 const app = create(() => ({
@@ -79,32 +98,34 @@ function load() {
     refuseRemovingLiveDay: (id: string) => app.getState().currentWorkout?.split_day_id === id, refuseSavingWithoutLiveDay: refuseSaving,
   };
   const edits = loadNativeModule<Props>('lib/programEdits.ts', {
-    '@/hooks/useSplitDraftAutosave': { useSplitDraftAutosave: noop },
+    '@/hooks/useSplitDraftAutosave': { useSplitDraftAutosave },
     '@/lib/appVisibility': { onAppHidden: (run: () => void) => { hidden = run; return noop; }, onAppVisible: (run: () => void) => { visible = run; return noop; } },
     '@/lib/splitDraft': splitDraft, '@/lib/splitDraftStorage': splitDraftStorage,
     '@/stores/appStore': { useAppStore: app }, '@/stores/authStore': { useAuthStore: auth }, '@/stores/splitEditStore': { useSplitEditStore },
     './accessibility': { screenReaderRunning: () => false }, './program': program,
   }, { compile: true });
+  saved = edits.saveProgramEdits as typeof saved;
   return loadNativeModule<{ ProgramDays: () => ReactNode }>('components/ProgramDays.tsx', {
     '@expo/ui/swift-ui': { Host: Wrap, HStack: Wrap, Image: Empty, Menu: Wrap, Button: Empty, Text: Wrap, Toggle: Empty },
     '@expo/ui/swift-ui/modifiers': { accessibilityHidden: noop, contentShape: noop, font: noop, foregroundStyle: noop, frame: noop, lineLimit: noop, shapes: { rectangle: noop } },
     'date-fns': dates,
-    'expo-router': { router: { push }, Stack: { Screen: (props: { options: typeof options }) => { options = props.options; return null; } }, useFocusEffect: noop },
+    'expo-router': { router: { push }, Stack: { Screen: (props: { options: typeof options }) => { options = props.options; return null; } }, useFocusEffect: (run: () => void) => { focus = run; } },
     'expo-symbols': { SymbolView: Empty },
-    'react-native': { Alert: { alert: vi.fn() }, Pressable: Wrap, View: Wrap, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1 }) },
+    'react-native': { Alert: { alert }, Pressable: Wrap, View: Wrap, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1 }) },
     '@/hooks/useAdaptiveSplitScheduling': { useAdaptiveSplitScheduling: () => true },
     '@/lib/adaptiveSplitScheduling': { saveAdaptiveSplitScheduling: vi.fn(async () => {}) },
-    '@/lib/planSchedule': { createScheduleResolver: () => () => null },
+    '@/lib/planSchedule': { createScheduleResolver: resolver },
     '@/lib/programSummary': programSummary, '@/lib/splitDraft': splitDraft, '@/lib/volumeSuggestions': {}, '@/lib/muscleVolume': muscleVolume,
     '@/stores/appStore': { useAppStore: app }, '@/stores/splitEditStore': { useSplitEditStore }, '@/types': {},
     '~/lib/accessibility': silentAccessibility, '~/lib/choices': { presentChoices: vi.fn() }, '~/lib/haptics': { haptics }, '~/lib/program': program,
     '~/lib/programDays': programDays, '~/lib/programEdits': edits,
-    '~/lib/today': { useTodayPlan: () => ({ hero: { kind: 'start' }, upNext: null, aheadKnown: true, schedule: null, scheduleWorkouts: [], adaptiveSchedulingEnabled: true }) },
+    '~/lib/accountData': { useCurrentDayKey: () => clock((state) => state.day) },
+    '~/lib/today': { useTodayPlan: () => ({ hero: { kind: 'start' }, upNext: null, aheadKnown: true, schedule: {}, scheduleWorkouts: [], adaptiveSchedulingEnabled: true }) },
     '~/lib/workoutBar': { useWorkoutBarShown: () => false }, '~/theme/blanc': { useBlanc: () => ({}) },
     './BlancText': { BlancText: Wrap }, './Capsule': { Capsule: Empty }, './DailyPage': { Headline: Wrap, pageInset: {}, tap: (run: () => void) => run() },
     './HoldMenu': {}, './PlanPage': { PlanPage: (props: Page) => { page = props; return null; }, usePlanPlace: () => ({ front, go }) },
     './ProgramChange': { ProgramChange: Empty }, './ProgramDay': {}, './ProgramWeek': { ProgramWeek: Empty, SmallBody: Empty },
-    './TabScroll': { TabScroll: Wrap, tabBarCover: () => 83 }, './UndoBar': { UndoBar: Empty },
+    './TabScroll': { TabScroll: Wrap, tabBarCover: () => 83 }, './UndoBar': { UndoBar: ({ label }: { label: string | null }) => { undoLabel = label; return null; } },
   }, { compile: true }).ProgramDays;
 }
 
@@ -124,6 +145,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   backend.rpc.mockReset().mockResolvedValue({ error: null });
   front = 0;
+  clock.setState({ day: '2026-12-21' });
+  refuseSaving.mockReturnValue(false);
+  fetchSplits.mockReset().mockImplementation(async () => {
+    if (useSplitEditStore.getState().awaitingRefresh) reflectWrite();
+  });
   useSplitEditStore.getState().cancelEdit();
   app.setState({ splits: [split('s1', 'Upper / Lower', true), split('s2', 'Full body', false)], workoutMode: 'split', flexTemplates: [], currentWorkout: null });
   auth.setState({ user: { id: 'user-1' } });
@@ -171,13 +197,16 @@ describe('changing a movement where it stands', () => {
     await show();
     await act(async () => actions('Bench').press());
     await plus(6);
+    fetchSplits.mockRejectedValueOnce(new Error('offline'));
     await later(700);
+    expect(page.note).not.toBeNull();
     // The read after it failed, so the list still holds the old program.
     expect(page.stops[0].rows[0].sets).toBe(6);
     const now = split('s1', 'Upper / Lower', true);
     now.days[0].exercises[0].target_sets = 6;
     await act(async () => app.setState({ splits: [now, split('s2', 'Full body', false)] }));
     expect(page.stops[0].rows[0].sets).toBe(6);
+    expect(page.note).toBeNull();
     expect(useSplitEditStore.getState().draft).toBeNull();
   });
 
@@ -343,5 +372,197 @@ describe('flexible', () => {
     expect(deleteFlexTemplate).toHaveBeenCalledWith('q1');
     expect(haptics.error).toHaveBeenCalled();
     expect(page.stops).toHaveLength(2);
+  });
+});
+
+
+describe('inline editing across transitions', () => {
+  const store = useSplitEditStore.getState;
+  const remove = () => pick(actions('Row').menu, 'Remove').run!();
+
+  it('rolls a mounted program forward at local midnight', async () => {
+    await show();
+    expect(page.whenOf(page.stops[0])).toBe('Today');
+    expect(page.whenOf(page.stops[1])).toBe('Tomorrow');
+    await act(async () => clock.setState({ day: '2026-12-22' }));
+    expect(page.whenOf(page.stops[1])).toBe('Today');
+  });
+
+  it('keeps a new day stable in the picker and closes the movement controls on swap', async () => {
+    await show();
+    await act(async () => actions('Bench').press());
+    await act(async () => (page.panel!.props.onSwap as () => void)());
+    expect(page.chosen).toBeNull();
+    await act(async () => focus());
+    await act(async () => find(menu(), 'Add a day')!.onPress!());
+    const day = page.stops[2];
+    await act(async () => pick(page.menuOf(day, 2), 'Add movements').run!());
+    await act(async () => hidden());
+    await later(2000);
+    expect(backend.rpc).not.toHaveBeenCalled();
+    expect(store().draft?.days[2].id).toBe(day.id);
+    await act(async () => store().addExercise(day.id, row(day.id, 'Fly', 0).exercise));
+    await act(async () => focus());
+    await later(700);
+    expect(savedDays()[2].exercises[0].exercise_id).toBe('Fly');
+    expect(page.stops[2].id).toBe('saved-day-2');
+  });
+
+  it('keeps Reorder alive through an in-flight save and uses the saved ids for the next edit', async () => {
+    await show();
+    let resolve!: (value: object) => void;
+    backend.rpc.mockReturnValueOnce(new Promise((yes) => { resolve = yes; }));
+    await act(async () => find(menu(), 'Add a day')!.onPress!());
+    const id = page.stops[2].id;
+    await act(async () => store().addExercises(id, ['Fly', 'Row'].map((name) => row(id, name, 0).exercise)));
+    await later(700);
+    await act(async () => pick(page.menuOf(page.stops[2], 2), 'Reorder movements').run!());
+    await act(async () => resolve({ error: null }));
+    expect(store().draft?.days[2].id).toBe(id);
+    const [fly, pull] = store().draft!.days[2].exercises;
+    await act(async () => store().moveExerciseTo(id, pull.id, fly.id));
+    await later(1200);
+    expect(backend.rpc).toHaveBeenCalledOnce();
+    await act(async () => focus());
+    await later(700);
+    expect(savedDays(1)[2]).toMatchObject({ id: 'saved-day-2', exercises: [{ id: 'saved-row-1', exercise_id: 'Row' }, { id: 'saved-row-0', exercise_id: 'Fly' }] });
+  });
+
+  it('offers a read retry after a successful save fails to refresh behind a picker', async () => {
+    await show();
+    let resolve!: (value: object) => void;
+    backend.rpc.mockReturnValueOnce(new Promise((yes) => { resolve = yes; }));
+    await act(async () => pick(actions('Bench').menu, 'Move later').run!());
+    await later(700);
+    await act(async () => pick(actions('Bench').menu, 'Swap').run!());
+    fetchSplits.mockImplementationOnce(async () => {});
+    await act(async () => resolve({ error: null }));
+    await act(async () => focus());
+    expect(store().refreshFailed).toBe(true);
+    expect(page.note).not.toBeNull();
+    await act(async () => { expect(await saved()).toBe(true); });
+    expect(backend.rpc).toHaveBeenCalledOnce();
+    expect(names()).toEqual(['Row', 'Bench', 'Curl']);
+  });
+
+  it('waits through Undo on background, immediate save and a save already running', async () => {
+    await show();
+    let resolve!: (value: object) => void;
+    backend.rpc.mockReturnValueOnce(new Promise((yes) => { resolve = yes; }));
+    await act(async () => pick(actions('Bench').menu, 'Move later').run!());
+    await later(700);
+    await act(async () => remove());
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      hidden();
+    });
+    const copy = splitDraftStorage.readSplitDraft('user-1', 's1');
+    expect(copy?.draft.days[0].exercises.map((entry) => entry.exercise_id)).toEqual(['Bench', 'Curl']);
+    await act(async () => resolve({ error: null }));
+    expect(await saved()).toBe(false);
+    await later(3000);
+    expect(undoLabel).toBe('Removed Row');
+    expect(backend.rpc).toHaveBeenCalledOnce();
+    await act(async () => store().undoRemoval());
+    await later(700);
+    expect(savedDays(1)[0].exercises.map((entry) => entry.exercise_id)).toContain('Row');
+  });
+
+  it('rechecks the live workout after Undo and refuses a newly protected removal', async () => {
+    await show();
+    await act(async () => pick(page.menuOf(page.stops[1], 1), 'Remove day').run!());
+    refuseSaving.mockReturnValue(true);
+    await later(6000);
+    expect(refuseSaving).toHaveBeenCalled();
+    expect(backend.rpc).not.toHaveBeenCalled();
+    expect(store()).toMatchObject({ isDirty: true, live: true });
+  });
+
+  it('does not show another program’s error or Undo', async () => {
+    await show();
+    await act(async () => remove());
+    await act(async () => app.setState({ splits: [split('s2', 'Full body', true)] }));
+    expect(undoLabel).toBeNull();
+    await act(async () => useSplitEditStore.setState({ error: 'offline' }));
+    expect(page.note).toBeNull();
+  });
+
+  it('keeps New, Edit and the mode switch on this page after a failed save', async () => {
+    await show();
+    backend.rpc.mockResolvedValue({ error: { message: 'offline' } });
+    await act(async () => pick(actions('Bench').menu, 'Move later').run!());
+    const header = options.headerTitle as () => { props: { onNew: () => void } };
+    await act(async () => header().props.onNew());
+    await act(async () => find(menu(), 'Edit program')!.onPress!());
+    await act(async () => find(menu(), 'Flexible')!.onPress!());
+    expect(newProgram).not.toHaveBeenCalled();
+    expect(editProgram).not.toHaveBeenCalled();
+    expect(setWorkoutMode).not.toHaveBeenCalled();
+    expect(names()).toEqual(['Row', 'Bench', 'Curl']);
+    expect(store().isDirty).toBe(true);
+  });
+
+  it('retries the read alone before handing the saved program to Edit', async () => {
+    await show();
+    await act(async () => pick(actions('Bench').menu, 'Move later').run!());
+    fetchSplits.mockImplementationOnce(async () => {});
+    await act(async () => find(menu(), 'Edit program')!.onPress!());
+    expect(editProgram).not.toHaveBeenCalled();
+    expect(store()).toMatchObject({ refreshFailed: true, isDirty: false });
+    await act(async () => find(menu(), 'Edit program')!.onPress!());
+    expect(backend.rpc).toHaveBeenCalledOnce();
+    expect(editProgram.mock.calls[0][0].days[0].exercises[0].exercise_id).toBe('Row');
+  });
+
+  it('requires a recovery decision before any fresh edits', async () => {
+    const original = splitDraft.splitToDraft(split('s1', 'Kept name', true));
+    splitDraftStorage.writeSplitDraft('user-1', original, null);
+    await show();
+    await act(async () => remove());
+    await act(async () => pick(actions('Bench').menu, 'Swap').run!());
+    await later(1200);
+    expect(alert).toHaveBeenCalledWith('Unsaved changes', expect.any(String));
+    expect(splitDraftStorage.readSplitDraft('user-1', 's1')?.draft).toEqual(original);
+    expect(push).not.toHaveBeenCalled();
+    expect(backend.rpc).not.toHaveBeenCalled();
+  });
+
+  it('dismisses Undo and saves the removal when leaving Program mid-Undo', async () => {
+    await show();
+    await act(async () => remove());
+    expect(store().undo).not.toBeNull();
+    expect(backend.rpc).not.toHaveBeenCalled();
+    // Tapping Back unmounts ProgramDays before the 5-second Undo bar expires.
+    await act(async () => { root.unmount(); });
+    await later(0);
+    expect(backend.rpc).toHaveBeenCalledOnce();
+    expect(store().undo).toBeNull();
+    expect(store().draft).toBeNull();
+  });
+
+  it('does not lock Program when leaving an inactive program mid-Undo and reopening on the active one', async () => {
+    app.setState({ splits: [split('s2', 'Other', false)] });
+    await show();
+    await act(async () => remove());
+    expect(store().undo).not.toBeNull();
+    // Leaving Program dismisses s2's Undo and saves it instead of stranding an invisible lock.
+    await act(async () => { root.unmount(); });
+    await later(0);
+    expect(store().undo).toBeNull();
+    // Reopen on the active program s1: editing and menu actions work cleanly without "Removal pending".
+    root = createRoot(host);
+    app.setState({ splits: [split('s1', 'Active', true), split('s2', 'Other', false)] });
+    await show();
+    await act(async () => find(menu(), 'Edit program')!.onPress!());
+    expect(alert).not.toHaveBeenCalledWith('Removal pending', expect.any(String));
+    expect(editProgram).toHaveBeenCalledOnce();
+  });
+
+  it('explains why Training mode is held during an active Undo bar', async () => {
+    await show();
+    await act(async () => remove());
+    await act(async () => find(menu(), 'Flexible')!.onPress!());
+    expect(setWorkoutMode).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('Removal pending', expect.any(String));
   });
 });

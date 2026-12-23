@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { Alert, Keyboard } from 'react-native';
 import { create } from 'zustand';
 
 import { captureAccountScope } from '@/lib/accountScope';
 import { useAppStore } from '@/stores/appStore';
+import { useAuthStore } from '@/stores/authStore';
 import { prepareWorkoutFinish } from '@/lib/workoutFinish';
 
 import { adaptive } from './adaptive';
@@ -20,14 +21,24 @@ import { keepGlassPlace, layersSeen } from './workoutGlass';
 
 // One finish at a time across every Finish button (Today and Train are both
 // mounted): a second tap anywhere while it saves does nothing.
-let finishing = false;
-const useClosing = create<{ closing: boolean }>(() => ({ closing: false }));
+type FinishAttempt = { userId: string };
+const useClosing = create<{ attempt: FinishAttempt | null }>(() => ({ attempt: null }));
 // The page the workout was finished from stays up, as it was, until the
 // finished block has faded in over it. Otherwise Train would turn to the next
 // workout first, and the glass would blink out on its way.
-type Leaving = { session: SessionModel; rest: ReturnType<typeof useRestStore.getState>['session'] };
+type Leaving = { userId: string; session: SessionModel; rest: ReturnType<typeof useRestStore.getState>['session'] };
 export const useLeaving = create<{ page: Leaving | null }>(() => ({ page: null }));
 const LEAVING_MS = 700;
+
+/** Sign-out drops both the visible handover and any pending finish immediately. */
+export function resetLeaving() {
+  useLeaving.setState({ page: null });
+  useClosing.setState({ attempt: null });
+}
+
+useAuthStore.subscribe((state, previous) => {
+  if (state.user?.id !== previous.user?.id) resetLeaving();
+});
 type FinishChoice = 'finish' | 'template' | 'discard';
 
 /**
@@ -39,14 +50,26 @@ type FinishChoice = 'finish' | 'template' | 'discard';
  */
 export function useFinishWorkout(session: SessionModel | null) {
   const latest = useRef(session);
-  latest.current = session;
-  const closing = useClosing((state) => state.closing);
+  useLayoutEffect(() => { latest.current = session; }, [session]);
+  const userId = useAuthStore((state) => state.user?.id);
+  const closing = useClosing((state) => !!userId && state.attempt?.userId === userId);
 
   const finish = useCallback(() => {
     const current = latest.current;
-    if (!current || finishing) return;
-    const isCurrentAccount = captureAccountScope();
-    const isCurrentWorkout = () => isCurrentAccount() && useAppStore.getState().currentWorkout?.id === current.workoutId;
+    if (!current || !userId || useClosing.getState().attempt) return;
+    const attempt = { userId };
+    const currentScope = captureAccountScope();
+    const isCurrentAccount = () => currentScope() && useAuthStore.getState().user?.id === userId;
+    const sameWorkout = () => {
+      const workout = useAppStore.getState().currentWorkout;
+      return isCurrentAccount() && workout?.id === current.workoutId && workout.user_id === userId;
+    };
+    const isCurrentWorkout = () => sameWorkout() && useClosing.getState().attempt === attempt;
+    const clearPage = () => {
+      if (useLeaving.getState().page?.session.workoutId === current.workoutId && useClosing.getState().attempt === attempt) {
+        useLeaving.setState({ page: null });
+      }
+    };
     const prepare = prepareWorkoutFinish(current.workoutId, liveSessionModel);
 
     const closeWorkout = async (choice: FinishChoice) => {
@@ -91,52 +114,60 @@ export function useFinishWorkout(session: SessionModel | null) {
       const saveTemplate = choice === 'template';
       const finishedAt = new Date();
       const exerciseIds = [...new Set(finished.sets.filter((set) => set.completed).map((set) => set.exercise_id))];
+      const { historyRevision } = useAppStore.getState();
       const prior = await ensurePriorRecords(finished.workoutId, exerciseIds, useAppStore.getState().currentWorkout?.user_id);
       if (!isCurrentWorkout()) return;
-      const summary = summarize(finished, previousTargetsFor(finished.workoutId), finishedAt, prior, previousHistoryFor(finished.workoutId), previousStartsFor(finished.workoutId), layersSeen(finished.workoutId));
+      const previous = previousTargetsFor(finished.workoutId);
+      const history = previousHistoryFor(finished.workoutId);
+      const starts = previousStartsFor(finished.workoutId);
+      const layers = layersSeen(finished.workoutId);
       const skipped = finished.movements.filter((movement) => movement.skipped).map((movement) => movement.exerciseId);
       const store = useAppStore.getState();
-      try {
-        // A flexible session can be kept as a quick start, notes included.
-        if (saveTemplate) await store.saveFlexibleTemplateFromCurrentWorkout();
-        // Saving the quick start can outlast an account or workout change.
-        // completeWorkout reads the current store, so never hand it a new one.
-        if (!isCurrentWorkout()) return;
-        // Skipped movements' unlogged sets leave before the workout closes, so
-        // History counts what was done; their logged sets stay. A failure keeps
-        // the workout open, so Finish can be tried again.
-        if (skipped.length) await store.removeUnloggedSets(finished.workoutId, skipped);
-        if (!isCurrentWorkout()) return;
-        const timer = useRestStore.getState().session;
-        const rest = timer?.workoutId === finished.workoutId && timer.status !== 'completed' ? timer : null;
-        if (adaptive) useLeaving.setState({ page: { session: finished, rest } });
-        await store.completeWorkout();
-        if (!isCurrentAccount() || useAppStore.getState().currentWorkout) return;
-        if (saveTemplate) void useAppStore.getState().fetchFlexTemplates({ force: true });
-        useFinishedStore.getState().set(saveTemplate ? { ...summary, savedQuickStart: true } : summary);
-        stopRest();
-        haptics.success();
-        if (adaptive) keepGlassPlace(finished.workoutId, rest);
-        router.push('/session-done');
-      } catch {
-        if (!isCurrentWorkout()) return;
-        haptics.error();
-        Alert.alert('Not saved', 'The workout is still open. Check your connection and try again.');
-      } finally {
-        setTimeout(() => useLeaving.setState({ page: null }), LEAVING_MS);
+      // A flexible session can be kept as a quick start, notes included.
+      if (saveTemplate) await store.saveFlexibleTemplateFromCurrentWorkout();
+      // Saving the quick start can outlast an account or workout change.
+      // completeWorkout reads the current store, so never hand it a new one.
+      if (!isCurrentWorkout()) return;
+      // Skipped movements' unlogged sets leave before the workout closes, so
+      // History counts what was done; their logged sets stay. A failure keeps
+      // the workout open, so Finish can be tried again.
+      if (skipped.length) await store.removeUnloggedSets(finished.workoutId, skipped);
+      if (!isCurrentWorkout()) return;
+      const timer = useRestStore.getState().session;
+      const rest = timer?.workoutId === finished.workoutId && timer.status !== 'completed' ? timer : null;
+      const page = { userId, session: finished, rest };
+      if (adaptive) useLeaving.setState({ page });
+      await store.completeWorkout();
+      if (!isCurrentAccount() || useClosing.getState().attempt !== attempt || useAppStore.getState().currentWorkout) {
+        clearPage();
+        return;
       }
+      if (saveTemplate) void useAppStore.getState().fetchFlexTemplates({ force: true });
+      // An edit to History while closing invalidates even a finished read.
+      const records = historyRevision === useAppStore.getState().historyRevision ? prior : {};
+      const summary = summarize(finished, previous, finishedAt, records, history, starts, layers);
+      useFinishedStore.getState().set(saveTemplate ? { ...summary, savedQuickStart: true } : summary);
+      stopRest();
+      haptics.success();
+      if (adaptive) keepGlassPlace(finished.workoutId, rest);
+      router.push('/session-done');
+      if (adaptive) setTimeout(() => {
+        if (isCurrentAccount() && useLeaving.getState().page === page) useLeaving.setState({ page: null });
+      }, LEAVING_MS);
     };
     const close = async (choice: FinishChoice) => {
-      if (finishing) return;
-      finishing = true;
-      useClosing.setState({ closing: true });
+      if (useClosing.getState().attempt || !sameWorkout()) return;
+      useClosing.setState({ attempt });
       Keyboard.dismiss();
-      try {
-        await closeWorkout(choice);
-      } finally {
-        finishing = false;
-        useClosing.setState({ closing: false });
-      }
+      await closeWorkout(choice).catch(() => {
+        clearPage();
+        if (isCurrentWorkout()) {
+          haptics.error();
+          Alert.alert('Not saved', 'The workout is still open. Check your connection and try again.');
+        }
+      }).finally(() => {
+        if (useClosing.getState().attempt === attempt) useClosing.setState({ attempt: null });
+      });
     };
 
     // A program session with every set logged and nothing skipped has nothing
@@ -163,7 +194,7 @@ export function useFinishWorkout(session: SessionModel | null) {
       ...(empty ? [{ text: 'Discard workout', style: 'destructive' as const, onPress: () => void close('discard') }] : []),
       { text: 'Keep going', style: 'cancel' as const },
     ]);
-  }, []);
+  }, [userId]);
 
   return { finish, closing };
 }

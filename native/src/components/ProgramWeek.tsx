@@ -1,4 +1,3 @@
-import { useIsFocused } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -31,15 +30,14 @@ function useWeekGlass(program: DraftSplit) {
 }
 
 /** The week's own small piece of glass, at the end of the row. */
-export function SmallBody({ program, height }: { program: DraftSplit; height: number }) {
+export function SmallBody({ program, height, active }: { program: DraftSplit; height: number; active: boolean }) {
   const { dark, contrast } = useBlancTheme();
-  const focused = useIsFocused();
   const { shares } = useWeekGlass(program);
   if (!HyperBodyView) return null;
   return (
     // Its front alone: the back would make it too wide for its place.
     <View pointerEvents="none" style={{ width: (height * ASPECT) / 2, height, overflow: 'hidden' }}>
-      <HyperBodyView style={{ width: height * ASPECT, height }} shares={shares} warmth={COLD} chosen={-1} active={focused} light={!dark} contrast={contrast} />
+      <HyperBodyView style={{ width: height * ASPECT, height }} shares={shares} warmth={COLD} chosen={-1} active={active} light={!dark} contrast={contrast} />
     </View>
   );
 }
@@ -49,12 +47,14 @@ export function SmallBody({ program, height }: { program: DraftSplit; height: nu
  * its sets and what trains it. One that is left low comes with the quickest
  * way to put it right.
  */
-export function ProgramWeek({ program, width, head, foot, active, onFix }: {
+export function ProgramWeek({ program, width, head, foot, active, wordsHeight, measureWords, onFix }: {
   program: DraftSplit;
   width: number;
   /** Where the body may start, and where the words under it end. */
   head: number;
   foot: number;
+  wordsHeight: number;
+  measureWords: (height: number) => void;
   active: boolean;
   onFix: (fix: VolumeSuggestion) => void;
 }) {
@@ -84,15 +84,16 @@ export function ProgramWeek({ program, width, head, foot, active, onFix }: {
   const [box, setBox] = useState({ width: 0, height: 0 });
   const { touch, element } = choosing({ done: sets, planned: null, muscles: rows.map((row) => row.muscle), selected: chosen, onPick: setPicked });
   const words = (
-    <View style={{ marginHorizontal: GUTTER, flexDirection: large ? 'column' : 'row', alignItems: large ? 'flex-start' : 'center', gap: 12 }}>
+    <View onLayout={large ? undefined : ({ nativeEvent }) => measureWords(Math.ceil(nativeEvent.layout.height))} style={{ marginHorizontal: GUTTER, flexDirection: large ? 'column' : 'row', alignItems: large ? 'flex-start' : 'center', gap: 12 }}>
       <View accessible accessibilityLabel={speak(`${title}. ${line}`)} style={large ? undefined : { flex: 1 }}>
         <BlancText variant="section" spoken={false}>{title}</BlancText>
-        <BlancText variant="secondary" tone="graphite" spoken={false} numberOfLines={large ? undefined : 2}>{line}</BlancText>
+        <BlancText variant="secondary" tone="graphite" spoken={false}>{line}</BlancText>
       </View>
       {fix && !chosen ? <Capsule title="Add" size="small" variant="quiet" accessibilityLabel={fix.title} onPress={() => onFix(fix)} /> : null}
     </View>
   );
-  const tall = Math.min(large ? 300 : foot - head - 66, (width - GUTTER * 2) / ASPECT);
+  const room = Math.max(0, foot - head - wordsHeight - 24);
+  const tall = Math.min(large ? 300 : room, (width - GUTTER * 2) / ASPECT);
   const body = HyperBodyView ? (
     <View {...element} style={{ width: tall * ASPECT, height: tall, alignSelf: 'center' }}>
       <Pressable accessible={false} style={{ flex: 1 }} onLayout={({ nativeEvent: { layout } }) => setBox({ width: layout.width, height: layout.height })}
@@ -106,8 +107,8 @@ export function ProgramWeek({ program, width, head, foot, active, onFix }: {
   if (large) return <View style={{ gap: 24 }}>{body}{words}</View>;
   return (
     <>
-      <View style={{ position: 'absolute', left: 0, right: 0, top: head + (foot - head - 66 - tall) / 2 }}>{body}</View>
-      <View style={{ position: 'absolute', left: 0, right: 0, top: foot - 50 }}>{words}</View>
+      <View style={{ position: 'absolute', left: 0, right: 0, top: head + (room - tall) / 2 }}>{body}</View>
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: foot - 8, justifyContent: 'flex-end' }}>{words}</View>
     </>
   );
 }

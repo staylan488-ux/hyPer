@@ -7,6 +7,7 @@ import { create } from 'zustand';
 
 import { captureAccountScope } from '@/lib/accountScope';
 import { buildMovementHistory, fetchMovementSets, fetchPriorRecords, type MovementHistory, type MovementRecords } from '@/lib/movementHistory';
+import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
 import type { SessionModel } from './sessionModel';
@@ -32,6 +33,14 @@ type Lookup = {
   pending: Map<string, Promise<void>>;
 };
 let lookup: Lookup | undefined;
+
+// A deleted workout may no longer be in memory. Drop the whole small batch,
+// including pending requests, so Finish can only use a post-edit answer.
+useAppStore.subscribe((state, previous) => {
+  if (state.historyRevision === previous.historyRevision) return;
+  lookup = undefined;
+  usePriorRecordsStore.setState({ workoutId: null, records: {} });
+});
 
 function loadMissing(workoutId: string, exerciseIds: string[], userId?: string) {
   if (!lookup || !lookup.current() || lookup.workoutId !== workoutId || lookup.userId !== userId) {
@@ -152,11 +161,7 @@ export function useMovementHistory(exerciseId: string | undefined): MovementHist
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
-    try {
-      await read();
-    } finally {
-      setRefreshing(false);
-    }
+    await read().finally(() => setRefreshing(false));
   }, [read]);
 
   return { history, loading, failed, refreshing, refresh };

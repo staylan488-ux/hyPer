@@ -80,6 +80,11 @@ interface SplitEditState {
    * the draft open, and what changed while it ran is still to save.
    */
   live: boolean;
+  /** A child editor still addresses the current day and row ids. */
+  child: 'route' | 'prompt' | null;
+  /** Snapshot accepted by the server, awaiting its generated ids. */
+  awaitingRefresh: DraftSplit | null;
+  refreshFailed: boolean;
 
   // Lifecycle
   startEdit: (split: Split, options?: { userId?: string | null; live?: boolean }) => void;
@@ -92,7 +97,8 @@ interface SplitEditState {
   cancelEdit: () => void;
   /** Closes the edit and forgets its device copy. */
   discardEdit: () => void;
-  saveEdit: (options?: { createSplit?: CreateSplitFn }) => Promise<SavedSplit | null>;
+  discardProgram: (id: string, userId: string) => void;
+  saveEdit: (options?: { createSplit?: CreateSplitFn; canSave?: (draft: DraftSplit) => boolean }) => Promise<SavedSplit | null>;
   undoRemoval: () => void;
   dismissUndo: () => void;
 
@@ -134,7 +140,7 @@ const TARGET_FIELDS = [
   'target_reps_max',
 ] as const;
 
-const CLOSED: Pick<SplitEditState, 'draft' | 'isDirty' | 'saving' | 'error' | 'undo' | 'storageScope' | 'baseSignature' | 'restorable' | 'live'> = {
+const CLOSED: Pick<SplitEditState, 'draft' | 'isDirty' | 'saving' | 'error' | 'undo' | 'storageScope' | 'baseSignature' | 'restorable' | 'live' | 'child' | 'awaitingRefresh' | 'refreshFailed'> = {
   draft: null,
   isDirty: false,
   saving: false,
@@ -144,6 +150,9 @@ const CLOSED: Pick<SplitEditState, 'draft' | 'isDirty' | 'saving' | 'error' | 'u
   baseSignature: null,
   restorable: null,
   live: false,
+  child: null,
+  awaitingRefresh: null,
+  refreshFailed: false,
 };
 
 function updateDraft(state: SplitEditState, updater: (draft: DraftSplit) => DraftSplit): Partial<SplitEditState> {
@@ -265,6 +274,12 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
     set(CLOSED);
   },
 
+  discardProgram: (id, userId) => {
+    const { draft, storageScope } = get();
+    if (draft?.id === id && storageScope === userId) set(CLOSED);
+    clearSplitDraft(userId, id);
+  },
+
   undoRemoval: () => {
     const { undo } = get();
     if (!undo) return;
@@ -275,11 +290,11 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
     if (get().undo) set({ undo: null });
   },
 
-  saveEdit: async ({ createSplit } = {}) => {
-    const { draft, live } = get();
-    if (!draft) return null;
+  saveEdit: async ({ createSplit, canSave } = {}) => {
+    const { draft, live, storageScope, child, undo } = get();
+    if (!draft || (live && (child || undo))) return null;
     // Saved behind the page's back, the edit may have closed or become another program's by the end of it.
-    const gone = () => live && (!get().live || get().draft?.id !== draft.id);
+    const gone = () => live && (!get().live || get().draft?.id !== draft.id || get().storageScope !== storageScope);
 
     const invalid = splitDraftError(draft);
     if (invalid) {
@@ -291,22 +306,33 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
       return null;
     }
 
+    const previousCopy = live && storageScope ? readSplitDraft(storageScope, splitDraftId(draft)) : null;
     set({ saving: true, error: null });
 
     try {
       // Exercises typed in by hand join the library first, in one insert.
       const pending = pendingExercises(draft);
+      if (pending.length && live && canSave && !canSave(draft)) {
+        set({ saving: false });
+        return null;
+      }
       const exerciseIds = await insertPendingExercises(pending, {
         client: supabase as unknown as ExerciseInsertClient,
         loadLibrary: () => getExerciseLibrary({ force: true }),
       });
       if (pending.length > 0) invalidateExerciseLibrary();
+      if (gone()) return null;
       const saving = applyExerciseIds(draft, exerciseIds);
       // A retry after a later failure must not insert them again.
       const latest = get().draft;
       if (saving !== draft && latest === draft) set({ draft: saving });
       else if (live && latest && latest !== draft && !gone()) set({ draft: applyExerciseIds(latest, exerciseIds) });
 
+      // A removal, picker or live workout can start while custom exercises are saved.
+      if (live && (get().child || get().undo || (canSave && !canSave(saving)))) {
+        set({ saving: false });
+        return null;
+      }
       const name = saving.name.trim();
       const description = saving.description?.trim() || null;
       let saved: SavedSplit;
@@ -341,13 +367,21 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
         saved = { id: saving.id, name, created: false };
       }
 
-      if (gone()) return saved;
-      if (live && get().draft !== saving) {
-        set({ saving: false });
+      if (gone()) {
+        // An immediate save can beat the device autosave. Clear the old
+        // copy or the one we sent, leaving a newer edit alone.
+        const copy = storageScope && readSplitDraft(storageScope, splitDraftId(draft));
+        if (copy && [previousCopy?.draft, draft, saving].some((sent) => JSON.stringify(sent) === JSON.stringify(copy.draft))) {
+          forgetStoredDraft({ draft, storageScope });
+        }
         return saved;
       }
-      forgetStoredDraft(get());
-      set(live ? { saving: false, isDirty: false, baseSignature: null } : CLOSED);
+      const changed = live && get().draft !== saving;
+      if (!changed) forgetStoredDraft({ draft, storageScope });
+      set(live ? {
+        saving: false, isDirty: changed, baseSignature: null,
+        awaitingRefresh: canSave ? saving : null, refreshFailed: false,
+      } : CLOSED);
       return saved;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save changes';
@@ -370,12 +404,11 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
 
   renameDay: (dayId, name) => {
     set((state) =>
-      updateDraft(state, (d) => ({
-        ...d,
-        days: d.days.map((day) =>
-          day.id === dayId ? { ...day, day_name: name } : day
-        ),
-      }))
+      updateDraft(state, (d) => {
+        const day = d.days.find((entry) => entry.id === dayId);
+        if (!day || day.day_name === name) return d;
+        return { ...d, days: d.days.map((entry) => entry === day ? { ...day, day_name: name } : entry) };
+      })
     );
   },
 
@@ -494,24 +527,9 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
 
   swapExercise: (dayId, exerciseId, newExercise) => {
     set((state) =>
-      updateDraft(state, (d) => ({
-        ...d,
-        days: d.days.map((day) => {
-          if (day.id !== dayId) return day;
-          return {
-            ...day,
-            exercises: day.exercises.map((ex) =>
-              ex.id === exerciseId
-                ? {
-                    ...ex,
-                    exercise_id: newExercise.id,
-                    exercise: newExercise,
-                    superset_group_id: ex.superset_group_id,
-                  }
-                : ex
-            ),
-          };
-        }),
+      updateDraft(state, (d) => updateDay(d, dayId, (rows) => {
+        if (!rows.some((row) => row.id === exerciseId) || rows.some((row) => row.exercise_id === newExercise.id)) return rows;
+        return rows.map((row) => row.id === exerciseId ? { ...row, exercise_id: newExercise.id, exercise: newExercise } : row);
       }))
     );
   },
@@ -541,50 +559,42 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
 
   addSupersetExercise: (dayId, sourceExerciseId, exercise) => {
     set((state) =>
-      updateDraft(state, (d) => ({
-        ...d,
-        days: d.days.map((day) => {
-          if (day.id !== dayId) return day;
+      updateDraft(state, (d) => updateDay(d, dayId, (rows) => {
+        const sourceIndex = rows.findIndex((entry) => entry.id === sourceExerciseId);
+        if (sourceIndex < 0) return rows;
 
-          const sourceIndex = day.exercises.findIndex((entry) => entry.id === sourceExerciseId);
-          if (sourceIndex < 0) return day;
+        if (rows.some((entry) => entry.exercise_id === exercise.id)) return rows;
 
-          if (day.exercises.some((entry) => entry.exercise_id === exercise.id)) return day;
+        const source = rows[sourceIndex];
 
-          const source = day.exercises[sourceIndex];
+        if (source.superset_group_id) {
+          const existingMembers = rows.filter((entry) => entry.superset_group_id === source.superset_group_id);
+          if (existingMembers.length >= 2) return rows;
+        }
 
-          if (source.superset_group_id) {
-            const existingMembers = day.exercises.filter((entry) => entry.superset_group_id === source.superset_group_id);
-            if (existingMembers.length >= 2) return day;
+        const groupId = source.superset_group_id || createSupersetGroupId();
+
+        const nextExercises = rows.map((entry) => {
+          if (entry.id === source.id) {
+            return { ...entry, superset_group_id: groupId };
           }
+          return entry;
+        });
 
-          const groupId = source.superset_group_id || createSupersetGroupId();
+        // The partner keeps its own muscles: a second one guessed from the
+        // movement it is paired with would count sets it never trains.
+        const partnerExercise = newDraftExercise(exercise, source.exercise_order + 1, {
+          target_sets: source.target_sets,
+          target_sets_min: source.target_sets_min,
+          target_sets_max: source.target_sets_max,
+          target_reps_min: source.target_reps_min,
+          target_reps_max: source.target_reps_max,
+          superset_group_id: groupId,
+        });
 
-          const nextExercises = day.exercises.map((entry) => {
-            if (entry.id === source.id) {
-              return { ...entry, superset_group_id: groupId };
-            }
-            return entry;
-          });
+        nextExercises.splice(sourceIndex + 1, 0, partnerExercise);
 
-          // The partner keeps its own muscles: a second one guessed from the
-          // movement it is paired with would count sets it never trains.
-          const partnerExercise = newDraftExercise(exercise, source.exercise_order + 1, {
-            target_sets: source.target_sets,
-            target_sets_min: source.target_sets_min,
-            target_sets_max: source.target_sets_max,
-            target_reps_min: source.target_reps_min,
-            target_reps_max: source.target_reps_max,
-            superset_group_id: groupId,
-          });
-
-          nextExercises.splice(sourceIndex + 1, 0, partnerExercise);
-
-          return {
-            ...day,
-            exercises: nextExercises.map((entry, index) => ({ ...entry, exercise_order: index })),
-          };
-        }),
+        return nextExercises.map((entry, index) => ({ ...entry, exercise_order: index }));
       }))
     );
   },

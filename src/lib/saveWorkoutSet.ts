@@ -66,11 +66,12 @@ export async function runSaveWithRetry<R extends { error: unknown; status: numbe
 }
 
 export async function saveWorkoutSet(
-  target: Pick<WorkoutSet, 'id' | 'workout_id'>,
+  target: Pick<WorkoutSet, 'id' | 'workout_id'> & Partial<Pick<WorkoutSet, 'completed' | 'completed_at'>>,
   values: Pick<WorkoutSet, 'weight' | 'reps' | 'rpe'>,
 ): Promise<WorkoutSet> {
   // Retry the same existing row with the same payload and completion time.
-  const updates = { ...values, completed: true, completed_at: new Date().toISOString() };
+  const completedAt = target.completed && target.completed_at ? target.completed_at : new Date().toISOString();
+  const updates = { ...values, completed: true, completed_at: completedAt };
 
   const result = await runSaveWithRetry((signal) => supabase
     .from('sets')

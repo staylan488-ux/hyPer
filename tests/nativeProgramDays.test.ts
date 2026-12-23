@@ -22,6 +22,9 @@ describe('what a day is made of', () => {
     const [stop] = programStops(program([row('bench', 4, { target_reps_min: 6, target_reps_max: 8 }), row('curl', 1)]));
     expect(stop.sets).toBe(5);
     expect(stop.rows.map((each) => each.line)).toEqual(['4 sets of 6–8', '1 set of 8–12']);
+    expect(targetWords('1 × 1', true)).toBe('1 set of 1 rep');
+    expect(targetWords('4 × 8–10', true)).toBe('4 sets of 8–10 reps');
+    expect(targetWords('4 sets', true)).toBe('4 sets');
     expect(targetWords('2–4 × 8–12')).toBe('2–4 sets of 8–12');
   });
 

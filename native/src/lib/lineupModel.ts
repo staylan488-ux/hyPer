@@ -7,6 +7,8 @@
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 
 import { planExerciseSubstitution } from '@/lib/exerciseSubstitution';
+import { parseSetRangeNotes } from '@/lib/setRangeNotes';
+import { uniqueWorkoutMovements } from '@/lib/workoutSessions';
 import type { Exercise, FlexiblePlanItem, SplitDay, Workout, WorkoutSet } from '@/types';
 
 import { buildSessionModel, type SessionModel } from './sessionModel';
@@ -31,10 +33,7 @@ const inOrder = (items: FlexiblePlanItem[]) => items.map((item, order) => ({ ...
 
 /** The program day as a session plan, each movement once. */
 export function dayItems(day: Pick<SplitDay, 'exercises'>): FlexiblePlanItem[] {
-  const seen = new Set<string>();
-  const items = [...day.exercises]
-    .sort((a, b) => a.exercise_order - b.exercise_order)
-    .filter(({ exercise_id: id }) => !seen.has(id) && Boolean(seen.add(id)))
+  const items = uniqueWorkoutMovements([...day.exercises].sort((a, b) => a.exercise_order - b.exercise_order))
     .map((entry): FlexiblePlanItem => ({
       exercise_id: entry.exercise_id,
       exercise_name: entry.exercise?.name ?? null,
@@ -51,9 +50,14 @@ export function dayItems(day: Pick<SplitDay, 'exercises'>): FlexiblePlanItem[] {
 
 /** What a change was made against. Names are left out: a renamed exercise is the same plan. */
 export function dayBase(day: Pick<SplitDay, 'exercises'>): string {
-  return JSON.stringify(dayItems(day).map((item) => [
-    item.exercise_id, item.target_sets, item.target_reps_min, item.target_reps_max, item.superset_group_id,
-  ]));
+  return JSON.stringify(dayItems(day).map((item) => {
+    const { minSets, maxSets, baseNotes } = parseSetRangeNotes(item.notes, item.target_sets ?? ADDED_SETS);
+    return [
+      item.exercise_id, item.target_sets, item.target_reps_min, item.target_reps_max, item.superset_group_id,
+      // Keep compatible lineups on phones where no range or cue was set.
+      ...(minSets !== maxSets || baseNotes ? [minSets, maxSets, baseNotes] : []),
+    ];
+  }));
 }
 
 /** The kept changes for a day while they still hold, or null: train it as planned. */
@@ -61,7 +65,9 @@ export function heldLineup(kept: readonly Lineup[], day: SplitDay, today: string
   const lineup = kept.find((entry) => entry.dayId === day.id);
   if (!lineup || lineup.base !== dayBase(day)) return null;
   const age = differenceInCalendarDays(parseISO(today), parseISO(lineup.savedOn));
-  return age >= 0 && age < KEPT_DAYS ? lineup : null;
+  if (!(age >= 0 && age < KEPT_DAYS)) return null;
+  const items = uniqueWorkoutMovements(lineup.items);
+  return items === lineup.items ? lineup : { ...lineup, items: inOrder(items) };
 }
 
 /** Whether a plan would be trained any differently from the day as planned. */
@@ -93,12 +99,18 @@ export function withSwap(items: readonly FlexiblePlanItem[], day: SplitDay, id: 
   const planned = source?.substitutes_for?.exercise_id === replacement.id
     ? dayItems(day).find((item) => item.exercise_id === replacement.id)
     : null;
-  if (planned) return inOrder(items.map((item) => (item.exercise_id === id ? planned : item)));
+  // Older phones allowed adding the original while its replacement was in
+  // the lineup. Switch back restores it in its own slot exactly once.
+  if (planned) return inOrder(items.filter((item) => item.exercise_id !== replacement.id)
+    .map((item) => (item.exercise_id === id ? planned : item)));
+  if (items.some((item) => item.exercise_id !== id && item.substitutes_for?.exercise_id === replacement.id)) {
+    throw new Error('That exercise is already in this workout.');
+  }
   return planExerciseSubstitution({ items, sets: plannedSets(items), sourceId: id, replacement, splitSession: true }).items;
 }
 
 export function withAdded(items: readonly FlexiblePlanItem[], exercise: Pick<Exercise, 'id' | 'name'>): FlexiblePlanItem[] {
-  if (items.some((item) => item.exercise_id === exercise.id)) throw new Error('That exercise is already in this workout.');
+  if (items.some((item) => item.exercise_id === exercise.id || item.substitutes_for?.exercise_id === exercise.id)) throw new Error('That exercise is already in this workout.');
   return inOrder([...items, {
     exercise_id: exercise.id,
     exercise_name: exercise.name,
@@ -129,7 +141,7 @@ function plannedSets(items: readonly FlexiblePlanItem[]) {
  * before Start and after it.
  */
 export function lineupSession(day: SplitDay, lineup: Lineup | null, date: string): SessionModel {
-  const items = lineup?.items ?? dayItems(day);
+  const items = lineup ? uniqueWorkoutMovements(lineup.items) : dayItems(day);
   const known = new Map([
     ...day.exercises.flatMap((entry) => (entry.exercise ? [[entry.exercise_id, entry.exercise] as const] : [])),
     ...(lineup?.exercises ?? []).map((exercise) => [exercise.id, exercise] as const),
@@ -152,9 +164,14 @@ const spokenName = (name: string) => name.replace(/\s+\([^()]*\)$/, '') || name;
 export function restOfDay(session: Pick<SessionModel, 'movements' | 'current'>): { then: string[]; skipped: string[] } {
   const first = session.current?.movement.exerciseId;
   const others = session.movements.filter((movement) => movement.exerciseId !== first);
+  const short = session.movements.map(({ name }) => spokenName(name));
+  const label = ({ name }: { name: string }) => {
+    const simple = spokenName(name);
+    return short.indexOf(simple) === short.lastIndexOf(simple) ? simple : name;
+  };
   return {
-    then: others.filter((movement) => !movement.skipped).map((movement) => spokenName(movement.name)),
-    skipped: others.filter((movement) => movement.skipped).map((movement) => spokenName(movement.name)),
+    then: others.filter((movement) => !movement.skipped).map(label),
+    skipped: others.filter((movement) => movement.skipped).map(label),
   };
 }
 

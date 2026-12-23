@@ -294,8 +294,6 @@ function LiveWorkout({ session }: { session: SessionModel }) {
         setUndo((latest) => (latest?.key === key ? null : latest));
         if (wasCurrent && useFocusStore.getState().exerciseId === null) focus(movement.exerciseId);
       });
-      // The skip shows at once. With nothing left to rest for, the finish page comes up, not a countdown to nothing.
-      if (adaptive && !liveSessionModel()?.current) stopRest();
     },
     [currentId, focus, workoutId],
   );

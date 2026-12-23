@@ -99,6 +99,17 @@ export function canResumeWorkout(
   return differenceInHours(now, startedAt) <= 24;
 }
 
+/** A movement owns one run of set numbers, including in older saved lineups. */
+export function uniqueWorkoutMovements<T extends { exercise_id: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const unique = items.filter(({ exercise_id }) => {
+    if (seen.has(exercise_id)) return false;
+    seen.add(exercise_id);
+    return true;
+  });
+  return items.length === unique.length ? items : unique;
+}
+
 /**
  * A split workout with no sets and no notes is what a start leaves behind when
  * the workout row saved but the reply never arrived (timed out, connection

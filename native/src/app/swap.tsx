@@ -118,7 +118,11 @@ function LineupPick({ dayId, exerciseId }: { dayId: string; exerciseId?: string 
     if (!day) return null;
     const { movements } = lineupOf(day);
     const movement = movements.find((entry) => entry.exerciseId === exerciseId) ?? null;
-    return { day, movement, exclude: new Set(movements.map((entry) => entry.exerciseId)) };
+    const exclude = new Set(movements.map((entry) => entry.exerciseId));
+    for (const entry of movements) {
+      if (entry !== movement && entry.substitutesFor) exclude.add(entry.substitutesFor.exercise_id);
+    }
+    return { day, movement, exclude };
   });
   const [created, setCreated] = useState<Exercise[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -311,7 +315,7 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
   // Read once: the day's exclusions must not change while picking.
   const [target] = useState(() => {
     const draft = useSplitEditStore.getState().draft;
-    return draft ? pickerTargetFor(draft, dayId, mode, exerciseId) : null;
+    return draft ? { ...pickerTargetFor(draft, dayId, mode, exerciseId), splitId: draft.id } : null;
   });
   const source = useSplitEditStore((state) =>
     exerciseId ? state.draft?.days.find((day) => day.id === dayId)?.exercises.find((entry) => entry.id === exerciseId) ?? null : null,
@@ -326,8 +330,27 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
   const extras = useMemo(() => [...created, ...(target?.extraExercises ?? [])], [created, target]);
   if (!target) return null;
 
-  const pick = (exercise: Exercise) => {
+  const apply = (exercises: Exercise[]) => {
     const store = useSplitEditStore.getState();
+    const day = store.draft?.id === target.splitId && store.draft.days.find((entry) => entry.id === dayId);
+    if (day && exercises.every((exercise) => !day.exercises.some((entry) => entry.exercise_id === exercise.id))) {
+      if (mode === 'add') store.addExercises(dayId, exercises);
+      else if (exerciseId && mode === 'swap') store.swapExercise(dayId, exerciseId, exercises[0]);
+      else if (exerciseId) store.addSupersetExercise(dayId, exerciseId, exercises[0]);
+      const changed = useSplitEditStore.getState().draft?.days.find((entry) => entry.id === dayId);
+      if (changed && changed !== day && exercises.every((exercise) => changed.exercises.some((entry) => entry.exercise_id === exercise.id))) {
+        done.current = true;
+        haptics.success();
+        if (mode === 'add') leave();
+        else router.back();
+        return;
+      }
+    }
+    haptics.error();
+    Alert.alert(COPY[mode].failed, 'Open the program day again and retry your change.');
+  };
+
+  const pick = (exercise: Exercise) => {
     if (mode === 'add') {
       if (isPendingExerciseId(exercise.id) && !extras.some((entry) => entry.id === exercise.id)) {
         // A new custom exercise: keep it listed so its tick shows.
@@ -337,19 +360,12 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
       return;
     }
     if (!exerciseId || done.current) return;
-    done.current = true;
-    if (mode === 'swap') store.swapExercise(dayId, exerciseId, exercise);
-    else store.addSupersetExercise(dayId, exerciseId, exercise);
-    haptics.success();
-    router.back();
+    apply([exercise]);
   };
 
   const add = () => {
     if (picked.length === 0 || done.current) return;
-    done.current = true;
-    useSplitEditStore.getState().addExercises(dayId, picked);
-    haptics.success();
-    leave();
+    apply(picked);
   };
 
   return (

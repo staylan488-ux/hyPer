@@ -45,6 +45,26 @@ describe('a day changed before it starts', () => {
     expect(withSwap(swapped, day, 'cable', { id: 'row', name: 'Barbell Row' })).toEqual(dayItems(day));
   });
 
+  it('reserves a swap’s original and reconciles an older phone’s extra copy on Switch back', () => {
+    const swapped = withSwap(dayItems(day), day, 'row', exercise('cable', 'Cable Row'));
+    expect(() => withAdded(swapped, exercise('row', 'Row'))).toThrow('already');
+    expect(() => withSwap(swapped, day, 'raise', exercise('row', 'Row'))).toThrow('already');
+    const legacy = [...swapped, dayItems(day)[1]];
+    const restored = withSwap(legacy, day, 'cable', exercise('row', 'Barbell Row'));
+    expect(restored).toEqual(dayItems(day));
+    const session = lineupSession(day, keep([...restored, restored[1]]), '2026-12-21');
+    expect(session.movements.find((m) => m.exerciseId === 'row')?.sets.map((set) => set.set_number)).toEqual([1, 2, 3]);
+  });
+
+  it('invalidates prepared changes on a range or program cue change', () => {
+    const prepared = keep(withSkip(dayItems(day), 'row', true));
+    for (const notes of ['[set-range]{"min":2,"max":4}', 'Pause at the top']) {
+      const edited = upper();
+      edited.exercises[0].notes = notes;
+      expect(heldLineup([prepared], edited, '2026-12-21')).toBeNull();
+    }
+  });
+
   it('adds a movement at the end, never twice, and takes it out again', () => {
     const added = withAdded(dayItems(day), { id: 'curl', name: 'Cable Curl' });
     expect(added.at(-1)).toMatchObject({ exercise_id: 'curl', order: 3, target_sets: 3 });
@@ -85,6 +105,11 @@ describe('the page before a workout', () => {
   it('has nothing first when every movement is skipped', () => {
     const none = dayItems(day).reduce((items, item) => withSkip(items, item.exercise_id, true), dayItems(day));
     expect(lineupSession(day, keep(none), '2026-12-21').current).toBeNull();
+  });
+
+  it('keeps equipment in the sentence when the shortened names would collide', () => {
+    const variations = upper([planned('bench', 'Bench', 0), planned('a', 'Row (Cable)', 1), planned('b', 'Row (Machine)', 2)]);
+    expect(restOfDay(lineupSession(variations, null, '2026-12-21')).then).toEqual(['Row (Cable)', 'Row (Machine)']);
   });
 
   it('joins names as a sentence', () => {

@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert } from 'react-native';
 import { create } from 'zustand';
 
+import { onAppVisible } from '@/lib/appVisibility';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import { closeRelatives, readFirstTimes, type FirstTimeRead } from '@/lib/firstTimeTargets';
 import { fetchMovementSets } from '@/lib/movementHistory';
@@ -15,6 +16,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
 import { useWorkoutsRevision } from './accountData';
+import { adaptive } from './adaptive';
 import { haptics } from './haptics';
 import { resetLineup, startingItems } from './lineup';
 import { sessionModelCache, type SessionModel } from './sessionModel';
@@ -203,6 +205,7 @@ export function usePreviousTargetsLookup(session: SessionModel | null) {
 
 type UpcomingTraining = {
   dayId: string | null;
+  key: string | null;
   date: string | null;
   /** The movements read so far: one not listed is still loading. */
   read: string[];
@@ -211,7 +214,7 @@ type UpcomingTraining = {
   older: MovementHistoryMap;
   starts: FirstTimeStarts;
 };
-const NO_TRAINING: UpcomingTraining = { dayId: null, date: null, read: [], targets: {}, history: {}, older: {}, starts: {} };
+const NO_TRAINING: UpcomingTraining = { key: null, dayId: null, date: null, read: [], targets: {}, history: {}, older: {}, starts: {} };
 
 /** The same read as the live workout's, for the day about to start. */
 const useUpcomingTrainingStore = create<UpcomingTraining>(() => NO_TRAINING);
@@ -229,6 +232,8 @@ export function resetUpcomingTraining(): void {
 export function useUpcomingTraining(dayId: string, session: SessionModel): UpcomingTraining {
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const revision = useWorkoutsRevision((state) => state.revision);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => onAppVisible(() => setRetry((value) => value + 1)), []);
   const exerciseKey = session.movements.map((movement) => movement.exerciseId).sort().join(',');
   const { date } = session;
   const missingFrom = useEffectEvent((history: MovementHistoryMap) => missingMovements(session, history));
@@ -238,20 +243,29 @@ export function useUpcomingTraining(dayId: string, session: SessionModel): Upcom
     let cancelled = false;
     void (async () => {
       const ids = exerciseKey.split(',');
-      const result = await fetchPreviousTraining({ userId, workoutId: null, date, exerciseIds: ids });
+      const key = `${date}:${revision}`;
+      const result = await fetchPreviousTraining({ userId, workoutId: null, date, exerciseIds: ids }).catch(() => null);
       if (cancelled) return;
-      // A failed read says so by having nothing on them: the page shows the plan's own sets and reps.
-      if (!result) return useUpcomingTrainingStore.setState({ ...NO_TRAINING, dayId, date, read: ids });
+      const before = useUpcomingTrainingStore.getState();
+      if (!result) {
+        // Keep the last good figures. A new revision can mean a deleted workout,
+        // so the older history and first-time starts must be read again.
+        const previous = before.date === date ? before : NO_TRAINING;
+        const history = Object.fromEntries(Object.entries(previous.history).filter(([id]) => !(id in previous.older)));
+        return useUpcomingTrainingStore.setState({
+          ...(previous.key === key ? previous : { ...NO_TRAINING, targets: previous.targets, history }),
+          dayId, date, key, read: ids,
+        });
+      }
       const missing = missingFrom(result.history);
       const waiting = new Set(missing.map(({ exercise }) => exercise.id));
-      const before = useUpcomingTrainingStore.getState();
-      const kept = before.date === date ? { older: before.older, starts: before.starts } : { older: {}, starts: {} };
+      const kept = before.key === key ? { older: before.older, starts: before.starts } : { older: {}, starts: {} };
       useUpcomingTrainingStore.setState({
-        dayId, date, targets: result.targets, history: { ...kept.older, ...result.history }, ...kept,
+        dayId, date, key, targets: result.targets, history: { ...kept.older, ...result.history }, ...kept,
         read: ids.filter((id) => !waiting.has(id) || id in kept.older || id in kept.starts),
       });
       if (missing.length === 0) return;
-      const wider = await readMissing(missing, null, date);
+      const wider = await readMissing(missing, null, date).catch(() => null);
       if (cancelled) return;
       useUpcomingTrainingStore.setState((state) => ({
         read: ids,
@@ -263,7 +277,7 @@ export function useUpcomingTraining(dayId: string, session: SessionModel): Upcom
     return () => {
       cancelled = true;
     };
-  }, [userId, dayId, date, exerciseKey, revision]);
+  }, [userId, dayId, date, exerciseKey, revision, retry]);
 
   return useUpcomingTrainingStore((state) => (state.date === date ? state : NO_TRAINING));
 }
@@ -350,13 +364,18 @@ export function useNow(intervalMs = 1000): number {
   return now;
 }
 
-async function startDayWorkout(startWorkout: (dayId: string, items?: FlexiblePlanItem[]) => Promise<Workout | null>, dayId: string): Promise<boolean> {
+async function startDayWorkout(startWorkout: (dayId: string, items?: FlexiblePlanItem[], onCreated?: (id: string) => void) => Promise<Workout | null>, dayId: string): Promise<boolean> {
   try {
     // Changes made to the day before Start are saved with the workout. They
     // are kept until it has started, so a failed Start loses nothing.
-    const workout = await startWorkout(dayId, startingItems(dayId));
+    const items = adaptive ? startingItems(dayId) : undefined;
+    let created: string | undefined;
+    const workout = await startWorkout(dayId, items, (id) => { created = id; });
     if (!workout) return false;
-    if (workout.split_day_id === dayId) resetLineup(dayId);
+    // Joining another start or resuming another device's workout does not
+    // consume this phone's plan. Nor does a change made while Start ran.
+    if (items && workout.id === created && workout.split_day_id === dayId
+      && workout.user_id === useAuthStore.getState().user?.id && JSON.stringify(startingItems(dayId)) === JSON.stringify(items)) resetLineup(dayId);
     haptics.success();
     return true;
   } catch {

@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
+import { bestsOf } from '../native/src/lib/historyShelves';
 import * as pourModel from '../native/src/lib/pourModel';
 import { estimatedMax } from '../src/lib/movementHistory';
 import { weekSessionTarget } from '../src/lib/todayModel';
@@ -279,6 +280,10 @@ describe('Today after finishing', () => {
       ],
     };
     const record = { id: summary.workoutId, title: 'Upper A', minutes: 52, marks: summary.marks, sets: 2, logged: [bench, pull] };
+    const finishedStore = create(() => ({ summary: summary as FinishedSummary | null }));
+    const history = create(() => ({ workouts: [{ id: record.id }], bests: {} }));
+    const loadHistoryBests = vi.fn(async () => {});
+    let press: { accessibilityHint: string } | undefined;
     const { FinishedCover } = loadNativeModule<{
       FinishedCover: (props: { record: typeof record; next: null; open: () => void }) => ReactNode;
     }>('components/DailyTraining.tsx', {
@@ -287,7 +292,11 @@ describe('Today after finishing', () => {
       'react-native': { View, Pressable: View, useWindowDimensions: () => ({ width: 402, fontScale: 1 }) },
       'react-native-reanimated': { default: { View }, FadeIn: { duration: () => undefined } },
       '~/lib/accessibility': silentAccessibility,
-      '~/lib/finished': { recordWords, useFinishedStore: create(() => ({ summary })) },
+      '~/lib/finished': { recordWords, useFinishedStore: finishedStore },
+      '../../modules/hyper-glass-field': { HyperPourView: View },
+      '@/lib/movementHistory': { fetchMovementSets: async () => null },
+      '~/lib/history': { useHistoryStore: history, loadHistoryBests },
+      '~/lib/historyShelves': { bestsOf },
       '~/lib/pourModel': pourModel,
       '~/lib/format': format,
       '~/lib/lineup': { useLineup: () => null },
@@ -302,7 +311,10 @@ describe('Today after finishing', () => {
       './DayScene': {
         SceneTitle: Text,
         useObjectSize: () => 144,
-        DayScene: ({ words, action, object }: Record<string, ReactNode>) => createElement(View, null, words, action, object),
+        DayScene: ({ words, action, object, press: next }: Record<string, ReactNode> & { press: typeof press }) => {
+          press = next;
+          return createElement(View, null, words, action, object);
+        },
       },
       './LiveClock': {},
       './WorkoutGlass': { Glass: (props: (typeof glass)[number]) => { glass.push(props); return null; } },
@@ -324,8 +336,21 @@ describe('Today after finishing', () => {
       expect(host.textContent).not.toMatch(/New|yet/);
       expect(glass.at(-1)).toMatchObject({ lit: [] });
       expect(spanNamed('Done · ' + (change.sets ?? record.sets) + ' of 9 sets · 52 min')).toBeDefined();
-      expect(host.textContent).toContain('View summary');
+      expect(host.textContent).not.toContain('View summary');
+      expect(press?.accessibilityHint).toBe('Opens the workout');
     }
+    // A cold launch has no just-finished result. History supplies the record.
+    loadHistoryBests.mockImplementation(async () => {
+      history.setState({ bests: { [record.id]: [summary.records[1]] } });
+    });
+    await act(async () => finishedStore.setState({ summary: null }));
+    await show({ logged: [bench, { ...pull, weight: null, reps: '14', exercise: { name: 'Pull-up' } } as unknown as typeof pull] });
+    expect(loadHistoryBests).toHaveBeenCalledWith(history.getState().workouts);
+    expect(spanNamed('Most reps yet · 14 reps')).toBeDefined();
+    expect(spanNamed('Pull-up')).toBeDefined();
+    expect(glass.at(-1)).toMatchObject({ lit: [1] });
+    await show({ logged: [bench, { ...pull, reps: 12 }] });
+    expect(glass.at(-1)).toMatchObject({ lit: [] });
   });
 });
 

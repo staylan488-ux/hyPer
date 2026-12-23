@@ -68,8 +68,8 @@ export function usePlanPlace(count: number, start: number | null): PlanPlace {
 
 export type WeekStop = {
   line: string;
-  small: (height: number) => ReactNode;
-  body: (place: { head: number; foot: number; active: boolean }) => ReactNode;
+  small: (height: number, active: boolean) => ReactNode;
+  body: (place: { head: number; foot: number; active: boolean; wordsHeight: number; measureWords: (height: number) => void }) => ReactNode;
   link: ReactNode;
 };
 
@@ -115,7 +115,10 @@ export function PlanPage({ scene, stops, place, week, whenOf, note, aside, actio
   // At the largest text sizes the words go under the glass instead of beside it, as tall as they come.
   const [flow, setFlow] = useState({ head: 130, list: 320, panel: 240 });
   const measured = (part: Partial<typeof flow>) => setFlow((was) => (Object.entries(part).every(([key, value]) => was[key as keyof typeof flow] === value) ? was : { ...was, ...part }));
-  const beside = planStage(free, text, longest);
+  // A long recommendation takes room from the body first. When even the
+  // smaller body won't fit, let the whole stage scroll as for a long day.
+  const [weekWords, measureWeekWords] = useState(0);
+  const beside = planStage(free, text, Math.max(longest, week && weekWords ? weekWords + 112 : 0));
   const floor = large ? flow.head + 20 + GLASS_HEIGHT : beside.floor;
   const list = floor + 52;
   const row = large ? list + flow.list + 96 : beside.row;
@@ -229,7 +232,7 @@ export function PlanPage({ scene, stops, place, week, whenOf, note, aside, actio
                 </View>
                 <View pointerEvents="box-none" style={large ? { position: 'absolute', top: flow.head + 20, left: 0, right: 0, gap: 12 } : fill}
                   onLayout={onWeek && large ? ({ nativeEvent }) => measured({ list: Math.ceil(nativeEvent.layout.height) - GLASS_HEIGHT - 52 }) : undefined}>
-                  {week.body({ head, foot: floor + 12, active: focused && onWeek })}
+                  {week.body({ head, foot: floor + 12, active: focused && onWeek, wordsHeight: weekWords, measureWords: measureWeekWords })}
                   <View pointerEvents="box-none" style={large ? { marginHorizontal: GUTTER } : { position: 'absolute', top: floor + 12, left: GUTTER, right: GUTTER }}>{week.link}</View>
                 </View>
               </Along>
@@ -244,7 +247,7 @@ export function PlanPage({ scene, stops, place, week, whenOf, note, aside, actio
               ))}
               {week ? (
                 <Place name="Week" spoken={`The week, ${week.line}`} here={onWeek} left={first + gap * stops.length - gap / 2} gap={gap} menu={[]} onPress={() => go(stops.length)}>
-                  {week.small(50)}
+                  {week.small(50, focused && !changing)}
                 </Place>
               ) : null}
             </Animated.View>
