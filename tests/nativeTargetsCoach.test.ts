@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
+import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
@@ -31,18 +32,24 @@ const Box = ({ children }: PropsWithChildren) => createElement('div', null, chil
 const Capsule = ({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) =>
   createElement('button', { onClick: onPress, disabled }, title);
 const getSession = vi.fn();
+const getBodyWeightHistorySince = vi.fn<() => Promise<unknown[]>>(async () => []);
 const suggest = vi.fn();
-const app = create(() => ({ nutritionProfile: { goal: 'maintain' } as { goal: string } | null, macroTarget: null }));
+const app = create(() => ({ nutritionProfile: { goal: 'maintain' } as { goal: string } | null, macroTarget: { calories: 2600, protein: 160 } }));
+const auth = create<{ user: { id: string } | null }>(() => ({ user: { id: 'sample' } }));
+let unsaved: { calories: number; protein: number } | null = null;
+const buildCoachContext = vi.fn<(...args: unknown[]) => object>(() => ({}));
 
 const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnType<typeof createElement> }>('app/targets-coach.tsx', {
   'expo-router': { router: { back: () => {}, replace: () => {} } },
   'react-native': { Keyboard: { dismiss: () => {} }, ScrollView: Box, TextInput: () => null, View: Box },
-  '@/lib/healthWeights': { getBodyWeightHistorySince: async () => [] },
-  '@/lib/nutritionCoach': { buildCoachContext: () => ({}), coachSource: () => 'gemini', coachTrendKgPerWeek: () => null, requestTargetSuggestion: suggest },
+  '@/lib/accountScope': { captureAccountScope },
+  '@/lib/healthWeights': { getBodyWeightHistorySince },
+  '@/lib/nutritionCoach': { buildCoachContext, coachSource: () => 'gemini', coachTrendKgPerWeek: () => null, requestTargetSuggestion: suggest },
   '@/lib/photoAnalysis': { COACH_GOALS_KEY: 'coach-goals' },
   '@/lib/supabase': { supabase: { auth: { getSession } } },
   '@/lib/weightTrend': { buildWeightTrend: () => null },
   '@/stores/appStore': { useAppStore: app },
+  '@/stores/authStore': { useAuthStore: auth },
   '~/components/BlancText': { BlancText: Box },
   '~/components/Capsule': { Capsule },
   '~/components/Form': { FieldArea: Box, FormNote, ToggleRow: () => null },
@@ -54,6 +61,7 @@ const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnT
   '~/lib/aiConsent': { askAiConsent: async () => true },
   '~/lib/haptics': { haptics: { error: () => {}, success: () => {} } },
   '~/lib/leaveGuard': { useLeaveGuard: () => {} },
+  '~/lib/targetEdits': { pendingTargets: () => unsaved },
   '~/platform/previewFlag': { isPreviewActive: () => false },
   '~/lib/you': { useWeightStore: create(() => ({ history: [] })) },
   '~/components/TargetsEditor': {
@@ -73,10 +81,14 @@ const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnT
 let root: Root;
 let host: HTMLDivElement;
 
-beforeEach(() => {
-  announce.mockClear();
-  suggest.mockClear();
-  app.setState({ nutritionProfile: { goal: 'maintain' } });
+  beforeEach(() => {
+    announce.mockClear();
+    suggest.mockClear();
+    buildCoachContext.mockClear();
+    getBodyWeightHistorySince.mockReset().mockResolvedValue([]);
+    app.setState({ nutritionProfile: { goal: 'maintain' }, macroTarget: { calories: 2600, protein: 160 } });
+    auth.setState({ user: { id: 'sample' } });
+    unsaved = null;
   // Own storage, as the other suites do: from Node 25, Node's built-in
   // localStorage (undefined without --localstorage-file) hides happy-dom's.
   const data = new Map<string, string>([['coach-goals', 'Keep my weight while getting stronger']]);
@@ -116,6 +128,17 @@ describe('Suggest targets', () => {
     expect(host.textContent).toBe('2160 Sample rationale');
   });
 
+  it('starts from the targets on Targets, with a change there that is not saved yet', async () => {
+    getSession.mockResolvedValue({ data: { session: { access_token: 'test', user: { id: 'sample' } } } });
+    suggest.mockResolvedValue({ calories: 2160, protein: 150, carbs: 255, fat: 60, rationale: 'Sample rationale' });
+    for (const [now, given] of [[{ calories: 2600, protein: 165 }, 165], [null, 160]] as const) {
+      unsaved = now;
+      await act(async () => { root.render(createElement(TargetsCoachSheet, { key: given })); });
+      await act(async () => host.querySelector('button')!.click());
+      expect(buildCoachContext.mock.lastCall![2]).toMatchObject({ protein: given });
+    }
+  });
+
   it('shows the error and announces it to VoiceOver once', async () => {
     getSession.mockResolvedValue({ data: { session: null } });
     await act(async () => {
@@ -126,5 +149,21 @@ describe('Suggest targets', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Your session expired. Sign out and back in.');
     expect(announce).toHaveBeenCalledTimes(1);
     expect(announce).toHaveBeenCalledWith('Your session expired. Sign out and back in.');
+  });
+
+  it('aborts without calling the coach if the account switches while weight history loads', async () => {
+    let finishWeights: (rows: unknown[]) => void = () => {};
+    getSession.mockResolvedValue({ data: { session: { access_token: 'token-a', user: { id: 'user-a' } } } });
+    auth.setState({ user: { id: 'user-a' } });
+    getBodyWeightHistorySince.mockImplementationOnce(() => new Promise((resolve) => { finishWeights = resolve; }));
+    await act(async () => { root.render(createElement(TargetsCoachSheet)); });
+    await act(async () => { host.querySelector('button')!.click(); });
+    // Account B signs in before weight history settles.
+    invalidateAccountScope();
+    auth.setState({ user: { id: 'user-b' } });
+    app.setState({ macroTarget: { calories: 1800, protein: 110 } });
+    await act(async () => { finishWeights([]); });
+    expect(suggest).not.toHaveBeenCalled();
+    expect(buildCoachContext).not.toHaveBeenCalled();
   });
 });

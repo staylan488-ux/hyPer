@@ -128,8 +128,8 @@ export function stepTarget(draft: TargetDraft, target: Target, by: 1 | -1, share
   const size = target === 'calories' ? KCAL_STEP : GRAM_STEP, now = draft[target];
   const next = by > 0 ? (Math.floor(now / size) + 1) * size : (Math.ceil(now / size) - 1) * size;
   if (target === 'calories') {
-    // Never less than the protein already in it.
-    return next > MOST_KCAL || (by < 0 && next < Math.max(LEAST_KCAL, draft.protein * 4)) ? null : withCalories(draft, next, share);
+    // Never less than the protein already in it. Typed past either end, they can still be stepped back.
+    return (by > 0 && next > MOST_KCAL) || (by < 0 && next < Math.max(LEAST_KCAL, draft.protein * 4)) ? null : withCalories(draft, next, share);
   }
   return next < 0 || next > most(draft, target) ? null : withMacro(draft, target, next, share);
 }
@@ -165,7 +165,7 @@ export function againstBurn(calories: number, burn: number): { kcal: string | nu
   return { kcal: formatWhole(Math.round(Math.abs(gap) / 10) * 10), side: gap < 0 ? 'under' : 'over' };
 }
 
-const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+export const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 /**
  * Why the number is what it is, under it. With a learned burn: "Maintain,
@@ -197,4 +197,17 @@ export function makesRoom(macro: Macro, calories: number): string {
 export function unevenKcal(draft: TargetNumbers): number | null {
   const { kcalFromMacros, driftPct } = targetDrift(draft);
   return driftPct > TARGET_DRIFT_WARNING_PCT ? kcalFromMacros : null;
+}
+
+/** What taking a change back put back, for VoiceOver: only what moved, and how the targets are kept when that did. */
+export function undoneWords(from: TargetDraft, to: TargetDraft, adapts: boolean): string {
+  const figures = [
+    ...(to.calories !== from.calories ? [`${formatWhole(to.calories)} kcal`] : []),
+    ...(to.protein !== from.protein ? [`${formatWhole(to.protein)} g protein`] : []),
+  ];
+  // Carbs and fat make room for the other two, so they are said only when they are what was changed.
+  if (figures.length === 0 && (to.carbs !== from.carbs || to.fat !== from.fat)) figures.push(`${formatWhole(to.carbs)} g carbs`, `${formatWhole(to.fat)} g fat`);
+  const kept = (to.source === 'manual') === (from.source === 'manual') ? null
+    : to.source === 'manual' ? 'Set by hand again' : adapts ? 'Adapting again' : null;
+  return [figures.length > 0 ? `Back to ${figures.join(', ')}` : null, kept].filter(Boolean).join('. ') || `Back to ${formatWhole(to.calories)} kcal`;
 }

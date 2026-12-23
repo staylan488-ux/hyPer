@@ -79,7 +79,7 @@ describe('Resume adaptive targets', () => {
       '@/stores/appStore': { useAppStore: app },
       '@/stores/authStore': { useAuthStore: auth },
       './haptics': { haptics },
-      './targetEdits': { replacedTargets: () => {}, saveTargetEdits: async () => true },
+      './targetEdits': { replacedTargets: () => {}, saveTargetEdits: async () => true, watchTargetChanges: () => () => true, writeTargets: (write: () => Promise<unknown>) => write() },
       './you': { loadTargets, useTargetsStore: targets },
     });
     ({ default: TargetsScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/you/targets.tsx', {

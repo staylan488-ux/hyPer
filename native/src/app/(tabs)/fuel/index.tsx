@@ -300,6 +300,7 @@ export default function FuelScreen() {
   // standard sizes on; then the words go under the figure.
   const { height, fontScale } = useWindowDimensions();
   const grown = fontScale > 1;
+  const figureSize = adaptive ? 30 : 56;
   const reduceMotion = useReduceMotion();
   const diaryScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const mastheadHeight = useRef(0);
@@ -503,7 +504,7 @@ export default function FuelScreen() {
               style={({ pressed }) => ({ paddingLeft: space.labelPad, paddingRight: space.gutter, paddingTop: 14, paddingBottom: 6, backgroundColor: pressed ? c.pressed : 'transparent' })}>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, ...(grown ? { flexWrap: 'wrap' } : null) }}>
                 {/* never a 0 that only means "not loaded yet"; a logged food rolls the digits */}
-                <RollingText variant="figure" size={adaptive ? 30 : 56} style={{ ...restingFigure, letterSpacing: -1.25, marginLeft: figureLead(loaded ? formatWhole(totals.calories) : '–', 56, { tabular: false }) }}>
+                <RollingText variant="figure" size={figureSize} style={{ ...restingFigure, letterSpacing: -1.25, marginLeft: figureLead(loaded ? formatWhole(totals.calories) : '–', figureSize, { tabular: false }) }}>
                   {loaded ? formatWhole(totals.calories) : '–'}
                 </RollingText>
                 <Animated.View layout={figureLayout} style={grown ? { flexShrink: 1 } : undefined}>

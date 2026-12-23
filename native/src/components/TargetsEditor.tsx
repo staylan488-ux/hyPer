@@ -12,7 +12,6 @@ import {
   carbShare,
   editTargetField,
   followNote,
-  macroTargetColumns,
   rebalanceMacros,
   targetDrift,
   targetsChanged,
@@ -32,7 +31,7 @@ import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { rowEnter } from '~/lib/motion';
-import { dropTargetEdits } from '~/lib/targetEdits';
+import { discardTargetEdits, saveTargets, useCurrentTargets } from '~/lib/targetEdits';
 import { loadTargets, useTargetsLoaded, useTargetsStore } from '~/lib/you';
 import { useBlanc } from '~/theme/blanc';
 
@@ -51,8 +50,8 @@ const FIELDS: { key: keyof TargetNumbers; label: string; unit: string }[] = [
 ];
 
 /**
- * Edit targets: the four numbers, filled with the saved targets or with what
- * the calculator or coach suggested. Typing makes them targets set by hand;
+ * Edit targets: the four numbers, filled with the targets as they stand or with
+ * what the calculator or coach suggested. Typing makes them targets set by hand;
  * nothing is saved until Save. A new calorie figure carries carbs and fat with
  * it so the macros still add up; protein, and carbs or fat once typed here,
  * stay put (`rebalanceMacros`). Opened from one of the numbers (`focus`), that
@@ -70,8 +69,10 @@ export function TargetsEditor({ focus, review }: { focus?: string; review?: Targ
   const ready = read.loaded || Boolean(review);
   const loadFailed = !ready && read.failed;
   const [readyOnOpen] = useState(ready);
-  const base = baseTargets(target);
-  // Untouched, the draft is the saved targets, so it follows them in.
+  // What Targets shows: the saved ones, with a change made there that is still on its way.
+  const { targets: base, pending: unsaved, held } = useCurrentTargets();
+  const conflicted = !review && held === 'conflict';
+  // Untouched, the draft is those targets, so it follows them in.
   const [edited, setEdited] = useState<TargetDraft | null>(() => review?.draft ?? null);
   const draft = edited ?? base;
   // Preserve incomplete input without passing it to the macro calculation.
@@ -91,7 +92,8 @@ export function TargetsEditor({ focus, review }: { focus?: string; review?: Targ
   const follows = followed ? followNote(typed) : null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const changed = targetsChanged(draft, base) || !target;
+  // An unsaved change is replaced by a save here, even one back to what is saved.
+  const changed = !target || targetsChanged(draft, base) || (unsaved && targetsChanged(draft, baseTargets(target)));
   // While the first digits of a calorie target cannot cover protein, the
   // macros still show the previous split. Wait for the full number or blur
   // (which shows the mismatch warning) before offering Save.
@@ -123,13 +125,12 @@ export function TargetsEditor({ focus, review }: { focus?: string; review?: Targ
     setSaving(true);
     setError(null);
     try {
-      await useAppStore.getState().updateMacroTarget(macroTargetColumns(draft));
+      // After any save still on its way, in place of anything changed on Targets itself.
+      await saveTargets(draft);
       // The figure on Targets and the haptic say it saved; no line lingers
       // there, and an earlier Resume's line goes with the change.
       haptics.success();
       useTargetsStore.setState({ message: null });
-      // These replace anything changed on Targets itself, with its Undo.
-      dropTargetEdits();
       void loadTargets();
       leave();
     } catch {
@@ -149,6 +150,11 @@ export function TargetsEditor({ focus, review }: { focus?: string; review?: Targ
       <SheetHeader title={review ? 'Review targets' : 'Edit targets'} />
       {review?.weighInFailed ? (
         <FormNote alert>Your profile is saved, but the weigh-in failed. Log it again in Body weight.</FormNote>
+      ) : null}
+      {conflicted && target ? (
+        <FormNote alert>
+          Your targets changed somewhere else to {formatWhole(target.calories)} kcal and {formatWhole(target.protein)} g protein. Saving here replaces them.
+        </FormNote>
       ) : null}
 
       <Label style={{ marginTop: 20 }}>
@@ -251,14 +257,29 @@ export function TargetsEditor({ focus, review }: { focus?: string; review?: Targ
             <FormNote>These are already your daily targets.</FormNote>
           </>
         ) : (
-          <Capsule
-            title={error ? 'Retry' : 'Save targets'}
-            size="large"
-            fill
-            busy={saving || !ready}
-            disabled={!changed || !canSave}
-            onPress={() => void save()}
-          />
+          <View style={{ gap: 12 }}>
+            <Capsule
+              title={error ? 'Retry' : conflicted ? 'Replace newer targets' : 'Save targets'}
+              size="large"
+              fill
+              busy={saving || !ready}
+              disabled={!changed || !canSave}
+              onPress={() => void save()}
+            />
+            {conflicted ? (
+              <Capsule
+                title="Keep newer targets"
+                size="large"
+                disabled={saving}
+                onPress={() => {
+                  discardTargetEdits();
+                  setEdited(null);
+                  setPending({});
+                  setError(null);
+                }}
+              />
+            ) : null}
+          </View>
         )}
       </View>
     </KeyboardAwareScrollView>

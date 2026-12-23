@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { TargetDraft } from '@/lib/settingsUx';
 import {
   againstBurn, heightOf, labelPlaces, LABEL, layerAt, layerTops, macroMeaning, makesRoom, orbRadius, pulledTo, shareBelow, sharesOf, splitOf,
-  stepTarget, targetReason, unevenKcal, withCalories, withMacro, type Macro,
+  stepTarget, targetReason, undoneWords, unevenKcal, withCalories, withMacro, type Macro,
 } from '../native/src/lib/targetGlass';
 
 // The day's target as one full orb (native/src/lib/targetGlass.ts): how much
@@ -101,6 +101,10 @@ describe('changing one', () => {
     // Never fewer calories than the protein in them.
     expect(stepTarget(draft(1200, 295, 5, 0), 'calories', -1, share)).toBeNull();
     expect(stepTarget(draft(8000, 200, 900, 400), 'calories', 1, share)).toBeNull();
+    // Typed past the most, they go no further up and all the way back down.
+    const huge = draft(9020, 200, 1200, 380);
+    expect(stepTarget(huge, 'calories', 1, share)).toBeNull();
+    expect(stepTarget(huge, 'calories', -1, share)!.calories).toBe(9000);
   });
 
   it('makes numbers that did not add up do so', () => {
@@ -128,6 +132,18 @@ describe('changing one', () => {
 });
 
 describe('the words', () => {
+  it('say what was put back: what moved, and how the targets are kept when that did', () => {
+    const mine = { ...sample, source: 'manual' as const };
+    expect(undoneWords(stepTarget(mine, 'calories', 1, 0.6)!, mine, true)).toBe('Back to 2,600 kcal');
+    expect(undoneWords(stepTarget(mine, 'protein', 1, 0.6)!, mine, true)).toBe('Back to 190 g protein');
+    expect(undoneWords(stepTarget(mine, 'carbs', 1, 0.6)!, mine, true)).toBe('Back to 280 g carbs, 80 g fat');
+    expect(undoneWords(stepTarget(sample, 'protein', 1, 0.6)!, sample, true)).toBe('Back to 190 g protein. Adapting again');
+    // With adapting off they do not.
+    expect(undoneWords(stepTarget(sample, 'protein', 1, 0.6)!, sample, false)).toBe('Back to 190 g protein');
+    expect(undoneWords(draft(2500, 180, 270, 78), mine, true)).toBe('Back to 2,600 kcal, 190 g protein. Set by hand again');
+    expect(undoneWords(sample, mine, true)).toBe('Set by hand again');
+  });
+
   it('say how the calories sit against the burn, and why', () => {
     expect(targetReason(2600, 2600, 'Maintain')).toEqual(['Maintain, right at your daily burn']);
     expect(targetReason(2610, 2600, 'Maintain')).toEqual(['Maintain, right at your daily burn']);

@@ -24,7 +24,7 @@ import { adaptive } from '~/lib/adaptive';
 import { haptics } from '~/lib/haptics';
 import { figureLayout, rowLayout } from '~/lib/motion';
 import { bodyWeightLine, weightRangeSummary } from '~/lib/weightRate';
-import { deleteWeighIn, loadWeights, setWeightUnit, useAllWeighIns, useHealthStore, usePullRefresh, useWeightStore } from '~/lib/you';
+import { deleteWeighIn, loadWeights, olderWeighInsMissing, setWeightUnit, useAllWeighIns, useHealthStore, usePullRefresh, useWeightStore } from '~/lib/you';
 import { figureLead, restingFigure, space } from '~/theme/blanc';
 
 const RECENT = 6;
@@ -63,14 +63,14 @@ export default function WeightScreen() {
   // Every weigh-in once the full read lands; the recent ones until then.
   const everything = useAllWeighIns();
   // The full read failed before one ever landed: only the recent weigh-ins are here.
-  const olderMissing = useWeightStore((state) => state.allFailed && state.all === null);
+  const olderMissing = useWeightStore(olderWeighInsMissing);
   const entries = everything ?? history;
   // The line drawn looks both ways from each day, so it runs through the
   // weigh-ins instead of trailing them; the change above it reads the same line.
   const { trend, line } = useMemo(() => bodyWeightLine(entries), [entries]);
   const latest = entries[0] ?? null;
-  // The figure is the latest weigh-in, so Recent starts at the one before it.
-  const recent = entries.slice(1, 1 + RECENT);
+  // The figure is the latest weigh-in, so Recent (the previous layout's) starts at the one before it.
+  const recent = adaptive ? [] : entries.slice(1, 1 + RECENT);
   const [rangeKey, setRangeKey] = useState<WeightRangeKey>(DEFAULT_WEIGHT_RANGE);
   const range = weightRange(rangeKey);
   // Handed to the rows and the chart, so "Today" and the range move on at midnight.

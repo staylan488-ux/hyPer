@@ -25,6 +25,8 @@ import * as weightRate from '../native/src/lib/weightRate';
 import * as weightTrendLine from '../native/src/lib/weightTrendLine';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { loadTargetEdits } from './helpers/targetEdits';
+import { memoryStorage } from './memoryStorage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -141,12 +143,19 @@ function youHarness() {
     '@/stores/authStore': { useAuthStore },
     '~/lib/aiConsent': { useAiConsentStore: create(() => ({ granted: false })) },
     '~/lib/fuel': { useFuelStore: { getState: () => ({ refreshAfterWrite }) } },
-    '~/lib/targetEdits': { dropTargetEdits: vi.fn() },
+    '~/lib/targetEdits': { resetTargetEdits: vi.fn() },
     '~/platform/previewFlag': { isPreviewActive: () => preview.active },
   };
   const you = loadNativeModule<YouModule>('lib/you.ts', imports);
   return { you, reads, saves, health, preview, useAppStore, useAuthStore, openAuthSessionAsync, imports, getNutritionProfile, getBodyWeightHistorySince, getAllBodyWeights, deleteManualBodyWeight, loadSavedMeals, listAgentGrants, setAgentAccess, revokeAgentGrant, listAgentActions, undoAgentAction, refreshAfterWrite };
 }
+
+/** The app's own unsaved-target rules over this harness's stores. */
+const targetEditsOf = (harness: ReturnType<typeof youHarness>) => loadTargetEdits({
+  app: harness.useAppStore,
+  auth: harness.useAuthStore,
+  read: async () => ({ data: harness.useAppStore.getState().macroTarget, error: null }),
+});
 
 let root: Root | null = null;
 async function mount(element: ReturnType<typeof createElement>) {
@@ -253,6 +262,7 @@ describe('Edit targets opened before the targets are read', () => {
 
   function sheetHarness(focus?: string, review?: { draft: settingsUx.TargetDraft; weighInFailed?: boolean }) {
     const harness = youHarness();
+    const edits = targetEditsOf(harness);
     const fields: Record<string, FieldProps> = {};
     const buttons: Record<string, ButtonProps> = {};
     const focused: string[] = [];
@@ -283,7 +293,7 @@ describe('Edit targets opened before the targets are read', () => {
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn() } },
       '~/lib/leaveGuard': { useLeaveGuard: vi.fn(() => (run: () => void = () => {}) => run()) },
-      '~/lib/targetEdits': { dropTargetEdits: vi.fn() },
+      '~/lib/targetEdits': edits,
       '~/lib/you': harness.you,
       '~/theme/blanc': { useBlanc: () => ({ ground: '#fff' }) },
     });
@@ -292,7 +302,7 @@ describe('Edit targets opened before the targets are read', () => {
       '~/components/TargetsEditor': { TargetsEditor },
     });
     const Sheet = review ? () => createElement(TargetsEditor, { review }) : Route;
-    return { ...harness, Sheet, fields, buttons, focused };
+    return { ...harness, edits, Sheet, fields, buttons, focused };
   }
 
   it('holds the fields and Save until the read, then starts from the saved targets', async () => {
@@ -418,6 +428,37 @@ describe('Edit targets opened before the targets are read', () => {
 
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
     expect(focused).toEqual(['Protein']);
+  });
+
+  it('opens on a change Targets has not saved yet, and saving another number keeps it', async () => {
+    const { Sheet, edits, fields, buttons, useAppStore } = sheetHarness();
+    useAppStore.setState({ macroTarget: saved, macroTargetLoadedForUserId: 'user-1' });
+    edits.beginTargetChange();
+    edits.changeTargets({ calories: 2500, protein: 180, carbs: 266, fat: 74, source: 'manual' });
+    await mount(createElement(Sheet));
+    expect(['Calories', 'Protein', 'Carbs', 'Fat'].map((label) => fields[label].value)).toEqual(['2500', '180', '266', '74']);
+
+    await act(async () => { fields.Protein.onChangeText('190'); });
+    await act(async () => { buttons['Save targets'].onPress(); });
+    const { updateMacroTarget } = useAppStore.getState();
+    expect(updateMacroTarget.mock.calls).toEqual([[expect.objectContaining({ calories: 2500, protein: 190, carbs: 266, fat: 74 })]]);
+    // The one it replaced is gone, on this phone too.
+    expect(edits.pendingTargets()).toBeNull();
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it('can put an unsaved change back to the saved numbers', async () => {
+    const { Sheet, edits, fields, buttons, useAppStore } = sheetHarness();
+    useAppStore.setState({ macroTarget: saved, macroTargetLoadedForUserId: 'user-1' });
+    edits.beginTargetChange();
+    edits.changeTargets({ calories: 2440, protein: 190, carbs: 250, fat: 70, source: 'manual' });
+    await mount(createElement(Sheet));
+    await act(async () => { fields.Protein.onChangeText('180'); fields.Calories.onChangeText('2400'); });
+    await act(async () => { fields.Carbs.onChangeText('250'); fields.Fat.onChangeText('70'); });
+    expect(buttons['Save targets'].disabled).toBe(false);
+    await act(async () => { buttons['Save targets'].onPress(); });
+    expect(useAppStore.getState().updateMacroTarget).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ calories: 2400, protein: 180, carbs: 250, fat: 70 }));
+    expect(edits.pendingTargets()).toBeNull();
   });
 
   it('offers Try again instead of Save when the read fails', async () => {
@@ -840,7 +881,8 @@ type YouWeights = YouModule & {
   loadWeights: (options?: { all?: boolean }) => Promise<void>;
   logWeighIn: (kilograms: number) => Promise<string | null>;
   deleteWeighIn: (entry: unknown) => Promise<boolean>;
-  useWeightStore: { getState: () => { history: Array<{ id: string }>; all: Array<{ id: string }> | null; allFailed: boolean; failed: boolean; loading: boolean } };
+  useWeightStore: { getState: () => { history: Array<{ id: string }>; all: Array<{ id: string }> | null; allFailed: boolean; failed: boolean; loading: boolean; loggedRevision: number } };
+  resetYou: () => void;
 };
 
 function weightScreenImports(you: YouModule, seen: Seen) {
@@ -997,10 +1039,11 @@ function loadWeightScreen(you: YouModule, seen: Seen, options: { compile?: boole
 type HeroProps = { weight: string | null; unit: string; line: string | null; calendar: weightHistory.WeightChartWindow; loading: boolean; failed: boolean };
 
 /** You itself, over the same lib/you.ts as Body weight; `pressed` collects the weight card's VoiceOver label. */
-function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof youHarness>, pressed: string[], options: { compile?: boolean } = {}, hero?: HeroProps[]) {
+function loadYouScreen(you: YouModule, seen: Seen, harness: ReturnType<typeof youHarness>, pressed: string[], options: { compile?: boolean } = {}, hero?: HeroProps[], edits = targetEditsOf(harness)) {
   const imports = {
     ...weightScreenImports(you, seen),
-    '~/components/DailyPage': { usePageHeight: () => 720, Masthead: () => null, DailyLink: () => null, ActionLine: Wrap, MainAction: () => null },
+    '~/lib/targetEdits': edits,
+    '~/components/DailyPage': { usePageHeight: () => 720, Masthead: () => null, DailyLink: (props: RowSeen) => { seen.rows?.push(props); return null; }, ActionLine: Wrap, MainAction: () => null },
     '~/components/WeightHero': { WeightHero: (props: HeroProps) => { hero?.push(props); return null; } },
     '../../../../modules/hyper-glass-field': { HyperTrendView: hero ? () => null : null },
     '~/lib/adaptive': { adaptive: !!hero },
@@ -1294,6 +1337,78 @@ describe('Reading every weigh-in', () => {
   });
 });
 
+describe('A new weigh-in', () => {
+  it('is counted once saved and read, and nothing else is', async () => {
+    const { harness, you } = youWeights();
+    const counted = () => you.useWeightStore.getState().loggedRevision;
+    const record = harness.imports['@/lib/healthWeights'].recordManualBodyWeight;
+    const entry = weighIn('w1', 81, new Date().toISOString());
+    harness.getAllBodyWeights.mockResolvedValue([entry]);
+    expect(counted()).toBe(0);
+    await you.loadWeights({ all: true });
+    expect(counted()).toBe(0);
+
+    // By the time it counts, the new weigh-in is on show.
+    const reload = deferred<unknown[]>();
+    harness.getAllBodyWeights.mockReturnValueOnce(reload.promise);
+    const logging = you.logWeighIn(82);
+    await act(async () => {});
+    expect(counted()).toBe(0);
+    reload.resolve([weighIn('w2', 82, new Date().toISOString()), entry]);
+    expect(await logging).toBeNull();
+    expect(counted()).toBe(1);
+    expect(you.useWeightStore.getState().all).toHaveLength(2);
+
+    record.mockRejectedValueOnce(new Error('Could not save that weigh-in.'));
+    expect(await you.logWeighIn(83)).toBe('Could not save that weigh-in.');
+    expect(counted()).toBe(1);
+
+    // Same-minute correction (upserts an existing entry id) does not celebrate.
+    record.mockResolvedValueOnce(entry);
+    harness.getAllBodyWeights.mockResolvedValueOnce([entry]);
+    expect(await you.logWeighIn(81.5)).toBeNull();
+    expect(counted()).toBe(1);
+
+    // A save whose history refresh fails does not fire the flare either.
+    record.mockResolvedValueOnce(weighIn('w3', 82.5, new Date().toISOString()));
+    harness.getAllBodyWeights.mockRejectedValueOnce(new Error('offline'));
+    expect(await you.logWeighIn(82.5)).toBeNull();
+    expect(counted()).toBe(1);
+
+    expect(await you.deleteWeighIn(entry)).toBe(true);
+    harness.deleteManualBodyWeight.mockRejectedValueOnce(new Error('offline'));
+    expect(await you.deleteWeighIn(weighIn('w2', 82, new Date().toISOString()))).toBe(false);
+    await you.loadWeights();
+    await you.loadWeights({ all: true });
+    expect(counted()).toBe(1);
+
+    you.resetYou();
+    expect(counted()).toBe(0);
+  });
+});
+
+describe('Leaving an account', () => {
+  it('forgets which weigh-ins were deleted, so a later read lists everything the account has', async () => {
+    const { harness, you } = youWeights();
+    const entry = weighIn('w1', 81, new Date().toISOString());
+    harness.getAllBodyWeights.mockResolvedValue([entry]);
+    await you.loadWeights({ all: true });
+    expect(await you.deleteWeighIn(entry)).toBe(true);
+    await you.loadWeights({ all: true });
+    expect(you.useWeightStore.getState().all).toEqual([]);
+
+    you.resetYou();
+    await you.loadWeights({ all: true });
+    expect(you.useWeightStore.getState().all?.map((each) => each.id)).toEqual(['w1']);
+  });
+
+  it('lets go of an unsaved target change', () => {
+    const { harness, you } = youWeights();
+    you.resetYou();
+    expect(harness.imports['~/lib/targetEdits'].resetTargetEdits).toHaveBeenCalledOnce();
+  });
+});
+
 describe("Body weight's Recent", () => {
   afterEach(() => { clock.key = ''; });
 
@@ -1517,6 +1632,35 @@ describe("You's weight card", () => {
     expect(page.textContent).toMatch(/\+\d+\.\d lb since Oct\u00a028/);
   });
 
+  it('says there are none only once every weigh-in has been read', async () => {
+    clock.key = '2026-11-05';
+    for (const glass of [false, true]) {
+      const { harness, you } = youWeights();
+      // None in the last weeks, and the older ones not read: not the same as none.
+      const slow = deferred<unknown[]>();
+      harness.getAllBodyWeights.mockReturnValueOnce(slow.promise.then(() => { throw new Error('offline'); }));
+      const pressed: string[] = [];
+      const hero: HeroProps[] = [];
+      const page = await mount(createElement(loadYouScreen(you, {}, harness, pressed, { compile: true }, glass ? hero : undefined)));
+      await act(async () => { await you.loadWeights(); });
+      if (glass) expect(hero.at(-1)).toMatchObject({ weight: null, loading: true, failed: false });
+      expect(page.textContent).not.toContain('No weigh-ins yet');
+
+      await act(async () => { slow.resolve([]); });
+      expect(you.useWeightStore.getState()).toMatchObject({ history: [], all: null, failed: false, allFailed: true, loading: false });
+      if (glass) expect(hero.at(-1)).toMatchObject({ weight: null, loading: false, failed: true });
+      else expect(pressed.at(-1)).toBe('Body weight, not loaded. Open to try again.');
+      expect(page.textContent).not.toContain('No weigh-ins yet');
+
+      // Read, and there are none.
+      await act(async () => { await you.loadWeights({ all: true }); });
+      if (glass) expect(hero.at(-1)).toMatchObject({ weight: null, loading: false, failed: false });
+      else expect(pressed.at(-1)).toBe('Body weight, no weigh-ins yet. Log one to start your trend.');
+      await act(async () => { root!.unmount(); });
+      root = null;
+    }
+  });
+
   it('has no Training group: Adaptive scheduling sits with the training mode on Program', async () => {
     const { page, sections } = await detailThenCard(gaining(new Date(2026, 9, 1, 8)));
     expect(sections.map((section) => section.title)).toContain('App');
@@ -1531,6 +1675,34 @@ describe("You's weight card", () => {
     expect([...new Set(sections.map((section) => section.title))]).toEqual(['Body weight', 'Food', 'App']);
     expect(sections.find((section) => section.title === 'Body weight')?.action?.title).toBe('Log');
     expect(sections.filter((section) => section.title !== 'Body weight').every((section) => !section.action)).toBe(true);
+  });
+});
+
+describe("You's targets row", () => {
+  it('shows a change made on Targets, and says while it is only on this phone', async () => {
+    for (const [glass, title] of [[false, 'Targets'], [true, 'Nutrition targets']] as const) {
+      const { harness, you } = youWeights();
+      harness.useAppStore.setState({ macroTarget: saved, macroTargetLoadedForUserId: 'user-1' });
+      const { updateMacroTarget } = harness.useAppStore.getState();
+      const edits = targetEditsOf(harness);
+      const rows: RowSeen[] = [];
+      await mount(createElement(loadYouScreen(you, { rows }, harness, [], { compile: true }, glass ? [] : undefined, edits)));
+      const value = () => rows.filter((row) => row.title === title).at(-1)?.value;
+      expect(value()).toBe('2400 kcal');
+
+      // A save on its way says nothing; one that failed does, until it lands.
+      updateMacroTarget.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => { edits.beginTargetChange(); edits.changeTargets({ calories: 2450, protein: 180, carbs: 258, fat: 72, source: 'manual' }); });
+      expect(value()).toBe('2450 kcal');
+      await act(async () => { await edits.saveTargetEdits(); });
+      expect(value()).toBe('2450 kcal · Not saved');
+      updateMacroTarget.mockImplementationOnce(async (next) => { harness.useAppStore.setState({ macroTarget: { ...saved, ...(next as object) } }); });
+      await act(async () => { await edits.saveTargetEdits(); });
+      expect(value()).toBe('2450 kcal');
+      await act(async () => { root!.unmount(); });
+      root = null;
+      localStorage.clear();
+    }
   });
 });
 
@@ -1992,7 +2164,7 @@ describe('loadYou query deduplication', () => {
 });
 
 beforeEach(() => {
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
+  vi.stubGlobal('localStorage', memoryStorage());
 });
 afterEach(() => vi.unstubAllGlobals());
 

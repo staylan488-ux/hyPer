@@ -5,7 +5,7 @@ import type { TargetDraft } from '@/lib/settingsUx';
 import type { WeightUnit } from '@/lib/weightDisplayCore';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
-import { againstBurn, macroMeaning, MACRO_NAMES, makesRoom, type Target } from '~/lib/targetGlass';
+import { againstBurn, capital, macroMeaning, MACRO_NAMES, makesRoom, type Target } from '~/lib/targetGlass';
 import { space } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
@@ -17,15 +17,18 @@ const FIGURE = 46;
 /**
  * The target being changed, between its minus and plus, and what it comes to.
  * The calories stand large at the top of the page already, so for them the
- * number here is how far they are from the daily burn.
+ * number here is how far they are from the daily burn. Where the page has to
+ * move past its top to fit this (`scrolled`, or any large text), they stand here.
  */
-export function TargetChange({ targets, target, burn, kilograms, unit, canStep, onStep }: {
+export function TargetChange({ targets, target, burn, kilograms, unit, scrolled, canStep, onStep }: {
   targets: TargetDraft;
   target: Target;
   burn: number | null;
   /** The latest weigh-in, which protein is weighed against. */
   kilograms: number | null;
   unit: WeightUnit;
+  /** The top of the page, and the calories in it, are out of sight. */
+  scrolled: boolean;
   canStep: (by: 1 | -1) => boolean;
   /** False when there is no further to go. */
   onStep: (by: 1 | -1) => boolean;
@@ -37,15 +40,18 @@ export function TargetChange({ targets, target, burn, kilograms, unit, canStep, 
 
   const value = formatWhole(targets[target]);
   const against = target === 'calories' && burn !== null ? againstBurn(targets.calories, burn) : null;
-  const figure = against ? against.kcal ?? 'Right at' : value;
-  const word = against ? (against.kcal ? against.side : null) : target === 'calories' ? 'kcal' : 'g';
+  const offset = against && !scrolled && !large ? against : null;
+  const figure = offset ? offset.kcal ?? 'Right at' : value;
+  const word = offset ? (offset.kcal ? offset.side : null) : target === 'calories' ? 'kcal' : 'g';
+  const where = against ? (against.kcal ? `${against.kcal} ${against.side}` : 'right at') : null;
   const kept = `Protein stays at ${formatWhole(targets.protein)} g`;
   const [meaning, rest] = target !== 'calories'
     ? [macroMeaning(targets, target, kilograms, unit), makesRoom(target, targets.calories)]
-    : against ? [`your daily burn of ${formatWhole(burn!)}`, `${kept}. Carbs and fat follow.`] : [`${kept}.`, 'Carbs and fat follow.'];
+    : where === null ? [`${kept}.`, 'Carbs and fat follow.']
+      : [`${offset ? '' : `${capital(where)} `}your daily burn of ${formatWhole(burn!)}`, `${kept}. Carbs and fat follow.`];
   const name = target === 'calories' ? 'Calories' : MACRO_NAMES[target];
   const spoken = target === 'calories'
-    ? `${value} kcal${against ? `, ${against.kcal ? `${against.kcal} ${against.side}` : 'right at'} your daily burn` : ''}`
+    ? `${value} kcal${where === null ? '' : `, ${where} your daily burn`}`
     : `${value} g, ${meaning}`;
 
   return (
@@ -61,7 +67,7 @@ export function TargetChange({ targets, target, burn, kilograms, unit, canStep, 
         style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 60 }}>
         <RoundStep symbol="minus" size={52} enabled={canStep(-1)} step={() => latest.current(-1)} />
         <View style={{ flexShrink: 1, flexDirection: 'row', flexWrap: large ? 'wrap' : 'nowrap', justifyContent: 'center', alignItems: 'baseline', columnGap: 6 }}>
-          {against && !against.kcal
+          {offset && !offset.kcal
             ? <BlancText variant="figure" size={FIGURE} weight="300" spoken={false} style={{ letterSpacing: -1 }}>{figure}</BlancText>
             : <RollingText variant="figure" size={FIGURE} weight="300" spoken={false} style={{ letterSpacing: -1 }}>{figure}</RollingText>}
           {word ? <BlancText tone="graphite" spoken={false}>{word}</BlancText> : null}

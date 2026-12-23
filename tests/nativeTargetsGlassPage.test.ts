@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, useEffect, type PropsWithChildren, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import * as dateFns from 'date-fns';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -11,6 +12,8 @@ import type { TargetDraft } from '@/lib/settingsUx';
 import * as targetGlass from '../native/src/lib/targetGlass';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { loadTargetEdits } from './helpers/targetEdits';
+import { memoryStorage } from './memoryStorage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -21,16 +24,27 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 const USER = 'user-1';
 type Target = TargetDraft & { user_id: string };
 type Header = { type: string; label: string; onPress?: () => void; menu?: { items: Header[] } };
-type Change = { targets: TargetDraft; target: targetGlass.Target; burn: number | null; kilograms: number | null; canStep: (by: 1 | -1) => boolean; onStep: (by: 1 | -1) => boolean };
+type Change = { targets: TargetDraft; target: targetGlass.Target; burn: number | null; kilograms: number | null; scrolled: boolean; canStep: (by: 1 | -1) => boolean; onStep: (by: 1 | -1) => boolean };
 type Notice = { title: string; line: string; action: { title: string; onPress: () => void } | null };
 type Glass = { shares: number[]; chosen: number };
 type Props = Record<string, unknown>;
-type PressableProps = PropsWithChildren<{ accessibilityLabel?: string; disabled?: boolean; onPress?: () => void }>;
+type PressableProps = PropsWithChildren<{ accessibilityLabel?: string; accessibilityHint?: string; disabled?: boolean; onPress?: () => void }>;
+type Choice = { config: { title: string; message: string; options: string[] }; choose: (index: number) => void };
+type ScrollProps = PropsWithChildren<{ ref?: { current: unknown }; onContentSizeChange?: (width: number, height: number) => void }>;
 
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 const Empty = () => null;
 const noop = () => {};
-const Pressable = ({ accessibilityLabel, disabled, onPress, children }: PressableProps) => createElement('button', { 'data-label': accessibilityLabel, disabled, onClick: onPress }, children);
+const Pressable = ({ accessibilityLabel, accessibilityHint, disabled, onPress, children }: PressableProps) =>
+  createElement('button', { 'data-label': accessibilityLabel, 'data-hint': accessibilityHint, disabled, onClick: onPress }, children);
+const scrollTo = vi.fn<(to: { y: number; animated: boolean }) => void>();
+const ScrollView = ({ ref, onContentSizeChange, children }: ScrollProps) => {
+  useEffect(() => {
+    if (ref) ref.current = { scrollTo };
+    sized = onContentSizeChange!;
+  });
+  return createElement(Fragment, null, children);
+};
 
 const saved: Target = { user_id: USER, calories: 2600, protein: 190, carbs: 280, fat: 80, source: 'adaptive' };
 const profile = { user_id: USER, goal: 'maintain', rate_pct_per_week: 0, unit_system: 'imperial', adaptive_enabled: true, expenditure_kcal: 2600, expenditure_confidence: 'stable' } as unknown as NutritionProfile;
@@ -51,7 +65,11 @@ const haptics = { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn(
 
 let hidden: () => void = noop, visible: () => void = noop, weekly: object | null = null;
 let glass: Glass, change: Change | null, notice: Notice | null, options: { unstable_headerRightItems: () => Header[] };
-let pan: { update: (event: { translationY: number }) => void; end: () => void };
+let pan: { update: (event: { translationY: number }) => void; end: () => void }, touch: (event: { x: number; y: number }) => void;
+let sized: (width: number, height: number) => void, choice: Choice | null, reduceMotion = false;
+const announce = vi.fn();
+/** What a read of the account finds; by default, what the app shows. */
+let server: () => Target | null;
 let root: Root, host: HTMLDivElement, TargetsGlass: () => ReactNode;
 
 /** Keeps what a part of the page was given for as long as it is on the screen. */
@@ -67,30 +85,29 @@ function onScreen<Given>(props: Given, now: () => Given | null, keep: (props: Gi
 /** A gesture that keeps what it was given, so a test can be the finger. */
 function gesture(keep?: (run: typeof pan) => void) {
   const run = { update: noop as (event: { translationY: number }) => void, end: noop };
-  const built = { enabled: () => built, activeOffsetY: () => built, onUpdate: (fn: typeof run.update) => { run.update = fn; return built; }, onFinalize: (fn: () => void) => { run.end = fn; keep?.(run); return built; }, onEnd: () => built };
+  const built = { enabled: () => built, activeOffsetY: () => built, onUpdate: (fn: typeof run.update) => { run.update = fn; return built; }, onFinalize: (fn: () => void) => { run.end = fn; keep?.(run); return built; }, onEnd: (fn: typeof touch) => { touch = fn; return built; } };
   return built;
 }
 
 function load() {
   const compile = { compile: true };
   const you = { loadTargets, loadWeights: vi.fn(), useAnalysisModeStore: create(() => ({ mode: 'gemini' })), usePullRefresh: () => ({ refreshing: false, refresh: noop }), useTargetsStore: status, useWeightStore: weights };
-  const targetEdits = loadNativeModule<Props>('lib/targetEdits.ts', {
-    zustand: { create }, '@/lib/appVisibility': { onAppHidden: (run: () => void) => { hidden = run; return noop; }, onAppVisible: (run: () => void) => { visible = run; return noop; } },
-    '@/lib/settingsUx': settingsUx, '@/stores/appStore': { useAppStore: app }, '@/stores/authStore': { useAuthStore: auth }, './targetGlass': targetGlass,
-  }, compile);
+  const targetEdits = loadTargetEdits({ app, auth, read: async () => ({ data: server(), error: null }), onHidden: (run) => { hidden = run; return noop; }, onVisible: (run) => { visible = run; return noop; } });
   const resume = loadNativeModule<Props>('lib/targetResume.ts', {
     '@/lib/settingsUx': settingsUx, '@/stores/appStore': { useAppStore: app }, '@/stores/authStore': { useAuthStore: auth }, './haptics': { haptics }, './targetEdits': targetEdits, './you': you,
   });
   return loadNativeModule<{ TargetsGlass: () => ReactNode }>('components/TargetsGlass.tsx', {
+    'date-fns': dateFns,
     'expo-router': { router: { push }, Stack: { Screen: (props: { options: typeof options }) => { options = props.options; return null; } }, useIsFocused: () => true },
     'expo-symbols': { SymbolView: Empty },
-    'react-native': { Pressable, RefreshControl: Empty, ScrollView: Wrap, View: Wrap, useWindowDimensions: () => ({ width: 420, height: 912, fontScale: 1 }) },
+    'react-native': { Pressable, RefreshControl: Empty, ScrollView, View: Wrap, useWindowDimensions: () => ({ width: 420, height: 912, fontScale: 1 }) },
     'react-native-gesture-handler': { GestureDetector: Wrap, Gesture: { Pan: () => gesture((run) => { pan = run; }), Tap: () => gesture(), Exclusive: noop } },
     'react-native-reanimated': { default: { View: Wrap }, FadeIn: { duration: () => ({ reduceMotion: noop }) }, FadeOut: { duration: () => ({ reduceMotion: noop }) }, ReduceMotion: {}, useAnimatedStyle: noop, withSpring: (to: number) => to },
     'react-native-worklets': { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
     '@/lib/nutritionWizard': nutritionWizard, '@/lib/photoAnalysis': { getPhotoWorkerSettings: () => ({ url: '' }) }, '@/lib/settingsUx': settingsUx,
     '@/stores/appStore': { useAppStore: app }, '@/stores/authStore': { useAuthStore: auth },
-    '~/lib/accessibility': silentAccessibility, '~/lib/format': { formatWhole: (value: number) => Math.round(value).toLocaleString('en-US') }, '~/lib/haptics': { haptics },
+    '~/lib/accessibility': { ...silentAccessibility, announce, useReduceMotion: () => reduceMotion },
+    '~/lib/choices': { presentChoices: (config: Choice['config'], choose: Choice['choose']) => { choice = { config, choose }; } }, '~/lib/format': { formatWhole: (value: number) => Math.round(value).toLocaleString('en-US') }, '~/lib/haptics': { haptics },
     '~/lib/targetEdits': targetEdits, '~/lib/targetGlass': targetGlass, '~/lib/targetResume': resume, '~/lib/you': you,
     '~/lib/workoutBar': { useWorkoutBarShown: () => false }, '~/platform/previewFlag': { isPreviewActive: () => false },
     '~/theme/blanc': { figureLead: () => 0, restingFigure: {}, space: { gutter: 16 }, useBlancTheme: () => ({ c: {}, dark: true, contrast: false }) },
@@ -121,7 +138,11 @@ const numbers = ({ calories, protein, carbs, fat }: TargetDraft) => [calories, p
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  vi.stubGlobal('localStorage', memoryStorage());
   weekly = null;
+  choice = null;
+  reduceMotion = false;
+  server = () => app.getState().macroTarget;
   updateMacroTarget.mockReset().mockImplementation(async (next) => { app.setState((state) => ({ macroTarget: { ...state.macroTarget!, ...next } })); });
   app.setState({ macroTarget: saved, nutritionProfile: profile, macroTargetLoadedForUserId: USER, nutritionProfileLoadedForUserId: USER });
   auth.setState({ user: { id: USER } });
@@ -133,6 +154,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('Targets at rest', () => {
@@ -302,10 +324,162 @@ describe('changing one', () => {
     await press('Protein');
     expect(change).toBeNull();
     expect(glass.chosen).toBe(-1);
+    // Nothing offers what would not happen, by hand or by VoiceOver.
+    const buttons = () => [...host.querySelectorAll('button')].filter((each) => /calories|grams/.test(each.dataset.label ?? ''));
+    expect(buttons()).toHaveLength(4);
+    expect(buttons().every((each) => each.disabled && !each.dataset.hint)).toBe(true);
+    await act(async () => app.setState({ macroTargetLoadedForUserId: USER }));
+    expect(buttons().every((each) => !each.disabled && each.dataset.hint?.startsWith('Changes'))).toBe(true);
+  });
+
+  it('ends with a touch beside the orb or in the empty glass over its layers, and moves on with one on another layer', async () => {
+    await show();
+    await press('Protein');
+    // The corner of the square the glass is drawn in.
+    await act(async () => touch({ x: 2, y: 2 }));
+    expect(change).toBeNull();
+
+    app.setState({ macroTarget: { ...saved, protein: 120, carbs: 200, fat: 60, source: 'manual' } });
+    await show();
+    await press('Protein');
+    const radius = targetGlass.orbRadius(420, 912 - 47 - 54 - 83, 1, false);
+    await act(async () => touch({ x: radius, y: radius * 1.9 }));
+    expect(change?.target).toBe('fat');
+    await act(async () => touch({ x: radius, y: radius * 0.1 }));
+    expect(change).toBeNull();
+    // With nothing being changed there is nothing to end.
+    haptics.tap.mockClear();
+    await act(async () => touch({ x: 2, y: 2 }));
+    expect(haptics.tap).not.toHaveBeenCalled();
+  });
+
+  it('never leaves the calories out of sight while they are stepped', async () => {
+    await show();
+    await press('2,600');
+    expect(change).toMatchObject({ target: 'calories', scrolled: false });
+    // A short phone, or a workout's bar over the page: it moves to keep the steps in view.
+    await act(async () => sized(420, 912));
+    expect(scrollTo.mock.lastCall![0]).toMatchObject({ y: targetGlass.HEAD - 101, animated: true });
+    expect(change!.scrolled).toBe(true);
+  });
+
+  it('moves the page without sliding it when motion is reduced', async () => {
+    reduceMotion = true;
+    await show();
+    await press('Fat');
+    await act(async () => sized(420, 912));
+    expect(scrollTo).toHaveBeenCalled();
+    expect(scrollTo.mock.calls.every(([to]) => !to.animated)).toBe(true);
+  });
+
+  it('steps calories typed past the most it offers back down', async () => {
+    app.setState({ macroTarget: { ...saved, calories: 9000, carbs: 1300, fat: 340 } });
+    await show();
+    await press('9,000');
+    expect([change!.canStep(1), change!.canStep(-1)]).toEqual([false, true]);
+    await step(-1);
+    expect(change!.targets.calories).toBe(8950);
+  });
+
+  it('says what was taken back, and still offers it when a refresh fails right after', async () => {
+    await show();
+    await press('Fat');
+    await step(1);
+    await later(700);
+    await press('Protein');
+    await step(1);
+    await later(700);
+    await does(() => header()[0].onPress!());
+    await act(async () => status.setState({ status: 'error' }));
+    expect(notice).toMatchObject({ title: 'Set by hand', action: { title: 'Undo' } });
+    await answer();
+    expect(announce).toHaveBeenLastCalledWith('Back to 190 g protein');
+    await answer();
+    expect(announce).toHaveBeenLastCalledWith('Back to 280 g carbs, 80 g fat. Adapting again');
+    expect(notice?.title).toBe('Couldn’t refresh your targets');
+  });
+
+  it('offers no Undo from an earlier visit, or another account', async () => {
+    await show();
+    await press('Protein');
+    await step(1);
+    await later(700);
+    await act(async () => root.render(null));
+    await show();
+    expect(notice).toMatchObject({ title: 'Set by hand', action: { title: 'Let them adapt' } });
+  });
+});
+
+describe('a change kept on the phone', () => {
+  /** Changed without a connection, and the app closed on it. */
+  async function leftBehind() {
+    updateMacroTarget.mockRejectedValue(new Error('offline'));
+    await show();
+    await press('Protein');
+    await step(1);
+    await later(700);
+    await act(async () => root.render(null));
+    TargetsGlass = load();
+  }
+
+  it('is there when Targets opens again, says it is not saved, and can be tried again', async () => {
+    await leftBehind();
+    await show();
+    expect(labels()).toContain('Protein, 195 grams');
+    expect(notice).toMatchObject({ title: 'Not saved yet', line: 'Your numbers are kept here. Check your connection.', action: { title: 'Try again' } });
+    updateMacroTarget.mockImplementation(async (next) => { app.setState({ macroTarget: { ...saved, ...next } }); });
+    await answer();
+    await later(0);
+    expect(app.getState().macroTarget).toMatchObject({ protein: 195, source: 'manual' });
+    expect(notice?.title).toBe('Set by hand');
+  });
+
+  it('is shown even when the saved targets could not be read', async () => {
+    await leftBehind();
+    app.setState({ macroTarget: null, macroTargetLoadedForUserId: null });
+    status.setState({ status: 'error' });
+    server = () => { throw new Error('offline'); };
+    await show();
+    expect(labels()).toContain('Protein, 195 grams');
+    expect(host.textContent).not.toContain('Targets not loaded');
+    expect(notice?.title).toBe('Not saved yet');
+  });
+
+  it('asks which to keep when the targets changed somewhere else since, and does as it is told', async () => {
+    const newer = { ...saved, calories: 2450, protein: 180, carbs: 262, fat: 76 };
+    for (const [index, kept] of [[2, newer], [0, newer], [1, { protein: 195, source: 'manual' }]] as const) {
+      app.setState({ macroTarget: saved });
+      server = () => app.getState().macroTarget;
+      await leftBehind();
+      server = () => newer;
+      updateMacroTarget.mockReset().mockImplementation(async (next) => { app.setState({ macroTarget: { ...newer, ...next } }); });
+      await show();
+      await later(0);
+      expect(notice).toMatchObject({ title: 'Changed somewhere else', action: { title: 'Choose' } });
+      await answer();
+      expect(choice!.config.title).toMatch(/^Your change from .+ wasn’t saved$/);
+      expect(choice!.config.message).toContain('to 2,450 kcal with 180 g protein, 262 g carbs and 76 g fat');
+      expect(choice!.config.message).toContain('Saving them stops the weekly update.');
+      expect(updateMacroTarget).not.toHaveBeenCalled();
+      await act(async () => choice!.choose(index));
+      await later(0);
+      expect(app.getState().macroTarget).toMatchObject(kept);
+      expect(notice?.title).toBe(index === 2 ? 'Changed somewhere else' : index === 0 ? 'Adapts on Mondays' : 'Set by hand');
+      await act(async () => root.render(null));
+      localStorage.clear();
+      TargetsGlass = load();
+    }
   });
 });
 
 describe('letting them adapt again', () => {
+  it('is offered only while adapting is on', async () => {
+    app.setState({ macroTarget: { ...saved, source: 'manual' }, nutritionProfile: { ...profile, adaptive_enabled: false } });
+    await show();
+    expect(notice).toMatchObject({ title: 'Set by hand', line: 'They stay put until you change them.', action: null });
+    expect(header()[0].menu!.items.map((item) => item.label)).toEqual(['Type exact numbers', 'Daily burn']);
+  });
+
   it('hands them back to the weekly update, says so, and can be taken back', async () => {
     const mine = { ...saved, protein: 220, carbs: 250, source: 'manual' as const };
     app.setState({ macroTarget: mine });
@@ -320,5 +494,33 @@ describe('letting them adapt again', () => {
     await answer();
     expect(app.getState().macroTarget).toEqual(mine);
     expect(notice).toMatchObject({ title: 'Set by hand', action: { title: 'Let them adapt' } });
+  });
+});
+
+describe('the number between minus and plus', () => {
+  let large = false;
+  const words = ({ children }: PropsWithChildren) => createElement('p', null, children);
+  const figure = ({ children }: { children: string }) => createElement('b', null, children);
+  const { TargetChange } = loadNativeModule<{ TargetChange: (props: Change & { unit: string }) => ReactNode }>('components/TargetChange.tsx', {
+    'react-native': { View: Wrap }, '~/lib/accessibility': { ...silentAccessibility, useLargeText: () => large },
+    '~/lib/format': { formatWhole: (value: number) => Math.round(value).toLocaleString('en-US') }, '~/lib/targetGlass': targetGlass, '~/theme/blanc': { space: { gutter: 16 } },
+    './BlancText': { BlancText: words }, './RollingText': { RollingText: figure }, './RoundStep': { RoundStep: Empty },
+  }, { compile: true });
+  const draw = async (props: Partial<Change>) => {
+    await act(async () => root.render(createElement(TargetChange, { targets: saved, target: 'calories', burn: 2800, kilograms: 78.4, unit: 'lb', scrolled: false, canStep: () => true, onStep: () => true, ...props })));
+    return [host.querySelector('b')?.textContent, host.textContent];
+  };
+
+  it('is how far the calories are from the burn while they stand over the orb, and the calories themselves once they do not', async () => {
+    const [near, page] = await draw({});
+    expect(near).toBe('200');
+    expect(page).toContain('underyour daily burn of 2,800');
+    const [moved, short] = await draw({ scrolled: true });
+    expect(moved).toBe('2,600');
+    expect(short).toContain('kcal200 under your daily burn of 2,800');
+    large = true;
+    expect((await draw({}))[0]).toBe('2,600');
+    large = false;
+    expect((await draw({ target: 'protein', scrolled: true }))[0]).toBe('190');
   });
 });

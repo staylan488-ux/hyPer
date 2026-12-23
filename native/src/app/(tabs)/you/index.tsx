@@ -31,10 +31,13 @@ import { haptics } from '~/lib/haptics';
 import { useEarlyAccess } from '~/lib/earlyAccess';
 import { chooseEffortScale, EFFORT_SCALE_LABELS, useEffortScaleStore } from '~/lib/setEntry';
 import { blockExit, figureLayout, rowEnter, rowLayout } from '~/lib/motion';
+import { useCurrentTargets } from '~/lib/targetEdits';
 import {
   APPEARANCE_LABELS,
   chooseAppearance,
+  allWeighInsRead,
   loadYou,
+  olderWeighInsMissing,
   useAgentGrantsStore,
   useAnalysisModeStore,
   useAppearanceStore,
@@ -62,6 +65,11 @@ export default function YouScreen() {
   // Before the account's targets load, no "Not set": as on Today and Fuel.
   const userId = user?.id;
   const targetKnown = useAppStore((state) => Boolean(userId) && state.macroTargetLoadedForUserId === userId);
+  // As Targets shows them; a change that never reached the account says so here too.
+  const { targets, pending, held } = useCurrentTargets();
+  const targetValue = target || pending
+    ? `${formatWhole(targets.calories)} kcal${held ? ' · Not saved' : ''}`
+    : targetsFailed ? 'Not loaded' : targetKnown ? 'Not set' : undefined;
   const whoop = useAppStore((state) => state.whoopConnection);
   const health = useHealthStore((state) => state.enabled);
   const agents = useAgentGrantsStore((state) => state.grants);
@@ -116,7 +124,7 @@ export default function YouScreen() {
           <Animated.View layout={rowLayout}>
             <DailyLink
               title="Nutrition targets"
-              value={targetsFailed ? 'Not loaded' : target ? formatWhole(target.calories) + ' kcal' : targetKnown ? 'Not set' : undefined}
+              value={targetValue}
               onPress={() => router.push('/you/targets')}
             />
             <DailyLink title="This week" onPress={() => router.push('/today/progress')} />
@@ -137,7 +145,7 @@ export default function YouScreen() {
                   {!adaptive ? <>
                   <Row
                     title="Targets"
-                    value={targetsFailed ? 'Not loaded' : target ? `${formatWhole(target.calories)} kcal` : targetKnown ? 'Not set' : undefined}
+                    value={targetValue}
                     chevron
                     onPress={() => router.push('/you/targets')}
                   />
@@ -204,8 +212,14 @@ const CARD_RANGE_DAYS = weightRange(DEFAULT_WEIGHT_RANGE).days ?? 90;
 function WeightCard() {
   const c = useBlanc();
   const history = useWeightStore((state) => state.history);
-  const loading = useWeightStore((state) => state.loading);
-  const failed = useWeightStore((state) => state.failed);
+  const reading = useWeightStore((state) => state.loading);
+  const recentFailed = useWeightStore((state) => state.failed);
+  const olderMissing = useWeightStore(olderWeighInsMissing);
+  const allRead = useWeightStore(allWeighInsRead);
+  // As on Body weight: older weigh-ins may be all there is, so with none here
+  // it says "none" only once every one has been read.
+  const failed = recentFailed || olderMissing;
+  const loading = reading || (!failed && !allRead);
   const unit = useWeightStore((state) => state.unit);
   const large = useLargeText();
   // The weigh-ins Body weight reads (every one once the full read lands), so

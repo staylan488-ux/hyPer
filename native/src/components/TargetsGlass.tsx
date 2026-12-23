@@ -1,3 +1,4 @@
+import { format, isToday, isYesterday } from 'date-fns';
 import { router, Stack, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
@@ -8,15 +9,18 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { goalLine } from '@/lib/nutritionWizard';
 import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
-import { expenditureSummary, targetModeLabel, type TargetDraft } from '@/lib/settingsUx';
+import { baseTargets, expenditureSummary, targetModeLabel, type TargetDraft } from '@/lib/settingsUx';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
-import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
+import { announce, speak, useAnnounce, useLargeText, useReduceMotion } from '~/lib/accessibility';
+import { presentChoices } from '~/lib/choices';
 import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
-import { beginTargetChange, changeTargets, currentTargets, saveTargetEdits, undoTargetEdit, useTargetsInPlace } from '~/lib/targetEdits';
 import {
-  HEAD, LABEL, labelPlaces, layerAt, layerTops, MACRO_NAMES, MACROS, pulledTo, orbRadius, sharesOf, splitOf, stepTarget, targetReason, unevenKcal, type Macro, type Target,
+  beginTargetChange, changeTargets, currentTargets, discardTargetEdits, pendingTargets, saveOverNewerTargets, saveTargetEdits, undoTargetEdit, useTargetEdits, useTargetsInPlace, type Held,
+} from '~/lib/targetEdits';
+import {
+  HEAD, LABEL, labelPlaces, layerAt, layerTops, MACRO_NAMES, MACROS, pulledTo, orbRadius, sharesOf, splitOf, stepTarget, targetReason, undoneWords, unevenKcal, type Macro, type Target,
 } from '~/lib/targetGlass';
 import { resumeAdaptiveTargets } from '~/lib/targetResume';
 import { loadTargets, loadWeights, useAnalysisModeStore, usePullRefresh, useTargetsStore, useWeightStore } from '~/lib/you';
@@ -57,6 +61,7 @@ const symbol = (name: string) => ({ type: 'sfSymbol' as const, name: name as 'el
 export function TargetsGlass() {
   const { width, height, fontScale } = useWindowDimensions();
   const large = useLargeText();
+  const reduceMotion = useReduceMotion();
   const target = useAppStore((state) => state.macroTarget);
   const profile = useAppStore((state) => state.nutritionProfile);
   const userId = useAuthStore((state) => state.user?.id ?? null);
@@ -66,7 +71,8 @@ export function TargetsGlass() {
   const latestKg = useWeightStore((state) => state.history[0]?.kilograms);
   const unit = useWeightStore((state) => state.unit);
   const neverWeighed = useWeightStore((state) => state.historySince === null);
-  const { targets, failed, undo } = useTargetsInPlace();
+  const { targets, pending, held, undo } = useTargetsInPlace();
+  const failed = held === 'failed';
   const { refreshing, refresh } = usePullRefresh(loadTargets);
   const covered = tabBarCover(useWorkoutBarShown((state) => state.shown));
   const [chosen, setChosen] = useState<Target | null>(null);
@@ -83,13 +89,16 @@ export function TargetsGlass() {
   }, []);
   // Protein is weighed against the latest weigh-in.
   useEffect(() => { if (neverWeighed) void loadWeights(); }, [neverWeighed]);
-  useAnnounce(failed ? 'Your targets couldn’t be saved' : null);
+  useAnnounce(failed ? 'Your targets couldn’t be saved' : held === 'conflict' ? 'Your targets were changed somewhere else' : null);
   useEffect(() => { if (failed) haptics.error(); }, [failed]);
 
   const ready = status === 'ready' || target !== null;
-  const set = ready && target !== null, lost = status === 'error' && !target;
+  // A change kept on this phone is shown even when the saved ones could not be read.
+  const set = pending || (ready && target !== null), lost = status === 'error' && !target && !pending;
+  // Until then they are only shown, and say nothing about changing them.
+  const changeable = set && read;
   const kilograms = latestKg == null ? null : Number(latestKg);
-  const burn = expenditureSummary(profile).kcal;
+  const burn = expenditureSummary(profile).kcal, adapts = Boolean(profile?.adaptive_enabled);
   const mode = targets.source === 'manual' ? null
     : profile?.adaptive_enabled ? goalLine(profile, kilograms) : targetModeLabel(targets.source, profile?.adaptive_enabled);
 
@@ -98,7 +107,7 @@ export function TargetsGlass() {
   const split = useRef(0.6), pulling = useRef<TargetDraft | null>(null);
   const editing = chosen !== null, macro = chosen === 'calories' ? null : chosen;
   const open = (which: Target) => {
-    if (!set || !read || which === chosen) return;
+    if (!changeable || which === chosen) return;
     haptics.select();
     // What the last thing done here came to has been read.
     useTargetsStore.setState({ message: null });
@@ -128,7 +137,7 @@ export function TargetsGlass() {
       changeTargets(next);
     }
   };
-  const can = (by: 1 | -1) => chosen !== null && stepTarget(targets, chosen, by, 0.6) !== null;
+  const can = (by: 1 | -1) => chosen !== null && stepTarget(targets, chosen, by, split.current) !== null;
 
   // ── Where everything stands ───────────────────────────────────
   const text = Math.max(1, Math.min(fontScale, WORDS_MAX)), free = height - TOP - covered;
@@ -138,8 +147,8 @@ export function TargetsGlass() {
   const [head, setHead] = useState(HEAD), [tall, setTall] = useState(0);
   const over = Math.max(0, tall - free), long = over > 1;
   useEffect(() => {
-    if (long) scroll.current?.scrollTo({ y: (editing ? Math.min(over, head) : 0) - TOP, animated: true });
-  }, [long, over, editing, head]);
+    if (long) scroll.current?.scrollTo({ y: (editing ? Math.min(over, head) : 0) - TOP, animated: !reduceMotion });
+  }, [long, over, editing, head, reduceMotion]);
 
   return (
     <>
@@ -154,7 +163,7 @@ export function TargetsGlass() {
                   items: [
                     { type: 'action', label: 'Type exact numbers', icon: symbol('keyboard'), onPress: () => { haptics.tap(); void saveTargetEdits(); router.push('/targets-edit'); } },
                     ...(profile ? [{ type: 'action' as const, label: 'Daily burn', icon: symbol('flame'), onPress: () => { haptics.tap(); router.push('/you/adaptation'); } }] : []),
-                    ...(profile && targets.source === 'manual' ? [{ type: 'action' as const, label: 'Let them adapt', icon: symbol('arrow.trianglehead.2.clockwise'), disabled: resuming, onPress: () => { haptics.tap(); resume(); } }] : []),
+                    ...(adapts && targets.source === 'manual' ? [{ type: 'action' as const, label: 'Let them adapt', icon: symbol('arrow.trianglehead.2.clockwise'), disabled: resuming, onPress: () => { haptics.tap(); resume(); } }] : []),
                   ],
                 },
               }] : []),
@@ -178,21 +187,21 @@ export function TargetsGlass() {
             {lost ? (
               <Nothing title="Targets not loaded" line="Check your connection and try again." />
             ) : set || !ready ? (
-              <Day targets={targets} shown={set} faded={macro !== null} editing={editing} reason={targetReason(targets.calories, burn, mode)} known={profile !== null} large={large} onPress={() => open('calories')} />
+              <Day targets={targets} shown={set} changeable={changeable} faded={macro !== null} editing={editing} reason={targetReason(targets.calories, burn, mode)} known={profile !== null} large={large} onPress={() => open('calories')} />
             ) : (
               <Nothing title="No targets yet" line="Work them out from your body and goal, or set your own." />
             )}
           </View>
-          <Orb targets={set ? targets : null} chosen={chosen} radius={radius} text={text} large={large} onOpen={open} onPull={pull} />
-          {large && set && !editing ? <Rows targets={targets} onOpen={open} /> : null}
+          <Orb targets={set ? targets : null} chosen={chosen} radius={radius} text={text} large={large} changeable={changeable} onOpen={open} onPull={pull} onClose={close} />
+          {large && set && !editing ? <Rows targets={targets} changeable={changeable} onOpen={open} /> : null}
           <View pointerEvents="box-none" style={{ flexGrow: 1 }}>
             {chosen ? (
               <Animated.View key="change" entering={appear} exiting={leave} style={{ marginTop: large ? 12 : 24 }}>
-                <TargetChange targets={targets} target={chosen} burn={burn} kilograms={kilograms} unit={unit} canStep={can} onStep={step} />
+                <TargetChange targets={targets} target={chosen} burn={burn} kilograms={kilograms} unit={unit} scrolled={long} canStep={can} onStep={step} />
               </Animated.View>
             ) : (
               <Animated.View key="rest" entering={appear} exiting={leave} pointerEvents="box-none" style={{ flexGrow: 1, justifyContent: 'space-between', gap: 20, paddingTop: 8, paddingBottom: 20 }}>
-                {set ? <Notice targets={targets} failed={failed} undo={undo} resuming={resuming} onResume={resume} /> : <View />}
+                {set ? <Notice targets={targets} held={held} undo={undo} resuming={resuming} onResume={resume} /> : <View />}
                 <Ways set={set} lost={lost} ready={ready} large={large} />
               </Animated.View>
             )}
@@ -215,9 +224,10 @@ function Nothing({ title, line }: { title: string; line: string }) {
 }
 
 /** The day's calories, and under them why they are what they are. */
-function Day({ targets, shown, faded, editing, reason, known, large, onPress }: {
+function Day({ targets, shown, changeable, faded, editing, reason, known, large, onPress }: {
   targets: TargetDraft;
   shown: boolean;
+  changeable: boolean;
   faded: boolean;
   editing: boolean;
   reason: string[];
@@ -233,8 +243,9 @@ function Day({ targets, shown, faded, editing, reason, known, large, onPress }: 
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={shown ? speak(`${calories} kcal a day`) : 'Calories'}
-        accessibilityHint={shown ? 'Changes them' : undefined}
-        disabled={!shown}
+        accessibilityHint={changeable ? 'Changes them' : undefined}
+        accessibilityState={changeable ? undefined : { disabled: true }}
+        disabled={!changeable}
         onPress={onPress}
         style={({ pressed }) => ({ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'baseline', gap: 6, opacity: pressed ? 0.5 : 1, ...(large ? { flexWrap: 'wrap', rowGap: 0 } : null) })}>
         <RollingText variant="figure" size={64} style={{ ...restingFigure, marginLeft: figureLead(calories, 64, { tabular: false }) }}>{shown ? calories : ' '}</RollingText>
@@ -264,14 +275,17 @@ function Day({ targets, shown, faded, editing, reason, known, large, onPress }: 
 }
 
 /** The day in glass, with each layer's number beside it. A layer opens to a tap, and its edge follows a finger. */
-function Orb({ targets, chosen, radius, text, large, onOpen, onPull }: {
+function Orb({ targets, chosen, radius, text, large, changeable, onOpen, onPull, onClose }: {
   targets: TargetDraft | null;
   chosen: Target | null;
   radius: number;
   text: number;
   large: boolean;
+  changeable: boolean;
   onOpen: (macro: Macro) => void;
   onPull: (down: number | null) => void;
+  /** Done with the one being changed, if one is. */
+  onClose: () => void;
 }) {
   const { dark, contrast } = useBlancTheme();
   const { width } = useWindowDimensions();
@@ -284,14 +298,16 @@ function Orb({ targets, chosen, radius, text, large, onOpen, onPull }: {
   const press = (x: number, y: number) => {
     const right = x / radius - 1, up = 1 - y / radius;
     const layer = right * right + up * up <= 1.04 ? layerAt(up, tops) : null;
+    // Beside the orb, or in the empty glass over its layers, is as good as beside the page's words.
     if (layer) onOpen(layer);
+    else onClose();
   };
   const drag = Gesture.Pan()
     .enabled(macro !== null)
     .activeOffsetY([-4, 4])
     .onUpdate(({ translationY }) => { scheduleOnRN(onPull, translationY / radius); })
     .onFinalize(() => { scheduleOnRN(onPull, null); });
-  const touch = Gesture.Tap().enabled(targets !== null).onEnd(({ x, y }) => { scheduleOnRN(press, x, y); });
+  const touch = Gesture.Tap().enabled(changeable).onEnd(({ x, y }) => { scheduleOnRN(press, x, y); });
 
   return (
     <View pointerEvents="box-none" style={{ height: radius * 2 + 28 }}>
@@ -320,6 +336,7 @@ function Orb({ targets, chosen, radius, text, large, onOpen, onPull }: {
           edge={across - Math.sqrt(Math.max(0, radius * radius - (places[index] - 9 * text) ** 2))}
           text={text}
           chosen={chosen === each}
+          changeable={changeable}
           faded={macro !== null && macro !== each}
           onPress={() => onOpen(each)}
         />
@@ -330,7 +347,7 @@ function Orb({ targets, chosen, radius, text, large, onOpen, onPull }: {
 
 const SETTLE = { mass: 1, stiffness: 300, damping: 27 };
 
-function LayerLabel({ macro, grams, y, edge, text, chosen, faded, onPress }: {
+function LayerLabel({ macro, grams, y, edge, text, chosen, changeable, faded, onPress }: {
   macro: Macro;
   grams: number;
   /** The middle of it, and where the orb begins beside its number. */
@@ -338,6 +355,7 @@ function LayerLabel({ macro, grams, y, edge, text, chosen, faded, onPress }: {
   edge: number;
   text: number;
   chosen: boolean;
+  changeable: boolean;
   faded: boolean;
   onPress: () => void;
 }) {
@@ -350,8 +368,9 @@ function LayerLabel({ macro, grams, y, edge, text, chosen, faded, onPress }: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={speak(`${MACRO_NAMES[macro]}, ${formatWhole(grams)} g`)}
-        accessibilityState={{ selected: chosen }}
-        accessibilityHint="Changes it"
+        accessibilityState={{ selected: chosen, disabled: !changeable }}
+        accessibilityHint={changeable ? 'Changes it' : undefined}
+        disabled={!changeable}
         onPress={onPress}
         style={({ pressed }) => ({ height: tall, width: Math.max(44, edge), paddingLeft: GUTTER, justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
         <View style={{ alignSelf: 'flex-start' }} onLayout={({ nativeEvent }) => setRoom(nativeEvent.layout.width)}>
@@ -365,11 +384,11 @@ function LayerLabel({ macro, grams, y, edge, text, chosen, faded, onPress }: {
 }
 
 /** At the largest text sizes: the numbers under the orb, a line each. */
-function Rows({ targets, onOpen }: { targets: TargetDraft; onOpen: (macro: Macro) => void }) {
+function Rows({ targets, changeable, onOpen }: { targets: TargetDraft; changeable: boolean; onOpen: (macro: Macro) => void }) {
   return (
     <View style={{ paddingHorizontal: GUTTER, paddingTop: 8 }}>
       {MACROS.map((macro) => (
-        <Pressable key={macro} accessibilityRole="button" accessibilityHint="Changes it" accessibilityLabel={speak(`${MACRO_NAMES[macro]}, ${formatWhole(targets[macro])} g`)} onPress={() => onOpen(macro)}
+        <Pressable key={macro} accessibilityRole="button" accessibilityHint={changeable ? 'Changes it' : undefined} accessibilityState={changeable ? undefined : { disabled: true }} accessibilityLabel={speak(`${MACRO_NAMES[macro]}, ${formatWhole(targets[macro])} g`)} disabled={!changeable} onPress={() => onOpen(macro)}
           style={({ pressed }) => ({ minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 16, paddingVertical: 8, opacity: pressed ? 0.5 : 1 })}>
           <BlancText>{MACRO_NAMES[macro]}</BlancText>
           <BlancText tone="graphite">{`${formatWhole(targets[macro])} g`}</BlancText>
@@ -379,8 +398,41 @@ function Rows({ targets, onOpen }: { targets: TargetDraft; onOpen: (macro: Macro
   );
 }
 
+const inFull = ({ calories, protein, carbs, fat }: TargetDraft) =>
+  `${formatWhole(calories)} kcal with ${formatWhole(protein)} g protein, ${formatWhole(carbs)} g carbs and ${formatWhole(fat)} g fat`;
+
+/** The saved targets were changed somewhere else after a change here that never reached them: which ones stay, as a program's leftover changes ask. */
+function askWhichTargets() {
+  const mine = pendingTargets(), { macroTarget, nutritionProfile } = useAppStore.getState();
+  if (!mine) return;
+  const now = macroTarget ? baseTargets(macroTarget) : null, at = useTargetEdits.getState().changedAt;
+  const when = isToday(at) ? format(at, 'h:mm a') : isYesterday(at) ? 'yesterday' : format(at, 'MMM d');
+  const stops = nutritionProfile?.adaptive_enabled && mine.source === 'manual' && now !== null && now.source !== 'manual';
+  haptics.tap();
+  presentChoices(
+    {
+      title: `Your change from ${when} wasn’t saved`,
+      message: [
+        now ? `Your targets have changed since, to ${inFull(now)}.` : 'Your saved targets have been removed since.',
+        `Yours are ${inFull(mine)}.${stops ? ' Saving them stops the weekly update.' : ''}`,
+      ].join('\n\n'),
+      options: ['Keep the newer targets', 'Save my change', 'Cancel'],
+      cancelButtonIndex: 2,
+    },
+    (index) => {
+      // Saved or replaced while the question was up: it was about that change only.
+      if (pendingTargets() !== mine) return;
+      if (index === 0) {
+        discardTargetEdits();
+        announce('Kept the newer targets');
+      }
+      if (index === 1) void saveOverNewerTargets();
+    },
+  );
+}
+
 /** The one thing to know about them now: a change, what can be taken back, or how they are kept. */
-function Notice({ targets, failed, undo, resuming, onResume }: { targets: TargetDraft; failed: boolean; undo: boolean; resuming: boolean; onResume: () => void }) {
+function Notice({ targets, held, undo, resuming, onResume }: { targets: TargetDraft; held: Held | null; undo: boolean; resuming: boolean; onResume: () => void }) {
   const profile = useAppStore((state) => state.nutritionProfile);
   const status = useTargetsStore((state) => state.status);
   const message = useTargetsStore((state) => state.message);
@@ -391,27 +443,29 @@ function Notice({ targets, failed, undo, resuming, onResume }: { targets: Target
   const uneven = unevenKcal(targets), manual = targets.source === 'manual', adapts = Boolean(profile?.adaptive_enabled);
 
   const takeBack = () => {
-    const back = undoTargetEdit();
+    const from = currentTargets(), back = undoTargetEdit();
     useTargetsStore.setState({ message: null });
-    if (back) announce(`Back to ${formatWhole(back.calories)} kcal, ${formatWhole(back.protein)} g protein`);
+    if (back) announce(undoneWords(from, back, adapts));
   };
   const again = (run: () => void) => ({ title: 'Try again', accessibilityLabel: 'Try again', onPress: run });
 
-  if (failed) return <Row title="Not saved yet" line="Your numbers are kept here. Check your connection." action={again(() => void saveTargetEdits())} />;
-  if (status === 'error') return <Row title="Couldn’t refresh your targets" line="These are the last ones loaded." action={again(() => void loadTargets())} />;
+  if (held === 'conflict') {
+    return <Row title="Changed somewhere else" line="Your change here isn’t saved. Choose which targets to keep." action={{ title: 'Choose', accessibilityLabel: 'Choose which targets to keep', onPress: askWhichTargets }} />;
+  }
+  if (held) return <Row title="Not saved yet" line="Your numbers are kept here. Check your connection." action={again(() => void saveTargetEdits())} />;
   const undoing = undo ? { title: 'Undo', accessibilityLabel: 'Undo this change', onPress: takeBack } : null;
   if (message && message !== earlier) {
     const [title, ...rest] = message.text.split('. ');
     return <Row title={title.replace(/\.$/, '')} line={rest.join('. ')} action={message.alert ? again(onResume) : undoing} />;
   }
   if (undoing) return <Row title={manual ? 'Set by hand' : 'Changed'} line={adapts && manual ? 'These stay put until you let them adapt.' : 'These are your daily targets now.'} action={undoing} />;
+  if (status === 'error') return <Row title="Couldn’t refresh your targets" line="These are the last ones loaded." action={again(() => void loadTargets())} />;
   if (change) return <Label><TargetChangeRow /></Label>;
   if (nudge) return <Label><WeightNudgeRow /></Label>;
   if (uneven !== null) return <Row title={`Your macros add up to ${formatWhole(uneven)}`} line={`Change one and the others make it ${formatWhole(targets.calories)}.`} action={null} />;
   if (manual) {
-    return profile
-      ? <Row title="Set by hand" line="They stay put. They can follow your logs and weigh-ins instead." action={{ title: 'Let them adapt', accessibilityLabel: 'Resume adaptive targets', busy: resuming, onPress: onResume }} />
-      : <Row title="Set by hand" line="Calculate them once and they can adapt to your logs." action={null} />;
+    if (adapts) return <Row title="Set by hand" line="They stay put. They can follow your logs and weigh-ins instead." action={{ title: 'Let them adapt', accessibilityLabel: 'Resume adaptive targets', busy: resuming, onPress: onResume }} />;
+    return <Row title="Set by hand" line={profile ? 'They stay put until you change them.' : 'Calculate them once and they can adapt to your logs.'} action={null} />;
   }
   return adapts ? <Row title="Adapts on Mondays" line="From your food logs and weigh-ins." action={null} /> : null;
 }

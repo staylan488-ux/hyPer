@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Keyboard, ScrollView, TextInput, View } from 'react-native';
 
+import { captureAccountScope } from '@/lib/accountScope';
 import { getBodyWeightHistorySince } from '@/lib/healthWeights';
 import {
   buildCoachContext,
@@ -14,6 +15,7 @@ import { COACH_GOALS_KEY } from '@/lib/photoAnalysis';
 import { supabase } from '@/lib/supabase';
 import { buildWeightTrend } from '@/lib/weightTrend';
 import { useAppStore } from '@/stores/appStore';
+import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldArea, FormNote, ToggleRow } from '~/components/Form';
@@ -24,6 +26,7 @@ import { TargetsEditor } from '~/components/TargetsEditor';
 import { askAiConsent } from '~/lib/aiConsent';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
+import { pendingTargets } from '~/lib/targetEdits';
 import { isPreviewActive } from '~/platform/previewFlag';
 import { useWeightStore } from '~/lib/you';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
@@ -51,7 +54,6 @@ const PREVIEW_SUGGESTION: CoachRecommendation = {
 export default function TargetsCoachSheet() {
   const c = useBlanc();
   const profile = useAppStore((state) => state.nutritionProfile);
-  const target = useAppStore((state) => state.macroTarget);
   const latestKg = useWeightStore((state) => (state.history[0] ? Number(state.history[0].kilograms) : null));
   const [goals, setGoals] = useState(() => globalThis.localStorage?.getItem(COACH_GOALS_KEY) ?? '');
   const [share, setShare] = useState(true);
@@ -80,9 +82,13 @@ export default function TargetsCoachSheet() {
 
   const ask = async () => {
     if (!profile || asking) return;
+    const isCurrent = captureAccountScope();
+    const requestProfile = profile;
+    const requestLatestKg = latestKg;
     Keyboard.dismiss();
     // Gemini gets the goal and body details: only once allowed (the Mac worker is the account's own).
     if (coachSource() === 'gemini' && !(await askAiConsent())) return;
+    if (!isCurrent()) return;
     setAsking(true);
     setError(null);
     try {
@@ -94,7 +100,15 @@ export default function TargetsCoachSheet() {
       const { data } = await supabase.auth.getSession();
       const accessToken = data.session?.access_token;
       const userId = data.session?.user?.id;
-      if (!accessToken || !userId) throw new Error('Your session expired. Sign out and back in.');
+      if (!isCurrent()) return;
+      const signedInId = useAuthStore.getState().user?.id;
+      if (!accessToken || !userId || (signedInId && signedInId !== userId)) {
+        throw new Error('Your session expired. Sign out and back in.');
+      }
+      const sameAccount = () => {
+        const activeId = useAuthStore.getState().user?.id;
+        return isCurrent() && (!activeId || activeId === userId);
+      };
       let trendKgPerWeek: number | null = null;
       if (share) {
         try {
@@ -105,14 +119,19 @@ export default function TargetsCoachSheet() {
           // A missing trend does not stop a suggestion from the basic stats.
         }
       }
+      if (!sameAccount()) return;
+      // The targets as Targets shows them, with a change there that is not saved yet.
+      const current = pendingTargets() ?? useAppStore.getState().macroTarget;
       const suggestion = await requestTargetSuggestion({
         goals,
-        context: buildCoachContext(profile, latestKg, target, { trendKgPerWeek, shareMeasured: share }),
+        context: buildCoachContext(requestProfile, requestLatestKg, current, { trendKgPerWeek, shareMeasured: share }),
         accessToken,
       });
+      if (!sameAccount()) return;
       haptics.success();
       setResult(suggestion);
     } catch (caught) {
+      if (!isCurrent()) return;
       haptics.error();
       setError(caught instanceof Error ? caught.message : 'The coach is unavailable right now.');
     } finally {
