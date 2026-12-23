@@ -30,6 +30,30 @@ const session = (sets: WorkoutSet[]) => ({
 const before = { heaviest: { weight: 100, reps: 8 } } as never;
 
 describe('what the block remembers', () => {
+  it.each([
+    [50, 5, 40, 7], // A back-off set with more volume.
+    [120, 1, 100, 6], // Same estimated max.
+    [50, 5, 0, 80],
+    [50, 5, 200, 0],
+    [0, 15, 0, 10],
+    [0, 15, 200, 0],
+    [100, 0, 80, 0],
+  ])('picks %i × %i over %i × %i for both the movement and session', (weight, reps, otherWeight, otherReps) => {
+    const pair = [set('a', 'bench', 1, weight, reps), set('b', 'bench', 2, otherWeight, otherReps)];
+    for (const ordered of [pair, [...pair].reverse()]) {
+      const summary = summarize(session(ordered));
+      expect(summary.best).toMatchObject({ weight, reps });
+      expect(summary.block.movements[0].best).toEqual({ weight, reps });
+      expect(summary.volume).toBe(weight * reps + otherWeight * otherReps);
+    }
+  });
+
+  it('has no best for a logged hold', () => {
+    const summary = summarize(session([set('a', 'bench', 1, 0, 0)]));
+    expect(summary.best).toBeNull();
+    expect(summary.block.movements[0].best).toBeNull();
+  });
+
   // A superset, ended a set early.
   const sets = [set('a1', 'bench', 1), set('a2', 'bench', 5, 105, 6), set('b1', 'row', 2, 80, 10), set('b2', 'row', null)];
 

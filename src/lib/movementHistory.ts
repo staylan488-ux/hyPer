@@ -109,10 +109,10 @@ export function setFigures(row: Pick<MovementSetRow, 'weight' | 'reps'>): SetFig
 }
 
 /** The better of two loaded sets: the higher estimated max, then the heavier. */
-function betterLoad(a: SetFigures, b: SetFigures): boolean {
+export function betterLoad(a: SetFigures, b: SetFigures): boolean {
   const difference = (estimatedMax(a) ?? 0) - (estimatedMax(b) ?? 0);
   if (Math.abs(difference) > 1e-9) return difference > 0;
-  return a.weight > b.weight;
+  return a.weight !== b.weight ? a.weight > b.weight : a.reps > b.reps;
 }
 
 /** The best set of a session's sets: its top load, its most bodyweight reps, and the estimated max. */
@@ -422,7 +422,7 @@ export async function fetchMovementSets(
     return fetched ? [...cachedRows, ...fetched] : null;
   }
 
-  const request = queryMovementSetsPages(missingIds, userId, options.beforeDate);
+  const request = queryMovementSetsPages(missingIds, userId, options.beforeDate).catch(() => null);
   if (flightKey) {
     movementInFlight.set(flightKey, request);
     void request.finally(() => {
@@ -447,8 +447,12 @@ export async function fetchMovementSets(
 }
 
 /** Each movement's records before `workoutId`, from one read of all their sets. Null when the read fails. */
-export async function fetchPriorRecords(exerciseIds: string[], workoutId: string): Promise<Record<string, MovementRecords> | null> {
-  const rows = await fetchMovementSets(exerciseIds);
+export async function fetchPriorRecords(exerciseIds: string[], workoutId: string, userId?: string): Promise<Record<string, MovementRecords> | null> {
+  if (!exerciseIds.length) return {};
+  // Signed-out history reads return [], but a missing session cannot establish a first lift.
+  const owner = await resolveMovementUserId(userId);
+  if (owner === null) return null;
+  const rows = await fetchMovementSets(exerciseIds, { userId: owner });
   if (!rows) return null;
   const byExercise = new Map<string, MovementSetRow[]>(exerciseIds.map((id) => [id, []]));
   for (const row of rows) byExercise.get(row.exercise_id)?.push(row);

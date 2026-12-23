@@ -12,7 +12,7 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Button = { text: string; onPress?: () => void };
 const session = (workoutId: string) => ({
-  workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{}],
+  workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{ completed: true, exercise_id: 'row' }],
   movements: [{ exerciseId: 'row', skipped: false }],
 }) as unknown as SessionModel;
 function deferred() {
@@ -29,12 +29,14 @@ let useFinishWorkout: (value: SessionModel | null) => { finish: () => void; clos
 let leaving: () => { session: SessionModel; rest: unknown } | null;
 let rest: { workoutId: string; status: string } | null = null;
 const keepGlassPlace = vi.fn();
+const ensurePriorRecords = vi.fn<() => Promise<object>>();
+const summarize = vi.fn((value: SessionModel) => ({ workoutId: value.workoutId }));
 const push = vi.fn();
 const showSummary = vi.fn();
 const deletePastWorkout = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
 const flushNotes = vi.fn<() => Promise<boolean>>();
 const store = {
-  currentWorkout: { id: 'workout-A' } as { id: string } | null,
+  currentWorkout: { id: 'workout-A' } as { id: string; user_id?: string } | null,
   currentWorkoutDayPlan: { day_label: 'Pull' },
   flexTemplates: [],
   saveFlexibleTemplateFromCurrentWorkout: vi.fn<() => Promise<void>>(),
@@ -57,7 +59,9 @@ describe('Finish keeps the confirmed workout and account', () => {
   beforeEach(async () => {
     invalidateAccountScope();
     currentSession = session('workout-A');
-    store.currentWorkout = { id: 'workout-A' };
+    store.currentWorkout = { id: 'workout-A', user_id: 'owner' };
+    ensurePriorRecords.mockReset().mockResolvedValue({});
+    summarize.mockClear();
     push.mockReset();
     showSummary.mockReset();
     deletePastWorkout.mockClear();
@@ -75,7 +79,7 @@ describe('Finish keeps the confirmed workout and account', () => {
       '@/lib/accountScope': { captureAccountScope },
       '@/stores/appStore': { useAppStore: { getState: () => store } },
       '@/lib/workoutFinish': finishRules,
-      './finished': { summarize: (value: SessionModel) => ({ workoutId: value.workoutId }), useFinishedStore: { getState: () => ({ set: showSummary }) } },
+      './finished': { summarize, useFinishedStore: { getState: () => ({ set: showSummary }) } },
       './haptics': { haptics: { error: vi.fn(), success: vi.fn() } },
       './history': { deletePastWorkout },
       './notes': { flushNotes },
@@ -83,7 +87,7 @@ describe('Finish keeps the confirmed workout and account', () => {
       './adaptive': { adaptive: true },
       './workoutGlass': { keepGlassPlace, layersSeen: () => undefined },
       './session': { liveSessionModel: () => currentSession, previousHistoryFor: () => ({}), previousStartsFor: () => ({}), previousTargetsFor: () => ({}) },
-      './records': { priorRecordsFor: () => ({}) },
+      './records': { ensurePriorRecords },
       './sessionModel': { skippedLine: () => '' },
     });
     useFinishWorkout = module.useFinishWorkout;
@@ -96,6 +100,30 @@ describe('Finish keeps the confirmed workout and account', () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+  });
+
+  it.each(['account', 'workout'])('stops before summarizing if the %s changes during the history read', async (change) => {
+    const read = deferred();
+    ensurePriorRecords.mockReturnValueOnce(read.promise.then(() => ({})));
+    await confirm();
+    expect(ensurePriorRecords).toHaveBeenCalledWith('workout-A', ['row'], 'owner');
+    if (change === 'account') invalidateAccountScope();
+    else store.currentWorkout = { id: 'workout-B' };
+    await act(async () => read.resolve());
+    expect(summarize).not.toHaveBeenCalled();
+    expect(store.saveFlexibleTemplateFromCurrentWorkout).not.toHaveBeenCalled();
+    expect(store.completeWorkout).not.toHaveBeenCalled();
+    expect(host.querySelector('button')!.disabled).toBe(false);
+  });
+
+  it('passes recovered records for completed movements into the summary', async () => {
+    const prior = { row: { heaviest: { weight: 100 } } };
+    ensurePriorRecords.mockResolvedValueOnce(prior);
+    currentSession = { ...session('workout-A'), sets: [...session('workout-A').sets, { exercise_id: 'curl', completed: false }] } as SessionModel;
+    await confirm(false);
+    expect(ensurePriorRecords).toHaveBeenCalledWith('workout-A', ['row'], 'owner');
+    expect(summarize).toHaveBeenCalledWith(expect.objectContaining({ workoutId: 'workout-A' }), {}, expect.any(Date), prior, {}, {}, undefined);
+    expect(store.completeWorkout).toHaveBeenCalledOnce();
   });
 
   it('still completes the confirmed session and shows its summary after the template saves', async () => {

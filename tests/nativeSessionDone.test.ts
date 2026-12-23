@@ -254,7 +254,7 @@ describe('Session complete\'s records', () => {
     summary = { ...finished(9, 0), records: [{ exerciseId: 'row', name: 'Barbell Row', kind: 'heaviest', set: { weight: 155, reps: 8 } }] };
     await open();
     expect(spanNamed('New record')).toBeDefined();
-    // It says which record: the heaviest load here, beside a best set with more volume.
+    // It says which record: the heaviest load here, beside a best set with a higher estimated max.
     expect(spanNamed('Heaviest · 155 lb × 8')).toBeDefined();
     expect(spanNamed('Best set')).toBeDefined();
     act(() => root.unmount());

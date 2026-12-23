@@ -13,7 +13,7 @@ import { haptics } from './haptics';
 import { deletePastWorkout } from './history';
 import { flushNotes } from './notes';
 import { stopRest, useRestStore } from './rest';
-import { priorRecordsFor } from './records';
+import { ensurePriorRecords } from './records';
 import { liveSessionModel, previousHistoryFor, previousStartsFor, previousTargetsFor } from './session';
 import { skippedLine, type SessionModel } from './sessionModel';
 import { keepGlassPlace, layersSeen } from './workoutGlass';
@@ -89,7 +89,11 @@ export function useFinishWorkout(session: SessionModel | null) {
         return;
       }
       const saveTemplate = choice === 'template';
-      const summary = summarize(finished, previousTargetsFor(finished.workoutId), new Date(), priorRecordsFor(finished.workoutId), previousHistoryFor(finished.workoutId), previousStartsFor(finished.workoutId), layersSeen(finished.workoutId));
+      const finishedAt = new Date();
+      const exerciseIds = [...new Set(finished.sets.filter((set) => set.completed).map((set) => set.exercise_id))];
+      const prior = await ensurePriorRecords(finished.workoutId, exerciseIds, useAppStore.getState().currentWorkout?.user_id);
+      if (!isCurrentWorkout()) return;
+      const summary = summarize(finished, previousTargetsFor(finished.workoutId), finishedAt, prior, previousHistoryFor(finished.workoutId), previousStartsFor(finished.workoutId), layersSeen(finished.workoutId));
       const skipped = finished.movements.filter((movement) => movement.skipped).map((movement) => movement.exerciseId);
       const store = useAppStore.getState();
       try {

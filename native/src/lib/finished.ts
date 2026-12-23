@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 
 import type { FirstTimeRead } from '@/lib/firstTimeTargets';
-import { estimatedMax, findNewRecords, type MovementRecords, type NewRecord } from '@/lib/movementHistory';
+import { betterLoad, estimatedMax, findNewRecords, isLoadSet, type MovementRecords, type NewRecord } from '@/lib/movementHistory';
 import type { PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import type { MovementHistoryMap } from '@/lib/setTargets';
 import { getWorkoutDurationMs } from '@/lib/workoutSessions';
@@ -61,9 +61,10 @@ export type FinishedSummary = {
 };
 
 function beats(a: Figures, b: Figures): boolean {
-  if (a.weight * a.reps !== b.weight * b.reps) return a.weight * a.reps > b.weight * b.reps;
-  if (a.weight !== b.weight) return a.weight > b.weight;
-  return a.reps > b.reps;
+  if (isLoadSet(a)) return !isLoadSet(b) || betterLoad(a, b);
+  if (isLoadSet(b)) return false;
+  // Bodyweight reps come before misses. Among misses keep the heaviest attempt.
+  return a.reps !== b.reps ? a.reps > b.reps : a.weight > b.weight;
 }
 
 function bestOf(sets: readonly WorkoutSet[]): Figures | null {
@@ -142,7 +143,6 @@ export function summarize(
     const weight = Number(set.weight ?? 0);
     const reps = Number(set.reps ?? 0);
     volume += weight * reps;
-    // The heaviest work first; a bodyweight session (weight 0) picks its most reps.
     if (weight === 0 && reps === 0) continue;
     if (!best || beats({ weight, reps }, best)) {
       best = { name: set.exercise?.name ?? 'Set', weight, reps };

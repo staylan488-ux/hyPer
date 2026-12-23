@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMockClient } from '@/preview/mockSupabase';
 import { previewTables } from '@/preview/previewData';
 
-const spy = vi.hoisted(() => ({ fromCount: 0 }));
+const spy = vi.hoisted(() => ({ fromCount: 0, missingSession: false, sessionReads: 0 }));
 
 vi.mock('@/lib/supabase', () => ({
   supabase: {
-    auth: { getSession: () => client.auth.getSession() },
+    auth: { getSession: () => {
+      spy.sessionReads++;
+      return spy.missingSession ? { data: { session: null } } : client.auth.getSession();
+    } },
     from: (table: string) => {
       spy.fromCount += 1;
       return client.from(table);
@@ -187,6 +190,23 @@ describe('records a session broke', () => {
 });
 
 describe('the movement read', () => {
+  it('keeps a missing session retryable for records and skips session reads with a known owner', async () => {
+    invalidateMovementHistoryCache();
+    const id = String(previewTables.sets.find((row) => String(row.id).startsWith('wsh'))!.exercise_id);
+    const owner = (await client.auth.getSession()).data.session!.user.id;
+    spy.missingSession = true;
+    try {
+      expect(await fetchMovementSets([id])).toEqual([]);
+      expect(await fetchPriorRecords([id], 'w_current')).toBeNull();
+      spy.sessionReads = 0;
+      expect((await fetchPriorRecords([id], 'w_current', owner))![id].estMax).not.toBeNull();
+      expect(spy.sessionReads).toBe(0);
+    } finally {
+      spy.missingSession = false;
+    }
+    expect((await fetchPriorRecords([id], 'w_current'))![id].estMax).not.toBeNull();
+  });
+
   it('reads each set with its workout\'s day and whether it finished, from the sample backend too', async () => {
     const someSet = previewTables.sets.find((row) => String(row.id).startsWith('wsh'))!;
     const rows = await fetchMovementSets([String(someSet.exercise_id)]);
