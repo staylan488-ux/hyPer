@@ -11,7 +11,7 @@ import { showActionSheet } from '~/components/HoldMenu';
 
 import { announce } from './accessibility';
 import { haptics } from './haptics';
-import { confirmDeleteActivity, confirmDeleteWorkout, mergeActivities, syncActivities } from './history';
+import { confirmDeleteActivity, confirmDeleteWorkout, historyActivityName, mergeActivities, syncActivities } from './history';
 import { activityMergeMessage } from './historyDay';
 import type { MenuAction } from './menu';
 
@@ -47,16 +47,19 @@ function confirmMerge(first: ActivitySession, second: ActivitySession) {
 
 /** `sameDay`: the day's activities, to merge one WHOOP split into several. `merge` is null with nothing to merge. */
 export function activityActions(activity: ActivitySession, sameDay: readonly ActivitySession[]) {
-  const title = resolveActivityTitle(activity);
+  const title = historyActivityName(activity, sameDay);
   const others = sameDay.filter((entry) => entry.id !== activity.id);
   const open = () => router.push({ pathname: '/train/activity-view', params: { id: activity.id } });
   const edit = () => router.push({ pathname: '/activity', params: { id: activity.id } });
   const remove = () => void confirmDeleteActivity(activity, { onDeleted: () => announce(`${title} deleted`) });
-  const mergeChoices: MenuAction[] = others.map((entry) => ({
-    title: resolveActivityTitle(entry),
-    subtitle: (entry.started_at && formatActivityStartTime(entry.started_at)) || undefined,
-    run: () => confirmMerge(activity, entry),
-  }));
+  const mergeChoices: MenuAction[] = others.map((entry) => {
+    const name = historyActivityName(entry, sameDay);
+    return {
+      title: name,
+      subtitle: name === resolveActivityTitle(entry) ? formatActivityStartTime(entry.started_at) ?? undefined : undefined,
+      run: () => confirmMerge(activity, entry),
+    };
+  });
   const merge = others.length === 0 ? null : () =>
     showActionSheet(
       `Merge ${title} with`,

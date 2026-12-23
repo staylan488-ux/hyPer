@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
+import { act, createElement, Fragment, useImperativeHandle, type PropsWithChildren, type ReactNode, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,20 +22,32 @@ type PressableProps = PropsWithChildren<{ accessibilityLabel?: string; accessibi
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 const Box = ({ accessibilityLabel, accessibilityElementsHidden, children }: PropsWithChildren<{ accessibilityLabel?: string; accessibilityElementsHidden?: boolean }>) =>
   createElement('div', { 'data-says': accessibilityLabel, 'data-hidden': accessibilityElementsHidden ? '' : undefined }, children);
-const Text = ({ children }: PropsWithChildren) => createElement('span', null, children);
+const Text = ({ children, accessibilityElementsHidden, importantForAccessibility, maxFontSizeMultiplier }: PropsWithChildren<{ accessibilityElementsHidden?: boolean; importantForAccessibility?: string; maxFontSizeMultiplier?: number }>) =>
+  createElement('span', { 'data-hidden': accessibilityElementsHidden && importantForAccessibility === 'no' ? '' : undefined, 'data-max': maxFontSizeMultiplier }, children);
 const Pressable = ({ accessibilityLabel, accessibilityState, accessible, disabled, onPress, children }: PressableProps) =>
   accessible === false ? null : createElement('button', { 'data-label': accessibilityLabel, 'data-chosen': accessibilityState?.selected ? '' : undefined, disabled, onClick: onPress }, children);
 const Action = ({ title, label, spoken, disabled, onPress }: { title?: string; label?: string; spoken?: string; disabled?: boolean; onPress: () => void }) =>
   createElement('button', { 'data-label': spoken ?? title ?? label, disabled, onClick: onPress }, title ?? label);
 
-const tracker = { state: null, gpsError: null as string | null, resumable: false, start: vi.fn(), resume: vi.fn(), discard: vi.fn() };
+const tracker = { state: null, gpsError: null as string | null, resumable: false, resumed: false, start: vi.fn(), resume: vi.fn(), discard: vi.fn() };
+const focus = vi.fn();
+function FigureInput({ ref, value, onChangeText, accessibilityLabel, maxLength, fontSize, autoFocus }: {
+  ref: Ref<{ focus: typeof focus }>; value: string; onChangeText: (text: string) => void; accessibilityLabel: string;
+  maxLength: number; fontSize: number; autoFocus?: boolean;
+}) {
+  useImperativeHandle(ref, () => ({ focus }), []);
+  return createElement('button', {
+    'data-label': accessibilityLabel, 'data-value': value, 'data-limit': maxLength, 'data-size': fontSize, 'data-auto': autoFocus,
+    ref: (field: HTMLElement | null) => { if (field) type.mockImplementation(onChangeText); },
+  });
+}
 const requestPermissions = vi.fn<() => Promise<{ location: string; precise?: boolean } | null>>();
 const openSettings = vi.fn();
 const alert = vi.fn<(title: string, message: string, buttons: { text: string; onPress?: () => void }[]) => void>();
 const presentChoices = vi.fn<(config: Choice, choose: (index: number) => void, over?: boolean) => void>();
 const haptics = { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() };
 const simulated = { kind: 'simulated' };
-const device = { preview: false, keyboard: 0, large: false, still: false, reader: false, last: null as number | null };
+const device = { preview: false, keyboard: 0, large: false, still: false, reader: false, last: null as number | null, width: 420, height: 912, fontScale: 1 };
 
 let glass: Glass | null, root: Root, host: HTMLDivElement, Page: () => ReactNode, running = false;
 
@@ -53,7 +65,7 @@ function load() {
   const timed = { delay: () => timed, duration: () => timed, reduceMotion: () => timed };
   const { RunAhead } = loadNativeModule<{ RunAhead: (props: Props) => ReactNode }>('components/RunAhead.tsx', {
     'expo-router': { useIsFocused: () => true },
-    'react-native': { Keyboard: { dismiss: vi.fn() }, Linking: { openSettings }, Pressable, ScrollView: Wrap, View: Box, useWindowDimensions: () => ({ width: 420, height: 912, fontScale: 1 }) },
+    'react-native': { Keyboard: { dismiss: vi.fn() }, Linking: { openSettings }, Pressable, ScrollView: Wrap, View: Box, useWindowDimensions: () => device },
     'react-native-keyboard-controller': { KeyboardStickyView: Wrap, useKeyboardState: (select: (state: { height: number }) => unknown) => select({ height: device.keyboard }) },
     'react-native-reanimated': { default: { View: Box }, FadeIn: timed, FadeOut: timed, ReduceMotion: {}, useAnimatedStyle: () => ({}), withSpring: (to: number) => to, withTiming: (to: number) => to },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 68, bottom: 34, left: 0, right: 0 }) },
@@ -62,7 +74,7 @@ function load() {
     '~/theme/blanc': { restingFigure: {}, space: { gutter: 16, inset: 16 }, useBlanc: () => ({}), useBlancTheme: () => ({ c: {}, dark: true, contrast: false }) },
     '../../modules/hyper-glass-field': { HyperPathView: (props: Glass) => { glass = props; return createElement('i', { 'data-path': '' }); } },
     './BlancText': { BlancText: Text }, './Capsule': { Capsule: Action }, './DailyPage': { TextAction: Action },
-    './FigureInput': { FigureInput: ({ value, onChangeText, accessibilityLabel }: { value: string; onChangeText: (text: string) => void; accessibilityLabel: string }) => createElement('button', { 'data-label': accessibilityLabel, 'data-value': value, ref: (field: HTMLElement | null) => { if (field) type = onChangeText; } }) },
+    './FigureInput': { FigureInput },
     './GlassButton': { GlassButton: Pressable }, './LeaderLine': { LeaderLine: () => null }, './RunTopBar': { RunTopBar: ({ title, right }: { title: string; right: ReactNode }) => createElement('header', null, title, right) },
   }, { compile: true });
   return function Run() {
@@ -71,7 +83,7 @@ function load() {
   };
 }
 
-let type: (text: string) => void = () => {};
+const type = vi.fn<(text: string) => void>();
 const show = () => act(async () => root.render(createElement(Page)));
 const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const find = (label: string) => [...host.querySelectorAll('button')].find((each) => each.dataset.label === label);
@@ -87,8 +99,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   requestPermissions.mockResolvedValue({ location: 'whenInUse', precise: true });
-  Object.assign(tracker, { gpsError: null, resumable: false });
-  Object.assign(device, { preview: false, keyboard: 0, large: false, still: false, reader: false, last: null });
+  Object.assign(tracker, { gpsError: null, resumable: false, resumed: false });
+  Object.assign(device, { preview: false, keyboard: 0, large: false, still: false, reader: false, last: null, width: 420, height: 912, fontScale: 1 });
   running = false;
   glass = null;
   host = document.createElement('div');
@@ -130,6 +142,53 @@ describe('a long run ahead', () => {
 });
 
 describe('splits ahead', () => {
+  it.each([1.235, 1.353])('fits six digits and their unit beside the glass at scale %s', async (fontScale) => {
+    Object.assign(device, { width: 320, height: 640, fontScale });
+    await show();
+    await press('Splits');
+    await press('Custom distance');
+    await act(async () => type('100000'));
+    const input = find('Custom split distance in meters')!;
+    expect(input.dataset.limit).toBe('6');
+    const [horizon, feet, focal] = glass!.stage;
+    const stage = { horizon, feet, focal };
+    const edge = runPath.pathEdge(device.width, runPath.besidePath(stage, 1.35), stage);
+    expect(16 + Number(input.dataset.size) * 5 * Math.min(1.3, fontScale)).toBeLessThan(edge);
+    const hidden = [...host.querySelectorAll('span[data-hidden]')];
+    expect(hidden.map((item) => item.textContent)).toEqual([' m', 'Each split']);
+    expect(hidden[1].getAttribute('data-max')).toBe('1.35');
+  });
+
+  it('focuses only on a direct choice of Custom and hides faded choices while typing', async () => {
+    await show();
+    await press('Splits');
+    await press('Custom distance');
+    await later(40);
+    expect(focus).toHaveBeenCalledOnce();
+    device.keyboard = 340;
+    await show();
+    expect(find('Every 400 meters')!.closest('[data-hidden]')).not.toBeNull();
+    expect(find('Every 400 meters')!.disabled).toBe(true);
+    device.keyboard = 0;
+    await press('Long run');
+    await press('Splits');
+    await later(40);
+    expect(find('Custom split distance in meters')!.dataset.auto).toBeUndefined();
+    expect(focus).toHaveBeenCalledOnce();
+    await press('Custom distance');
+    await later(40);
+    expect(focus).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves no line or dot when the text reaches the path', () => {
+    const { LeaderLine } = loadNativeModule<{ LeaderLine: (props: Props) => ReactNode }>('components/LeaderLine.tsx', {
+      'react-native-svg': { default: Box, Circle: Box, Path: Box }, '~/theme/blanc': { useBlanc: () => ({}) },
+    });
+    const line = (to: number) => LeaderLine({ from: 80, to, y: 20, end: 20, strong: false });
+    expect(line(20)).toBeNull();
+    expect(line(84)).toBeNull();
+    expect(line(85)).not.toBeNull();
+  });
   it('cut the path into stones as long as the split, and start with it', async () => {
     await show();
     await press('Splits');
@@ -201,6 +260,7 @@ describe('starting', () => {
     running = true;
     await show();
     expect(glass!.heat).toBe(2);
+    expect(host.textContent).toContain('Acquiring GPS');
     // It opens out past both ends of the screen, with nothing of it held back.
     expect(horizon).toBeGreaterThan(0);
     expect(glass!.stage[0]).toBeLessThan(0);
@@ -237,6 +297,19 @@ describe('starting', () => {
 
 describe('an interrupted run', () => {
   beforeEach(() => { tracker.resumable = true; });
+
+  it('returns to the live run without the opening path animation', async () => {
+    await show();
+    await press('Resume run');
+    tracker.resumable = false;
+    tracker.resumed = true;
+    running = true;
+    await show();
+    expect(glass!.heat).toBe(0);
+    await later(300);
+    expect(host.querySelector('[data-path]')).toBeNull();
+    expect(host.textContent).toContain('The run');
+  });
 
   it('lies warm where it stopped, to pick back up', async () => {
     await show();

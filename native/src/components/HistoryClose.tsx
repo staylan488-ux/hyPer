@@ -145,8 +145,8 @@ export function HistoryClose({ open, motion, veil, stage, stops, base, front, mo
       <GestureDetector gesture={drag}>
         <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: stage.month }}>
           {stops.map((each, index) => (Math.abs(base + index - front) <= READY ? (
-            <StopWords key={each.id} slot={base + index} motion={motion} veil={veil} top={stage.words}>
-              <WordsUnder words={each.id === stop?.id && words ? words : wordsOf(each, named.get(each.id) ?? [], today)} live={each.kind === 'workout' && each.live} maxText={maxText}
+            <StopWords key={each.id} slot={base + index} here={base + index === front} motion={motion} veil={veil} top={stage.words}>
+              <WordsUnder words={each.id === stop?.id && words ? words : wordsOf(each, named.get(each.id) ?? [], today)} hasPiece={each.kind !== 'empty'} live={each.kind === 'workout' && each.live} maxText={maxText}
                 action={each.kind === 'empty' ? { title: 'Add activity', run: actionsOf(each).open } : null} />
             </StopWords>
           ) : null))}
@@ -154,7 +154,7 @@ export function HistoryClose({ open, motion, veil, stage, stops, base, front, mo
             <Animated.View key={status} entering={FadeIn.delay(status === 'loading' ? 500 : 0).duration(200)} style={{ position: 'absolute', top: stage.words, left: GUTTER, right: GUTTER, alignItems: 'center' }}>
               <WordsUnder
                 words={{ title: status === 'loading' ? 'Loading…' : status === 'failed' ? "Couldn't load this month" : 'Nothing logged', date: format(month, 'MMMM yyyy'), detail: null, best: null }}
-                live={false} maxText={maxText} action={status === 'failed' ? { title: 'Try again', run: onRetry } : null} />
+                hasPiece={false} live={false} maxText={maxText} action={status === 'failed' ? { title: 'Try again', run: onRetry } : null} />
             </Animated.View>
           ) : null}
           {/* A tap beside it goes to the piece standing there. */}
@@ -195,7 +195,7 @@ export function HistoryClose({ open, motion, veil, stage, stops, base, front, mo
           accessible={stops.length > 0}
           accessibilityRole="adjustable"
           accessibilityLabel={format(month, 'MMMM')}
-          accessibilityValue={{ text: stop && words ? `${words.title}, ${words.date}` : '' }}
+          accessibilityValue={{ text: stop && words ? [words.title, words.date, stop.kind === 'activity' && words.detail].filter(Boolean).join(', ') : '' }}
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           onAccessibilityAction={({ nativeEvent }) => go(front + (nativeEvent.actionName === 'increment' ? 1 : -1))}
           style={[{ position: 'absolute', top: stage.month + 40, height: stage.strip - stage.month - 40 + 26, left: 0, right: 0 }, stripStyle]}>
@@ -213,22 +213,27 @@ export function HistoryClose({ open, motion, veil, stage, stops, base, front, mo
 }
 
 /** Words that travel with their piece, and give way to the next one's. */
-function StopWords({ slot, motion: { open, at, pullY }, veil, top, children }: { slot: number; motion: ShelfMotion; veil: SharedValue<number>; top: number; children: ReactNode }) {
+function StopWords({ slot, here, motion: { open, at, pullY }, veil, top, children }: { slot: number; here: boolean; motion: ShelfMotion; veil: SharedValue<number>; top: number; children: ReactNode }) {
   const style = useAnimatedStyle(() => {
     const away = slot - at.get();
     const seen = Math.max(0, 1 - Math.abs(away) * 2.3) * step(0.8, 1, open.get()) * (1 - Math.min(1, Math.max(0, pullY.get()) / 120)) * veil.get();
     return { opacity: seen, transform: [{ translateX: away * 70 }] };
   });
-  return <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', top, left: GUTTER, right: GUTTER, alignItems: 'center' }, style]}>{children}</Animated.View>;
+  return (
+    <Animated.View pointerEvents={here ? 'box-none' : 'none'} accessibilityElementsHidden={!here} importantForAccessibility={here ? 'auto' : 'no-hide-descendants'}
+      style={[{ position: 'absolute', top, left: GUTTER, right: GUTTER, alignItems: 'center' }, style]}>
+      {children}
+    </Animated.View>
+  );
 }
 
-function WordsUnder({ words: { title, date, detail, best }, live, maxText, action }: { words: Words; live: boolean; maxText: number; action: { title: string; run: () => void } | null }) {
+function WordsUnder({ words: { title, date, detail, best }, hasPiece, live, maxText, action }: { words: Words; hasPiece: boolean; live: boolean; maxText: number; action: { title: string; run: () => void } | null }) {
   const c = useBlanc();
   const line = { textAlign: 'center' } as const;
   // The piece above says all this to VoiceOver as one.
   return (
     <>
-      <View accessibilityElementsHidden={!action} importantForAccessibility={action ? 'auto' : 'no-hide-descendants'} style={{ alignItems: 'center', gap: 2 }}>
+      <View accessibilityElementsHidden={hasPiece} importantForAccessibility={hasPiece ? 'no-hide-descendants' : 'auto'} style={{ alignItems: 'center', gap: 2 }}>
         <BlancText variant="title" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={maxText} style={[editorial.headline(29), line]}>{title}</BlancText>
         <BlancText variant="secondary" tone="graphite" maxFontSizeMultiplier={maxText} style={line}>{date}</BlancText>
         {detail ? (

@@ -173,9 +173,9 @@ export async function fetchLastRunDistance(): Promise<number | null> {
   return data ? Number(data.distance_m) : null;
 }
 
-export async function createActivitySession(input: ActivitySessionInput): Promise<ActivitySession | null> {
+export async function createActivitySession(input: ActivitySessionInput, expectedUserId?: string): Promise<ActivitySession | null> {
   const userId = await getSessionUserId();
-  if (!userId) return null;
+  if (!userId || (expectedUserId && expectedUserId !== userId)) return null;
 
   const { data, error } = await supabase
     .from('activity_sessions')
@@ -317,6 +317,60 @@ export async function fetchActivitySegmentsBySessionIds(sessionIds: string[]): P
   return (data || []) as ActivitySegment[];
 }
 
+export class IncompleteRunSave extends Error {
+  readonly activityId: string;
+
+  constructor(activityId: string, message: string) {
+    super(message);
+    this.activityId = activityId;
+  }
+}
+
+async function runAccount(run: FinishedRun, current: () => boolean) {
+  const userId = await getSessionUserId();
+  if (!userId || run.ownerId !== userId || !current()) throw new Error('Sign in to the account that recorded this run.');
+  return userId;
+}
+
+// The stable start/type pair also covers a crash or a lost response before the
+// new ID could be checkpointed. A retry with an ID must match that row too.
+async function findTrackedSession(userId: string, run: FinishedRun, input: ActivitySessionInput) {
+  let query = supabase.from('activity_sessions').select('*')
+    .eq('user_id', userId)
+    .eq('source', 'gps')
+    .eq('activity_type', input.activity_type)
+    .eq('started_at', input.started_at as string);
+  if (run.pendingActivityId) query = query.eq('id', run.pendingActivityId);
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(1);
+  if (error) throw new Error('Could not check for an existing run. Try again.');
+  return ((data as ActivitySession[] | null)?.[0] ?? null);
+}
+
+/** Only a still-hidden GPS draft may be discarded. A lost reply to the
+ * final save can mean the activity was already published. */
+export async function discardIncompleteRun(run: FinishedRun): Promise<void> {
+  const current = captureAccountScope();
+  const userId = await runAccount(run, current);
+  const { session, segments } = finishedRunToActivity(run, run.runId);
+  const draft = await findTrackedSession(userId, run, session);
+  if (!current()) throw new Error('The account changed.');
+  if (!draft) return; // A read also confirms a delete whose reply was lost.
+  if (!draft.dismissed_at || Date.parse(draft.dismissed_at) !== Math.trunc(run.endedAtMs)) {
+    throw new Error('This run is already saved. Check History before removing it.');
+  }
+  // Deleting a session alone would leave orphan GPS splits. Only this run's
+  // stable external IDs are ours, never an attached WHOOP recording.
+  if (segments.length) {
+    const { error } = await supabase.from('activity_segments').delete()
+      .eq('user_id', userId).eq('source', 'gps').in('external_id', segments.map((segment) => segment.external_id));
+    if (error || !current()) throw new Error('Could not remove the splits. Try discarding again.');
+  }
+  const { data, error } = await supabase.from('activity_sessions').delete()
+    .eq('user_id', userId).eq('id', draft.id).eq('source', 'gps').eq('dismissed_at', draft.dismissed_at)
+    .select('id').single();
+  if (error || data?.id !== draft.id || !current()) throw new Error('Could not remove the incomplete run. Try discarding again.');
+}
+
 export async function saveTrackedRun(
   run: FinishedRun,
   deps?: {
@@ -325,8 +379,8 @@ export async function saveTrackedRun(
     deleteActivitySession?: typeof deleteActivitySession;
   },
 ): Promise<ActivitySession | null> {
-  const userId = await getSessionUserId();
-  if (!userId) throw new Error('You are signed out. Sign in and try again.');
+  const current = captureAccountScope();
+  const userId = await runAccount(run, current);
 
   const createSession = deps?.createActivitySession ?? createActivitySession;
   const updateSession = deps?.updateActivitySession ?? updateActivitySession;
@@ -334,57 +388,32 @@ export async function saveTrackedRun(
 
   const { session: sessionInput, segments: segmentInputs } = finishedRunToActivity(run, run.runId);
 
-  // A save can fail after the session insert but before segment linking.
-  // Reuse the stable GPS start/type identity on retry instead of inserting a
-  // second empty session. No schema or auth changes are required.
-  const { data: existingSession, error: existingSessionError } = await supabase
-    .from('activity_sessions')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('source', 'gps')
-    .eq('activity_type', sessionInput.activity_type)
-    .eq('started_at', sessionInput.started_at as string)
-    .limit(1)
-    .maybeSingle();
-
-  if (existingSessionError) {
-    console.error('Error checking for an existing tracked run:', existingSessionError);
-    throw new Error(`Could not check for an existing run: ${existingSessionError.message}`);
-  }
-
-  const session = existingSession as ActivitySession | null
-    ?? await createSession(sessionInput);
-  if (!session) throw new Error('The run could not be created. Its activity record was rejected.');
-
-  // segment external_ids are stable per run, so a retried save upserts
-  // rather than duplicating splits
-  let segments: ActivitySegment[] = [];
-  if (segmentInputs.length > 0) {
-    const { data: upsertedSegments, error: upsertError } = await supabase
-      .from('activity_segments')
-      .upsert(buildActivitySegmentRows(userId, segmentInputs), { onConflict: 'user_id,source,external_id' })
-      .select();
-    if (upsertError) {
-      console.error('Error upserting activity segments:', upsertError);
-    } else {
-      segments = (upsertedSegments || []) as ActivitySegment[];
+  const existing = await findTrackedSession(userId, run, sessionInput);
+  if (!current()) throw new Error('The account changed.');
+  if (run.pendingActivityId && !existing) throw new Error('Could not find the incomplete run. Check History and try again.');
+  // Use the run's end as a deterministic hidden marker until every split is
+  // attached. Both History and Last run already exclude dismissed activities.
+  if (existing?.dismissed_at && Date.parse(existing.dismissed_at) !== Math.trunc(run.endedAtMs)) throw new Error('This activity was removed.');
+  let session = existing ?? await createSession({ ...sessionInput, dismissed_at: sessionInput.ended_at }, userId);
+  if (!session || session.user_id !== userId || !current()) throw new Error('The run could not be created. Try again.');
+  try {
+    if (segmentInputs.length > 0) {
+      const { data, error } = await supabase.from('activity_segments')
+        .upsert(buildActivitySegmentRows(userId, segmentInputs), { onConflict: 'user_id,source,external_id' })
+        .select('id');
+      if (error || data?.length !== segmentInputs.length || !current()) throw new Error('Could not save all the splits.');
+      const linked = await supabase.from('activity_segments')
+        .update({ session_id: session.id, updated_at: new Date().toISOString() })
+        .eq('user_id', userId).in('id', data.map((segment) => segment.id)).select('id');
+      if (linked.error || linked.data?.length !== segmentInputs.length || !current()) throw new Error('Could not attach all the splits.');
     }
-  }
-  if (segmentInputs.length > 0 && segments.length !== segmentInputs.length) {
-    throw new Error(
-      `Only ${segments.length} of ${segmentInputs.length} splits saved. The run was not recorded.`,
-    );
-  }
-  if (segments.length > 0) {
-    const { error } = await supabase
-      .from('activity_segments')
-      .update({ session_id: session.id, updated_at: new Date().toISOString() })
-      .eq('user_id', userId)
-      .in('id', segments.map((segment) => segment.id));
-    if (error) {
-      console.error('Error linking run segments:', error);
-      throw new Error(`Could not attach the run's splits: ${error.message}`);
+    if (session.dismissed_at) {
+      const published = await updateSession(session.id, { dismissed_at: null });
+      if (!published || published.dismissed_at || !current()) throw new Error('Could not finish saving the run.');
+      session = published;
     }
+  } catch (error) {
+    throw new IncompleteRunSave(session.id, error instanceof Error ? error.message : 'Could not finish saving the run.');
   }
 
   // cross-source merge: if WHOOP already auto-imported this same run, absorb

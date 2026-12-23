@@ -3,16 +3,16 @@ import { router, Stack, useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { FadeIn, ReduceMotion, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { cancelAnimation, FadeIn, ReduceMotion, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+import { useShallow } from 'zustand/react/shallow';
 
-import { resolveActivityTitle } from '@/lib/activitySessions';
 import { historyWorkoutTitle } from '@/lib/historyMonth';
 import { useAppStore } from '@/stores/appStore';
 import { announce, useAnnounce, useReduceMotion } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
-import { followToday, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, selectHistoryDay, useHistoryStore } from '~/lib/history';
+import { followToday, historyActivityName, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, selectHistoryDay, useHistoryStore } from '~/lib/history';
 import { activityActions, useWhoopSync, workoutActions } from '~/lib/historyActions';
 import { FALL, FLICK, letGo, RISE, SLIDE, step, type ShelfMotion } from '~/lib/historyMotion';
 import {
@@ -29,7 +29,7 @@ import { HyperShelfView } from '../../modules/hyper-glass-field';
 import { BlancText } from './BlancText';
 import { pageTop, Rule } from './DailyPage';
 import { HistoryClose } from './HistoryClose';
-import { HoldTap, type MenuAction } from './HoldMenu';
+import { HoldTap, menuAccessibility, type MenuAction } from './HoldMenu';
 import { MonthArrow, WEEKDAYS } from './MonthCalendar';
 import { Row } from './Row';
 import { tabBarCover, TabScroll } from './TabScroll';
@@ -60,7 +60,9 @@ export function HistoryShelves() {
   const reduceMotion = useReduceMotion();
   const today = useCurrentDayKey();
   const now = useNow(300_000);
-  const { month, workouts, activities, loading, failed, bests, joined } = useHistoryStore();
+  const { month, workouts, activities, loaded, loading, failed, bests, joined } = useHistoryStore(useShallow(
+    ({ month, workouts, activities, loaded, loading, failed, bests, joined }) => ({ month, workouts, activities, loaded, loading, failed, bests, joined }),
+  ));
   const whoop = useAppStore((state) => state.whoopConnection);
   const { syncing, sync } = useWhoopSync();
   const live = useSessionModel();
@@ -75,13 +77,13 @@ export function HistoryShelves() {
     if (!followToday()) void loadHistoryMonth();
     void useAppStore.getState().fetchWhoopConnection();
   }, []);
-  useFocusEffect(useCallback(() => { followToday(); }, []));
+  useFocusEffect(useCallback(() => { followToday(parseISO(today)); }, [today]));
   // The running workout is still being written: it has set nothing yet.
   useEffect(() => { void loadHistoryBests(workouts); }, [workouts]);
-  useAnnounce(failed && !loading ? "Couldn't load this month" : null);
+  useAnnounce(failed && !loading ? loaded ? "Couldn't refresh" : "Couldn't load this month" : null);
 
   const liveSets = useMemo(() => (live ? { workoutId: live.workoutId, sets: live.sets } : null), [live]);
-  const stops = useMemo(() => monthStops(month, workouts, activities, liveSets, close.emptyDay), [month, workouts, activities, liveSets, close.emptyDay]);
+  const stops = useMemo(() => monthStops(month, workouts, activities, liveSets, loaded ? close.emptyDay : null), [month, workouts, activities, liveSets, loaded, close.emptyDay]);
   const named = useMemo(() => new Map(stops.flatMap((stop) => (stop.kind === 'workout' && !stop.live ? [[stop.id, bestsOf(stop.sets, bests[stop.id])]] : []))), [stops, bests]);
   const { weeks, height: gridHeight } = useMemo(() => monthShelves(month, stops, today, loading), [month, stops, today, loading]);
   const text = Math.max(1, Math.min(fontScale, WORDS_MAX));
@@ -90,7 +92,13 @@ export function HistoryShelves() {
 
   // What is in front stays in front when something is added, deleted or merged, even into another.
   const ids = stops.map((stop) => stop.id).join();
-  if (ids !== close.ids) setClose({ ...close, ids, base: close.open ? keepPlace(close.ids.split(',').map((id) => joined[id] ?? id), close.base, close.front, ids.split(',')) : 0 });
+  if (ids !== close.ids) {
+    // Adding an activity replaces the date placeholder with a real ID, in the same slot.
+    const filled = close.emptyDay && stops.find((stop) => stop.day === close.emptyDay && stop.kind !== 'empty');
+    const before = close.ids.split(',').map((id) => filled && id === close.emptyDay ? filled.id : joined[id] ?? id);
+    const base = close.open ? keepPlace(before, close.base, close.front, ids.split(',')) : 0;
+    setClose({ ...close, ids, base, emptyDay: filled || !loaded ? null : close.emptyDay });
+  }
   const pieces = useMemo(
     () => JSON.stringify(shelfPieces(stops, places, close.base, stage.fit, (stop) => stopGlass(stop, named.get(stop.id) ?? [], today, now))),
     [stops, places, close.base, stage.fit, named, today, now],
@@ -107,11 +115,16 @@ export function HistoryShelves() {
   const hasNext = startOfMonth(month) < startOfMonth(parseISO(today));
   // Up close, the month being turned to: the side its pieces come in from, and which of them is wanted.
   const [turning, setTurning] = useState<{ to: string; side: -1 | 1; newest: boolean } | null>(null);
+  const turnNumber = useSharedValue(0);
+  const flying = useSharedValue(false);
   const goTo = (target: Date) => {
     selectHistoryDay(isSameMonth(target, parseISO(today)) ? parseISO(today) : startOfMonth(target));
     announce(format(target, 'MMMM yyyy'));
   };
-  const arrive = (side: -1 | 1, target: number) => {
+  const arrive = (turnId: number, side: -1 | 1, target: number, newest = false) => {
+    // Back may already have run while this completion waited for the JS thread.
+    if (turnNumber.get() !== turnId) return;
+    if (close.open) setTurning({ to: format(target, 'yyyy-MM'), side, newest });
     goTo(new Date(target));
     if (close.open) return;
     slide.set(side * width * 0.3);
@@ -121,19 +134,30 @@ export function HistoryShelves() {
   /** To the month on that side, or straight back to today, whose newest piece is the one wanted. */
   const turn = (side: -1 | 1, toToday = false) => {
     if (side > 0 && !hasNext) return;
+    const turnId = turnNumber.get() + 1;
+    turnNumber.set(turnId);
     const when = (toToday ? parseISO(today) : addMonths(startOfMonth(month), side)).getTime();
     if (close.open) {
-      setTurning({ to: format(when, 'yyyy-MM'), side, newest: toToday || side < 0 });
-      at.set(withTiming(side < 0 ? close.base - 2.6 : last + 2.6, { duration: 200 }, () => { 'worklet'; scheduleOnRN(arrive, side, when); }));
+      flying.set(true);
+      at.set(withTiming(side < 0 ? close.base - 2.6 : last + 2.6, { duration: 200 }, (finished) => {
+        'worklet';
+        if (turnNumber.get() === turnId) flying.set(false);
+        if (!finished) return;
+        scheduleOnRN(arrive, turnId, side, when, toToday || side < 0);
+      }));
       return;
     }
     slide.set(withTiming(-side * width * 0.3, { duration: 150 }));
-    veil.set(withTiming(0, { duration: 150, reduceMotion: ReduceMotion.Never }, () => { 'worklet'; scheduleOnRN(arrive, side, when); }));
+    veil.set(withTiming(0, { duration: 150, reduceMotion: ReduceMotion.Never }, (finished) => {
+      'worklet';
+      if (!finished) return;
+      scheduleOnRN(arrive, turnId, side, when);
+    }));
   };
 
   // The month turned to up close has been read: its nearest piece comes in from that side.
   useLayoutEffect(() => {
-    if (!turning || loading || format(month, 'yyyy-MM') !== turning.to) return;
+    if (!close.open || !turning || loading || format(month, 'yyyy-MM') !== turning.to) return;
     const { side, newest } = turning;
     setTurning(null);
     const front = newest ? Math.max(0, stops.length - 1) : 0;
@@ -141,23 +165,31 @@ export function HistoryShelves() {
     at.set(front - side * 1.5);
     at.set(withSpring(front, FLICK));
     if (stops[front]) lookAtHistoryDay(stops[front].day);
-  }, [turning, month, loading, stops, at]);
+  }, [close.open, turning, month, loading, stops, at]);
 
   // ── Up close ──────────────────────────────────────────────────
   const lifted = useRef(false), opensOn = useRef(0);
-  const shut = useCallback(() => {
+  const shut = () => {
     lifted.current = false;
+    turnNumber.set(turnNumber.get() + 1);
+    flying.set(false);
+    cancelAnimation(at);
+    setTurning(null);
     setClose((was) => (was.open ? { ...was, open: false } : was));
     haptics.land();
     // The shelves are about today again, so a month left open past midnight still moves on.
     if (isSameMonth(useHistoryStore.getState().month, new Date())) lookAtHistoryDay(format(new Date(), 'yyyy-MM-dd'));
-  }, []);
+  };
   const lift = (id: string, day: string) => {
     // A second finger, or a tap before the shelves have gone: one piece at a time.
-    if (lifted.current) return;
+    if (lifted.current || (id === day && !loaded)) return;
     const next = stops.some((stop) => stop.id === id) ? stops : monthStops(month, workouts, activities, liveSets, day);
     const front = next.findIndex((stop) => stop.id === id);
     if (front < 0) return;
+    // A shelf tap can land during the short fade to another month.
+    turnNumber.set(turnNumber.get() + 1);
+    slide.set(0);
+    veil.set(1);
     lifted.current = true;
     opensOn.current = front;
     haptics.tap();
@@ -183,7 +215,11 @@ export function HistoryShelves() {
       veil.set(0);
       veil.set(withTiming(1, { duration: 240, reduceMotion: ReduceMotion.Never }));
     }
-    openness.set(withSpring(opened ? 1 : 0, opened ? RISE : FALL, () => { 'worklet'; if (!opened) scheduleOnRN(settled); }));
+    openness.set(withSpring(opened ? 1 : 0, opened ? RISE : FALL, (finished) => {
+      'worklet';
+      if (!finished) return;
+      if (!opened) scheduleOnRN(settled);
+    }));
   }, [opened, reduceMotion, openness, at, origin, scrollY, pullX, pullY, veil, settled]);
 
   // Whichever piece is nearest the middle is the one the page is about.
@@ -193,7 +229,9 @@ export function HistoryShelves() {
       return !was.open || count === 0 || was.front === front ? was : { ...was, front };
     });
   }, []);
-  useAnimatedReaction(() => Math.round(at.get()), (slot, was) => { if (was !== null && slot !== was) scheduleOnRN(look, slot); });
+  useAnimatedReaction(() => Math.round(at.get()), (slot, was) => {
+    if (was !== null && slot !== was && !flying.get()) scheduleOnRN(look, slot);
+  });
   const front = opened ? stops[close.front - close.base] ?? null : null;
   const frontId = front?.id ?? null, frontDay = front?.day ?? null, felt = useRef<string | null>(null);
   useEffect(() => {
@@ -231,6 +269,10 @@ export function HistoryShelves() {
     .enabled(!opened)
     .activeOffsetX([-18, 18])
     .failOffsetY([-12, 12])
+    .onStart(() => {
+      turnNumber.set(turnNumber.get() + 1);
+      veil.set(1);
+    })
     .onUpdate(({ translationX: x }) => slide.set(x < 0 && !hasNext ? x * 0.2 : x * 0.7))
     .onEnd(({ translationX: x, velocityX: speed }) => {
       const side = x + speed * 0.1 < -70 ? 1 : x + speed * 0.1 > 70 ? -1 : 0;
@@ -309,6 +351,9 @@ export function HistoryShelves() {
                 <MonthArrow symbol="chevron.left" label="Previous month" onPress={() => turn(-1)} />
                 <MonthArrow symbol="chevron.right" label="Next month" disabled={!hasNext} onPress={() => turn(1)} />
               </View>
+              {failed && !loading && loaded ? (
+                <BlancText variant="footnote" tone="graphite" style={{ marginHorizontal: GUTTER }}>Couldn't refresh</BlancText>
+              ) : null}
               <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', paddingHorizontal: GUTTER, marginTop: 2 }}>
                 {WEEKDAYS.map((weekday, index) => (
                   <BlancText key={index} variant="footnote" tone="upcoming" maxFontSizeMultiplier={CELL_TEXT_MAX} style={{ flex: 1, textAlign: 'center' }}>{weekday}</BlancText>
@@ -316,12 +361,12 @@ export function HistoryShelves() {
               </View>
               <View style={{ height: gridHeight }} onLayout={({ nativeEvent }) => setGridTop(nativeEvent.layout.y)}>
                 {weeks.map((week) => (
-                  <Week key={week.key} week={week} top={gridTop + week.top} places={places} today={today} left={GUTTER} column={(width - GUTTER * 2) / 7} enabled={!opened} actionsOf={actionsOf} onLift={lift} />
+                  <Week key={week.key} week={week} top={gridTop + week.top} places={places} today={today} left={GUTTER} column={(width - GUTTER * 2) / 7} loaded={loaded} enabled={!opened} actionsOf={actionsOf} onLift={lift} />
                 ))}
               </View>
-              {failed && !loading && stops.length === 0 ? (
+              {failed && !loading && !loaded ? (
                 <Row title="Couldn't load this month" detail="Tap to try again" quiet onPress={() => void loadHistoryMonth()} />
-              ) : !loading && stops.length === 0 ? (
+              ) : loaded && stops.length === 0 ? (
                 <BlancText variant="secondary" tone="graphite" style={{ textAlign: 'center', marginTop: 22 }}>Nothing logged</BlancText>
               ) : null}
             </Animated.View>
@@ -379,7 +424,7 @@ function BarTitle({ open, scrollY }: { open: SharedValue<number>; scrollY: Share
 type Actions = (stop: Stop) => { open: () => void; menu: MenuAction[] };
 
 /** A week: its shelf, and its days under it. A tap opens the piece under the finger, or an empty day; a hold offers what can be done with it. */
-function Week({ week, top, places, today, left, column, enabled, actionsOf, onLift }: {
+function Week({ week, top, places, today, left, column, loaded, enabled, actionsOf, onLift }: {
   week: ShelfWeek;
   /** How far down the page it is. */
   top: number;
@@ -387,6 +432,7 @@ function Week({ week, top, places, today, left, column, enabled, actionsOf, onLi
   today: string;
   left: number;
   column: number;
+  loaded: boolean;
   /** Not while a piece is up close: nothing under it may be tapped, or held. */
   enabled: boolean;
   actionsOf: Actions;
@@ -400,7 +446,7 @@ function Week({ week, top, places, today, left, column, enabled, actionsOf, onLi
       <View style={{ flex: 1, flexDirection: 'row', marginHorizontal: left }}>
         {week.days.map((day, index) => (
           <View key={index} style={{ flex: 1 }}>
-            {day ? <Day day={day} today={today} x={left + column * index} y={top} places={places} enabled={enabled} actionsOf={actionsOf} onLift={onLift} /> : null}
+            {day ? <Day day={day} today={today} x={left + column * index} y={top} places={places} loaded={loaded} enabled={enabled} actionsOf={actionsOf} onLift={onLift} /> : null}
           </View>
         ))}
       </View>
@@ -408,7 +454,7 @@ function Week({ week, top, places, today, left, column, enabled, actionsOf, onLi
   );
 }
 
-function Day({ day, today, x, y, places, enabled, actionsOf, onLift }: { day: ShelfDay; today: string; x: number; y: number; places: Places; enabled: boolean; actionsOf: Actions; onLift: (id: string, day: string) => void }) {
+function Day({ day, today, x, y, places, loaded, enabled, actionsOf, onLift }: { day: ShelfDay; today: string; x: number; y: number; places: Places; loaded: boolean; enabled: boolean; actionsOf: Actions; onLift: (id: string, day: string) => void }) {
   const { key, number, stops } = day;
   const isToday = key === today, future = key > today;
   const numeral = (
@@ -420,14 +466,13 @@ function Day({ day, today, x, y, places, enabled, actionsOf, onLift }: { day: Sh
     </View>
   );
   // Days to come hold nothing, and nothing can be added to them.
-  if (future && stops.length === 0) return <View style={{ flex: 1 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{numeral}</View>;
-  const lifts = stops.filter((stop) => stop.kind === 'workout').length;
-  const others = stops.flatMap((stop) => (stop.kind === 'activity' ? [resolveActivityTitle(stop.activity)] : []));
+  if ((future || !loaded) && stops.length === 0) return <View style={{ flex: 1 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{numeral}</View>;
+  const activities = stops.flatMap((stop) => stop.kind === 'activity' ? [stop.activity] : []);
+  const name = (stop: Stop) => (stop.kind === 'activity' ? historyActivityName(stop.activity, activities) : stop.kind === 'workout' ? historyWorkoutTitle(stop.workout) : '');
   const label = [
     format(parseISO(key), 'EEEE, MMMM d'),
     isToday ? 'today' : null,
-    lifts > 1 ? `${lifts} workouts` : lifts === 1 ? 'workout' : null,
-    others.join(', ') || (stops.length === 0 ? 'nothing logged' : null),
+    stops.length ? stops.map(name).join(', ') : 'nothing logged',
   ].filter(Boolean).join(', ');
   const open = (stop: Stop | null) => onLift(stop?.id ?? key, key);
   if (stops.length === 0) {
@@ -437,14 +482,16 @@ function Day({ day, today, x, y, places, enabled, actionsOf, onLift }: { day: Sh
       </Pressable>
     );
   }
-  const name = (stop: Stop) => (stop.kind === 'activity' ? resolveActivityTitle(stop.activity) : stop.kind === 'workout' ? historyWorkoutTitle(stop.workout) : '');
   const menu = stops.length === 1 ? actionsOf(stops[0]).menu : stops.map((stop): MenuAction => ({ title: name(stop), children: actionsOf(stop).menu }));
+  const more = menuAccessibility(enabled && stops.length === 1 ? menu : []);
   return (
     <View
       style={{ flex: 1 }}
       accessible
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityActions={more.actions}
+      onAccessibilityAction={({ nativeEvent }) => { more.run(nativeEvent.actionName); }}
       onAccessibilityTap={() => open(stops[0])}>
       <HoldTap style={{ flex: 1 }} enabled={enabled} actions={menu} onPress={(across, down) => open(stopUnder(stops, places, x + across, y + down))}>
         {numeral}

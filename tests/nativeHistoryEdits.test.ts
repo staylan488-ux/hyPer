@@ -22,6 +22,7 @@ type History = {
     activities: ActivitySession[];
     plans: Record<string, WorkoutDayPlan | null>;
     loading: boolean;
+    loaded: boolean;
     failed: boolean;
     bests: Record<string, Best[]>;
     joined: Record<string, string>;
@@ -173,6 +174,27 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe('what History knows about an empty date', () => {
+  it('requires a clean read, retains it after refresh failure and starts fresh on month change', async () => {
+    const state = history.useHistoryStore.getState;
+    monthRead.mockRejectedValueOnce(new Error('offline'));
+    await history.loadHistoryMonth();
+    expect(state()).toMatchObject({ loaded: false, loading: false, failed: true });
+    const waiting = deferred<{ workouts: never[]; activities: never[] }>();
+    monthRead.mockReturnValueOnce(waiting.promise);
+    const retry = history.loadHistoryMonth();
+    expect(state()).toMatchObject({ loaded: false, loading: true, failed: false });
+    waiting.resolve({ workouts: [], activities: [] });
+    await retry;
+    expect(state()).toMatchObject({ loaded: true, loading: false, failed: false });
+    monthRead.mockRejectedValue(new Error('offline'));
+    await history.loadHistoryMonth();
+    expect(state()).toMatchObject({ loaded: true, loading: false, failed: true });
+    await history.loadHistoryMonth(dateFns.subMonths(state().month, 1));
+    expect(state()).toMatchObject({ loaded: false, loading: false, failed: true });
+  });
 });
 
 describe('past workout notes', () => {

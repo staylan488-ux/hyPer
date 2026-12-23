@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as activitySessions from '@/lib/activitySessions';
+import { IncompleteRunSave } from '@/lib/activityDb';
 import * as runDisplay from '@/lib/runDisplay';
 import * as runTracker from '@/lib/runTracker';
 import { loadNativeModule } from './helpers/loadNativeModule';
@@ -21,7 +22,7 @@ type Permission = { location: string; precise?: boolean; motionAvailable?: boole
 
 const box = ({ children }: { children?: ReactNode }) => createElement('div', null, children);
 const tracker = {
-  state: null,
+  state: null as runTracker.TrackerState | null,
   finishedRun: null as runTracker.FinishedRun | null,
   nowMs: 0,
   gpsError: null,
@@ -34,7 +35,17 @@ const tracker = {
   toggleRest: vi.fn(),
   finish: vi.fn(),
   discard: vi.fn(),
+  isCurrent: vi.fn(() => true),
+  retain: vi.fn<(run: runTracker.FinishedRun) => boolean>(() => true),
+  clearFinished: vi.fn(() => true),
 };
+const discardIncompleteRun = vi.fn<() => Promise<void>>();
+const shareDiagnostics = vi.fn<(payload: { content: string }) => Promise<void>>(async () => {});
+const presentChoices = vi.fn<(config: { title: string; message?: string; options: string[] }, choose: (index: number) => void, over: boolean) => void>();
+const alert = vi.fn<(title: string, message: string, buttons: { text: string; onPress?: () => Promise<void> }[]) => void>();
+const announce = vi.fn();
+const control = ({ onPress, title, accessibilityLabel, disabled, children }: { onPress: () => void; title?: string; accessibilityLabel?: string; disabled?: boolean; children?: ReactNode }) =>
+  createElement('button', { disabled, onClick: onPress }, title ?? accessibilityLabel ?? children);
 const requestPermissions = vi.fn<() => Promise<Permission>>();
 const openSettings = vi.fn();
 const router = { dismiss: vi.fn(), navigate: vi.fn() };
@@ -45,31 +56,38 @@ const selectHistoryDay = vi.fn<(day: Date) => void>();
 let root: Root;
 let host: HTMLDivElement;
 
-async function renderRunScreen() {
+async function renderRunScreen({ fallback = false, ownerId = 'anna' } = {}) {
   const haptics = { error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn() };
   const useRunTracker = { createSimulatedSource: vi.fn(), useRunTracker: () => tracker };
-  const NativeRun = { requestPermissions, syncLiveActivity: vi.fn(async () => undefined) };
+  const NativeRun = { requestPermissions, syncLiveActivity: vi.fn(async () => undefined), shareDiagnostics };
+  const accessibility = { ...silentAccessibility, useLargeText: () => fallback, announce };
+  const { MenuRow } = loadNativeModule<Record<string, unknown>>('components/Form.tsx', {
+    '~/lib/choices': { presentChoices }, '@expo/ui/swift-ui': {}, '@expo/ui/swift-ui/modifiers': {}, 'expo-symbols': {},
+    'react-native': { Pressable: control, useWindowDimensions: () => ({ fontScale: 2 }) },
+    '~/lib/accessibility': accessibility, '~/lib/haptics': { haptics },
+    '~/theme/blanc': { useBlanc: () => ({}) }, './BlancText': { BlancText: box }, './useNumberEntry': {},
+  });
   const runSetup = loadNativeModule<Record<string, unknown>>('lib/runSetup.ts', {
     'react-native': { Alert: { alert: vi.fn() } },
     '@/hooks/useRunTracker': useRunTracker,
-    '@/lib/gpsScenarios': { gpsScenarios: [] },
+    '@/lib/gpsScenarios': { gpsScenarios: [{ id: 'steady', label: 'Steady', build: () => [] }] },
     '@/lib/nativeBridge': { NativeRun },
     '@/lib/runDisplay': runDisplay,
-    '~/platform/previewFlag': { isPreviewActive: () => false },
+    '~/platform/previewFlag': { isPreviewActive: () => fallback },
     './accessibility': silentAccessibility,
     './haptics': { haptics },
   });
   const { default: RunScreen } = loadNativeModule<{ default: () => ReactNode }>('app/run.tsx', {
-    '~/lib/adaptive': { adaptive: false },
-    '~/lib/choices': { presentChoices: vi.fn() },
-    '@expo/ui/swift-ui': { Host: box, Picker: box, Text: box },
+    '~/lib/adaptive': { adaptive: fallback },
+    '~/lib/choices': { presentChoices },
+    '@expo/ui/swift-ui': { Host: box, Picker: ({ onSelectionChange }: { onSelectionChange: (next: string) => void }) => createElement('button', { onClick: () => onSelectionChange('intervals') }, 'Splits'), Text: box },
     '@expo/ui/swift-ui/modifiers': { pickerStyle: () => null, tag: () => null, tint: () => null },
     'date-fns': { format: () => '', parseISO, startOfMonth },
     'expo-router': { router },
     'react-native': {
-      Alert: { alert: vi.fn() },
+      Alert: { alert },
       Linking: { openSettings },
-      Pressable: box,
+      Pressable: control,
       ScrollView: box,
       StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: {} },
       View: box,
@@ -86,6 +104,8 @@ async function renderRunScreen() {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@/hooks/useRunTracker': useRunTracker,
     '@/lib/activitySessions': activitySessions,
+    '@/lib/activityDb': { discardIncompleteRun, IncompleteRunSave },
+    '@/stores/authStore': { useAuthStore: () => ownerId },
     '@/lib/nativeBridge': { NativeRun },
     '@/lib/runDisplay': runDisplay,
     '@/lib/runTracker': runTracker,
@@ -94,13 +114,13 @@ async function renderRunScreen() {
     '~/components/Capsule': {
       Capsule: ({ title, onPress }: { title: string; onPress?: () => void }) => createElement('button', { onClick: onPress }, title),
     },
-    '~/components/Form': { FieldRow: () => null, FormNote: ({ children }: { children?: ReactNode }) => createElement('p', null, children) },
+    '~/components/Form': { MenuRow, FieldRow: () => null, FormNote: ({ children }: { children?: ReactNode }) => createElement('p', null, children) },
     '~/components/Label': { Label: box },
-    '~/components/Row': { Hairline: () => null, Row: () => null },
+    '~/components/Row': { Hairline: () => null, Row: control },
     '~/components/RunAhead': { RunAhead: () => null },
-    '~/components/RunTopBar': { closeRun: () => router.dismiss(), RunTopBar: () => null },
+    '~/components/RunTopBar': { closeRun: () => router.dismiss(), RunTopBar: ({ onClose }: { onClose: () => void }) => createElement('button', { onClick: onClose }, 'Close') },
     '~/components/Section': { Section: box },
-    '~/lib/accessibility': silentAccessibility,
+    '~/lib/accessibility': accessibility,
     '~/lib/haptics': { haptics },
     '~/lib/history': { loadHistoryMonth, selectHistoryDay },
     '~/lib/launchLink': launchLink,
@@ -133,7 +153,29 @@ describe('starting a run asks for location', () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    tracker.state = null;
     host.remove();
+  });
+
+  it('presents both large-text menus above Run without the path module', async () => {
+    await renderRunScreen({ fallback: true });
+    await act(async () => button('Splits')!.click());
+    for (const title of ['Split', 'Source']) {
+      const menu = [...host.querySelectorAll('button')].find((item) => item.textContent!.startsWith(title + ','))!;
+      await act(async () => menu.click());
+      expect(presentChoices).toHaveBeenLastCalledWith(expect.objectContaining({ title }), expect.any(Function), true);
+    }
+  });
+
+  it('disables Split during GPS acquisition and announces GPS ready at lock', async () => {
+    tracker.state = runTracker.createTracker(runTracker.defaultTrackerConfig('intervals'), 0);
+    await renderRunScreen();
+    expect(host.textContent).toContain('Acquiring GPS');
+    expect(button('Split')!.disabled).toBe(true);
+    tracker.state = { ...tracker.state, hasGpsLock: true, warmupCount: 3, lastAcceptedMs: 0 };
+    await renderRunScreen();
+    expect(button('Split')!.disabled).toBe(false);
+    expect(announce).toHaveBeenCalledWith('GPS ready');
   });
 
   it('stops with the way to Settings when Precise Location is off', async () => {
@@ -172,10 +214,13 @@ describe('starting a run asks for location', () => {
 // mount, so the save itself reads History's month and the run is listed.
 describe('saving a finished run', () => {
   const run: runTracker.FinishedRun = {
-    runId: 'run-1', mode: 'free', startedAtMs: Date.parse('2026-11-04T07:00:00Z'), endedAtMs: Date.parse('2026-11-04T07:30:00Z'),
+    runId: 'run-1', ownerId: 'anna', mode: 'free', startedAtMs: Date.parse('2026-11-04T07:00:00Z'), endedAtMs: Date.parse('2026-11-04T07:30:00Z'),
     totalDistanceM: 5000, elapsedS: 1800, laps: [], reps: [],
   };
   beforeEach(async () => {
+    vi.clearAllMocks();
+    tracker.retain.mockReturnValue(true);
+    tracker.isCurrent.mockReturnValue(true);
     tracker.finishedRun = run;
     saveTrackedRun.mockReset();
     loadHistoryMonth.mockReset().mockResolvedValue();
@@ -196,7 +241,10 @@ describe('saving a finished run', () => {
     saveTrackedRun.mockResolvedValue({ id: 'activity-1' });
     await act(async () => { button('Save run')!.click(); });
 
-    expect(saveTrackedRun).toHaveBeenCalledWith(run);
+    expect(saveTrackedRun).toHaveBeenCalledWith({ ...run, saveAttempted: true });
+    expect(tracker.clearFinished).toHaveBeenCalledWith(run);
+    expect(tracker.discard).not.toHaveBeenCalled();
+    expect(button('Start run')).toBeUndefined();
     expect(selectHistoryDay).toHaveBeenCalledWith(new Date(run.startedAtMs));
     expect(loadHistoryMonth).toHaveBeenCalledTimes(1);
     expect(loadHistoryMonth.mock.calls[0][0]?.getMonth()).toBe(new Date(run.startedAtMs).getMonth());
@@ -220,5 +268,67 @@ describe('saving a finished run', () => {
     expect(loadHistoryMonth).not.toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Could not save the run.');
+  });
+
+  it('never shows or saves a recovered run belonging to another account', async () => {
+    await renderRunScreen({ ownerId: 'ben' });
+    expect(button('Save run')).toBeUndefined();
+    expect(button('Discard run')).toBeUndefined();
+    expect(button('Start run')).toBeDefined();
+  });
+
+  it('retains a failed split attachment ID and waits for cleanup before clearing recovery', async () => {
+    saveTrackedRun.mockRejectedValue(new IncompleteRunSave('draft', 'Could not attach all the splits.'));
+    await act(async () => button('Save run')!.click());
+    const pending = tracker.retain.mock.calls.at(-1)![0];
+    expect(pending).toMatchObject({ ...run, pendingActivityId: 'draft', saveAttempted: true });
+    tracker.finishedRun = pending;
+    await renderRunScreen();
+    const discard = async () => {
+      await act(async () => button('Discard run')!.click());
+      await act(async () => alert.mock.calls.at(-1)![2][1].onPress!());
+    };
+    discardIncompleteRun.mockRejectedValueOnce(new Error('Could not remove the incomplete run.'));
+    await discard();
+    expect(host.textContent).toContain('Could not remove the incomplete run.');
+    expect(button('Try again')).toBeUndefined();
+    expect(button('Save run')).toBeDefined();
+    expect(tracker.clearFinished).not.toHaveBeenCalled();
+    expect(router.dismiss).not.toHaveBeenCalled();
+    discardIncompleteRun.mockResolvedValueOnce();
+    await discard();
+    expect(discardIncompleteRun).toHaveBeenCalledWith(pending);
+    expect(tracker.clearFinished).toHaveBeenCalledWith(pending);
+    expect(router.dismiss).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the screen open when Keep for later cannot be verified, and offers diagnostic export first', async () => {
+    tracker.finishedRun = { ...run, pendingActivityId: 'draft', trace: [{ t: 100 } as runTracker.GpsTracePoint] };
+    await renderRunScreen();
+    await act(async () => button('Close')!.click());
+    const [config, choose, over] = presentChoices.mock.calls[0];
+    expect(over).toBe(true);
+    expect(config.message).toContain('summary and splits');
+    expect(config.message).toContain('Export GPS diagnostics');
+    await act(async () => choose(config.options.indexOf('Export GPS diagnostics')));
+    expect(shareDiagnostics).toHaveBeenCalledOnce();
+    expect(shareDiagnostics.mock.calls[0][0].content).not.toMatch(/ownerId|pendingActivityId/);
+    tracker.retain.mockReturnValueOnce(false);
+    await act(async () => choose(config.options.indexOf('Keep for later')));
+    expect(host.textContent).toContain('Could not keep this run');
+    expect(router.dismiss).not.toHaveBeenCalled();
+    await act(async () => choose(config.options.indexOf('Keep for later')));
+    expect(router.dismiss).toHaveBeenCalledOnce();
+  });
+
+  it('does not clear recovery or navigate on a late save response after account change', async () => {
+    saveTrackedRun.mockImplementationOnce(async () => {
+      tracker.isCurrent.mockReturnValue(false);
+      return { id: 'saved' };
+    });
+    await act(async () => button('Save run')!.click());
+    expect(tracker.clearFinished).not.toHaveBeenCalled();
+    expect(router.dismiss).not.toHaveBeenCalled();
+    expect(selectHistoryDay).not.toHaveBeenCalled();
   });
 });

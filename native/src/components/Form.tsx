@@ -298,13 +298,15 @@ export function PickerRow({ label, value, mode, min, max, onChange, disabled }: 
  * and a tap lists the choices in an action sheet: iOS's menu button keeps its
  * label on one line, so a long choice ran off the screen.
  */
-export function MenuRow<T extends string>({ label, value, options, onChange, settings }: {
+export function MenuRow<T extends string>({ label, value, options, onChange, settings, over = false }: {
   label: string;
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
   /** Match the taller rows and secondary value in You. */
   settings?: boolean;
+  /** Present large-text choices above a full-screen page such as Run. */
+  over?: boolean;
 }) {
   const c = useBlanc();
   const { fontScale } = useWindowDimensions();
@@ -317,7 +319,7 @@ export function MenuRow<T extends string>({ label, value, options, onChange, set
         if (!next || next.value === value) return;
         haptics.select();
         onChange(next.value);
-      });
+      }, over);
     };
     return (
       <Pressable
