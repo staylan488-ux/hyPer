@@ -1,6 +1,7 @@
 // The run you are about to do, as a path of glass running off into the distance: whole for a long
 // run, cut into stones for splits, each as long as its split. Starting sends heat along it.
-// It is drawn in depth, so the bends, the gaps and the light on it are where they would be.
+// It is drawn in depth, so the bends, the gaps and the light on it are where they would be. As the
+// run starts it opens out to every edge of the screen and begins to pass under you.
 let pathSource = """
 #include <metal_stdlib>
 using namespace metal;
@@ -12,11 +13,13 @@ vertex float4 pathVertex(uint i [[vertex_id]]) {
 constant float WIDE = .52, THICK = .105, ROUND = .085, EYE = 1.5;
 
 struct Path {
-  // Points to a pixel; then in points: the middle, the horizon, how near things look, and where it fades out underfoot.
+  // Points to a pixel; then in points: the middle, the horizon, how near things look, and where it dims underfoot.
   float point, middle, horizon, focal, feet;
   float time, light, contrast;
   // How long a stone is, how far the cuts have run, how far it is hot, and how hot.
   float stone, cuts, front, hot;
+  // How far you have gone along it, how far it has opened out to fill the screen, and how much of it shows past `feet`.
+  float gone, filled, low;
 
   float sat(float x){return clamp(x,0.,1.);}
   float bell(float x,float s){float p=x/s;return exp(-p*p);}
@@ -32,7 +35,7 @@ struct Path {
   float rise(float z){return smoothstep(2.5,11.,z)*(.16*sin(z*.42+.4)+.0275*z);}
 
   float open(float at){return smoothstep(0.,1.,(cuts-at)/1.6);}
-  // The stone at this distance: its middle, half its length, and how far its ends have been cut.
+  // The stone this far from where you started: its middle, half its length, and how far its ends have been cut.
   float3 stoneAt(float z){
     float first=1.75,i=floor((z-first)/stone),a=first+i*stone,b=a+stone,gap=.105;
     float near=open(a),far=open(b);
@@ -46,10 +49,11 @@ struct Path {
     return min(max(d.x,d.y),0.)+length(max(d,0.))-corner;
   }
   float map(float3 p){
-    float3 s=stoneAt(p.z);
-    float x=p.x-side(p.z),along=(p.z-s.x)/s.y;
+    float w=p.z+gone;
+    float3 s=stoneAt(w);
+    float x=p.x-side(p.z),along=(w-s.x)/s.y;
     float dome=(1.-min(1.,x*x/(WIDE*WIDE)))*mix(1.,1.-min(1.,along*along),s.z*.55);
-    float2 e=float2(plan(x,p.z,s)+ROUND,abs(p.y-rise(p.z))-THICK*(.62+.48*dome)+ROUND*.55);
+    float2 e=float2(plan(x,w,s)+ROUND,abs(p.y-rise(p.z))-THICK*(.62+.48*dome)+ROUND*.55);
     return min(max(e.x,e.y),0.)+length(max(e,0.))-ROUND*.55;
   }
   float3 normal(float3 p){
@@ -76,17 +80,30 @@ struct Path {
 
   // What is behind it: the haze it stands in, and what the glass throws on the ground.
   float4 ground(float2 at,float down,float fade){
-    float2 h=(at-float2(middle+8.,mix(horizon,feet,.55)))/float2(270.,260.)*(420./focal);
+    float2 h=(at-float2(middle+8.,mix(horizon,feet,.55)))/(float2(270.,260.)*(1.+filled))*(420./focal);
     float haze=pow(max(0.,1.-length(h)),2.2);
     float4 c=light>.5?float4(float3(.75*haze),.75*haze):float4(float3(.42,.50,.62)*.13*haze,0.);
+    // In the dark a little light hangs over the far end, for it to be lost in.
+    if(light<.5){
+      float2 far=(at-float2(middle+focal*.12,horizon+focal*.05))/(focal*float2(.50,.30));
+      c.rgb+=float3(.42,.52,.66)*.10*exp(-dot(far,far))*(1.-filled);
+    }
+    // Once it fills the screen its heat lights the air over it too, so the glow has no top.
+    if(filled*hot>0.){
+      float2 air=(at-float2(middle,horizon+focal*.12))/(focal*float2(.72,at.y<horizon+focal*.12?.42:.60));
+      float glow=filled*hot*smoothstep(3.,16.,front)*exp(-dot(air,air));
+      if(light>.5)c=float4(float3(.95,.52,.30)*glow*.34+c.rgb*(1.-glow*.34),glow*.34+c.a*(1.-glow*.34));
+      else c.rgb+=float3(.40,.105,.035)*glow*.50;
+    }
     if(down<.03)return c;
     float z=(EYE+THICK+.02)/down;
-    if(z>13.)return c;
-    float x=(at.x-middle)/focal*z-side(z),dim=(1.-smoothstep(6.,13.,z))*fade;
+    if(z>13.+8.*filled)return c;
+    float x=(at.x-middle)/focal*z-side(z),dim=(1.-smoothstep(6.+6.*filled,13.+8.*filled,z))*fade;
     if(abs(x)>WIDE+1.4||dim<=0.)return c;
     // Between two stones, both of them light it.
-    float3 s=stoneAt(z);
-    float near=max(0.,min(plan(x,z,s),plan(x,z,stoneAt(z+(z>s.x?stone:-stone)))));
+    float w=z+gone;
+    float3 s=stoneAt(w);
+    float near=max(0.,min(plan(x,w,s),plan(x,w,stoneAt(w+(w>s.x?stone:-stone)))));
     // Light spreads, so on the ground the heat has no edge.
     float h1=front>z-1.2?hot*smoothstep(-1.2,1.4+.2*z,front-z)*.85:0.,spill=exp(-near*5.5)*dim;
     if(light>.5){
@@ -100,7 +117,7 @@ struct Path {
   float4 draw(float2 pixel){
     float2 at=pixel*point;
     float down=(at.y-horizon)/focal,across=(at.x-middle)/focal;
-    float fade=1.-smoothstep(feet-100.*focal/420.,feet,at.y);
+    float fade=mix(1.,low,smoothstep(feet-250.*focal/420.,feet+10.,at.y));
     float4 behind=ground(at,down,fade);
     if(down<.03||fade<=0.)return behind;
     // Where the line of sight comes in over the glass and where it leaves under it: only between them is there any.
@@ -132,7 +149,7 @@ struct Path {
     float fresnel=.035+.965*pow(1.-sat(dot(n,-look)),4.2);
     // Inside, light bends down through it across sheets that run the way you do.
     float3 bent=refract(look,n,1./1.45),in=p+bent*(THICK*1.1/max(.18,-bent.y));
-    float2 inside=float2((in.x-side(in.z))/WIDE,in.z);
+    float2 inside=float2((in.x-side(in.z))/WIDE,in.z+gone);
     float fine=t/focal*1.3;
     float wave=inside.x*1.55+.34*sin(inside.y*.85+time*.22)+.20*sin(inside.y*1.9-time*.17+1.3)+.40*noise(float2(inside.x*1.4,inside.y*.6+time*.04));
     float ribbon=pow(.5+.5*sin(wave*2.3-time*.24),6.)+.55*pow(.5+.5*sin(wave*3.7+time*.19+2.),9.);
@@ -160,16 +177,18 @@ struct Path {
       c=mix(c,lava+lamp*fresnel*float3(1.,.72,.5)*.6,sat(h*1.15));
       c+=float3(1.,.62,.32)*seam*h*.22;
     }
-    c=mix(c,mix(float3(.95),float3(.18),light),contrast*.75*bell(plan(x,p.z,stoneAt(p.z))+.02,.016+fine));
+    c=mix(c,mix(float3(.95),float3(.18),light),contrast*.75*bell(plan(x,p.z+gone,stoneAt(p.z+gone))+.02,.016+fine));
     c+=(hash(pixel)-.5)*.010;
     if(light<.5)c*=mix(.55,1.,exp(-p.z*.045));
-    float a=(1.-smoothstep(9.5,21.,p.z))*fade;
+    // Far off it dissolves into the haze before it could come to an end.
+    float a=(1.-smoothstep(mix(8.,12.,filled),mix(18.,21.,filled),p.z))*fade;
     return float4(clamp(c,0.,1.)*a+behind.rgb*(1.-a),a+behind.a*(1.-a));
   }
 };
 
 fragment float4 pathFragment(float4 position [[position]], constant float *u [[buffer(0)]]) {
-  Path path={u[0],u[1],u[2],u[3],u[4],u[5],u[6],u[7],u[8],u[9],u[10],u[11]};
-  return path.draw(position.xy);
+  Path path={u[0],u[1],u[2],u[3],u[4],u[5],u[6],u[7],u[8],u[9],u[10],u[11],u[12],u[13],u[14]};
+  // A wide soft glow would show its steps in 8 bits.
+  return path.draw(position.xy)+(path.hash(position.xy+.5)-.5)/255.;
 }
 """

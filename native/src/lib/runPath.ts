@@ -44,6 +44,9 @@ export function pathStage(width: number, from: number, to: number): PathStage {
   return { horizon, feet, focal: Math.max(80, Math.min(width, ((feet - horizon) * 420) / 458)) };
 }
 
+/** Once the run starts: opened out past the screen, so the path runs in at its bottom edge and out at its top. */
+export const openStage = (height: number): PathStage => ({ horizon: height * -0.066, feet: height * 1.2, focal: height * 0.55 });
+
 /**
  * How far down the screen the words beside the path stand: level with the
  * first stone, or with larger text (`text`, 1 at iOS's own size) further along,

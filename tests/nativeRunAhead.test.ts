@@ -195,14 +195,23 @@ describe('starting', () => {
 
   it('sends heat along the path while the run comes in over it, then lets the path go', async () => {
     await show();
+    const [horizon, feet, focal, under] = glass!.stage;
+    expect(feet).toBeLessThan(912);
+    expect(under).toBeLessThan(0.5);
     running = true;
     await show();
     expect(glass!.heat).toBe(2);
+    // It opens out past both ends of the screen, with nothing of it held back.
+    expect(horizon).toBeGreaterThan(0);
+    expect(glass!.stage[0]).toBeLessThan(0);
+    expect(glass!.stage[1]).toBeGreaterThan(912);
+    expect(glass!.stage[2]).toBeGreaterThan(focal!);
+    expect(glass!.stage[3]).toBe(1);
     expect(host.textContent).toContain('The run');
     expect(find('Start run')).toBeUndefined();
     await later(1000);
     expect(host.querySelector('[data-path]')).not.toBeNull();
-    await later(800);
+    await later(1000);
     expect(host.querySelector('[data-path]')).toBeNull();
     expect(host.textContent).toContain('The run');
   });

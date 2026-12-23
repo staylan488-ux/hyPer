@@ -25,7 +25,8 @@ final class HyperPathView: LiveGlassView {
   var cut = 0
   /// 0 cold, 1 still warm underfoot from a run that was interrupted, 2 the run has started: heat runs off along it.
   var heat = 0
-  /// The horizon and where it fades out underfoot, from the top, and how near things look: all in points.
+  /// The horizon and where it dims underfoot, from the top, and how near things look, all in points; then how
+  /// much of it still shows past there.
   var stage: [Double] = []
 
   private static let shared = GlassPen("path", source: pathSource, vertex: "pathVertex", fragment: "pathFragment")
@@ -34,10 +35,18 @@ final class HyperPathView: LiveGlassView {
   private var cuts = -1.0, front = 0.0, hot = 0.0
   /// Seconds since the heat set off.
   private var away = 0.0
-  private var place: SIMD3<Double>?
+  /// Where it stands, and where it stood when the run started: from there it opens out to the new stage.
+  private var place: SIMD4<Double>?, left: SIMD4<Double>?
+  /// How far the run has carried you along it.
+  private var gone = 0.0
 
   /// The path is out of sight past here, so the cuts and the heat need go no further.
   private static let far = 24.0
+
+  private static func ease(_ x: Double) -> Double {
+    let t = min(1, max(0, x))
+    return t * t * t * (t * (t * 6 - 15) + 10)
+  }
 
   override var pen: GlassPen? { loaded }
   override var resting: Float { 30 }
@@ -47,14 +56,15 @@ final class HyperPathView: LiveGlassView {
   }
 
   override func frame(_ dt: Double, still: Bool, size: CGSize) -> (moving: Bool, draw: (CAMetalLayer) -> Void)? {
-    guard let pen = loaded, stage.count == 3, stone.isFinite, stone > 0.2 else { return nil }
-    let stand = SIMD3(stage[0], stage[1], stage[2])
+    guard let pen = loaded, stage.count == 4, stone.isFinite, stone > 0.2 else { return nil }
+    let stand = SIMD4(stage[0], stage[1], stage[2], stage[3])
     // A cut is wide open this far behind the last of them.
     let reach = cut == 1 ? Self.far : cut == 2 ? 1.75 + stone + 1.6 : -1
     var length = long ?? stone, at = place ?? stand
     var moving = false
     if still {
       (length, speed, cuts, at) = (stone, 0, reach, stand)
+      (left, gone) = (nil, 0)
       (hot, front, away) = heat == 2 ? (1, 60, 0) : heat == 1 ? (0.85, 2.15, 0) : (0, 0, 0)
     } else if dt > 0 {
       // Small steps keep the spring steady when a frame comes late.
@@ -66,26 +76,38 @@ final class HyperPathView: LiveGlassView {
         if cuts < reach { cuts = min(reach, cuts + (8 + 2.4 * max(0, cuts)) * h) } else { cuts = max(reach, cuts - (12 + 3 * max(0, cuts)) * h) }
         if heat == 2 {
           away += h
-          front = min(60, front + (2.5 + 40 * pow(away, 1.1)) * h)
+          front = min(60, front + (2.2 + 27 * pow(away, 1.15)) * h)
+          gone += 2.7 * Self.ease(away / 1.3) * h
         }
       }
       if heat != 2 {
-        away = 0
+        (left, away, gone) = (nil, 0, 0)
         // It is there from the start, or it cools where it lies.
         if heat == 1 { front = 2.15 } else if hot < 0.01 { front = 0 }
       }
       let warm = heat == 2 ? 1 : heat == 1 ? 0.85 : 0
       hot += (warm - hot) * (1 - exp(-dt * (heat == 2 ? 14 : 5)))
-      at += (stand - at) * (1 - exp(-dt * 11))
+      if heat == 2 {
+        // Underfoot comes up first, so no edge is left where the words were.
+        let from = left ?? at
+        left = from
+        at = from + (stand - from) * Self.ease(away / 1.15)
+        at.w = from.w + (stand.w - from.w) * Self.ease(away / 0.4)
+      } else {
+        at += (stand - at) * (1 - exp(-dt * 11))
+      }
       if Swift.abs(stone - length) + Swift.abs(speed) * 0.1 < 0.002 { (length, speed) = (stone, 0) } else { moving = true }
       if Swift.abs(warm - hot) < 0.004 { hot = warm } else { moving = true }
       let shift = stand - at
       if max(Swift.abs(shift.x), Swift.abs(shift.y), Swift.abs(shift.z)) < 0.2 { at = stand } else { moving = true }
-      if cuts != reach || (heat == 2 && front < 60) { moving = true }
+      if cuts != reach || heat == 2 { moving = true }
     }
     (long, place) = (length, at)
+    let filled = heat != 2 ? 0 : still ? 1 : Self.ease(away / 1.15)
     let uniforms = [
-      1 / Double(traitCollection.displayScale), Double(bounds.width) / 2, at.x, at.z, at.y, clock, light ? 1 : 0, contrast ? 1 : 0, length, cuts, front, hot,
+      1 / Double(traitCollection.displayScale), Double(bounds.width) / 2, at.x, at.z, at.y, clock, light ? 1 : 0, contrast ? 1 : 0, length,
+      // Cut all the way to where it is lost from sight, however far you have come.
+      cut == 1 ? cuts + gone : cuts, front, hot, gone, filled, at.w,
     ].map { Float($0) }
     return (moving, { layer in
       pen.paint(layer) { encoder in

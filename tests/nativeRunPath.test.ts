@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { besidePath, pathEdge, pathOf, pathStage, SPLIT_CHOICES, splitLine, stoneLength } from '../native/src/lib/runPath';
+import { besidePath, openStage, pathEdge, pathOf, pathStage, SPLIT_CHOICES, splitLine, stoneLength } from '../native/src/lib/runPath';
 import { AUTO_LAP_OPTIONS } from '@/lib/runDisplay';
 
 // The run ahead as a path of glass (native/src/lib/runPath.ts): what each
@@ -54,6 +54,15 @@ describe('where it stands', () => {
       expect(horizon).toBeLessThan(feet);
       expect(feet).toBeGreaterThanOrEqual(to);
       expect(focal).toBeLessThanOrEqual(width);
+    }
+  });
+
+  it('opens out past the bottom and the top of the screen once the run starts', () => {
+    for (const [width, height, from, to] of [[375, 667, 170, 540], [402, 874, 190, 725], [420, 912, 196, 760]] as const) {
+      const before = pathStage(width, from, to), open = openStage(height);
+      expect(open.horizon).toBeLessThan(0);
+      expect(open.feet).toBeGreaterThan(height);
+      expect(open.focal).toBeGreaterThan(before.focal * 0.95);
     }
   });
 

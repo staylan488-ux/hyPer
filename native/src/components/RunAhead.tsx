@@ -11,7 +11,7 @@ import { speak, useAnnounce, useLargeText, useReduceMotion, useScreenReader } fr
 import { presentChoices } from '~/lib/choices';
 import { haptics } from '~/lib/haptics';
 import { useLastRunDistance } from '~/lib/lastRun';
-import { besidePath, MODE_LINE, pathEdge, pathOf, pathStage, SPLIT_CHOICES, splitLine } from '~/lib/runPath';
+import { besidePath, MODE_LINE, openStage, pathEdge, pathOf, pathStage, SPLIT_CHOICES, splitLine } from '~/lib/runPath';
 import type { RunSetup, RunTracker } from '~/lib/runSetup';
 import { restingFigure, space, useBlanc, useBlancTheme } from '~/theme/blanc';
 
@@ -28,13 +28,16 @@ const GUTTER = space.gutter;
 const fill = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
 const appear = FadeIn.duration(170).reduceMotion(ReduceMotion.Never);
 const leave = FadeOut.duration(220).reduceMotion(ReduceMotion.Never);
-/** The heat has run out of sight by now, and the run's own numbers take over. */
-const HANDOVER = 1050, HANDOVER_FADE = 480;
+/** The path fills the screen and the heat has run out of sight by now, and the run's own numbers take over. */
+const HANDOVER = 1250, HANDOVER_FADE = 480;
+/** How much of the path still shows behind the choices and Start, so it runs on under them instead of ending. */
+const UNDERFOOT = 0.28;
 
 /**
  * Before a run: the way ahead as a path of glass. It is whole for a long run
- * and cut into stones for splits, each as long as its split. Starting sends
- * heat along it while the run, which has already begun, comes in over it.
+ * and cut into stones for splits, each as long as its split. Starting opens it
+ * out to the whole screen and sends heat along it while the run, which has
+ * already begun, comes in over it.
  */
 export function RunAhead({ tracker, setup, running, children }: {
   tracker: RunTracker;
@@ -43,7 +46,7 @@ export function RunAhead({ tracker, setup, running, children }: {
   /** The run under way. */
   children: ReactNode;
 }) {
-  const c = useBlanc();
+  const { c, contrast } = useBlancTheme();
   const large = useLargeText(), still = useReduceMotion(), reader = useScreenReader();
   // With nothing to watch, the run's numbers come at once.
   const quick = large || still || reader;
@@ -64,10 +67,12 @@ export function RunAhead({ tracker, setup, running, children }: {
   const bar = insets.top + 56;
   const [head, setHead] = useState(92), [foot, setFoot] = useState(insets.bottom + 126);
   const stage = pathStage(width, bar + head, height - foot);
+  const started = running && !quick;
+  const at = started ? openStage(height) : stage;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.ground }}>
-      {gone || large ? null : <Path setup={setup} resumable={tracker.resumable} running={running && !quick} style={{ position: 'absolute', left: 0, top: bar, width, height: height - bar }} stage={[stage.horizon - bar, stage.feet - bar, stage.focal]} />}
+      {gone || large ? null : <Path setup={setup} resumable={tracker.resumable} running={started} style={fill} stage={[at.horizon, at.feet, at.focal, started ? 1 : contrast ? 0 : UNDERFOOT]} />}
       {running ? (
         <Animated.View key="run" entering={quick ? comeIn.now : comeIn.after} style={fill}>{children}</Animated.View>
       ) : (
@@ -78,7 +83,7 @@ export function RunAhead({ tracker, setup, running, children }: {
           {large ? (
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ paddingBottom: 24 }}>
               <Head tracker={tracker} setup={setup} />
-              <Path setup={setup} resumable={tracker.resumable} running={false} style={{ width, height: 250, marginVertical: 12 }} stage={[20, 246, Math.min(width, 205)]} />
+              <Path setup={setup} resumable={tracker.resumable} running={false} style={{ width, height: 250, marginVertical: 12 }} stage={[20, 246, Math.min(width, 205), 0]} />
               {tracker.resumable ? null : <View style={{ paddingHorizontal: GUTTER, gap: 16 }}><Beside setup={setup} />{setup.mode === 'intervals' ? <Choices setup={setup} /> : null}</View>}
             </ScrollView>
           ) : (
