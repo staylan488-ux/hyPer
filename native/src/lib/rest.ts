@@ -67,7 +67,11 @@ type RestState = {
 
 export const useRestStore = create<RestState>(() => ({ session: null, prefs: {}, chosen: null }));
 
+// The original deadline keeps ticking while the last skip is reversible.
+let skippedRest: RestTimerSession | null = null;
+
 function commit(session: RestTimerSession | null) {
+  skippedRest = null;
   if (session) saveRestTimerSession(session);
   else clearRestTimerSession();
   useRestStore.setState({ session });
@@ -141,6 +145,21 @@ export function adjustRest(seconds: number) {
   if (next && next !== session) commit(next);
 }
 
+/** Follow the optimistic skip and its final result from either workout screen. */
+export function syncSkipRest(workoutId: string, suspend: boolean) {
+  if (!adaptive || useAppStore.getState().currentWorkout?.id !== workoutId) return;
+  const { session } = useRestStore.getState();
+  const next = liveSessionModel()?.current;
+  if (suspend && !next && session?.workoutId === workoutId && session.status !== 'completed') {
+    commit(null);
+    skippedRest = session;
+  } else if (!suspend && next && !session && skippedRest?.workoutId === workoutId) {
+    const restored = syncRestTimerSession(skippedRest);
+    skippedRest = null;
+    if (restored.status !== 'completed') commit({ ...restored, nextUpLabel: nextUpLabel() });
+  }
+}
+
 /** Ends the rest now: End rest, or the workout finishing. */
 export function stopRest() {
   commit(null);
@@ -188,8 +207,11 @@ function catchUpRestTaps() {
   const taps = pendingRestTaps();
   if (taps.controls.length === 0) return;
   const { session } = useRestStore.getState();
-  const next = applyRestControls(session, taps.controls);
-  if (next !== session) commit(next);
+  if (skippedRest && !session) skippedRest = applyRestControls(skippedRest, taps.controls);
+  else {
+    const next = applyRestControls(session, taps.controls);
+    if (next !== session) commit(next);
+  }
   taps.applied();
 }
 
@@ -257,7 +279,7 @@ export function useRestLifecycle() {
     sync(useRestStore.getState().session);
     const unsubscribe = useRestStore.subscribe((state) => sync(state.session));
 
-    const dropRest = () => useRestStore.setState({ session: null });
+    const dropRest = () => { skippedRest = null; useRestStore.setState({ session: null }); };
     const stopWorkoutWatch = watchRestTimerWorkoutEnd(useAppStore, dropRest);
     const stopSignOutWatch = watchRestTimerSignOut(useAuthStore, dropRest);
 

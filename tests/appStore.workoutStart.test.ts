@@ -1,19 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Workout } from '@/types';
+import type { FlexiblePlanItem, Workout } from '@/types';
 
 type Result = { data: unknown; error: unknown };
 const backend = vi.hoisted(() => {
   const queues = new Map<string, Array<() => Promise<Result>>>();
   const writes: string[] = [];
+  const reads: string[] = [];
+  const inserted: Record<string, unknown> = {};
   const client = {
     auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: 'user-1' } } }, error: null })) },
     from: (table: string) => {
+      reads.push(table);
       let result: Promise<Result> | undefined;
       const settle = () => result ??= queues.get(table)?.shift()?.() ?? Promise.resolve({ data: null, error: null });
       const query: Record<string, unknown> = {};
       for (const method of ['select', 'eq', 'order', 'limit', 'insert', 'delete']) {
-        query[method] = () => { if (method === 'insert' || method === 'delete') writes.push(`${table}.${method}`); return query; };
+        query[method] = (value: unknown) => {
+          if (method === 'insert' || method === 'delete') writes.push(`${table}.${method}`);
+          if (method === 'insert') inserted[table] = value;
+          return query;
+        };
       }
       query.single = settle;
       query.maybeSingle = settle;
@@ -21,7 +28,7 @@ const backend = vi.hoisted(() => {
       return query;
     },
   };
-  return { queues, writes, client };
+  return { queues, writes, reads, inserted, client };
 });
 vi.mock('@/lib/supabase', () => ({ supabase: backend.client }));
 
@@ -48,6 +55,7 @@ beforeEach(() => {
   resetAppData();
   backend.queues.clear();
   backend.writes.length = 0;
+  backend.reads.length = 0;
   backend.client.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } }, error: null });
 });
 
@@ -116,5 +124,79 @@ describe('all workout Start routes coordinate', () => {
     releaseOld({ data: null, error: null });
     expect(await oldResult).toBeInstanceOf(Error);
     expect(useAppStore.getState().currentWorkout).toEqual(nextWorkout);
+  });
+});
+
+describe('starting a program day changed before it started', () => {
+  const started = { ...workout, split_day_id: 'split-day-1' };
+  const item = (exercise_id: string, order: number, more: Partial<FlexiblePlanItem> = {}): FlexiblePlanItem => ({
+    exercise_id, exercise_name: exercise_id, order, target_sets: 2, target_reps_min: 8, target_reps_max: 10, notes: null, hidden: false, superset_group_id: null, ...more,
+  });
+  const items = [item('row', 0), item('bench', 1, { skipped: true })];
+
+  it('saves its sets and its own plan together, and never reads the program day', async () => {
+    const saved = { id: 'plan-1', workout_id: started.id, day_label: 'Workout', items };
+    answer('workouts', null);
+    answer('workouts', started);
+    answer('sets', []);
+    answer('workout_day_plans', saved);
+    expect(await useAppStore.getState().startWorkout('split-day-1', items)).toEqual(started);
+    expect(backend.writes).toEqual(['workouts.insert', 'workout_day_plans.insert', 'sets.insert']);
+    expect(backend.reads).not.toContain('split_exercises');
+    expect(backend.inserted.sets).toEqual([
+      ...[1, 2].map((set_number) => expect.objectContaining({ exercise_id: 'row', set_number })),
+      ...[1, 2].map((set_number) => expect.objectContaining({ exercise_id: 'bench', set_number })),
+    ]);
+    expect(backend.inserted.workout_day_plans).toMatchObject({ workout_id: started.id, items: [{ exercise_id: 'row' }, { exercise_id: 'bench', skipped: true }] });
+    expect(useAppStore.getState().currentWorkoutDayPlan?.items.map((entry) => [entry.exercise_id, Boolean(entry.skipped)])).toEqual([['row', false], ['bench', true]]);
+  });
+
+  it('waits for the customized plan before creating sets and acknowledges only the created workout', async () => {
+    answer('workouts', null);
+    answer('workouts', started);
+    const release = hold('workout_day_plans');
+    answer('sets', []);
+    const created = vi.fn();
+    const starting = useAppStore.getState().startWorkout('split-day-1', [...items, items[0]], created);
+    await flush();
+    expect(backend.writes).toEqual(['workouts.insert', 'workout_day_plans.insert']);
+    expect(created).not.toHaveBeenCalled();
+    release({ data: { ...plan, items }, error: null });
+    await starting;
+    expect(created).toHaveBeenCalledWith(started.id);
+    expect(backend.inserted.sets).toHaveLength(4);
+    expect(useAppStore.getState().currentWorkoutDayPlan?.items).toHaveLength(2);
+  });
+
+  it('never consumes a local plan when resuming another device’s session', async () => {
+    const created = vi.fn();
+    answer('workouts', { ...started, created_at: new Date().toISOString(), sets: [{ id: 'saved' }] });
+    await useAppStore.getState().startWorkout('split-day-1', items, created);
+    expect(created).not.toHaveBeenCalled();
+    expect(backend.writes).toEqual([]);
+  });
+
+  it('leaves no workout behind when the changes cannot be saved', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    answer('workouts', null);
+    answer('workouts', started);
+    answer('sets', []);
+    answer('workout_day_plans', null, new Error('offline'));
+    await expect(useAppStore.getState().startWorkout('split-day-1', items)).rejects.toThrow();
+    expect(backend.writes).toContain('workouts.delete');
+    expect(backend.writes).not.toContain('sets.insert');
+    expect(useAppStore.getState().currentWorkout).toBeNull();
+    quiet.mockRestore();
+  });
+
+  it('starts from the program day, with no plan of its own, when nothing was changed', async () => {
+    answer('workouts', null);
+    answer('workouts', started);
+    answer('split_exercises', [{ exercise_id: 'bench', target_sets: 1 }]);
+    answer('sets', []);
+    await useAppStore.getState().startWorkout('split-day-1');
+    expect(backend.reads).toContain('split_exercises');
+    expect(backend.writes).toEqual(['workouts.insert', 'sets.insert']);
+    expect(useAppStore.getState().currentWorkoutDayPlan).toBeNull();
   });
 });

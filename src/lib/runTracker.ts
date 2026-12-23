@@ -172,6 +172,8 @@ interface SpeedObservation {
 
 export interface TrackerState {
   status: 'running' | 'finished';
+  /** The recorder supplies this at Start. Unattributed legacy snapshots are never claimed. */
+  ownerId?: string;
   // stable per-run id: keeps segment external_ids identical across save retries
   runId: string;
   config: TrackerConfig;
@@ -1060,6 +1062,11 @@ export function currentLapAveragePaceSecPerMile(
 
 export interface FinishedRun {
   runId: string;
+  ownerId?: string;
+  /** A GPS activity awaiting its splits. Retry and Discard both target this exact row. */
+  pendingActivityId?: string;
+  /** Covers an interruption between the first insert and receiving its ID. */
+  saveAttempted?: boolean;
   mode: RunMode;
   startedAtMs: number;
   endedAtMs: number;
@@ -1135,6 +1142,7 @@ export function finishTracker(
 
   return {
     runId: state.runId,
+    ownerId: state.ownerId,
     mode: state.config.mode,
     startedAtMs: state.startedAtMs,
     endedAtMs: end,
@@ -1242,6 +1250,7 @@ interface FinishedRunSnapshot {
 
 interface TrackerTraceSnapshot {
   version: 1;
+  ownerId?: string;
   runId: string;
   savedAtMs: number;
   trace: GpsTracePoint[];
@@ -1282,14 +1291,62 @@ export function serializeTrackerTrace(
   runId: string,
   nowMs: number,
   trace: GpsTracePoint[],
+  ownerId?: string,
 ): string {
   const snapshot: TrackerTraceSnapshot = {
     version: 1,
+    ownerId,
     runId,
     savedAtMs: nowMs,
     trace: boundedTrace(trace),
   };
   return JSON.stringify(snapshot);
+}
+
+// Keep the existing keys and single-snapshot format. On a shared phone,
+// preserve other accounts' unexpired records beside this one. A legacy
+// record without an owner stays isolated until it ages out.
+type RunSnapshot = TrackerSnapshot | FinishedRunSnapshot | TrackerTraceSnapshot;
+const payload = (entry: RunSnapshot) => 'state' in entry ? entry.state : 'finishedRun' in entry ? entry.finishedRun : entry;
+
+function snapshots(raw: string | null): RunSnapshot[] {
+  if (!raw) return [];
+  try {
+    const value = JSON.parse(raw);
+    return (Array.isArray(value) ? value : [value]).filter((entry) =>
+      entry && typeof entry === 'object' && Number.isFinite(entry.savedAtMs) && typeof payload(entry)?.runId === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function ownedRunSnapshot(raw: string | null, ownerId: string): string | null {
+  if (!ownerId) return null;
+  const found = snapshots(raw).find((entry) => payload(entry).ownerId === ownerId);
+  return found ? JSON.stringify(found) : null;
+}
+
+export function hasOtherRunInProgress(raw: string | null, ownerId: string, now: number): boolean {
+  return snapshots(raw).some((entry) => 'state' in entry && entry.state.ownerId !== ownerId
+    && entry.state.status === 'running' && now - entry.savedAtMs <= RUN_TRACKER_RESUME_MAX_AGE_MS);
+}
+
+/** Change only this account's run, never a different run from a stale screen. */
+export function replaceRunSnapshot(raw: string | null, ownerId: string, runId: string, next: string | null, now: number): string | null {
+  const records = snapshots(raw);
+  const kept = records.filter((entry) => {
+    const age = entry.version === 2 ? FINISHED_RUN_RECOVERY_MAX_AGE_MS : RUN_TRACKER_RESUME_MAX_AGE_MS;
+    if (now - entry.savedAtMs > age) return false;
+    if (payload(entry).ownerId !== ownerId) return true;
+    if (payload(entry).runId !== runId) throw new Error('The run on this phone changed.');
+    return false;
+  });
+  if (next) {
+    const [record] = snapshots(next);
+    if (!ownerId || !record || payload(record).ownerId !== ownerId || payload(record).runId !== runId) throw new Error('The run does not belong to this account.');
+    kept.push(record);
+  }
+  return kept.length === 0 ? null : JSON.stringify(kept.length === 1 ? kept[0] : kept);
 }
 
 export function restoreTracker(

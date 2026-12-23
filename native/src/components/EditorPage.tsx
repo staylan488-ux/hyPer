@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { adaptive } from '~/lib/adaptive';
 
@@ -10,12 +11,16 @@ const InEditor = createContext(false);
 export const isEditorPage = (route: string) => adaptive && routes.has(route);
 export const useEditorPage = () => useContext(InEditor);
 
-export function EditorPage({ children }: { children: ReactNode }) {
+/** `over`: shown over a full-screen page, where SafeAreaView finds no edges to keep clear of. */
+export function EditorPage({ over, children }: { over?: boolean; children: ReactNode }) {
+  const { top } = useSafeAreaInsets();
   return (
     <InEditor value>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
-        {children}
-      </SafeAreaView>
+      {over ? <View style={{ flex: 1, paddingTop: top }}>{children}</View> : (
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
+          {children}
+        </SafeAreaView>
+      )}
     </InEditor>
   );
 }

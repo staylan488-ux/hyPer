@@ -21,14 +21,10 @@ import { GlassButton } from '~/components/GlassButton';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { targetsLine } from '~/lib/program';
+import { targetWords } from '~/lib/programTargets';
 import { useBlanc } from '~/theme/blanc';
 
 type Item = { id: string; title: string; line: string; spoken: string };
-
-/** "3 × 8–12" or "2–4 × 8–12" as VoiceOver should say it: "3 sets of 8 to 12 reps". */
-function spokenTargets(line: string): string {
-  return speak(`${line.replace(/^(\S+)(?: sets)? × /, (_match, sets: string) => `${sets} ${sets === '1' ? 'set' : 'sets'} of `)} reps`);
-}
 
 /**
  * The program's days, or one day's exercises, dragged by iOS's own list
@@ -49,7 +45,7 @@ export default function ProgramReorderSheet() {
           id: block[0].id,
           title,
           line: block.length > 1 ? 'Superset' : targetsLine(block[0]),
-          spoken: block.length > 1 ? `Superset, ${block.map((exercise) => exercise.exercise.name).join(' and ')}` : `${title}, ${spokenTargets(targetsLine(block[0]))}`,
+          spoken: block.length > 1 ? `Superset, ${block.map((exercise) => exercise.exercise.name).join(' and ')}` : `${title}, ${speak(targetWords(targetsLine(block[0]), true))}`,
         };
       })
     : (draft?.days ?? []).map((entry, index) => ({

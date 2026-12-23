@@ -18,7 +18,8 @@ import * as format from '../native/src/lib/format';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// History's day list (native/src/app/(tabs)/train/history.tsx) draws a
+// History's day list (native/src/app/(tabs)/train/history.tsx, in the old
+// layout and in a binary without the shelves' glass) draws a
 // strength session's sets as the tally, finished or running, in place of an
 // "N of M sets" line. The running one's next set is its stroke in the live
 // red, as on Train and Today, and its state stays in words: "12:23 AM · In
@@ -114,8 +115,8 @@ async function open() {
     '@/lib/workoutSessions': workoutSessions,
     '@/stores/appStore': { useAppStore: Object.assign(create(() => ({ whoopConnection: null })), { getState: () => ({ fetchWhoopConnection: vi.fn() }) }) },
     '~/components/BlancText': { BlancText: Box },
+    '~/components/HistoryShelves': { HistoryShelves: Empty },
     '~/components/Label': { Label: Box },
-    '~/components/HoldMenu': { showActionSheet: vi.fn() },
     '~/components/MonthCalendar': { MonthCalendar },
     '~/components/Row': { Hairline: Empty, Row },
     '~/components/Section': { Section: Box },
@@ -124,16 +125,13 @@ async function open() {
     '~/components/Tally': { Tally },
     '~/lib/accessibility': { ...silentAccessibility, useLargeText: () => large },
     '~/lib/accountData': accountData,
+    '~/lib/adaptive': { adaptive: false },
     '~/lib/format': format,
     '~/lib/haptics': { haptics },
     '~/lib/history': {
-      confirmDeleteActivity: vi.fn(),
-      confirmDeleteWorkout: vi.fn(),
       followToday: () => true,
       loadHistoryMonth: vi.fn(),
-      mergeActivities: vi.fn(),
       selectHistoryDay: vi.fn(),
-      syncActivities: vi.fn(),
       useHistoryStore: create(() => ({
         month: new Date('2026-11-01T00:00:00'),
         day,
@@ -144,6 +142,11 @@ async function open() {
       })),
       workoutsOnDay: (workouts: unknown[]) => workouts,
     },
+    '~/lib/historyActions': {
+      activityActions: () => ({ open: vi.fn(), remove: vi.fn(), merge: null, menu: [] }),
+      useWhoopSync: () => ({ syncing: false, sync: vi.fn() }),
+      workoutActions: () => ({ open: vi.fn(), remove: vi.fn(), menu: [] }),
+    },
     '~/lib/historyDay': {
       dayEntries: (workouts: unknown[]) => workouts.map((workout) => ({ kind: 'workout', workout })),
     },
@@ -151,6 +154,7 @@ async function open() {
     '~/lib/session': { useSessionModel: () => session },
     '~/platform/previewFlag': { isPreviewActive: () => false },
     '~/theme/blanc': { useBlanc: () => ({ live: 'live' }) },
+    '../../../../modules/hyper-glass-field': { HyperShelfView: null },
   });
   await act(async () => {
     root.render(createElement(HistoryScreen));

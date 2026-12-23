@@ -11,6 +11,7 @@ import type {
   Workout,
   WorkoutSet,
   MacroTarget,
+  MuscleGroup,
   MuscleVolume,
   Food,
   ActivitySession,
@@ -184,9 +185,14 @@ function buildPreviewData(): PreviewData {
   const macroTarget: MacroTarget = { id: 'mt1', user_id: PREVIEW_USER_ID, calories: 2600, protein: 190, carbs: 280, fat: 80 };
 
   /* ── This week's volume, part way through the week ── */
+  const bench = { last_set_at: iso(sessionMinutesAgo(10)), movements: [exBench.name, exIncline.name] };
+  const row = { last_set_at: iso(sessionMinutesAgo(3)), movements: [exRow.name] };
+  const trainedBy: Partial<Record<MuscleGroup, Pick<MuscleVolume, 'last_set_at' | 'movements'>>> = {
+    chest: bench, front_delts: bench, triceps: bench, back: row, biceps: row,
+  };
   const weeklyVolume: MuscleVolume[] = ([
     ['chest', 6], ['back', 7], ['front_delts', 3], ['side_delts', 4], ['triceps', 3], ['biceps', 3.5], ['quads', 4], ['glutes', 2], ['hamstrings', 2],
-  ] as const).map(([muscle_group, weekly_sets]) => ({ muscle_group, weekly_sets }));
+  ] as const).map(([muscle_group, weekly_sets]) => ({ muscle_group, weekly_sets, ...trainedBy[muscle_group] }));
 
   /* ── Foods + today's nutrition log ── */
   const food = (id: string, name: string, cal: number, p: number, c: number, f: number, size: number, unit: string, source: Food['source'] = 'usda'): Food =>

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 import { create } from 'zustand';
 
+import * as libDates from '@/lib/dates';
 import * as fuelSummary from '@/lib/fuelSummary';
 import * as muscleProgress from '@/lib/muscleProgress';
 import * as muscleVolume from '@/lib/muscleVolume';
@@ -14,7 +15,10 @@ import * as nutritionRange from '@/lib/nutritionRange';
 import * as weeklyVolume from '@/lib/weeklyVolume';
 import * as workoutSessions from '@/lib/workoutSessions';
 import type { MuscleVolume, Split, SplitDay } from '@/types';
+import * as anatomy from '../native/src/lib/anatomy';
+import * as bodyGlass from '../native/src/lib/bodyGlass';
 import { formatMinutes } from '../native/src/lib/format';
+import * as orbDays from '../native/src/lib/orbDays';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { nativeGestures } from './helpers/nativeGestures';
 import { silentAccessibility } from './helpers/silentAccessibility';
@@ -43,6 +47,7 @@ const View = ({
   accessibilityLabel,
   accessibilityRole,
   accessibilityValue,
+  accessibilityActions,
   onAccessibilityAction,
   onLayout,
 }: PropsWithChildren<{
@@ -50,6 +55,7 @@ const View = ({
   accessibilityLabel?: string;
   accessibilityRole?: string;
   accessibilityValue?: { text?: string };
+  accessibilityActions?: Array<{ name: string; label?: string }>;
   onAccessibilityAction?: AccessibilityAction;
   onLayout?: (event: { nativeEvent: { layout: { width: number; height: number } } }) => void;
 }>) => {
@@ -68,6 +74,7 @@ const View = ({
       ...(accessibilityLabel !== undefined ? { 'aria-label': accessibilityLabel } : null),
       ...(accessibilityRole !== undefined ? { 'data-role': accessibilityRole } : null),
       ...(accessibilityValue?.text !== undefined ? { 'data-value': accessibilityValue.text } : null),
+      ...(accessibilityActions !== undefined ? { 'data-actions': accessibilityActions.map((a) => `${a.name}:${a.label ?? ''}`).join(',') } : null),
       ref: (element: Element | null) => {
         if (element && onAccessibilityAction) actions.set(element, onAccessibilityAction);
       },
@@ -112,14 +119,20 @@ const palette = { label: 'label', graphite: 'graphite', ink: 'ink', mark: 'mark'
 let pull: () => void;
 let nutritionLoading = false;
 let nutritionError: string | null = null;
+let nutritionFirstKey: string | null | undefined = undefined;
+let nutritionLastKey: string | null | undefined = undefined;
 let nutritionMounts = 0;
 const nutritionRefetch = vi.fn<() => Promise<void>>(async () => {});
 const fetchTrainingHours = vi.fn();
 const calculateWeeklyVolume = vi.fn();
+const announced = vi.fn();
+const hapticSelect = vi.fn();
+let lastBodyPress: ((event: { nativeEvent: { locationX: number; locationY: number } }) => void) | null = null;
 // The store's never-read list; resetAppData puts this same array back.
 const initialAppData = { weeklyVolume: [] as MuscleVolume[] };
 const appStore = create(() => ({
   weeklyVolume: initialAppData.weeklyVolume,
+  historyRevision: 0,
   activeSplit: null as Split | null,
   workoutMode: 'split' as 'split' | 'flexible',
   macroTarget: null as { calories: number; protein: number } | null,
@@ -137,6 +150,10 @@ const readUsualWeek = vi.fn<(userId: string, dayKey: string) => Promise<UsualWee
 
 // The account's day, which the midnight refresh moves on.
 const accountDay = create(() => ({ dayKey: dates.format(new Date(), 'yyyy-MM-dd') }));
+const workoutsRevision = create<{ revision: number; bump: () => void }>((set) => ({
+  revision: 0,
+  bump: () => set((state) => ({ revision: state.revision + 1 })),
+}));
 
 // Eight weeks with 90 minutes this week.
 const trained = () => workoutSessions.buildWeeklyTrainingHours([
@@ -159,16 +176,60 @@ const weekBefore = (eaten: Record<number, number>, today = accountDay.getState()
 let root: Root;
 let host: HTMLDivElement;
 const shown = () => host.textContent ?? '';
+const push = vi.fn();
+let params: { muscle?: string } = {};
+/** The next screen `open` shows. */
+let page = 'app/(tabs)/today/progress.tsx';
+/** What the glass body was last told to show. */
+let body: { shares: number[]; warmth: number[]; chosen: number; active: boolean } | null = null;
+/** What the row of days was last told to show. */
+let orbs: { levels: number[]; lit: number[]; over: number[]; chosen: number; active: boolean } | null = null;
+let olderBinary = false;
+/** The real choosing, from the flat figure's file. */
+const figure = () => loadNativeModule<{ choosing: unknown }>('components/MuscleFigure.tsx', {
+  'react-native': {}, 'react-native-svg': {}, '@/lib/maquette': {}, '@/lib/muscleProgress': muscleProgress, '@/lib/muscleVolume': muscleVolume,
+  '~/lib/anatomy': anatomy, '~/lib/accessibility': silentAccessibility, '~/theme/blanc': {}, '~/theme/muscleTones': {}, './BlancText': {},
+});
 
-async function open(options: { compile?: boolean } = {}) {
-  const { default: ProgressScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/today/progress.tsx', {
+/** Shared loaded instances across open() calls when testing cross-screen caching. */
+let sharedModules: { weekMuscles?: Record<string, unknown>; trainingHours?: Record<string, unknown>; charts?: Record<string, unknown> } | null = null;
+
+async function open({ adaptive = false, reuseCache = false, ...options }: { compile?: boolean; adaptive?: boolean; reuseCache?: boolean } = {}) {
+  const dependencies: Record<string, unknown> = {
     'date-fns': dates,
-    'expo-router': { router: { navigate: noop }, Stack: { Screen: Empty } },
+    'expo-router': { router: { navigate: noop, push }, Stack: { Screen: Empty }, useIsFocused: () => true, useLocalSearchParams: () => params },
     'expo-symbols': { SymbolView: Empty },
     'react-native': {
       ActivityIndicator: Spinner,
-      Pressable: ({ children, onPress, accessibilityLabel }: { children: ReactNode | ((state: { pressed: boolean }) => ReactNode); onPress?: () => void; accessibilityLabel?: string }) =>
-        createElement('div', { onClick: onPress, ...(accessibilityLabel ? { 'aria-label': accessibilityLabel, 'data-press': 'true' } : null) }, typeof children === 'function' ? children({ pressed: false }) : children),
+      Pressable: ({
+        children,
+        onPress,
+        onLayout,
+        accessibilityLabel,
+        accessibilityRole,
+      }: {
+        children: ReactNode | ((state: { pressed: boolean }) => ReactNode);
+        onPress?: (event: { nativeEvent: { locationX: number; locationY: number } }) => void;
+        onLayout?: (event: { nativeEvent: { layout: { width: number; height: number } } }) => void;
+        accessibilityLabel?: string;
+        accessibilityRole?: string;
+      }) => {
+        useEffect(() => {
+          onLayout?.({ nativeEvent: { layout: { width: 420, height: 387 } } });
+          // Report initial layout once, as native onLayout does when dimensions don't change.
+          // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, []);
+        if (!accessibilityLabel && onPress) lastBodyPress = onPress;
+        return createElement(
+          'div',
+          {
+            onClick: onPress ? () => onPress({ nativeEvent: { locationX: 0, locationY: 0 } }) : undefined,
+            ...(accessibilityLabel ? { 'aria-label': accessibilityLabel, 'data-press': 'true' } : null),
+            ...(accessibilityRole ? { 'data-role': accessibilityRole } : null),
+          },
+          typeof children === 'function' ? children({ pressed: false }) : children,
+        );
+      },
       RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => {
         pull = onRefresh;
         return null;
@@ -190,9 +251,18 @@ async function open(options: { compile?: boolean } = {}) {
         }, []);
         askedFor.push(lastDay);
         askedDays.push(days);
-        return { weeklyNutrition: nutritionLoading ? [] : nutrition, loading: nutritionLoading, refreshing: false, error: nutritionError, refetch: nutritionRefetch };
+        return {
+          weeklyNutrition: nutritionLoading ? [] : nutrition,
+          firstKey: nutritionFirstKey ?? null,
+          lastKey: nutritionLastKey ?? null,
+          loading: nutritionLoading,
+          refreshing: false,
+          error: nutritionError,
+          refetch: nutritionRefetch,
+        };
       },
     },
+    '@/lib/dates': libDates,
     '@/lib/fuelSummary': fuelSummary,
     '@/lib/nutritionRange': nutritionRange,
     // The range picker: a button per option, which chooses it.
@@ -231,29 +301,106 @@ async function open(options: { compile?: boolean } = {}) {
       Section: ({ title, note, children }: PropsWithChildren<{ title: string; note?: string }>) => createElement(Fragment, null, createElement('h2', null, title, note ? ` ${note}` : ''), children),
     },
     '~/components/TabScroll': { TabScroll: ({ children, refreshControl }: { children: ReactNode; refreshControl: ReactNode }) => createElement(Fragment, null, refreshControl, children) },
-    '~/lib/accountData': { useAccountDay: accountDay, useCurrentDayKey: () => accountDay.getState().dayKey },
+    '~/lib/accountData': {
+      useAccountDay: accountDay,
+      useCurrentDayKey: () => accountDay((state) => state.dayKey),
+      useWorkoutsRevision: workoutsRevision,
+    },
+    '~/lib/bodyGlass': bodyGlass,
     '~/lib/format': { formatMinutes, formatWhole: (value: number) => String(Math.round(value)) },
-    '~/lib/accessibility': silentAccessibility,
-    '~/lib/haptics': { haptics: { select: noop } },
+    '~/lib/accessibility': { ...silentAccessibility, announce: announced },
+    '~/lib/haptics': { haptics: { select: hapticSelect } },
     '~/lib/openTrain': { openTrain: () => undefined },
     '~/theme/blanc': { space: { gutter: 20 }, useBlanc: () => palette },
     '~/lib/today': { useTodayPlan: () => plan },
     '~/components/Track': { Track: ({ progress, warnOver }: { progress: number; warnOver?: boolean }) => createElement('meter', { 'data-progress': String(progress), 'data-warn': String(warnOver ?? true) }) },
-  }, options);
-  await act(async () => { root.render(createElement(ProgressScreen)); });
+  };
+  // This app's own pieces, run as they are: the week's muscles, a muscle's row and the glass body with its words.
+  const own = (file: string, more: Record<string, unknown> = {}) => loadNativeModule<Record<string, unknown>>(file, { ...dependencies, ...more }, options);
+  const accountData = dependencies['~/lib/accountData'];
+  const weekMuscles = (reuseCache && sharedModules?.weekMuscles)
+    || own('lib/weekMuscles.ts', { './accountData': accountData, './today': dependencies['~/lib/today'] });
+  dependencies['~/lib/weekMuscles'] = weekMuscles;
+  const muscleRow = own('components/MuscleRow.tsx', {
+    './BlancText': dependencies['~/components/BlancText'], './Disclosure': { Disclosure: Empty }, './Track': dependencies['~/components/Track'],
+  });
+  dependencies['~/components/MuscleRow'] = muscleRow;
+  dependencies['~/lib/adaptive'] = { adaptive };
+  const trainingHours = (reuseCache && sharedModules?.trainingHours)
+    || own('lib/trainingHours.ts', { './accountData': accountData, './format': dependencies['~/lib/format'] });
+  dependencies['~/lib/trainingHours'] = trainingHours;
+  const charts = (reuseCache && sharedModules?.charts)
+    || own('components/ProgressCharts.tsx', {
+      './BlancText': dependencies['~/components/BlancText'], './Capsule': dependencies['~/components/Capsule'], './Label': dependencies['~/components/Label'], './Section': dependencies['~/components/Section'],
+    });
+  dependencies['~/components/ProgressCharts'] = charts;
+  if (reuseCache) sharedModules = { weekMuscles, trainingHours, charts };
+  const button = ({ title, value, onPress }: { title: string; value?: string; onPress: () => void }) => createElement('button', { onClick: onPress, 'data-value': value }, title);
+  dependencies['~/components/DailyPage'] = { DailyLink: button };
+  const session = { useNow: () => Date.now() };
+  dependencies['~/components/WeekBody'] = own('components/WeekBody.tsx', {
+    '~/lib/session': session,
+    './BlancText': dependencies['~/components/BlancText'],
+    './DailyPage': { DailyLink: button, MainAction: button, Headline: ({ children }: { children: string }) => createElement('h1', null, children), pageInset: {} },
+    './MuscleRow': muscleRow,
+    './GlassBody': own('components/GlassBody.tsx', {
+      '~/lib/anatomy': anatomy,
+      '~/lib/bodyGlass': bodyGlass,
+      '~/lib/session': session,
+      '~/theme/blanc': { useBlancTheme: () => ({ dark: true, contrast: false }) },
+      './MuscleFigure': { MuscleFigure: Empty, choosing: figure().choosing },
+      '../../modules/hyper-glass-field': {
+        HyperBodyView: ({ shares, warmth, chosen, active }: { shares: number[]; warmth: number[]; chosen: number; active: boolean }) => {
+          body = { shares, warmth, chosen, active };
+          return null;
+        },
+      },
+    }),
+  });
+  dependencies['~/components/WeekOrbs'] = own('components/WeekOrbs.tsx', {
+    'react-native': { ...(dependencies['react-native'] as object), useWindowDimensions: () => ({ width: 402 }) },
+    '~/lib/orbDays': orbDays,
+    '~/theme/blanc': { space: { gutter: 20 }, useBlancTheme: () => ({ dark: true, contrast: false }) },
+    '../../modules/hyper-glass-field': {
+      HyperOrbsView: olderBinary ? null : (props: NonNullable<typeof orbs>) => {
+        orbs = props;
+        return null;
+      },
+    },
+    './BlancText': dependencies['~/components/BlancText'],
+    './DailyPage': { DailyLink: button, Headline: ({ children }: { children: string }) => createElement('h1', null, children), pageInset: {} },
+    './ProgressCharts': charts,
+    './Section': dependencies['~/components/Section'],
+  });
+  const { default: Screen } = own(page) as { default: () => ReactNode };
+  page = 'app/(tabs)/today/progress.tsx';
+  await act(async () => { root.render(createElement(Screen)); });
+  return { weekMuscles, trainingHours, charts };
 }
 const refresh = () => act(async () => { pull(); });
 
 beforeEach(() => {
+  body = null;
+  orbs = null;
+  olderBinary = false;
+  params = {};
+  sharedModules = null;
+  lastBodyPress = null;
+  announced.mockReset();
+  hapticSelect.mockReset();
+  push.mockReset();
   nutrition = [];
   nutritionLoading = false;
   nutritionError = null;
+  nutritionFirstKey = undefined;
+  nutritionLastKey = undefined;
   nutritionMounts = 0;
   nutritionRefetch.mockReset().mockResolvedValue(undefined);
   askedFor = [];
   askedDays = [];
-  appStore.setState({ macroTarget: null, nutritionProfile: null });
+  appStore.setState({ macroTarget: null, nutritionProfile: null, historyRevision: 0 });
   accountDay.setState({ dayKey: dates.format(new Date(), 'yyyy-MM-dd') });
+  workoutsRevision.setState({ revision: 0 });
   appStore.setState({ weeklyVolume: initialAppData.weeklyVolume, activeSplit: null, workoutMode: 'split' });
   plan = { weekDone: null, weekTarget: null, upNext: null, schedule: null, scheduleWorkouts: [], adaptiveSchedulingEnabled: true };
   readUsualWeek.mockReset().mockResolvedValue(null);
@@ -686,6 +833,250 @@ describe("Progress's muscles, done of planned", () => {
   });
 });
 
+describe("Progress's glass body", () => {
+  const share = (muscle: string) => body!.shares[anatomy.BODY_MUSCLES.findIndex((name) => name === muscle)];
+  const warmth = (muscle: string) => body!.warmth[anatomy.BODY_MUSCLES.findIndex((name) => name === muscle)];
+  const button = (title: string) => [...host.querySelectorAll('button')].find((element) => element.textContent === title);
+  const step = (actionName: string) => act(async () => {
+    actions.get(host.querySelector('[aria-label="Muscle figure"]')!)!({ nativeEvent: { actionName } });
+  });
+  const bench = {
+    exercise: { id: 'bench', name: 'Bench', muscle_group: 'chest', muscle_group_secondary: 'triceps' }, target_sets: 6, notes: null,
+  } as unknown as SplitDay['exercises'][number];
+  const push1 = { id: 'push', split_id: 'p', day_name: 'Push', day_order: 0, exercises: [bench] } as SplitDay;
+
+  beforeEach(() => {
+    calculateWeeklyVolume.mockImplementation(async () => {});
+    appStore.setState({
+      activeSplit: { id: 'p', days_per_week: 1, days: [push1] } as unknown as Split,
+      weeklyVolume: [
+        { muscle_group: 'chest', weekly_sets: 3, last_set_at: new Date().toISOString(), movements: ['Bench', 'Fly'] },
+        { muscle_group: 'triceps', weekly_sets: 3 },
+      ],
+    });
+    plan = { ...plan, weekDone: 1, weekTarget: 3, upNext: push1 };
+  });
+
+  it('fills each muscle by its plan, warms what was trained today and says so', async () => {
+    await open({ adaptive: true, compile: true });
+    expect(share('chest')).toBe(0.5);
+    expect(share('triceps')).toBe(1);
+    expect(share('back')).toBe(0);
+    expect(warmth('chest')).toBe(1);
+    expect(warmth('triceps')).toBe(0);
+    expect(body).toMatchObject({ chosen: -1, active: true });
+    expect(shown()).toContain('2 muscles trained');
+    expect(shown()).toContain('Chest today');
+    // The numbers for every muscle are one tap away, not under the body.
+    expect(shown()).not.toContain('planned');
+  });
+
+  it('says what is done and what is next when nothing was trained today', async () => {
+    appStore.setState({ weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 3, last_set_at: dates.subDays(new Date(), 2).toISOString() }] });
+    await open({ adaptive: true });
+    expect(warmth('chest')).toBe(0);
+    expect(shown()).toContain('1 muscle trained');
+    expect(shown()).toContain('1 session done. Push is next.');
+  });
+
+  it('gives a chosen muscle’s sets, its plan and what trained it, and opens All muscles there', async () => {
+    await open({ adaptive: true });
+    await step('increment');
+    expect(body!.chosen).toBe(anatomy.BODY_MUSCLES.indexOf('chest'));
+    expect(shown()).toContain('3 of 6 planned');
+    expect(shown()).toContain('Bench and Fly');
+    await act(async () => { button('All muscles')!.click(); });
+    expect(push).toHaveBeenCalledWith({ pathname: '/today/muscles', params: { muscle: 'chest' } });
+    await step('decrement');
+    expect(body!.chosen).toBe(-1);
+    expect(shown()).toContain('2 muscles trained');
+  });
+
+  it('is bare before anything is trained, with a way to start when there is no plan', async () => {
+    appStore.setState({ activeSplit: null, weeklyVolume: [] });
+    await open({ adaptive: true });
+    expect(body!.shares.every((value) => value === 0)).toBe(true);
+    expect(shown()).toContain('Nothing trained yet this week');
+    expect(button('Start training')).toBeDefined();
+    expect(button('All muscles')).toBeUndefined();
+  });
+
+  it('says the muscles could not load, and Retry reads them again', async () => {
+    appStore.setState({ weeklyVolume: initialAppData.weeklyVolume });
+    await open({ adaptive: true });
+    expect(shown()).toContain('Muscles couldn’t load.');
+    expect(shown()).not.toContain('Nothing trained');
+    calculateWeeklyVolume.mockImplementation(async () => { appStore.setState({ weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 6 }] }); });
+    await act(async () => { button('Retry')!.click(); });
+    expect(share('chest')).toBe(1);
+    expect(shown()).toContain('1 muscle trained');
+  });
+
+  it('lists every muscle on its own page, open on the one that was chosen', async () => {
+    params = { muscle: 'chest' };
+    page = 'app/(tabs)/today/muscles.tsx';
+    await open({ compile: true });
+    expect(shown()).toContain('3 of 6 planned');
+    expect(shown()).toContain('3 of 3 planned');
+    expect(shown()).toContain('6 sets a week in the program, solid');
+  });
+});
+
+describe("Progress's training time", () => {
+  const session = (daysAgo: number, minutes: number) => {
+    const start = dates.addHours(dates.subDays(dates.startOfWeek(new Date(), { weekStartsOn: 1 }), daysAgo), 1);
+    return { completed: true, date: dates.format(start, 'yyyy-MM-dd'), created_at: start.toISOString(), completed_at: dates.addMinutes(start, minutes).toISOString() };
+  };
+  const weeks = (...sessions: Array<ReturnType<typeof session>>) => workoutSessions.buildWeeklyTrainingHours(sessions);
+  const row = () => [...host.querySelectorAll('button')].find((element) => element.textContent === 'Training time')!;
+
+  it('is one row that says how much, and opens the chart', async () => {
+    fetchTrainingHours.mockResolvedValue(weeks(session(0, 95), session(7, 60)));
+    await open({ adaptive: true, compile: true });
+    expect(row().dataset.value).toBe('1 h 35 min this week');
+    expect(host.querySelector('[aria-label="Training time, last 8 weeks"]')).toBeNull();
+    await act(async () => { row().click(); });
+    expect(push).toHaveBeenCalledWith('/today/training-time');
+  });
+
+  it('tells of last week until this one has some, and never of a week without any', async () => {
+    fetchTrainingHours.mockResolvedValue(weeks(session(7, 60)));
+    await open({ adaptive: true });
+    expect(row().dataset.value).toBe('1 h last week');
+    act(() => root.unmount());
+    root = createRoot(host);
+    fetchTrainingHours.mockResolvedValue(weeks(session(21, 60)));
+    await open({ adaptive: true });
+    expect(row().dataset.value).toBe('Last 8 weeks');
+  });
+
+  it('says so in the row when it could not be read, and keeps what it had when a refresh fails', async () => {
+    fetchTrainingHours.mockResolvedValue(null);
+    await open({ adaptive: true });
+    expect(row().dataset.value).toBe('Couldn’t load');
+    fetchTrainingHours.mockResolvedValueOnce(weeks(session(0, 30)));
+    await refresh();
+    expect(row().dataset.value).toBe('30 min this week');
+    await refresh();
+    expect(row().dataset.value).toBe('30 min this week');
+  });
+
+  it('has the chart on a page of its own, with a way to try again', async () => {
+    fetchTrainingHours.mockRejectedValueOnce(new Error('offline'));
+    page = 'app/(tabs)/today/training-time.tsx';
+    await open({ compile: true });
+    expect(shown()).toContain('Training time couldn’t load.');
+    fetchTrainingHours.mockResolvedValue(weeks(session(0, 90)));
+    await act(async () => { [...host.querySelectorAll('button')].find((element) => element.textContent === 'Retry')!.click(); });
+    expect(shown()).toContain('Last 8 weeks');
+    expect(host.querySelector('[aria-label="Training time, last 8 weeks"]')?.getAttribute('data-value')).toContain('Week to date');
+    fetchTrainingHours.mockResolvedValueOnce(null);
+    await refresh();
+    expect(shown()).toContain('Couldn’t refresh.');
+  });
+});
+
+describe("Progress's week of orbs", () => {
+  const day = () => [...host.querySelectorAll<HTMLElement>('[aria-label="Calories by day"]')][0];
+  const step = (actionName: string) => act(async () => { actions.get(day())!({ nativeEvent: { actionName } }); });
+  const eat = (eaten: Record<number, number>) => weekBefore(eaten).map((entry) => ({ ...entry, protein: entry.calories > 0 ? 150 : 0 }));
+  const name = (ago: number) => dates.format(dates.subDays(dates.parseISO(accountDay.getState().dayKey), ago), 'EEEE');
+
+  beforeEach(() => {
+    appStore.setState({ macroTarget: { calories: 2000, protein: 180 }, nutritionProfile: { goal: 'cut' } as never });
+  });
+
+  it('fills each day toward the target, keeps the days that reached it lit, and says the average day', async () => {
+    nutrition = eat({ 7: 1000, 6: 1950, 4: 2050, 1: 3000 });
+    await open({ adaptive: true, compile: true });
+    expect(orbs!.levels).toEqual([0.5, 0.975, 0, 1, 0, 0, 1]);
+    expect(orbs!.lit).toEqual([1, 3, 6]);
+    expect(orbs!.over).toEqual([6]);
+    expect(orbs).toMatchObject({ chosen: -1, active: true });
+    expect(shown()).toContain('2000 kcal a day');
+    expect(shown()).toContain('150 g protein a day');
+    expect(shown()).toContain('4 days logged');
+    // Only the week is read here: the longer ranges are a page of their own.
+    expect(askedDays.at(-1)).toBe(7);
+    expect(day().dataset.value).toMatch(/^Average 2000 calories a day, 150 gram/);
+  });
+
+  it('reads one day at a time, the latest first, with what it came to', async () => {
+    nutrition = eat({ 7: 1000, 1: 3000 });
+    await open({ adaptive: true });
+    await step('increment');
+    expect(orbs!.chosen).toBe(6);
+    expect(shown()).toContain(name(1));
+    expect(shown()).toContain('3000 of 2000 kcal');
+    expect(shown()).toContain('1000 over');
+    expect(shown()).toContain('150 of 180 g protein');
+    await step('decrement');
+    expect(shown()).toContain(name(2));
+    expect(shown()).toContain('Nothing logged');
+  });
+
+  it('never calls a day over while gaining', async () => {
+    appStore.setState({ nutritionProfile: { goal: 'bulk' } as never });
+    nutrition = eat({ 1: 3000, 2: 2000 });
+    await open({ adaptive: true });
+    await step('increment');
+    expect(orbs!.over).toEqual([]);
+    expect(shown()).not.toContain('over');
+  });
+
+  it('gives a single logged day as its figure, not an average', async () => {
+    nutrition = eat({ 2: 1342 });
+    await open({ adaptive: true });
+    expect(shown()).toContain(`1342 kcal on ${dates.format(dates.subDays(dates.parseISO(accountDay.getState().dayKey), 2), 'MMM d')}`);
+    expect(shown()).not.toContain('a day');
+  });
+
+  it('stands empty with nothing logged, and still opens the charts', async () => {
+    await open({ adaptive: true });
+    expect(orbs!.levels).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(shown()).toContain('Days you log in Fuel show here once they’re over.');
+    const link = [...host.querySelectorAll('button')].find((element) => element.textContent === 'Calories and protein')!;
+    await act(async () => { link.click(); });
+    expect(push).toHaveBeenCalledWith('/today/nutrition');
+  });
+
+  it('says so when the week could not be read, and keeps a week already read', async () => {
+    nutritionError = 'offline';
+    await open({ adaptive: true });
+    expect(shown()).toContain("Couldn't load your nutrition.");
+    expect(orbs).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    nutrition = eat({ 1: 1800 });
+    await open({ adaptive: true });
+    expect(orbs!.levels.at(-1)).toBe(0.9);
+    expect(shown()).toContain('Couldn’t refresh.');
+  });
+
+  it('shows the bar charts in their place in an older binary, and on their own page', async () => {
+    olderBinary = true;
+    nutrition = eat({ 1: 1800, 2: 2000 });
+    await open({ adaptive: true });
+    expect(shown()).toContain('Avg');
+    act(() => root.unmount());
+    root = createRoot(host);
+    page = 'app/(tabs)/today/nutrition.tsx';
+    await open({ compile: true });
+    expect(shown()).toContain('Calories');
+    expect(shown()).toContain('Protein');
+    expect(host.querySelectorAll('[data-option]').length).toBe(4);
+  });
+
+  it('stands the days against each other when there is no target', () => {
+    const { levels, lit, over } = orbDays.orbDays(eat({ 1: 2000, 2: 1000 }), 0, true);
+    expect(levels[6]).toBeCloseTo(2000 / 2400);
+    expect(levels[5]).toBeCloseTo(1000 / 2400);
+    expect([lit, over]).toEqual([[], []]);
+    // A logged day is never an empty orb, however little it was.
+    expect(orbDays.orbDays([{ date: '2026-12-20', calories: 3, protein: 0 }], 2000, true).levels[0]).toBeGreaterThan(0);
+  });
+});
+
 describe("Progress's scale and target figures", () => {
   /** The span showing exactly this text. */
   const figure = (text: string) => [...host.querySelectorAll('span')].find((span) => span.textContent === text);
@@ -863,17 +1254,23 @@ describe("Progress's charts, one bar at a time", () => {
     await step(name, 'decrement');
     expect(chart(name).dataset.value).toBe(`Week of ${dates.format(dates.parseISO(points[6].weekStart), 'MMMM d')}, no time logged`);
     await step(name, 'increment');
-    await step(name, 'increment');
-    // It stops at this week.
     expect(chart(name).dataset.value).toBe(`Week of ${dates.format(dates.parseISO(points[7].weekStart), 'MMMM d')}, 1 hour 30 minutes`);
+    expect(chart(name).dataset.actions).toContain('summary:Show summary');
+    // Stepping past the latest week returns cleanly to the summary.
+    await step(name, 'increment');
+    expect(chart(name).dataset.value).toBe('Week to date, 1 hour 30 minutes');
 
     expect(chart('Calories').dataset.role).toBe('adjustable');
     await step('Calories', 'increment');
     expect(chart('Calories').dataset.value).toBe('Wednesday, November 4, 2000 calories');
+    expect(chart('Calories').dataset.actions).toContain('summary:Show summary');
     await step('Calories', 'decrement');
     await step('Calories', 'decrement');
     // Past target where that warns.
     expect(chart('Calories').dataset.value).toBe('Monday, November 2, 3400 calories, over');
+    // Custom action "Show summary" returns directly to the daily average.
+    await act(async () => { actions.get(chart('Calories'))!({ nativeEvent: { actionName: 'summary' } }); });
+    expect(chart('Calories').dataset.value).toContain('daily average of the logged days');
   });
 
   it('dates the training chart at its two ends only, and keys the ring on Nutrition alone', async () => {
@@ -913,5 +1310,223 @@ describe('Progress pull-to-refresh without nutrition remount', () => {
     await open();
     expect(shown()).toContain('Avg 2200 kcal');
     expect(shown()).toContain('Couldn’t refresh. Pull down to try again.');
+  });
+});
+
+describe('Progress Area 4 rollover, caching, deferred fetch, untrained tap & accessibility', () => {
+  const stepOn = (selector: string, actionName: string) => act(async () => {
+    actions.get(host.querySelector(selector)!)!({ nativeEvent: { actionName } });
+  });
+
+  it('defers the 8-week usual-week read on adaptive Progress, and runs it on All muscles', async () => {
+    appStore.setState({ weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 4 }] });
+    calculateWeeklyVolume.mockImplementation(async () => {});
+    await open({ adaptive: true });
+    expect(readUsualWeek).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    page = 'app/(tabs)/today/muscles.tsx';
+    await open();
+    expect(readUsualWeek).toHaveBeenCalledTimes(1);
+  });
+
+  it('caches training hours and week muscles for instant drill-downs and clears them via reset exports', async () => {
+    const start = dates.addHours(dates.startOfWeek(new Date(), { weekStartsOn: 1 }), 1);
+    const points = workoutSessions.buildWeeklyTrainingHours([
+      { completed: true, date: dates.format(start, 'yyyy-MM-dd'), created_at: start.toISOString(), completed_at: dates.addMinutes(start, 75).toISOString() },
+    ]);
+    fetchTrainingHours.mockResolvedValueOnce(points);
+    appStore.setState({ weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 5 }] });
+    calculateWeeklyVolume.mockImplementation(async () => {});
+    const mods = await open({ adaptive: true, reuseCache: true });
+    const trainingRow = [...host.querySelectorAll('button')].find((el) => el.textContent === 'Training time')!;
+    expect(trainingRow.dataset.value).toBe('1 h 15 min this week');
+
+    // Drill down to Training time while the second read is still pending: cached chart renders immediately without blank flash.
+    act(() => root.unmount());
+    root = createRoot(host);
+    fetchTrainingHours.mockReturnValueOnce(new Promise(() => {}));
+    page = 'app/(tabs)/today/training-time.tsx';
+    await open({ reuseCache: true });
+    expect(shown()).toContain('1 h 15 min');
+    expect(host.querySelector('progress[aria-label="Loading training time"]')).toBeNull();
+
+    // Reset exports clear cached state cleanly on sign-out.
+    const resetHours = mods.trainingHours.resetTrainingHours as () => void;
+    const resetMuscles = mods.weekMuscles.resetWeekMuscles as () => void;
+    const resetRange = mods.charts.resetNutritionRange as () => void;
+    act(() => {
+      resetHours();
+      resetMuscles();
+      resetRange();
+    });
+    act(() => root.unmount());
+    root = createRoot(host);
+    fetchTrainingHours.mockReturnValueOnce(new Promise(() => {}));
+    page = 'app/(tabs)/today/training-time.tsx';
+    await open({ reuseCache: true });
+    expect(host.querySelector('progress[aria-label="Loading training time"]')).not.toBeNull();
+  });
+
+  it('never describes last week’s training hours as "this week" after an offline Monday rollover, and reloads on day/workout changes', async () => {
+    accountDay.setState({ dayKey: '2026-11-08' }); // Sunday of week 2026-11-02
+    const nov2 = dates.parseISO('2026-11-02');
+    const lastWeekPoints = workoutSessions.buildWeeklyTrainingHours(
+      [{ completed: true, date: '2026-11-04', created_at: '2026-11-04T10:00:00.000Z', completed_at: '2026-11-04T11:30:00.000Z' }],
+      dates.addDays(nov2, 6),
+    );
+    fetchTrainingHours.mockResolvedValueOnce(lastWeekPoints);
+    await open({ adaptive: true });
+    const trainingButton = () => [...host.querySelectorAll('button')].find((el) => el.textContent === 'Training time')!;
+    expect(trainingButton().dataset.value).toBe('1 h 30 min this week');
+
+    // Monday arrives while offline: refresh fails, so cached hours are now "last week", never "this week".
+    fetchTrainingHours.mockResolvedValueOnce(null);
+    await act(async () => { accountDay.setState({ dayKey: '2026-11-09' }); });
+    expect(fetchTrainingHours).toHaveBeenCalledTimes(2);
+    expect(trainingButton().dataset.value).toBe('1 h 30 min last week');
+    expect(trainingButton().dataset.value).not.toContain('this week');
+
+    // Workout changes also trigger a reload.
+    fetchTrainingHours.mockResolvedValueOnce(lastWeekPoints);
+    await act(async () => { workoutsRevision.getState().bump(); });
+    expect(fetchTrainingHours).toHaveBeenCalledTimes(3);
+  });
+
+  it('never pairs last week’s muscle sets with the new week’s plan when Monday refresh fails', async () => {
+    accountDay.setState({ dayKey: '2026-11-08' }); // Sunday of week 2026-11-02
+    const oldVolume: MuscleVolume[] = [{ muscle_group: 'chest', weekly_sets: 8 }];
+    appStore.setState({ weeklyVolume: oldVolume });
+    calculateWeeklyVolume.mockImplementation(async () => {});
+    await open({ adaptive: true });
+    expect(shown()).toContain('1 muscle trained');
+
+    // Monday arrives (week 2026-11-09), and calculateWeeklyVolume fails leaving oldVolume untouched.
+    await act(async () => { accountDay.setState({ dayKey: '2026-11-09' }); });
+    expect(shown()).toContain('Muscles couldn’t load.');
+    expect(shown()).not.toContain('1 muscle trained');
+
+    // Once Monday's read lands with an empty week, Progress recovers cleanly.
+    calculateWeeklyVolume.mockImplementation(async () => { appStore.setState({ weeklyVolume: [] }); });
+    const retry = [...host.querySelectorAll('button')].find((el) => el.textContent === 'Retry')!;
+    await act(async () => { retry.click(); });
+    expect(shown()).toContain('Nothing trained yet this week');
+  });
+
+  it('keeps WeekOrbs heading and labels aligned with displayed orbs after midnight rollover', async () => {
+    accountDay.setState({ dayKey: '2026-11-05' });
+    nutrition = weekBefore({ 1: 2000, 3: 2400 }, '2026-11-05');
+    nutritionFirstKey = '2026-10-29';
+    nutritionLastKey = '2026-11-04';
+    await open({ adaptive: true });
+    expect(shown()).toContain('Nutrition Oct 29–Nov 4');
+
+    // Midnight rolls over to Nov 6, while useWeeklyNutrition still holds Oct 29–Nov 4 (in flight or offline).
+    await act(async () => { accountDay.setState({ dayKey: '2026-11-06' }); });
+    // Heading MUST stay Oct 29–Nov 4 to match the 7 displayed orbs, never Oct 30–Nov 5!
+    expect(shown()).toContain('Nutrition Oct 29–Nov 4');
+    expect(shown()).not.toContain('Oct 30–Nov 5');
+  });
+
+  it('allows tapping an untrained muscle (calves) on GlassBody, shows calm copy, and announces it to VoiceOver', async () => {
+    appStore.setState({ weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 3 }] });
+    calculateWeeklyVolume.mockImplementation(async () => {});
+    await open({ adaptive: true });
+    expect(lastBodyPress).not.toBeNull();
+
+    // Tap right on the back figure's calves (front/back layout at 420x387).
+    const half = anatomy.FIGURE.right - 50 + anatomy.GLASS_FIGURE.margin;
+    const scale = Math.min(420 / bodyGlass.BODY_BOX.width, 387 / bodyGlass.BODY_BOX.height);
+    const calvesX = 420 / 2 + (half + anatomy.GLASS_FIGURE.gap / 2 + 12) * scale;
+    const calvesY = 387 / 2 + (165 - (anatomy.FIGURE.top + anatomy.FIGURE.bottom) / 2) * scale;
+    expect(bodyGlass.bodyMuscleAt(calvesX, calvesY, 420, 387)).toBe('calves');
+
+    await act(async () => { lastBodyPress!({ nativeEvent: { locationX: calvesX, locationY: calvesY } }); });
+    expect(body!.chosen).toBe(anatomy.BODY_MUSCLES.indexOf('calves'));
+    expect(shown()).toContain('Calves');
+    expect(shown()).toContain('Nothing this week');
+    expect(host.querySelector('[aria-label="Muscle figure"]')?.getAttribute('data-value')).toBe('Calves, nothing this week');
+    expect(announced).toHaveBeenCalledWith('Calves, nothing this week');
+
+    // Tapping calves again clears back to the week summary.
+    await act(async () => { lastBodyPress!({ nativeEvent: { locationX: calvesX, locationY: calvesY } }); });
+    expect(body!.chosen).toBe(-1);
+    expect(shown()).toContain('1 muscle trained');
+  });
+
+  it('shows loading indicator, empty state, and non-interactive rows on All muscles', async () => {
+    // Loading state when volume has not landed yet.
+    calculateWeeklyVolume.mockReturnValueOnce(new Promise(() => {}));
+    page = 'app/(tabs)/today/muscles.tsx';
+    await open();
+    expect(host.querySelector('progress[aria-label="Loading muscles"]')).not.toBeNull();
+
+    // Calm empty state when loaded with no rows.
+    act(() => root.unmount());
+    root = createRoot(host);
+    calculateWeeklyVolume.mockImplementation(async () => { appStore.setState({ weeklyVolume: [] }); });
+    page = 'app/(tabs)/today/muscles.tsx';
+    await open();
+    expect(shown()).toContain('Nothing trained yet this week');
+
+    // Flexible mode with no usual-week details: MuscleRow is plain readable content (no button role, no tap haptic).
+    act(() => root.unmount());
+    root = createRoot(host);
+    appStore.setState({ workoutMode: 'flexible', activeSplit: null, weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 4 }] });
+    calculateWeeklyVolume.mockImplementation(async () => {});
+    readUsualWeek.mockResolvedValue(null);
+    page = 'app/(tabs)/today/muscles.tsx';
+    await open();
+    const chestRow = host.querySelector<HTMLElement>('[aria-label="Chest, 4 sets"]')!;
+    expect(chestRow).not.toBeNull();
+    expect(chestRow.dataset.role).toBeUndefined();
+    expect(chestRow.dataset.press).toBeUndefined();
+    await act(async () => { chestRow.click(); });
+    expect(hapticSelect).not.toHaveBeenCalled();
+  });
+
+  it('guards WeekOrbs adjustable role when loading or empty, and supports Show summary exit when populated', async () => {
+    // Loading: no adjustable role or actions.
+    nutritionLoading = true;
+    await open({ adaptive: true });
+    const loadingOrbs = host.querySelector<HTMLElement>('[aria-label="Calories by day"]')!;
+    expect(loadingOrbs.dataset.role).toBeUndefined();
+    expect(loadingOrbs.dataset.actions).toBeUndefined();
+
+    // Empty (nothing logged): no adjustable role or actions.
+    act(() => root.unmount());
+    root = createRoot(host);
+    nutritionLoading = false;
+    nutrition = [];
+    await open({ adaptive: true });
+    const emptyOrbs = host.querySelector<HTMLElement>('[aria-label="Calories by day"]')!;
+    expect(emptyOrbs.dataset.role).toBeUndefined();
+    expect(emptyOrbs.dataset.actions).toBeUndefined();
+
+    // Populated: adjustable with Show summary custom action + step past latest clears selection.
+    act(() => root.unmount());
+    root = createRoot(host);
+    accountDay.setState({ dayKey: '2026-11-05' });
+    nutrition = weekBefore({ 1: 2000, 3: 2400 }, '2026-11-05').map((d) => ({ ...d, protein: d.calories ? 150 : 0 }));
+    await open({ adaptive: true });
+    const activeOrbs = () => host.querySelector<HTMLElement>('[aria-label="Calories by day"]')!;
+    expect(activeOrbs().dataset.role).toBe('adjustable');
+    expect(activeOrbs().dataset.actions).not.toContain('summary:');
+
+    await stepOn('[aria-label="Calories by day"]', 'increment');
+    expect(orbs!.chosen).toBe(6);
+    expect(activeOrbs().dataset.actions).toContain('summary:Show summary');
+
+    // Step past latest returns to summary.
+    await stepOn('[aria-label="Calories by day"]', 'increment');
+    expect(orbs!.chosen).toBe(-1);
+
+    // Custom action "Show summary" returns from any selected day.
+    await stepOn('[aria-label="Calories by day"]', 'decrement');
+    await stepOn('[aria-label="Calories by day"]', 'decrement');
+    expect(orbs!.chosen).toBe(5);
+    await stepOn('[aria-label="Calories by day"]', 'summary');
+    expect(orbs!.chosen).toBe(-1);
   });
 });

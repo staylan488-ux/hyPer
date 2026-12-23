@@ -120,8 +120,10 @@ export function tap(action: () => void) {
   action();
 }
 
-export function TextAction({ label, symbol, iconOnly, onPress, disabled, strong, style }: {
+export function TextAction({ label, spoken, symbol, iconOnly, onPress, disabled, strong, style }: {
   label: string;
+  /** What VoiceOver says, where the label needs the page around it. */
+  spoken?: string;
   symbol?: SFSymbol;
   iconOnly?: boolean;
   onPress: () => void;
@@ -132,7 +134,7 @@ export function TextAction({ label, symbol, iconOnly, onPress, disabled, strong,
   const c = useBlanc();
   return (
     <Pressable
-      accessibilityLabel={label}
+      accessibilityLabel={spoken ?? label}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}

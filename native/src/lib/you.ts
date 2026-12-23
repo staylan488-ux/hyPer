@@ -36,6 +36,7 @@ import { macroTargetSaves, nutritionProfileSaves, useAppStore } from '@/stores/a
 import { useAuthStore } from '@/stores/authStore';
 import type { Food } from '@/types';
 import { useFuelStore } from '~/lib/fuel';
+import { resetTargetEdits } from '~/lib/targetEdits';
 import { isPreviewActive } from '~/platform/previewFlag';
 
 const currentUserId = () => useAuthStore.getState().user?.id ?? null;
@@ -110,6 +111,11 @@ type WeightState = {
   all: BodyWeightMeasurement[] | null;
   /** The last full read failed: only the recent weigh-ins can be shown. */
   allFailed: boolean;
+  /**
+   * Counts the weigh-ins logged here, each once it is saved and read back. A
+   * delete, a sync or a refresh leaves it alone: only a new one is news.
+   */
+  loggedRevision: number;
 };
 
 export const useWeightStore = create<WeightState>(() => ({
@@ -120,7 +126,13 @@ export const useWeightStore = create<WeightState>(() => ({
   unit: getPreferredWeightUnit(),
   all: null,
   allFailed: false,
+  loggedRevision: 0,
 }));
+
+/** The full read failed before one ever landed: older weigh-ins may be missing, so having none here is not having none. */
+export const olderWeighInsMissing = (state: WeightState) => state.allFailed && state.all === null;
+/** Every weigh-in has been read, so there are none when none are here. */
+export const allWeighInsRead = (state: WeightState) => state.all !== null;
 
 // Reads can overlap (a log's read while the screen's full read runs). Each
 // takes a number; an answer is shown only if no read started after it has
@@ -226,13 +238,26 @@ export function weighInTime(day: string, today: string, now = new Date()): Date 
 export async function logWeighIn(kilograms: number, measuredAt: Date = new Date()): Promise<string | null> {
   const userId = currentUserId();
   if (!userId) return 'Sign in again to log your weight.';
+  const isCurrent = captureAccountScope();
+  const before = useWeightStore.getState();
+  const existing = [...before.history, ...(before.all ?? [])];
+  const existingIds = new Set(existing.map((item) => item.id));
+  const existingExternalIds = new Set(existing.flatMap((item) => (item.external_id ? [item.external_id] : [])));
+  let saved: BodyWeightMeasurement | undefined;
   try {
-    await recordManualBodyWeight(userId, kilograms, measuredAt);
+    saved = await recordManualBodyWeight(userId, kilograms, measuredAt);
   } catch (error) {
     return error instanceof Error ? error.message : 'Could not save that weigh-in.';
   }
+  const wasCorrection = Boolean(
+    saved && (existingIds.has(saved.id) || (saved.external_id != null && existingExternalIds.has(saved.external_id))),
+  );
   const allWanted = useWeightStore.getState().all !== null || [...readsRunning.values()].some((running) => running.all && running.isCurrent());
   await loadWeights({ all: allWanted });
+  // Only celebrate a genuinely new weigh-in whose reload landed cleanly; same-minute corrections stay quiet.
+  if (isCurrent() && !wasCorrection && !useWeightStore.getState().failed) {
+    useWeightStore.setState((state) => ({ loggedRevision: state.loggedRevision + 1 }));
+  }
   return null;
 }
 
@@ -682,8 +707,10 @@ export async function undoRecentAgentAction(action: AgentAction): Promise<{ ok: 
 
 /** Leaves nothing of this account in You's screens. */
 export function resetYou() {
-  useWeightStore.setState({ history: [], historySince: null, loading: true, failed: false, all: null, allFailed: false });
+  useWeightStore.setState({ history: [], historySince: null, loading: true, failed: false, all: null, allFailed: false, loggedRevision: 0 });
+  removedWeighIns.clear();
   useTargetsStore.setState({ status: 'loading', message: null });
+  resetTargetEdits();
   useYouMealsStore.setState({ meals: null, failed: false });
   useHealthStore.setState({ busy: false, message: null });
   revokingAgents.clear();

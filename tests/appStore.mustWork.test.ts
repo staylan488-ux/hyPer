@@ -2458,6 +2458,7 @@ describe('must-work store contracts', () => {
 
     const run: FinishedRun = {
       runId: 'stable-run-id',
+      ownerId: 'user-1',
       mode: 'free',
       startedAtMs: Date.parse('2026-07-12T14:00:00.000Z'),
       endedAtMs: Date.parse('2026-07-12T14:30:00.000Z'),
@@ -2510,7 +2511,7 @@ describe('must-work store contracts', () => {
     };
 
     const sessionChain = createChain({
-      maybeSingle: vi.fn().mockResolvedValue({ data: existingSession, error: null }),
+      limit: vi.fn().mockResolvedValue({ data: [existingSession], error: null }),
     });
     const segmentChain = createChain({
       select: vi.fn().mockResolvedValue({ data: [segment], error: null }),
@@ -3729,6 +3730,7 @@ describe('WHOOP sync never treats a failed read as "no data"', () => {
 describe('saveTrackedRun WHOOP absorb failures', () => {
   const run: FinishedRun = {
     runId: 'absorb-run',
+    ownerId: 'user-1',
     mode: 'free',
     startedAtMs: Date.parse('2026-07-12T14:00:00.000Z'),
     endedAtMs: Date.parse('2026-07-12T14:30:00.000Z'),
@@ -3773,7 +3775,7 @@ describe('saveTrackedRun WHOOP absorb failures', () => {
     q.table === 'activity_segments' && q.action === 'update' && hasFilter(q, 'eq', 'session_id');
   const installAbsorbSupabase = (respond: (q: RecordedQuery) => QueryResult | undefined) =>
     installRecordingSupabase((q) => {
-      if (q.table === 'activity_segments' && q.action === 'upsert') {
+      if (q.table === 'activity_segments' && (q.action === 'upsert' || (q.action === 'update' && !isAbsorbRelink(q)))) {
         return { data: [gpsSegment], error: null };
       }
       return respond(q);

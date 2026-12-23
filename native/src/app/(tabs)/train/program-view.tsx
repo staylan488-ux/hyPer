@@ -17,18 +17,8 @@ import { TabScroll } from '~/components/TabScroll';
 import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { deleteProgram, editProgram, editProgramDay, planTarget, setActiveProgram } from '~/lib/program';
+import { targetWords } from '~/lib/programTargets';
 import { space } from '~/theme/blanc';
-
-/**
- * A target ("4 × 8–10", "3–5 × 8–12", "4 sets") as VoiceOver should say it:
- * "4 sets of 8 to 10 reps" (Row speaks the ranges).
- */
-function spokenTarget(target: string): string {
-  const match = /^(\S+) × (\S+)$/.exec(target);
-  if (!match) return target;
-  const [, sets, reps] = match;
-  return `${sets} ${sets === '1' ? 'set' : 'sets'} of ${reps} ${reps === '1' ? 'rep' : 'reps'}`;
-}
 
 /** One program: its days and what each holds, with Edit, Set active and Delete. */
 export default function ProgramViewScreen() {
@@ -175,7 +165,7 @@ function ProgramView({ split, onLeave }: { split: Split; onLeave: () => void }) 
                             title={name}
                             detail={partner ? `Superset with ${partner}` : undefined}
                             value={target}
-                            accessibilityLabel={[name, spokenTarget(target), partner ? `superset with ${partner}` : null].filter(Boolean).join(', ')}
+                            accessibilityLabel={[name, targetWords(target, true), partner ? `superset with ${partner}` : null].filter(Boolean).join(', ')}
                             onPress={() => editProgramDay(split, day.id)}
                           />
                         </View>

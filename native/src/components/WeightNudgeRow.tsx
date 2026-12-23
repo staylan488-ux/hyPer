@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert } from 'react-native';
 
+import { captureAccountScope } from '@/lib/accountScope';
 import { describeWeightNudge, raisedTarget, weightNudge, type WeightNudge } from '@/lib/weightNudge';
 import { useAppStore } from '@/stores/appStore';
+import { useAuthStore } from '@/stores/authStore';
 import { announce } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
+import { pendingTargets, writeTargets } from '~/lib/targetEdits';
 import { loadWeights, useWeightStore } from '~/lib/you';
 
 import { ActionNoticeRow } from './ActionNoticeRow';
@@ -39,12 +42,21 @@ export function useWeightNudge(): WeightNudge | null {
  * then the figure on the screen, and the row goes. Plain news, never red.
  * Renders nothing when there is no offer. `after` shows only with it.
  */
-async function tryUpdateTarget(next: ReturnType<typeof raisedTarget>): Promise<boolean> {
+async function tryRaiseTarget(raiseKcal: number): Promise<'saved' | 'skipped' | 'failed'> {
+  const isCurrent = captureAccountScope();
+  const userId = useAuthStore.getState().user?.id;
   try {
-    await useAppStore.getState().updateMacroTarget(next);
-    return true;
+    return await writeTargets(async () => {
+      if (!isCurrent() || useAuthStore.getState().user?.id !== userId) return 'skipped';
+      // Never overwrite a newer manual target or unsaved edit with an automatic nudge.
+      const target = useAppStore.getState().macroTarget;
+      if (!target || target.source === 'manual' || pendingTargets()) return 'skipped';
+      const next = raisedTarget(target, raiseKcal);
+      await useAppStore.getState().updateMacroTarget(next);
+      return 'saved';
+    });
   } catch {
-    return false;
+    return 'failed';
   }
 }
 
@@ -60,13 +72,13 @@ export function WeightNudgeRow({ after }: { after?: ReactNode }) {
     const target = useAppStore.getState().macroTarget;
     if (!target) return;
     setSaving(true);
-    const next = raisedTarget(target, nudge.raiseKcal);
-    const ok = await tryUpdateTarget(next);
+    const expected = raisedTarget(target, nudge.raiseKcal);
+    const outcome = await tryRaiseTarget(nudge.raiseKcal);
     setSaving(false);
-    if (ok) {
+    if (outcome === 'saved') {
       haptics.success();
-      announce(`Target now ${formatWhole(next.calories)} kcal a day.`);
-    } else {
+      announce(`Target now ${formatWhole(expected.calories)} kcal a day.`);
+    } else if (outcome === 'failed') {
       haptics.error();
       Alert.alert('Not saved', 'Check your connection and try again.');
     }

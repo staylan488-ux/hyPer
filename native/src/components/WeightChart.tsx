@@ -194,13 +194,25 @@ export function WeightChart({
   if (series.length < (calendar && !compact ? 0 : 2)) return null;
 
   const indexOfActive = active === null ? -1 : series.findIndex((point) => point.date === active);
-  // VoiceOver: the first swipe reads the latest day, then one day at a time.
+  // VoiceOver: the first swipe reads the latest day, then one day at a time; swiping past the latest returns to summary.
   const step = (direction: 1 | -1) => {
     if (series.length === 0) return;
     const last = series.length - 1;
-    const next = indexOfActive === -1 ? last : Math.min(last, Math.max(0, indexOfActive + direction));
-    if (next !== indexOfActive) haptics.select();
-    setActive(series[next].date);
+    if (indexOfActive === -1) {
+      haptics.select();
+      setActive(series[last].date);
+      return;
+    }
+    if (direction > 0 && indexOfActive === last) {
+      haptics.select();
+      setActive(null);
+      return;
+    }
+    const next = Math.min(last, Math.max(0, indexOfActive + direction));
+    if (next !== indexOfActive) {
+      haptics.select();
+      setActive(series[next].date);
+    }
   };
 
   const selected = indexOfActive >= 0 ? series[indexOfActive] : null;
@@ -230,16 +242,26 @@ export function WeightChart({
       accessibilityLabel={`Body weight trend, ${span ?? `last ${series.length} days`}`}
       {...(compact
         ? {}
-        : {
-            accessibilityRole: 'adjustable' as const,
-            accessibilityHint: series.length > 0 ? 'Swipe up or down to read a day.' : undefined,
-            accessibilityValue: { text: spokenReadout },
-            accessibilityActions: [{ name: 'increment' }, { name: 'decrement' }],
-            onAccessibilityAction: (event: AccessibilityActionEvent) => {
-              if (event.nativeEvent.actionName === 'increment') step(1);
-              if (event.nativeEvent.actionName === 'decrement') step(-1);
-            },
-          })}>
+        : series.length > 0
+          ? {
+              accessibilityRole: 'adjustable' as const,
+              accessibilityHint: 'Swipe up or down to read a day.',
+              accessibilityValue: { text: spokenReadout },
+              accessibilityActions: indexOfActive >= 0
+                ? [{ name: 'increment' }, { name: 'decrement' }, { name: 'summary', label: 'Show summary' }]
+                : [{ name: 'increment' }, { name: 'decrement' }],
+              onAccessibilityAction: (event: AccessibilityActionEvent) => {
+                if (event.nativeEvent.actionName === 'increment') step(1);
+                if (event.nativeEvent.actionName === 'decrement') step(-1);
+                if (event.nativeEvent.actionName === 'summary' && indexOfActive >= 0) {
+                  haptics.select();
+                  setActive(null);
+                }
+              },
+            }
+          : {
+              accessibilityValue: { text: spokenReadout },
+            })}>
       {width > 0 ? (
         <StaticWeightPlot width={width} height={height} plotRight={plotRight} compact={Boolean(compact)} geometry={geometry} c={c} />
       ) : null}
@@ -256,7 +278,8 @@ export function WeightChart({
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={{ position: 'absolute', right: 0, width: SCALE_COLUMN, top: tick.y - 8, height: 16, justifyContent: 'center' }}>
+          // Tall enough for the label's line at its largest (1.3×), so it only ever shrinks to fit the column's width.
+          style={{ position: 'absolute', right: 0, width: SCALE_COLUMN, top: tick.y - 12, height: 24, justifyContent: 'center' }}>
           <BlancText
             variant="footnote"
             tone="graphite"
@@ -264,7 +287,7 @@ export function WeightChart({
             numberOfLines={1}
             adjustsFontSizeToFit
             maxFontSizeMultiplier={AXIS_MAX_SCALE}
-            style={{ textAlign: 'right', fontVariant: ['tabular-nums'] }}>
+            style={{ textAlign: 'right', lineHeight: 14, fontVariant: ['tabular-nums'] }}>
             {tick.label}
           </BlancText>
         </View>

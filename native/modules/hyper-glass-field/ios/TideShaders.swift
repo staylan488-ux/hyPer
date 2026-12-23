@@ -1,4 +1,6 @@
-// The same orthographic projection, studio lights and pigment as the Afterglow study.
+// The day's food as hot glass, in the same smoked glass as the workout's block. What was
+// eaten last glows, and the heat soaks down through the layers under it as the day fills.
+// At the target the whole orb is lit. The projection and that last glow are Afterglow's.
 // Values are display-referred, so the drawable uses unorm without a second gamma pass.
 let tideSource = """
 #include <metal_stdlib>
@@ -8,7 +10,7 @@ vertex float4 tideVertex(uint i [[vertex_id]]) {
 }
 
 struct Tide {
-  float sizePx, time, progress, height, surge, rock, seal, pulse, lightMode, age;
+  float sizePx, time, progress, height, surge, rock, seal, pulse, lightMode, age, contrast;
   texture2d<float> glyph;
 
 
@@ -92,12 +94,29 @@ struct Tide {
     }
     return mix(c,outColor,stage*(1.-smoothstep(.426,.473,max(abs(x),abs(y)))));
   }
+  float hash(float2 p){
+    p=fract(p*float2(123.34,345.45));
+    p+=dot(p,p+34.345);
+    return fract(p.x*p.y);
+  }
+  float noise(float2 p){
+    float2 i=floor(p),f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+float2(1.,0.)),f.x),mix(hash(i+float2(0.,1.)),hash(i+1.),f.x),f.y);
+  }
+  // A deeper version of the fire in the workout's glass (PourShaders), because this one burns all day.
+  float3 ember(float h){
+    float3 c=mix(float3(.055,.010,.014),float3(.36,.022,.034),smoothstep(.0,.26,h));
+    c=mix(c,float3(.80,.105,.055),smoothstep(.20,.54,h));
+    c=mix(c,float3(.98,.31,.095),smoothstep(.48,.78,h));
+    c=mix(c,float3(1.,.62,.30),smoothstep(.76,.98,h));
+    return mix(c,float3(1.,.86,.62),smoothstep(.96,1.2,h));
+  }
   float3 material(float2 p,float z,float t,float w,float front,float peak,float gain){
     float x=p.x,y=p.y,r=length(p);
     float edge=1.-r,delta=front-y;
     float aa=max(.001,w*.72);
     float a=atan2(y,x+.000001);
-    float d=sat(delta/max(.045,height+1.));
     float q=smoothstep(.04,.98,progress);
     float face=sat(-delta/max(.0001,peak-front));
     float flash=sin(pulse*3.14159265)*step(.0001,seal);
@@ -105,56 +124,61 @@ struct Tide {
     float glint=bell(a-2.04,.41)+.78*bell(a+.64,.32);
     float curve=sin(x*3.42+y*1.78+t*.61)*.12+.057*sin(y*5.09-x*4.4-t*.75);
     float eta=.075*sin(5.*x+t*1.41+y*1.7)+.037*cos(7.64*x-.8*t-3.2*y);
+    float hi=sat(contrast);
     float3 voidColor=mix(float3(.039,.042,.05),float3(.867,.867,.846),lightMode);
     float3 air=voidColor+(.039+.033*y+.023*sin(2.6*x))*r*r;
     air+=.07*bell(.8*y-.5*x-.83,.17)*r;
-    air+=.09*bell(edge-.011,.009+w);
-    air-=float3(.052)*bell(edge-.046,.034);
+    air+=(.09+mix(.14,-.27,lightMode)*hi)*bell(edge-.011,.009+w);
+    air-=float3(.052+mix(.02,.16,lightMode)*hi)*bell(edge-.046,.034);
     float shine=bell(x-.58*sin(t*.77),.31);
     float waterline=bell(delta,.006+aa)*gain;
     float high=bell(peak-y,.004+aa)*gain;
-    float3 fill=float3(0.),top=float3(0.),lip=float3(0.),accent=float3(1.);
+    float3 fill=float3(0.),top=float3(0.),lip=float3(0.);
     float kick=surge*.32+rock;
-    float3 silver,metalFace;
-    float specular;
     float warmth=smoothstep(.16,.91,progress);
-    {
-      // Rolling, distorted reflections of a black studio and two strip lights.
-      float nearface=exp(-4.5*abs(delta))*gain;
-      float rise=.18*sin(t*.75+y*3.3+x*1.44)+.105*cos(x*4.1-y*1.88-t*.54);
-      float path=y-.39*x+.14*x*x+rise+.06*sin(5.*y+1.94*x+.51*t)+.30*eta;
-      path+=.17*kick*cos(2.7*x+2.1*y);
-      path+=.20*nearface*sin(4.1*x+.69*t);
-      float twist=1.-z;
-      path=path*(1.06-.53*twist)+.47*twist*sin(a*2.-.76+curve+.2*t)+.37*twist*twist;
-      float sweep=bell(path-2.86*pulse+1.33,.21)*flash;
-      float m=.085+.43*bell(path+.17,.43)+.53*bell(path+.095,.15);
-      m+=.39*bell(path+.17,.041);
-      m-=.44*bell(path-.103,.13)+.26*bell(path+.37,.075);
-      m+=.65*bell(path-.42,.24)+.28*bell(path-.33,.076);
-      m+=.64*bell(path+.675,.17)+.21*bell(path+.53,.025);
-      m+=.66*bell(path-.83,.068);
-      m+=.32*bell(path+.99,.07);
-      m+=.18*bell(path+.42,.014+w);
-      float banding=bell(edge-.135-.066*curve-.077*eta,.033);
-      m=mix(m,.055+.78*(.5+.5*sin(9.*a-2.*t+4.*y+curve)),.51*banding);
-      m=mix(m,.07+.89*(.5+.5*cos(6.*a-.2*t+1.8*sin(5.*a))),.82*smoothstep(.88,.99,r));
-      m+=.58*bell(edge-.044,.012+w)*(.5+.45*cos(a*4.));
-      m+=.27*seal*(.7+z)*(1.-sat(m))+.54*sweep;
-      m*=.78+.21*q;
-      fill=mix(float3(.039,.046,.057),mix(float3(.75,.825,.876),float3(.986,.976,.968),q),sat(m));
-      fill+=.06*smoothstep(.64,.99,m);
-      fill=mix(fill,float3(.063),.48*gain*bell(delta-.032-.17*eta,.025));
-      fill+=.50*bell(delta-.05-.2*eta,.011+aa)*gain*(.2+.8*shine);
-      top=float3(.085+.74*bell(face-.29+.29*x+eta,.291)+.33*bell(face-.77+.11*x,.074));
-      top+=.24*sin(6.*x-1.5*t+face*1.92);
-      silver=clamp(fill,0.,1.);
-      metalFace=clamp(top,0.,1.);
-      specular=sat(m);
-      air+=(1.-warmth)*.043*bell(y-peak,.1);
+    float done=smoothstep(.93,1.,progress);
+    air+=(1.-warmth)*.043*bell(y-peak,.1);
+    air+=float3(.39,.038,.028)*warmth*gain*exp(-abs(peak-y)*8.)*(.41+.56*z);
+    if(done<1.){
+      float warm=smoothstep(.10,.98,progress),lit=smoothstep(.0,.18,progress);
+      float limb=smoothstep(.45,1.,r);
+      // Slow convection. It turns in place and never wraps around the edge.
+      float2 warp=float2(noise(p*1.7+float2(0.,t*.16)),noise(p*1.6+float2(5.,-t*.14)))-.5;
+      float2 flow=float2(x*1.25,y*2.1)+1.15*warp;
+      float roll=noise(flow*1.8+float2(t*.09,-t*.07))*.66+noise(flow*3.9-float2(t*.08,t*.11))*.34;
+      roll=smoothstep(.24,.76,roll);
+      // The glass below: one broad light and one thin, and layers seen from just above.
+      float lx=x-.12*y+.22*warp.x+.05*sin(3.*y+.4*t)+.10*kick;
+      float soft=.62*bell(lx+.40,.29)+.46*bell(lx-.55,.10)+.22*bell(lx,.62);
+      float layer=(y+.075*sin(2.3*x+.34*t)+.05*sin(4.1*x-.27*t+1.3)+.11*x+.16*warp.y+.05*rock*sin(x*1.62))*3.1;
+      float into=fract(layer),shade=hash(float2(floor(layer),3.));
+      float seam=bell(min(into,1.-into),.012+aa*3.1);
+      float3 smoke=mix(float3(.40,.43,.465),float3(.33,.31,.32),shade);
+      float3 glass=smoke*(.20+.10*(1.-into)+.92*soft*(.72+.28*shade));
+      glass+=smoke*.42*(1.-smoothstep(0.,.42,into))*smoothstep(0.,.03,into)*(.25+soft);
+      glass+=float3(.32,.33,.345)*seam*(.16+soft);
+      glass*=1.-.44*limb*limb;
+      // How far the heat has soaked: to the floor just before the target. Food going in stirs it brighter.
+      float reach=mix(.16,1.30,warm)*(height+1.)+.10*surge+2.4*smoothstep(.84,.97,progress);
+      float deep=(delta+.10*(roll-.5)*(.4+warm))/max(.05,reach);
+      float heat=lit*pow(1.-smoothstep(-.10,1.05,deep),1.35)*(.60+.12*roll+.05*(1.-into)+.16*surge)-.05*limb;
+      heat=sat(heat);
+      float hot=smoothstep(.05,.36,heat);
+      float spill=lit*exp(-max(0.,delta-reach*.5)/(.20+.25*warm));
+      glass=glass*mix(float3(1.),float3(1.,.80,.74),spill*.7)+ember(.40)*spill*(.12+.50*soft+.12*(1.-into))*(.6+.4*warm);
+      float3 melt=ember(heat)+float3(.20,.09,.035)*smoothstep(.70,1.,roll)*heat+float3(1.,.58,.30)*.17*soft*heat;
+      melt*=1.-.30*limb*limb;
+      fill=mix(glass,melt,hot)+ember(sat(heat+.22))*.34*hot*seam*(.3+soft);
+      fill*=1.-.22*bell(delta-.030,.020)*gain;
+      fill+=mix(float3(.9,.95,1.),float3(1.,.56,.34),hot)*(.15*bell(edge-.048,.013+w)*(.25+.75*sat(.35-y))*(.3+.7*bell(a+2.1,.9)));
+      // Its open face, seen a little from above.
+      float3 cold=float3(.40,.43,.465)*(.30+.95*bell(x+.38+.3*face,.36));
+      float open=lit*(.50+.26*warm)+.14*surge;
+      top=mix(cold,ember(sat(open*(.80+.34*roll)+.10*bell(face-.55,.4))),smoothstep(.06,.34,open));
+      lip=mix(float3(.62,.66,.70),float3(1.,.60,.34),smoothstep(.08,.4,open));
     }
-    {
-      // Backlit red pigment. The glow travels in from the lower left.
+    if(done>0.){
+      // The whole orb lit: backlit red, its glow travelling in from the lower left.
       float u=x+.24*y-.10*sin(1.05*t+.79*y);
       float v=y+.39*x+.16*sin(.96*t+.86*x)+.12*kick;
       float bright=bell(u+.35,.88)*bell(v+.6,.84);
@@ -163,57 +187,44 @@ struct Tide {
       float3 wine=float3(.247,.012,.055);
       float3 red=mix(float3(.75,.046,.146),float3(.96,.232,.111),q);
       float3 fire=mix(float3(1.,.31,.255),float3(1.,.568,.30),q);
-      fill=mix(wine,red,sat(.54+.68*bright+.21*z-.50*shadow+.16*sin(v*5.+curve*4.)));
-      fill=mix(fill,fire,scatter*(.43+.34*bright)+.11*seal);
+      float3 full=mix(wine,red,sat(.54+.68*bright+.21*z-.50*shadow+.16*sin(v*5.+curve*4.)));
+      full=mix(full,fire,scatter*(.43+.34*bright)+.11*seal);
       float streak=edge-.225-.095*sin(a*2.+.82*t+1.3*y)-.038*sin(x*5.9+y*4.6-t*.38)-.021*surge;
-      float heat=smoothstep(-.48,.91,-y-.42*x);
-      fill+=float3(.28,.20,.10)*bell(streak,.057+.018*z)*heat;
-      fill+=float3(.38,.17,.09)*bell(streak-.046,.012+w)*heat;
+      float foot=smoothstep(-.48,.91,-y-.42*x);
+      full+=float3(.28,.20,.10)*bell(streak,.057+.018*z)*foot;
+      full+=float3(.38,.17,.09)*bell(streak-.046,.012+w)*foot;
       float ribbon=delta-.101-.031*sin(3.6*x+t*1.4)-.35*eta;
-      fill*=1.-.35*bell(ribbon,.098)*gain;
-      fill+=float3(.46,.225,.204)*gain*bell(ribbon-.048,.033)*(.7+.29*sin(3.*x+.55*t));
-      fill=mix(fill,float3(.215,.003,.013),.59*smoothstep(.86,.991,r));
-      fill+=float3(.42,.12,.056)*bell(edge-.041,.022+w);
-      fill+=float3(.31,.28,.119)*bell(edge-.063,.008+w)*heat;
-      fill=mix(fill,float3(.822,.122,.080),.54*seal*z);
-      fill+=float3(.28,.199,.103)*flash*bell(y-.32*x-2.6*pulse+1.3,.36);
-      air+=float3(.39,.038,.028)*warmth*gain*exp(-abs(peak-y)*8.)*(.41+.56*z);
-      top=mix(float3(.49,.019,.046),float3(1.,.51,.317),sat(.28+.69*shine+.27*sin(5.*x+face*3.+1.27*t)));
-      top+=float3(.29,.43,.32)*bell(face-.68+.18*x+.54*eta,.103);
-      // The red reflection travels through the troughs before replacing the silver highlights.
-      float paint=(progress-.136)*1.135;
-      float place=.106*sin(2.4*x+2.3*y+eta*4.+.53*t)+.058*x+.106*(.45-d);
-      float threshold=.125+.612*specular+place;
-      float tint=smoothstep(threshold-.145,threshold+.16,paint);
-      tint*=smoothstep(.18,.382,progress);
-      float reflection=smoothstep(.24,.82,progress);
-      float glossy=smoothstep(.53,.99,progress);
-      float part=smoothstep(.70,.99,progress);
-      float3 ruby=mix(float3(.33,.006,.018),float3(1.,.084,.025),smoothstep(.0,.61,specular));
-      ruby=mix(ruby,float3(1.,.52,.22),smoothstep(.58,.992,specular));
-      ruby+=float3(.15,.24,.16)*bell(paint-threshold-.11,.08)*reflection;
-      float3 enamel=mix(ruby,fill,.13+.87*glossy);
-      float3 glintColor=float3(1.07,.932,.834);
-      float3 champagne=silver*mix(float3(1.),glintColor,smoothstep(.36,.70,progress));
-      float3 mixedMetal=mix(champagne,enamel,tint);
-      float line=bell(paint-threshold+.074,.058)*reflection*(1.-part);
-      mixedMetal+=float3(.32,.076,.015)*line;
-      mixedMetal+=float3(.16,.018,.004)*smoothstep(.18,.34,progress)*bell(paint-threshold-.015,.093);
-      fill=mix(mixedMetal,fill,part);
-      float surfaceTint=smoothstep(.31,.91,progress+.102*(.5-metalFace.g)+.034*x);
-      top=mix(metalFace,top,surfaceTint)+float3(.18,.038,.017)*sin(surfaceTint*3.14159);
-      lip=mix(float3(.88,.93,1.),float3(1.,.57,.379),smoothstep(.36,.94,progress));
-      accent=mix(float3(1.),float3(1.,.51,.35),warmth);
+      full*=1.-.35*bell(ribbon,.098)*gain;
+      full+=float3(.46,.225,.204)*gain*bell(ribbon-.048,.033)*(.7+.29*sin(3.*x+.55*t));
+      full=mix(full,float3(.215,.003,.013),.59*smoothstep(.86,.991,r));
+      full+=float3(.42,.12,.056)*bell(edge-.041,.022+w);
+      full+=float3(.31,.28,.119)*bell(edge-.063,.008+w)*foot;
+      full=mix(full,float3(.822,.122,.080),.54*seal*z);
+      full+=float3(.28,.199,.103)*flash*bell(y-.32*x-2.6*pulse+1.3,.36);
+      float3 fullTop=mix(float3(.49,.019,.046),float3(1.,.51,.317),sat(.28+.69*shine+.27*sin(5.*x+face*3.+1.27*t)));
+      fullTop+=float3(.29,.43,.32)*bell(face-.68+.18*x+.54*eta,.103);
+      fill=mix(fill,full,done);
+      top=mix(top,fullTop,done);
+      lip=mix(lip,float3(1.,.57,.379),done);
     }
+    float3 accent=mix(float3(1.),float3(1.,mix(.62,.51,done),mix(.44,.35,done)),mix(.7,1.,done)*warmth);
     float3 c=mix(air,top,smoothstep(-aa,aa,peak-y));
     c=mix(c,fill,smoothstep(-aa,aa,delta));
-    c+=lip*(waterline*(.22+.49*shine)+high*.56);
+    c+=lip*(waterline*(.22+.49*shine)+high*.56)*(1.+.55*hi*(1.-.5*lightMode));
+    c*=1.-.28*hi*lightMode*bell(delta-.012,.015+aa)*gain;
     {
-      c=mix(c,accent,(.144+.64*glint)*ice);
-      c+=accent*glint*.25*bell(edge-.036,.007+w*.5);
+      float3 rimTone=mix(accent,float3(.08),hi*lightMode);
+      c=mix(c,rimTone,sat(.144+.32*hi+.64*glint*(1.-hi*lightMode))*ice);
+      c+=accent*glint*.25*bell(edge-.036,.007+w*.5)*(1.-.6*hi*lightMode);
       c+=.14*glint*bell(edge-.071,.047);
+      if(lightMode>.5&&hi>.001)c-=float3(.20*hi)*bell(edge-.014,.022+w);
     }
     if(seal>.0001)c=mix(c,finishGlass(c,p,t,w),seal);
+    if(hi>.001&&seal>.0001){
+      float3 rimTone=mix(accent,float3(.08),lightMode);
+      c=mix(c,rimTone,sat(.24*hi*seal)*ice);
+      if(lightMode>.5)c-=float3(.16*hi*seal)*bell(edge-.014,.022+w);
+    }
     return c;
   }
   float4 draw(float2 pixel){
@@ -247,7 +258,7 @@ struct Tide {
 fragment float4 tideFragment(float4 position [[position]],
                              constant float *v [[buffer(0)]],
                              texture2d<float> glyph [[texture(0)]]) {
-  Tide tide = {v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],glyph};
+  Tide tide = {v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],glyph};
   return tide.draw(position.xy);
 }
 """

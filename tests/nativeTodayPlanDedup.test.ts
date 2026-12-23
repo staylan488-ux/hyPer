@@ -464,6 +464,11 @@ describe('TabsLayout NativeTabs render isolation', () => {
 
   const resetTodayPlan = vi.fn();
   const resetWeekFit = vi.fn();
+  const resetLeaving = vi.fn();
+  const resetTrainingHours = vi.fn();
+  const resetWeekMuscles = vi.fn();
+  const resetNutritionRange = vi.fn();
+  const useTargetEditSync = vi.fn();
   const keepAwakeCalls: boolean[] = [];
 
   let nativeTabsRenders = 0;
@@ -478,6 +483,11 @@ describe('TabsLayout NativeTabs render isolation', () => {
     keepAwakeCalls.length = 0;
     resetTodayPlan.mockReset();
     resetWeekFit.mockReset();
+    resetLeaving.mockReset();
+    resetTrainingHours.mockReset();
+    resetWeekMuscles.mockReset();
+    resetNutritionRange.mockReset();
+    useTargetEditSync.mockReset();
     segmentsStore.setState({ segments: ['(tabs)', 'today'] });
     appStore.setState({ currentWorkout: null });
     authStore.setState({ user: { id: 'user-1' } });
@@ -519,10 +529,12 @@ describe('TabsLayout NativeTabs render isolation', () => {
         '@/lib/keepAwake': { useKeepAwakeWhile: (active: boolean) => { keepAwakeCalls.push(active); } },
         '@/stores/appStore': { useAppStore: appStore },
         '@/stores/authStore': { useAuthStore: authStore },
+        '~/components/ProgressCharts': { resetNutritionRange },
         '~/components/WorkoutAccessory': { WorkoutAccessory: () => createElement('span', null, 'bar') },
         '~/lib/workoutBar': { useTabBarExpand: tabBarExpand, useWorkoutBarShown: workoutBarShown },
         '~/lib/accountData': { useAccountData: noop, useAccountDay: create(() => ({ loading: false })) },
         '~/lib/finished': { useFinishedStore: dummyStore },
+        '~/lib/finishWorkout': { resetLeaving },
         '~/lib/fuel': { resetFuel: noop },
         '~/lib/fuelReminder': { useFuelReminder: noop },
         '~/lib/haptics': { haptics: { tap: noop } },
@@ -533,6 +545,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
         '~/lib/records': { usePriorRecordsLookup: noop, usePriorRecordsStore: dummyStore },
         '~/lib/rest': { useRestFinish: noop, useRestLifecycle: noop, useRestPreferences: noop, useRestStore: restStore },
         '~/lib/session': {
+          resetUpcomingTraining: noop,
           useFocusStore: dummyStore,
           usePendingSkips: dummyStore,
           usePreviousNotesStore: dummyStore,
@@ -546,13 +559,16 @@ describe('TabsLayout NativeTabs render isolation', () => {
           useWorkoutDayPlan: noop,
         },
         '~/lib/sessionModel': { isLiveWorkout: sessionModel.isLiveWorkout },
+        '~/lib/targetEdits': { useTargetEditSync },
         '~/lib/today': { resetTodayPlan, useTodayPlan: noop },
+        '~/lib/trainingHours': { resetTrainingHours },
         '~/lib/widgets': {
           useWidgetSnapshot: () => {
             widgetTick((state) => state.calories);
           },
         },
         '~/lib/weekFit': { resetWeekFit },
+        '~/lib/weekMuscles': { resetWeekMuscles },
         '~/lib/workoutActivity': { useWorkoutActivity: noop },
         '~/lib/weekCheckIn': { resetWeekCheckIn: noop },
         '~/lib/you': { loadWeights: noop, resetYou: noop, useHealthStore: healthStore },
@@ -674,12 +690,17 @@ describe('TabsLayout NativeTabs render isolation', () => {
     expect(workoutBarShown.getState().shown).toBe(false);
     expect(lastAccessoryMounted).toBe(false);
 
-    // 10. Sign-out unmount resets todayPlan, weekFit, and workoutBarShown.
+    // 10. Sign-out unmount resets todayPlan, weekFit, leaving, progress caches, and workoutBarShown.
+    expect(useTargetEditSync).toHaveBeenCalled();
     await act(async () => {
       root.render(null);
     });
     expect(resetTodayPlan).toHaveBeenCalledTimes(1);
     expect(resetWeekFit).toHaveBeenCalledTimes(1);
+    expect(resetLeaving).toHaveBeenCalledTimes(1);
+    expect(resetTrainingHours).toHaveBeenCalledTimes(1);
+    expect(resetWeekMuscles).toHaveBeenCalledTimes(1);
+    expect(resetNutritionRange).toHaveBeenCalledTimes(1);
     expect(workoutBarShown.getState().shown).toBe(false);
   });
 });

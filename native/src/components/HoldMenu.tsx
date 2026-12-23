@@ -1,6 +1,6 @@
 import { presentChoices } from '~/lib/choices';
 import type { ReactNode } from 'react';
-import { View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, View, type StyleProp, type ViewProps, type ViewStyle } from 'react-native';
 
 import { HyperMenuView, hasHyperMenu } from '../../modules/hyper-menu';
 import { menuItems, sheetChoices, type MenuAction } from '~/lib/menu';
@@ -43,6 +43,37 @@ export function HoldMenu({ actions, enabled = true, style, children }: {
       onOpen={() => {
         dismissOpenSwipeRow();
       }}
+      onAction={(event) => runs.get(event.nativeEvent.id)?.()}>
+      {children}
+    </HyperMenuView>
+  );
+}
+
+/**
+ * A tap, and a hold for the same menu, over something it does not hold itself:
+ * History's pieces are drawn by one view for the whole page, so they cannot
+ * lift out of it, and the menu opens where the finger is. `onPress` gets
+ * where the tap was. Not `enabled`, it takes neither, and drops a hold under
+ * way. An older build taps only.
+ */
+export function HoldTap({ actions, enabled = true, onPress, style, children, ...rest }: Omit<ViewProps, 'style'> & {
+  actions: MenuAction[];
+  enabled?: boolean;
+  onPress: (x: number, y: number) => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  if (!HyperMenuView) {
+    return <Pressable {...rest} disabled={!enabled} style={style} onPress={(event) => onPress(event.nativeEvent.locationX, event.nativeEvent.locationY)}>{children}</Pressable>;
+  }
+  const { items, runs } = menuItems(actions);
+  return (
+    <HyperMenuView
+      {...rest}
+      style={style}
+      lifts={false}
+      enabled={enabled}
+      actions={items}
+      onTap={(event) => onPress(event.nativeEvent.x, event.nativeEvent.y)}
       onAction={(event) => runs.get(event.nativeEvent.id)?.()}>
       {children}
     </HyperMenuView>

@@ -11,6 +11,7 @@ public class HyperTideModule: Module {
       Prop("revision") { (v: HyperTideView, value: Int) in v.revision = value }
       Prop("active") { (v: HyperTideView, value: Bool) in v.active = value }
       Prop("light") { (v: HyperTideView, value: Bool) in v.light = value }
+      Prop("contrast") { (v: HyperTideView, value: Bool) in v.contrast = value }
       Prop("expanded") { (v: HyperTideView, value: Bool) in v.expanded = value }
       OnViewDidUpdateProps { (view: HyperTideView) in view.update() }
     }
@@ -62,7 +63,7 @@ private final class TideRenderer {
 }
 
 final class HyperTideView: ExpoView {
-  var amount = 0.0, active = false, light = false, expanded = false
+  var amount = 0.0, active = false, light = false, contrast = false, expanded = false
   var scope = "", revision = 0
 
   private let surface = GlassMetalView()
@@ -75,8 +76,13 @@ final class HyperTideView: ExpoView {
   private var touchTime: Double?
   private var shownScope: String?, shownAmount = 0.0, shownRevision = 0
   private var wasActive = false, wasExpanded = false
+  private var rate: Float = 0
   private var drawing = false
   private var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
+  private var hasDrawableSize: Bool {
+    let size = surface.metalLayer.drawableSize
+    return size.width > 0 && size.height > 0
+  }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -92,7 +98,7 @@ final class HyperTideView: ExpoView {
     center.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(update), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
-    center.addObserver(self, selector: #selector(update), name: .NSProcessInfoPowerStateDidChange, object: nil)
+    center.addObserver(self, selector: #selector(powerChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
     TideRenderer.worker.async { [weak self] in
       guard let renderer = TideRenderer.shared else { return }
       DispatchQueue.main.async { [weak self] in
@@ -101,6 +107,10 @@ final class HyperTideView: ExpoView {
         self?.update()
       }
     }
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
   }
 
   override func layoutSubviews() {
@@ -118,17 +128,19 @@ final class HyperTideView: ExpoView {
 
   @objc private func suspend() { foreground = false; update() }
   @objc private func resume() { foreground = true; update() }
+  @objc private func powerChanged() { DispatchQueue.main.async { [weak self] in self?.update() } }
 
   private func stop() {
     link?.invalidate()
     link = nil
     previous = 0
+    rate = 0
   }
 
   // Keep the prior level under the logger. Only a changed log on this same
   // account/day/target can trigger Afterglow, never data hydration or navigation.
   @objc func update() {
-    guard active, foreground, window != nil, renderer != nil, !bounds.isEmpty else {
+    guard active, foreground, window != nil, renderer != nil, !bounds.isEmpty, hasDrawableSize else {
       wasActive = false
       stop()
       return
@@ -164,26 +176,36 @@ final class HyperTideView: ExpoView {
         let display = CADisplayLink(target: self, selector: #selector(tick(_:)))
         display.add(to: .main, forMode: .common)
         link = display
+        rate = 0
       }
       setRate()
     }
   }
 
+  private func pace(_ wanted: Float) {
+    let next: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(wanted, 30) : wanted
+    guard let link, next != rate else { return }
+    rate = next
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, next), maximum: next, preferred: next)
+  }
+
   private func setRate() {
-    let rate = ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : (rise != nil || touchTime != nil ? 120 : 60)
-    link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: Float(rate), preferred: Float(rate))
+    pace(rise != nil || touchTime != nil ? 120 : 60)
   }
 
   @objc private func tick(_ display: CADisplayLink) {
-    guard let window, convert(bounds, to: window).intersects(window.bounds) else {
+    guard let window, convert(bounds, to: window).intersects(window.bounds.inset(by: UIEdgeInsets(top: window.safeAreaInsets.top, left: 0, bottom: 0, right: 0))) else {
       previous = 0
+      pace(10)
       return
     }
+    setRate()
     render(display.targetTimestamp)
   }
 
   private func render(_ now: Double) {
-    guard let renderer, !drawing || reduced else { return }
+    let metal = surface.metalLayer
+    guard let renderer, (!drawing || reduced), metal.drawableSize.width > 0, metal.drawableSize.height > 0 else { return }
     let dt = previous > 0 ? min(0.083, max(0, now - previous)) : 0
     previous = now
     if let rise {
@@ -204,9 +226,8 @@ final class HyperTideView: ExpoView {
     let f = frameState
     let drift = f.progress >= 1 ? 0.44 + 0.56 * exp(-1.93 * f.age) : (rise == nil && touchTime == nil ? 0.76 : 1)
     clock += dt * drift
-    let metal = surface.metalLayer
     let values = [Double(metal.drawableSize.width), clock, f.progress, f.height, f.surge,
-                  rock, f.seal, f.pulse, light ? 1 : 0, f.age].map(Float.init)
+                  rock, f.seal, f.pulse, light ? 1 : 0, f.age, contrast ? 1 : 0].map(Float.init)
     drawing = true
     TideRenderer.worker.async { [weak self] in
       renderer.draw(metal, uniforms: values)

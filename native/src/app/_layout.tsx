@@ -73,6 +73,9 @@ void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 type SheetDetents = NativeStackNavigationOptions['sheetAllowedDetents'];
 
+/** A choice asked for over a full-screen page (lib/choices). */
+const openedOver = (params: unknown) => Boolean((params as { over?: string } | undefined)?.over);
+
 export default function RootLayout() {
   return (
     <BlancThemeProvider>
@@ -123,16 +126,23 @@ function RootShell() {
             that are no longer allowed and index sends you to the right one. */}
         <Stack
           screenOptions={{ headerShown: false }}
-          screenLayout={({ children, route }) => isEditorPage(route.name) ? <EditorPage>{children}</EditorPage> : children}>
+          screenLayout={({ children, route }) => isEditorPage(route.name) ? <EditorPage over={openedOver(route.params)}>{children}</EditorPage> : children}>
           <Stack.Screen name="index" />
           <Stack.Protected guard={adaptive}>
-            <Stack.Screen name="choices" options={editor('choices', [1])} />
+            <Stack.Screen
+              name="choices"
+              options={({ route }) => ({
+                ...editor('choices', [1]),
+                ...(openedOver(route.params) ? { presentation: 'fullScreenModal' } : null),
+              })}
+            />
           </Stack.Protected>
           <Stack.Protected guard={screen === 'app'}>
             <Stack.Screen name="(tabs)" options={{ contentStyle: { backgroundColor: 'transparent' } }} />
             <Stack.Screen
               name="session-done"
-              options={{ presentation: 'fullScreenModal', gestureEnabled: false, contentStyle: { backgroundColor: p.ground } }}
+              // The workout's glass is on both pages: it stays put while one fades into the other.
+              options={{ presentation: 'fullScreenModal', gestureEnabled: false, animation: adaptive ? 'fade' : 'default', contentStyle: { backgroundColor: p.ground } }}
             />
             {/* A GPS run: set up, then live with no way out but finishing, then save. */}
             <Stack.Screen

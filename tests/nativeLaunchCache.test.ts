@@ -148,6 +148,7 @@ describe('restoring the copy at launch', () => {
     const alert = vi.fn((_title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) => {
       buttons?.find((button) => button.text === 'Delete')?.onPress?.();
     });
+    const discardProgram = vi.fn();
     const deleteSplit = vi.fn().mockResolvedValue({ ok: true });
     modules.app.setState({ deleteSplit });
     const actions = loadNativeModule<{
@@ -158,11 +159,11 @@ describe('restoring the copy at launch', () => {
       'expo-router': { router: {} },
       'react-native': { Alert: { alert } },
       zustand: { create },
-      '@/lib/planSchedule': {}, '@/lib/programSummary': {}, '@/lib/setRangeNotes': {},
+      '@/lib/planSchedule': {}, '@/lib/programSummary': {},
       '@/lib/splitDraft': splitDraft,
       '@/stores/appStore': { useAppStore: modules.app },
       '@/stores/authStore': { useAuthStore: modules.auth },
-      '@/stores/splitEditStore': {}, './format': {},
+      '@/stores/splitEditStore': { useSplitEditStore: { getState: () => ({ discardProgram }) } }, './programTargets': {},
       './haptics': { haptics: { error: vi.fn(), success: vi.fn() } },
     });
     const cached = modules.app.getState().splits[0];
@@ -198,6 +199,8 @@ describe('restoring the copy at launch', () => {
     expect(actions.refuseSavingWithoutLiveDay(withoutPush)).toBe(false);
     expect(await actions.deleteProgram(cached)).toBe(true);
     expect(deleteSplit).toHaveBeenCalledWith('ppl');
+    expect(discardProgram).toHaveBeenCalledWith('ppl', USER);
+    expect(discardProgram.mock.invocationCallOrder[0]).toBeLessThan(deleteSplit.mock.invocationCallOrder[0]);
 
     // An account reset while the confirmation is open must not use the old read.
     deleteSplit.mockClear();

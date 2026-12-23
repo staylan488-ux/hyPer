@@ -131,10 +131,11 @@ export default function TodayScreen() {
     fuel: adaptive && showFuel ? (
       <>
         <DailyFuel
+          scope={userId + ':' + todayKey}
           totals={totals}
           target={target}
+          goal={goal}
           spoken={fuelLabel}
-          warnCalories={warnsOverTarget('calories', goal)}
           actions={moves('fuel')}
           open={openFuel}
           log={logFood}

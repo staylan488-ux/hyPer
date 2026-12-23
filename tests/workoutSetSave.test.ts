@@ -53,6 +53,24 @@ afterEach(() => {
 });
 
 describe('workout set save recovery', () => {
+  it('keeps the original completion time through a correction', async () => {
+    const completed_at = '2026-09-04T16:20:00.000Z';
+    useAppStore.setState({ currentWorkout: { ...workout, sets: [{ ...firstSet, completed: true, completed_at }] } });
+    fetchMock.mockImplementation(async (_url, init) => responseFor(init));
+    await useAppStore.getState().logSet(firstSet.id, 185, 9);
+    expect(useAppStore.getState().currentWorkout?.sets[0]).toMatchObject({ completed_at, weight: 185, reps: 9 });
+  });
+
+  it('invalidates past records on a set correction or workout deletion', async () => {
+    const before = useAppStore.getState().historyRevision;
+    fetchMock.mockImplementation(async () => Response.json([]));
+    await useAppStore.getState().updateSet('past', { reps: 20 });
+    const edited = useAppStore.getState().historyRevision;
+    expect(edited).toBeGreaterThan(before);
+    await useAppStore.getState().deleteWorkout('past-workout');
+    expect(useAppStore.getState().historyRevision).toBeGreaterThan(edited);
+  });
+
   it('saves by row id when two sets share an exercise and internal set number', async () => {
     const earlier = { ...firstSet, id: 'earlier-set', weight: 200, reps: 6, completed: true };
     useAppStore.setState({ currentWorkout: { ...workout, sets: [earlier, firstSet] } });

@@ -1,5 +1,18 @@
 import Foundation
 
+/// How high liquid stands in a unit disk (from -1 at the foot to 1 at the crown) when it covers
+/// `share` (0…1) of the disk's area. Linear height would make a quarter look like ~19%.
+func orbFillHeight(_ share: Double) -> Double {
+  if share <= 0 { return -1 }
+  if share >= 1 { return 1 }
+  var low = -1.0, high = 1.0
+  for _ in 0..<20 {
+    let h = (low + high) / 2
+    if (h * (1 - h * h).squareRoot() + asin(h)) / .pi + 0.5 < share { low = h } else { high = h }
+  }
+  return (low + high) / 2
+}
+
 /// A unit disk fills by area. Linear height would make a quarter of the day's
 /// calories look like a much smaller meal than it was.
 struct TideFrame {
@@ -17,12 +30,7 @@ struct TideFrame {
   var height: Double {
     if progress <= 0 { return -1.02 }
     if progress >= 1 { return 1.02 }
-    var low = -1.0, high = 1.0
-    for _ in 0..<17 {
-      let m = (low + high) / 2
-      if (acos(-m) + m * sqrt(1 - m*m)) / .pi < progress { low = m } else { high = m }
-    }
-    return (low + high) / 2
+    return orbFillHeight(progress)
   }
 }
 

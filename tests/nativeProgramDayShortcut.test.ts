@@ -15,7 +15,7 @@ import * as splitDraft from '@/lib/splitDraft';
 import type { DraftDay, DraftSplit } from '@/lib/splitDraft';
 import type { StoredSplitDraft } from '@/lib/splitDraftStorage';
 import type { Split } from '@/types';
-import * as format from '../native/src/lib/format';
+import * as programTargets from '../native/src/lib/programTargets';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
@@ -68,7 +68,7 @@ function load() {
     '@/stores/appStore': { useAppStore: app },
     '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'user-1' } })) },
     '@/stores/splitEditStore': { useSplitEditStore: splitEdit },
-    './format': format,
+    './programTargets': programTargets,
     './haptics': { haptics: { error: noop, success: noop } },
   });
   return loadNativeModule<{ default: () => ReactNode }>('app/program-edit/index.tsx', {

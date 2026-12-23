@@ -1,6 +1,6 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["HyperGlassFieldModule", "HyperTideModule"]
+    "modules": ["HyperGlassFieldModule", "HyperTideModule", "HyperPourModule", "HyperBodyModule", "HyperOrbsModule", "HyperTrendModule", "HyperShelfModule", "HyperPlanModule", "HyperSharesModule", "HyperPathModule"]
   }
 }

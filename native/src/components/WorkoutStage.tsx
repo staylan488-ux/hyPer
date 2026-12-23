@@ -3,12 +3,13 @@ import { SymbolView } from 'expo-symbols';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Keyboard, Pressable, View, type ScrollView } from 'react-native';
 import Animated, {
-  Easing, FadeIn, FadeOut, ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, withTiming,
+  Easing, FadeIn, FadeOut, makeMutable, ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, withTiming,
   type EntryAnimationsValues, type ExitAnimationsValues, type SharedValue,
 } from 'react-native-reanimated';
 
 import { reduceMotionValue, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
+import { GLASS_HEIGHT } from '~/lib/pourModel';
 import type { SessionModel } from '~/lib/session';
 import { afterLoggedSet } from '~/lib/sessionModel';
 import { useTabBarExpand } from '~/lib/workoutBar';
@@ -21,10 +22,11 @@ import { formatSet } from '~/lib/format';
 import { tabBarCover, TabScroll } from './TabScroll';
 import { Tally } from './Tally';
 import { useKeyboardFrame } from './useKeyboardFrame';
+import { WorkoutGlass } from './WorkoutGlass';
 import type { SetField } from './WorkoutNumbers';
 
 // Rest's compact preview is low on the page. The next movement rises out
-// of it. The saved set contracts towards the confirmation above the timer.
+// of it. The saved set contracts into the mouth of the glass, where it pours in.
 function fromPreview(values: EntryAnimationsValues) {
   'worklet';
   const reduced = reduceMotionValue.get();
@@ -39,20 +41,41 @@ function fromPreview(values: EntryAnimationsValues) {
   };
 }
 
-function toReceipt(values: ExitAnimationsValues) {
+/** How far below the header Start left the first lift, for the working set to take it from there. */
+export const liftAtStart = makeMutable<number | null>(null);
+
+// The same lift is on the page before the workout, so it moves the little way
+// to its place instead of arriving. Opened any other way, it fades in.
+function fromStart(values: EntryAnimationsValues) {
   'worklet';
-  const reduced = reduceMotionValue.get();
-  const curve = { duration: 310, easing: Easing.inOut(Easing.cubic) };
-  const y = reduced ? 0 : Math.min(0, values.windowHeight * 0.345 - values.currentGlobalOriginY - values.currentHeight / 2);
+  const from = liftAtStart.get();
+  liftAtStart.set(null);
+  const carried = from !== null && !reduceMotionValue.get();
   return {
-    initialValues: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] },
+    initialValues: { opacity: carried ? 1 : 0, transform: [{ translateY: carried ? from - values.targetOriginY : 0 }] },
     animations: {
-      opacity: withDelay(reduced ? 0 : 95, withTiming(0, { duration: 180, reduceMotion: ReduceMotion.Never })),
-      transform: [{ translateY: withTiming(y, curve) }, { scale: withTiming(reduced ? 1 : 0.48, curve) }],
+      opacity: withTiming(1, { duration: 180, reduceMotion: ReduceMotion.Never }),
+      transform: [{ translateY: withTiming(0, { duration: 300, easing: Easing.inOut(Easing.cubic) }) }],
     },
   };
 }
 
+function toGlass(values: ExitAnimationsValues) {
+  'worklet';
+  const reduced = reduceMotionValue.get();
+  const curve = { duration: 310, easing: Easing.inOut(Easing.cubic) };
+  const y = reduced ? 0 : Math.min(0, values.windowHeight * 0.2 - values.currentGlobalOriginY - values.currentHeight / 2);
+  return {
+    initialValues: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] },
+    animations: {
+      opacity: withDelay(reduced ? 0 : 110, withTiming(0, { duration: 170, reduceMotion: ReduceMotion.Never })),
+      transform: [{ translateY: withTiming(y, curve) }, { scale: withTiming(reduced ? 1 : 0.3, curve) }],
+    },
+  };
+}
+
+/** The working set's page at its tallest: the controls stay near the set on a tall phone. */
+export const WORKING_HEIGHT = 640;
 const TOOL_HEIGHT = 52;
 const PadProgress = createContext<SharedValue<number> | null>(null);
 
@@ -85,7 +108,7 @@ export function WorkoutStage({ session, header, list, resting, editing, showList
   // Keep the last set and the workout controls near the editor on tall
   // phones. Rest still hands off from the preview at the foot of the screen.
   const working = !list && !resting && !!session.current;
-  const room = working && !large ? Math.min(available, 640) : available;
+  const room = working && !large ? Math.min(available, WORKING_HEIGHT) : available;
   const stage = useAnimatedStyle(() => ({
     minHeight: room + (large ? 0 : Math.min(0, -height.get() + (cover - TOOL_HEIGHT + available - room) * progress.get())),
   }));
@@ -222,7 +245,9 @@ export function WorkoutStage({ session, header, list, resting, editing, showList
   );
 }
 
-export function WorkingSet({ name, line, spoken, open, numbers, cue, extras, message, saving, failed, ready, log, editing }: {
+export function WorkingSet({ first, name, line, spoken, open, numbers, cue, extras, message, saving, failed, ready, log, editing }: {
+  /** Nothing is logged yet: the lift is already on the page Start was on, so it stays put. */
+  first?: boolean;
   name: string;
   line: string;
   spoken: string;
@@ -253,7 +278,7 @@ export function WorkingSet({ name, line, spoken, open, numbers, cue, extras, mes
   return (
     <View collapsable={false} style={[pageInset, { flexGrow: 1, gap: 12 }]}>
       <View collapsable={false} style={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 8 }}>
-        <Animated.View entering={fromPreview} exiting={toReceipt}>
+        <Animated.View entering={first ? fromStart : fromPreview} exiting={toGlass}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={spoken}
@@ -344,10 +369,14 @@ export function FinishStage({ session, message, closing, finish, add }: {
   add: () => void;
 }) {
   const empty = !session.movements.length;
+  const large = useLargeText();
+  // The last set starts no rest, so its layer pours here, where the block is whole.
+  const room = usePageHeight() - 340;
   const title = empty ? 'What’s first?' : session.sets.length ? 'All sets logged' : 'Nothing left to log';
   return (
     <Animated.View entering={FadeIn.duration(240)} style={[pageInset, { flexGrow: 1 }]}>
       <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 20, paddingVertical: 40 }}>
+        {session.doneCount > 0 ? <WorkoutGlass session={session} height={large ? 132 : Math.round(Math.max(116, Math.min(GLASS_HEIGHT, room)))} style={{ marginBottom: 6 }} /> : null}
         <Headline center>{title}</Headline>
         {message}
         {!empty ? <TextAction label="Add movement" symbol="plus" onPress={add} /> : null}

@@ -15,12 +15,19 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 type PickerProps = {
   allowCustom?: boolean;
   extras?: Exercise[];
+  action?: { onPress: () => void };
   busyId?: string | null;
   accessory?: ReactNode;
   onPick: (exercise: Exercise) => void;
 };
 type ToggleProps = { label: string; value: boolean; onChange: (value: boolean) => void };
 
+let params: Record<string, string> = {};
+const program = create(() => ({
+  draft: null as splitDraft.DraftSplit | null, addExercises: vi.fn(), swapExercise: vi.fn(), addSupersetExercise: vi.fn(),
+}));
+const haptics = { success: vi.fn(), error: vi.fn() };
+const alert = vi.fn();
 let pickerProps: PickerProps | null = null;
 let keepToggle: ToggleProps | null = null;
 const addExerciseToProgramDay = vi.fn(async () => {});
@@ -51,9 +58,9 @@ const { default: PickExerciseSheet } = loadNativeModule<{ default: () => ReactNo
   {
     'expo-router': {
       router: { back, dismiss: vi.fn() },
-      useLocalSearchParams: () => ({ mode: 'add' }),
+      useLocalSearchParams: () => params,
     },
-    'react-native': { Alert: { alert: vi.fn() } },
+    'react-native': { Alert: { alert } },
     '@/lib/addSuggestions': { suggestAdds: () => [] },
     '@/lib/customExercises': customExercises,
     '@/lib/exerciseLibrary': {
@@ -63,7 +70,7 @@ const { default: PickExerciseSheet } = loadNativeModule<{ default: () => ReactNo
     '@/lib/splitDraft': splitDraft,
     '@/lib/supabase': { supabase },
     '@/stores/appStore': { useAppStore: create(() => ({ currentWorkout: { split_day_id: 'day-1' }, addExerciseToProgramDay })) },
-    '@/stores/splitEditStore': { useSplitEditStore: create(() => ({ draft: null })) },
+    '@/stores/splitEditStore': { useSplitEditStore: program },
     '~/components/ExercisePicker': {
       ExercisePicker: (props: PickerProps) => {
         pickerProps = props;
@@ -77,7 +84,9 @@ const { default: PickExerciseSheet } = loadNativeModule<{ default: () => ReactNo
       },
     },
     '~/lib/accessibility': silentAccessibility,
-    '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn() } },
+    '~/lib/haptics': { haptics },
+    '~/lib/lineup': { changeLineup: vi.fn(), lineupOf: () => null, programDay: () => null },
+    '~/lib/lineupModel': {},
     '~/lib/leaveGuard': { useLeaveGuard: () => (run: () => void = back) => run() },
     '~/lib/history': { editPastWorkout: vi.fn(), useHistoryStore: create(() => ({ workouts: [] })) },
     '~/lib/movement': {
@@ -104,6 +113,8 @@ let root: Root;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  params = { mode: 'add' };
+  vi.clearAllMocks();
   pickerProps = null;
   keepToggle = null;
   inserted.length = 0;
@@ -165,5 +176,26 @@ describe('Workout exercise picker custom exercises', () => {
     expect(addMovement).toHaveBeenCalledWith('workout-1', expect.objectContaining({ id: 'lib-custom-1' }));
     expect(addExerciseToProgramDay).toHaveBeenCalledExactlyOnceWith('day-1', 'lib-custom-1');
     expect(back).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('Program picker confirmation', () => {
+  it.each(['add', 'swap', 'superset'])('keeps %s open without success when the draft is gone or unchanged', async (mode) => {
+    params = { program: mode, day: 'day', id: 'source' };
+    const source = customExercises.customExercise('Squat', 'quads', []);
+    const exercise = { ...source, id: 'other', name: 'Split Squat' };
+    const day = { id: 'day', day_name: 'Legs', day_order: 0, exercises: [{ ...splitDraft.newDraftExercise(source, 0), id: 'source' }] };
+    program.setState({ draft: { id: 'p', name: 'Plan', description: null, days_per_week: 1, days: [day] } });
+    await act(async () => root.render(createElement(PickExerciseSheet)));
+    if (mode === 'add') await act(async () => pickerProps!.onPick(exercise));
+    const submit = () => mode === 'add' ? pickerProps!.action!.onPress() : pickerProps!.onPick(exercise);
+    await act(async () => submit());
+    await act(async () => program.setState({ draft: null }));
+    await act(async () => submit());
+    expect(back).not.toHaveBeenCalled();
+    expect(haptics.success).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(haptics.error).toHaveBeenCalledTimes(2);
   });
 });

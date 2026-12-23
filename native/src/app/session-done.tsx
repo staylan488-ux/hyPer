@@ -12,7 +12,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { between, Headline, MainAction, Rule } from '~/components/DailyPage';
+import { FinishedPiece } from '~/components/FinishedPiece';
 import { Label } from '~/components/Label';
 import { Tally } from '~/components/Tally';
 import { speak, useLargeText } from '~/lib/accessibility';
@@ -134,12 +134,15 @@ export default function SessionDone() {
       ? `${summary.beat} ${summary.beat === 1 ? 'set' : 'sets'} beat last time`
       : null;
   const lead = tally || beats || records.length > 0;
+  const saved = savedLine(weekCount, planned, summary.savedQuickStart);
+
+  if (adaptive) return <FinishedPiece summary={summary} outcome={outcome} beats={beats} saved={saved} done={done} />;
 
   return (
     <>
       <ScrollView showsVerticalScrollIndicator={false}
         style={{ backgroundColor: c.ground }}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + (adaptive ? 6 : TITLE_TOP), paddingBottom: insets.bottom + 16 }}>
+        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + TITLE_TOP, paddingBottom: insets.bottom + 16 }}>
         {/* Top-anchored like every other screen; Done keeps the foot. */}
         <View style={{ flex: 1, paddingBottom: 32 }}>
           {/* The outcome is the first thing VoiceOver reads: the day, then how it ended and when. */}
@@ -148,30 +151,12 @@ export default function SessionDone() {
             accessibilityRole="header"
             accessibilityLabel={`${summary.dayName}. ${outcome}, ${day}, ${time}`}
             style={{ paddingHorizontal: space.gutter }}>
-            {adaptive ? (
-              <>
-                <View style={[between, { minHeight: 52 }, large && { flexWrap: 'wrap' }]}>
-                  <BlancText variant="headline">{outcome}</BlancText>
-                  <BlancText variant="secondary" tone="graphite">{format(summary.startedAt, 'EEE, MMM d')}</BlancText>
-                </View>
-                <Rule />
-                <View style={{ marginTop: 36, gap: 8 }}>
-                  <Headline>{summary.dayName}</Headline>
-                  <BlancText tone="graphite">
-                    {[complete && tally ? `${summary.sets} ${summary.sets === 1 ? 'set' : 'sets'}` : null, `Started at ${time}`].filter(Boolean).join(' · ')}
-                  </BlancText>
-                </View>
-              </>
-            ) : (
-              <>
-                <BlancText variant="title" size={34} dynamicTypeRamp="largeTitle" style={{ lineHeight: 41 }}>
-                  {summary.dayName}
-                </BlancText>
-                <BlancText variant="secondary" tone="graphite" style={{ marginTop: 2 }}>
-                  {`${outcome} · ${day} · ${time}`}
-                </BlancText>
-              </>
-            )}
+            <BlancText variant="title" size={34} dynamicTypeRamp="largeTitle" style={{ lineHeight: 41 }}>
+              {summary.dayName}
+            </BlancText>
+            <BlancText variant="secondary" tone="graphite" style={{ marginTop: 2 }}>
+              {`${outcome} · ${day} · ${time}`}
+            </BlancText>
           </View>
 
           {/* A standard block: the 18-point padding every Label keeps, so its text sits on the app's shared 16 pt edge. */}
@@ -188,7 +173,7 @@ export default function SessionDone() {
             ) : null}
             {/* The reward leads the facts, in ink. */}
             {beats ? (
-              <BlancText variant={adaptive ? 'headline' : 'body'} style={{ marginTop: tally ? 20 : 0 }}>
+              <BlancText variant="body" style={{ marginTop: tally ? 20 : 0 }}>
                 {beats}
               </BlancText>
             ) : null}
@@ -196,7 +181,7 @@ export default function SessionDone() {
             {/* Records broken: the heading in ink, then each movement and the set that did it. */}
             {records.length > 0 ? (
               <View style={{ marginTop: beats ? 14 : tally ? 20 : 0 }}>
-                <BlancText variant={adaptive ? 'headline' : 'body'} accessibilityElementsHidden importantForAccessibility="no">
+                <BlancText variant="body" accessibilityElementsHidden importantForAccessibility="no">
                   {records.length === 1 ? 'New record' : `${records.length} new records`}
                 </BlancText>
                 {records.map((record) => {
@@ -263,13 +248,13 @@ export default function SessionDone() {
             </View>
             <View style={{ height: 0.5, backgroundColor: c.hairline }} />
             <BlancText variant="footnote" tone="graphite" style={{ marginTop: 14 }}>
-              {savedLine(weekCount, planned, summary.savedQuickStart)}
+              {saved}
             </BlancText>
           </Label>
         </View>
 
         <View style={{ marginHorizontal: space.inset }}>
-          {adaptive ? <MainAction title="Done" onPress={done} /> : <Capsule title="Done" size="large" fill onPress={done} />}
+          <Capsule title="Done" size="large" fill onPress={done} />
         </View>
       </ScrollView>
     </>

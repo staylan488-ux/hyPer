@@ -2,7 +2,7 @@ import { addMonths, format, isSameMonth, isToday, parseISO, startOfMonth } from 
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, RefreshControl, View } from 'react-native';
+import { Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle, sortActivitySessionsByStart } from '@/lib/activitySessions';
@@ -11,34 +11,34 @@ import { getWorkoutDurationMs } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import type { ActivitySession } from '@/types';
 import { BlancText } from '~/components/BlancText';
+import { HistoryShelves } from '~/components/HistoryShelves';
 import { Label } from '~/components/Label';
-import { showActionSheet, type MenuAction } from '~/components/HoldMenu';
 import { MonthCalendar } from '~/components/MonthCalendar';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { SwipeRow } from '~/components/SwipeRow';
 import { TabScroll } from '~/components/TabScroll';
 import { Tally } from '~/components/Tally';
-import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
+import { speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
+import { adaptive } from '~/lib/adaptive';
 import { formatMinutes } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import {
-  confirmDeleteActivity,
-  confirmDeleteWorkout,
   followToday,
   loadHistoryMonth,
-  mergeActivities,
   selectHistoryDay,
-  syncActivities,
   useHistoryStore,
   workoutsOnDay,
 } from '~/lib/history';
-import { activityDetail, activityMergeMessage, dayEntries } from '~/lib/historyDay';
+import { activityActions, useWhoopSync, workoutActions } from '~/lib/historyActions';
+import { activityDetail, dayEntries } from '~/lib/historyDay';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { useSessionModel, type SessionModel } from '~/lib/session';
 import { isPreviewActive } from '~/platform/previewFlag';
 import { useBlanc, type Palette } from '~/theme/blanc';
+
+import { HyperShelfView } from '../../../../modules/hyper-glass-field';
 
 /** A finished workout's tally fits beside its name up to four groups of five; longer ones read in words. */
 const TALLY_MAX_SETS = 20;
@@ -49,8 +49,13 @@ const TALLY_MAX_SETS = 20;
  */
 const lengthOf = (ms: number | null | undefined) => (ms && ms > 0 ? formatMinutes(Math.max(1, Math.round(ms / 60000))) : null);
 
-/** History: a month of training at a glance, and each day's workouts and activities. */
+/** History, on shelves where this build has the glass for them. */
 export default function HistoryScreen() {
+  return adaptive && HyperShelfView ? <HistoryShelves /> : <HistoryList />;
+}
+
+/** A month of training at a glance, and the chosen day's workouts and activities. */
+function HistoryList() {
   const month = useHistoryStore((state) => state.month);
   const day = useHistoryStore((state) => state.day);
   const workouts = useHistoryStore((state) => state.workouts);
@@ -60,7 +65,7 @@ export default function HistoryScreen() {
   const whoop = useAppStore((state) => state.whoopConnection);
   // The workout running now is not a past one: its row leads back to Train.
   const live = useSessionModel();
-  const [syncing, setSyncing] = useState(false);
+  const { syncing, sync } = useWhoopSync();
   // Only while the person's own pull runs.
   const [refreshing, setRefreshing] = useState(false);
   const syncAvailable = isPreviewActive() || Boolean(whoop);
@@ -88,22 +93,6 @@ export default function HistoryScreen() {
   const date = parseISO(day);
   const onToday = isToday(date);
   useAnnounce(failed && !loading ? "Couldn't load this month" : null);
-
-  const sync = async () => {
-    if (syncing) return;
-    setSyncing(true);
-    const message = await syncActivities();
-    setSyncing(false);
-    // A sync that worked shows itself in the rows; only a failure needs words
-    // (VoiceOver hears the result, "Up to date" or "2 new · 1 updated").
-    if (message === 'Sync failed' || message === 'Sync unavailable') {
-      haptics.error();
-      Alert.alert(message);
-    } else {
-      haptics.success();
-      announce(message);
-    }
-  };
 
   const refresh = async () => {
     setRefreshing(true);
@@ -341,12 +330,7 @@ function WorkoutRow({ workout, live }: { workout: HistoryWorkout; live: SessionM
   // the name; otherwise (no sets, a long session, the accessibility sizes) in words.
   const tally = tallyFits(progress.totalSets, large);
   const detail = tally ? duration ?? undefined : [duration, progress.totalSets > 0 ? sets : 'No sets'].filter(Boolean).join(' · ');
-  const open = () => router.push({ pathname: '/train/past', params: { id: workout.id } });
-  const remove = () => void confirmDeleteWorkout(title, workout.id, { onDeleted: () => announce(`${title} deleted`) });
-  const menu: MenuAction[] = [
-    { title: 'Open', symbol: 'arrow.up.right.square', run: open },
-    { title: 'Delete workout', symbol: 'trash', destructive: true, run: remove },
-  ];
+  const { open, remove, menu } = workoutActions(workout);
 
   return (
     <SwipeRow name={title} actions={[{ label: 'Delete', destructive: true, onPress: remove }]}>
@@ -383,56 +367,15 @@ function LiveDot({ c }: { c: Palette }) {
   return <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.live }} />;
 }
 
-function confirmMerge(first: ActivitySession, second: ActivitySession) {
-  const message = activityMergeMessage(first, second);
-  if (!message) return;
-  Alert.alert('Merge activities?', message, [
-    { text: 'Cancel', style: 'cancel' },
-    {
-      text: 'Merge',
-      style: 'destructive',
-      onPress: async () => {
-        if (await mergeActivities([first, second])) haptics.success();
-        else {
-          haptics.error();
-          Alert.alert('Not merged', 'Check your connection and try again.');
-        }
-      },
-    },
-  ]);
-}
-
 /** An activity: tap to open it; swipe to merge or delete (asks first); hold for the menu. */
 function ActivityRow({ activity, sameDay }: { activity: ActivitySession; sameDay: ActivitySession[] }) {
   const title = resolveActivityTitle(activity);
-  const others = sameDay.filter((entry) => entry.id !== activity.id);
-  const open = () => router.push({ pathname: '/train/activity-view', params: { id: activity.id } });
-  const edit = () => router.push({ pathname: '/activity', params: { id: activity.id } });
-  const remove = () => void confirmDeleteActivity(activity, { onDeleted: () => announce(`${title} deleted`) });
-  // The day's other activities, to merge one WHOOP split into several.
-  const mergeChoices: MenuAction[] = others.map((entry) => ({
-    title: resolveActivityTitle(entry),
-    subtitle: (entry.started_at && formatActivityStartTime(entry.started_at)) || undefined,
-    run: () => confirmMerge(activity, entry),
-  }));
-  const merge = () =>
-    showActionSheet(
-      `Merge ${title} with`,
-      mergeChoices.map((choice) => ({ ...choice, title: choice.subtitle ? `${choice.title} · ${choice.subtitle}` : choice.title })),
-      'For one session WHOOP recorded as several.',
-    );
-  const menu: MenuAction[] = [
-    { title: 'Open', symbol: 'arrow.up.right.square', run: open },
-    { title: 'Edit', symbol: 'pencil', run: edit },
-    ...(others.length > 0 ? [{ title: 'Merge with', symbol: 'arrow.triangle.merge', children: mergeChoices }] : []),
-    { title: 'Delete', symbol: 'trash', destructive: true, run: remove },
-  ];
-
+  const { open, remove, merge, menu } = activityActions(activity, sameDay);
   const detail = activityDetail(activity);
   return (
     <SwipeRow
       name={title}
-      actions={[...(others.length > 0 ? [{ label: 'Merge', onPress: merge }] : []), { label: 'Delete', destructive: true, onPress: remove }]}>
+      actions={[...(merge ? [{ label: 'Merge', onPress: merge }] : []), { label: 'Delete', destructive: true, onPress: remove }]}>
       <View>
         <Row title={title} detail={detail || undefined} chevron onPress={open} menu={menu} />
       </View>

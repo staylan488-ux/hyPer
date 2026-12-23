@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, View, type AccessibilityActionEvent } from 'react-native';
 import Svg, { ClipPath, Defs, Ellipse, G, Path } from 'react-native-svg';
 
 import { mixRgb, parseColor, rgbToCss, shadeMuscles, type MuscleProgressState, type Rgb } from '@/lib/maquette';
@@ -78,6 +78,62 @@ const drawnPlace = (muscle: string) => {
 
 const isChosen = (selected: string | null, muscle: MuscleGroup) => selected === muscle;
 
+type Choosing = {
+  /** Sets done this week per muscle. */
+  done: ReadonlyMap<string, number>;
+  /** Sets planned this week per muscle; null with no plan. */
+  planned: ReadonlyMap<string, number> | null;
+  /** The muscles VoiceOver steps through: the list's rows. */
+  muscles: readonly string[];
+  selected: string | null;
+  onPick: (muscle: string | null) => void;
+};
+
+/** Choosing a muscle on a figure: what a touch on one does, and the figure as one adjustable element for VoiceOver. */
+export function choosing({ done, planned, muscles, selected, onPick }: Choosing) {
+  const choices = (muscles.length ? [...muscles] : [...DRAWN]).sort((a, b) => drawnPlace(a) - drawnPlace(b));
+  const step = (direction: 1 | -1) => {
+    if (selected && !choices.includes(selected)) {
+      onPick(direction > 0 && choices.length > 0 ? choices[0] : null);
+      return;
+    }
+    const next = (selected ? choices.indexOf(selected) : -1) + direction;
+    if (next >= -1 && next < choices.length) onPick(next === -1 ? null : choices[next]);
+  };
+  const plannedFor = (muscle: string) => (planned ? planned.get(muscle) ?? 0 : null);
+  const selectedDone = selected ? done.get(selected) ?? 0 : 0;
+  const selectedPlanned = selected ? plannedFor(selected) : null;
+  const selectedSummary = selectedDone === 0 && !(selectedPlanned && selectedPlanned > 0)
+    ? 'nothing this week'
+    : doneOfPlanned(selectedDone, selectedPlanned);
+  return {
+    touch: (muscle: string | null) => {
+      if (muscle) onPick(selected === muscle ? null : muscle);
+      else if (selected !== null) onPick(null);
+    },
+    element: {
+      accessible: true,
+      accessibilityRole: 'adjustable',
+      accessibilityLabel: 'Muscle figure',
+      accessibilityHint: 'Swipe up or down to choose a muscle.',
+      accessibilityValue: {
+        text: selected ? `${muscleLabel(selected)}, ${selectedSummary}` : 'None chosen',
+      },
+      accessibilityActions: selected
+        ? [{ name: 'increment' }, { name: 'decrement' }, { name: 'summary', label: 'Show summary' }]
+        : [{ name: 'increment' }, { name: 'decrement' }],
+      onAccessibilityAction: (event: AccessibilityActionEvent) => {
+        if (event.nativeEvent.actionName === 'increment') step(1);
+        if (event.nativeEvent.actionName === 'decrement') step(-1);
+        if (event.nativeEvent.actionName === 'summary' && selected !== null) onPick(null);
+      },
+      // A double tap would land between the two figures and clear the
+      // choice by chance; the figure is chosen by swiping.
+      onAccessibilityTap: () => undefined,
+    } as const,
+  };
+}
+
 /** Where the two figures sit in a view of this size, as the Svg's "meet" fits them. */
 function fit(width: number, height: number) {
   const scale = Math.min(width / BOX.width, height / BOX.height);
@@ -112,17 +168,7 @@ function muscleAt(px: number, py: number, width: number, height: number): Muscle
  * element: swiping up and down steps through `muscles` (the rows of the list
  * below it), and down past the first clears the choice.
  */
-export function MuscleFigure({ done, planned, muscles, selected, onPick, height = 204 }: {
-  /** Sets done this week per muscle. */
-  done: ReadonlyMap<string, number>;
-  /** Sets planned this week per muscle; null with no plan. */
-  planned: ReadonlyMap<string, number> | null;
-  /** The muscles VoiceOver steps through: the list's rows. */
-  muscles: readonly string[];
-  selected: string | null;
-  onPick: (muscle: string | null) => void;
-  height?: number;
-}) {
+export function MuscleFigure({ done, planned, muscles, selected, onPick, height = 204 }: Choosing & { height?: number }) {
   const { c, dark, contrast } = useBlancTheme();
   const large = useLargeText();
   const shades = useMemo(() => shadeMuscles(done, planned), [done, planned]);
@@ -141,21 +187,7 @@ export function MuscleFigure({ done, planned, muscles, selected, onPick, height 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const stateOf = (muscle: MuscleGroup): MuscleProgressState => shades.get(muscle)?.state ?? 'untouched';
 
-  const pick = (x: number, y: number) => {
-    const muscle = muscleAt(x, y, size.width, size.height);
-    if (muscle) onPick(isChosen(selected, muscle) ? null : muscle);
-    else if (selected !== null) onPick(null);
-  };
-
-  const choices = useMemo(() => [...muscles].sort((a, b) => drawnPlace(a) - drawnPlace(b)), [muscles]);
-  const step = (direction: 1 | -1) => {
-    const next = (selected ? choices.indexOf(selected) : -1) + direction;
-    if (next >= -1 && next < choices.length) onPick(next === -1 ? null : choices[next]);
-  };
-  const plannedFor = (muscle: string) => (planned ? planned.get(muscle) ?? 0 : null);
-  const spokenValue = selected
-    ? `${muscleLabel(selected)}, ${doneOfPlanned(done.get(selected) ?? 0, plannedFor(selected))}`
-    : 'None chosen';
+  const { touch, element } = choosing({ done, planned, muscles, selected, onPick });
 
   const colorOf = (muscle: MuscleGroup) => {
     const state = stateOf(muscle);
@@ -190,20 +222,7 @@ export function MuscleFigure({ done, planned, muscles, selected, onPick, height 
   const contour = dark ? DARK_CONTOUR : (2 * BODY_EDGE) / scale;
 
   return (
-    <View
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityLabel="Muscle figure"
-      accessibilityHint="Swipe up or down to choose a muscle."
-      accessibilityValue={{ text: spokenValue }}
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === 'increment') step(1);
-        if (event.nativeEvent.actionName === 'decrement') step(-1);
-      }}
-      // A double tap would land between the two figures and clear the
-      // choice by chance; the figure is chosen by swiping.
-      onAccessibilityTap={() => undefined}>
+    <View {...element}>
       {/* One touch area for the figure: the shapes themselves are too small to aim at. */}
       <Pressable
         accessible={false}
@@ -212,7 +231,7 @@ export function MuscleFigure({ done, planned, muscles, selected, onPick, height 
           const { width: w, height: h } = event.nativeEvent.layout;
           setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
         }}
-        onPress={(event) => pick(event.nativeEvent.locationX, event.nativeEvent.locationY)}>
+        onPress={(event) => touch(muscleAt(event.nativeEvent.locationX, event.nativeEvent.locationY, size.width, size.height))}>
         <Svg
           pointerEvents="none"
           height={height}

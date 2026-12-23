@@ -109,10 +109,10 @@ export function setFigures(row: Pick<MovementSetRow, 'weight' | 'reps'>): SetFig
 }
 
 /** The better of two loaded sets: the higher estimated max, then the heavier. */
-function betterLoad(a: SetFigures, b: SetFigures): boolean {
+export function betterLoad(a: SetFigures, b: SetFigures): boolean {
   const difference = (estimatedMax(a) ?? 0) - (estimatedMax(b) ?? 0);
   if (Math.abs(difference) > 1e-9) return difference > 0;
-  return a.weight > b.weight;
+  return a.weight !== b.weight ? a.weight > b.weight : a.reps > b.reps;
 }
 
 /** The best set of a session's sets: its top load, its most bodyweight reps, and the estimated max. */
@@ -148,12 +148,8 @@ export function countsAsSession(workout: { date: string; created_at?: string | n
   return !canResumeWorkout({ completed: false, created_at: workout.created_at ?? '', date: workout.date }, now);
 }
 
-/**
- * Groups one movement's logged sets into sessions (workouts that are over,
- * see `countsAsSession`, leaving out `excludeWorkoutId`), newest first, with
- * its records and trend. A record belongs to the first session that reached it.
- */
-export function buildMovementHistory(rows: MovementSetRow[], options: { excludeWorkoutId?: string | null; now?: Date } = {}): MovementHistory {
+/** One movement's logged sets as sessions, newest first (see `buildMovementHistory`). */
+function sessionsOf(rows: readonly MovementSetRow[], options: { excludeWorkoutId?: string | null; now?: Date }): MovementSession[] {
   const now = options.now ?? new Date();
   const byWorkout = new Map<string, { row: MovementSetRow; sets: Array<{ number: number; figures: SetFigures }> }>();
   for (const row of rows) {
@@ -180,25 +176,38 @@ export function buildMovementHistory(rows: MovementSetRow[], options: { excludeW
   });
   // Newest first: by day, then by start within a day.
   sessions.sort((a, b) => (a.day !== b.day ? (a.day < b.day ? 1 : -1) : (b.startedAt ?? '').localeCompare(a.startedAt ?? '')));
+  return sessions;
+}
 
-  // Records from the oldest session forward, so a tie stays with the first to reach it.
-  const records: MovementRecords = { estMax: null, heaviest: null, mostReps: null };
-  for (const session of [...sessions].reverse()) {
-    const dated = (set: SetFigures): DatedSet => ({ ...set, day: session.day, workoutId: session.workoutId });
-    if (session.topLoad && session.estMax !== null && (!records.estMax || session.estMax > records.estMax.value + MAX_TOLERANCE)) {
-      records.estMax = { ...dated(session.topLoad), value: session.estMax };
-    }
-    const heaviest = heaviestOf(session.sets);
-    if (
-      heaviest &&
-      (!records.heaviest ||
-        heaviest.weight > records.heaviest.weight + WEIGHT_TOLERANCE ||
-        (Math.abs(heaviest.weight - records.heaviest.weight) <= WEIGHT_TOLERANCE && heaviest.reps > records.heaviest.reps))
-    ) {
-      records.heaviest = dated(heaviest);
-    }
-    if (session.topReps && (!records.mostReps || session.topReps.reps > records.mostReps.reps)) records.mostReps = dated(session.topReps);
+const noRecords = (): MovementRecords => ({ estMax: null, heaviest: null, mostReps: null });
+
+/** Takes the next session in time into the records. A tie stays with the first to reach it. */
+function keepRecords(records: MovementRecords, session: MovementSession): void {
+  const dated = (set: SetFigures): DatedSet => ({ ...set, day: session.day, workoutId: session.workoutId });
+  if (session.topLoad && session.estMax !== null && (!records.estMax || session.estMax > records.estMax.value + MAX_TOLERANCE)) {
+    records.estMax = { ...dated(session.topLoad), value: session.estMax };
   }
+  const heaviest = heaviestOf(session.sets);
+  if (
+    heaviest &&
+    (!records.heaviest ||
+      heaviest.weight > records.heaviest.weight + WEIGHT_TOLERANCE ||
+      (Math.abs(heaviest.weight - records.heaviest.weight) <= WEIGHT_TOLERANCE && heaviest.reps > records.heaviest.reps))
+  ) {
+    records.heaviest = dated(heaviest);
+  }
+  if (session.topReps && (!records.mostReps || session.topReps.reps > records.mostReps.reps)) records.mostReps = dated(session.topReps);
+}
+
+/**
+ * Groups one movement's logged sets into sessions (workouts that are over,
+ * see `countsAsSession`, leaving out `excludeWorkoutId`), newest first, with
+ * its records and trend. A record belongs to the first session that reached it.
+ */
+export function buildMovementHistory(rows: MovementSetRow[], options: { excludeWorkoutId?: string | null; now?: Date } = {}): MovementHistory {
+  const sessions = sessionsOf(rows, options);
+  const records = noRecords();
+  for (const session of [...sessions].reverse()) keepRecords(records, session);
 
   const loadSessions = sessions.filter((session) => session.topLoad).length;
   const repSessions = sessions.filter((session) => !session.topLoad && session.topReps).length;
@@ -254,19 +263,45 @@ export function findNewRecords(
     const before = prior[exerciseId];
     if (!before) return [];
     const { name, sets: done } = byExercise.get(exerciseId)!;
-    const bests = sessionBests(done);
-    if (bests.topLoad && bests.estMax !== null && before.estMax && bests.estMax > before.estMax.value + MAX_TOLERANCE) {
-      return [{ exerciseId, name, kind: 'max', set: bests.topLoad }];
-    }
-    const heaviest = heaviestOf(done);
-    if (heaviest && before.heaviest && heaviest.weight > before.heaviest.weight + WEIGHT_TOLERANCE) {
-      return [{ exerciseId, name, kind: 'heaviest', set: heaviest }];
-    }
-    if (bests.topReps && before.mostReps && bests.topReps.reps > before.mostReps.reps) {
-      return [{ exerciseId, name, kind: 'reps', set: bests.topReps }];
-    }
-    return [];
+    const broke = brokenRecord(done, before);
+    return broke ? [{ exerciseId, name, ...broke }] : [];
   });
+}
+
+/** The one record a movement's sets broke, against its records before them. */
+function brokenRecord(done: SetFigures[], before: MovementRecords): Pick<NewRecord, 'kind' | 'set'> | null {
+  const bests = sessionBests(done);
+  if (bests.topLoad && bests.estMax !== null && before.estMax && bests.estMax > before.estMax.value + MAX_TOLERANCE) {
+    return { kind: 'max', set: bests.topLoad };
+  }
+  const heaviest = heaviestOf(done);
+  if (heaviest && before.heaviest && heaviest.weight > before.heaviest.weight + WEIGHT_TOLERANCE) return { kind: 'heaviest', set: heaviest };
+  if (bests.topReps && before.mostReps && bests.topReps.reps > before.mostReps.reps) return { kind: 'reps', set: bests.topReps };
+  return null;
+}
+
+/**
+ * The records each past workout broke on its day, by workout: every session is
+ * held only against the ones before it, so a best that was beaten since is
+ * still that day's best. `rows` are every logged set of the movements.
+ */
+export function recordsOnTheDay(rows: readonly MovementSetRow[], now: Date = new Date()): Map<string, Array<Omit<NewRecord, 'name'>>> {
+  const byExercise = new Map<string, MovementSetRow[]>();
+  for (const row of rows) {
+    const own = byExercise.get(row.exercise_id);
+    if (own) own.push(row);
+    else byExercise.set(row.exercise_id, [row]);
+  }
+  const broken = new Map<string, Array<Omit<NewRecord, 'name'>>>();
+  for (const [exerciseId, own] of byExercise) {
+    const records = noRecords();
+    for (const session of sessionsOf(own, { now }).reverse()) {
+      const broke = brokenRecord(session.sets, records);
+      if (broke) broken.set(session.workoutId, [...(broken.get(session.workoutId) ?? []), { exerciseId, ...broke }]);
+      keepRecords(records, session);
+    }
+  }
+  return broken;
 }
 
 /** Rows per request: the API's own cap. */
@@ -387,7 +422,7 @@ export async function fetchMovementSets(
     return fetched ? [...cachedRows, ...fetched] : null;
   }
 
-  const request = queryMovementSetsPages(missingIds, userId, options.beforeDate);
+  const request = queryMovementSetsPages(missingIds, userId, options.beforeDate).catch(() => null);
   if (flightKey) {
     movementInFlight.set(flightKey, request);
     void request.finally(() => {
@@ -412,8 +447,12 @@ export async function fetchMovementSets(
 }
 
 /** Each movement's records before `workoutId`, from one read of all their sets. Null when the read fails. */
-export async function fetchPriorRecords(exerciseIds: string[], workoutId: string): Promise<Record<string, MovementRecords> | null> {
-  const rows = await fetchMovementSets(exerciseIds);
+export async function fetchPriorRecords(exerciseIds: string[], workoutId: string, userId?: string): Promise<Record<string, MovementRecords> | null> {
+  if (!exerciseIds.length) return {};
+  // Signed-out history reads return [], but a missing session cannot establish a first lift.
+  const owner = await resolveMovementUserId(userId);
+  if (owner === null) return null;
+  const rows = await fetchMovementSets(exerciseIds, { userId: owner });
   if (!rows) return null;
   const byExercise = new Map<string, MovementSetRow[]>(exerciseIds.map((id) => [id, []]));
   for (const row of rows) byExercise.get(row.exercise_id)?.push(row);

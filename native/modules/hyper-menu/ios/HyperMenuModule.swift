@@ -9,7 +9,7 @@ public class HyperMenuModule: Module {
     Name("HyperMenu")
 
     View(HyperMenuView.self) {
-      Events("onAction", "onOpen")
+      Events("onAction", "onOpen", "onTap")
 
       // [{ id, title, subtitle?, symbol?, destructive?, disabled?, removes?, inline?, children? }]
       Prop("actions") { (view: HyperMenuView, actions: [[String: Any]]?) in
@@ -21,6 +21,9 @@ public class HyperMenuModule: Module {
       Prop("previewRadius") { (view: HyperMenuView, radius: Double?) in
         view.previewRadius = CGFloat(radius ?? 10)
       }
+      Prop("lifts") { (view: HyperMenuView, lifts: Bool?) in
+        view.lifts = lifts ?? true
+      }
       Prop("enabled") { (view: HyperMenuView, enabled: Bool?) in
         view.menuEnabled = enabled ?? true
       }
@@ -31,15 +34,24 @@ public class HyperMenuModule: Module {
 final class HyperMenuView: ExpoView, UIContextMenuInteractionDelegate {
   let onAction = EventDispatcher()
   let onOpen = EventDispatcher()
+  let onTap = EventDispatcher()
 
   var items: [[String: Any]] = [] {
-    didSet { interaction?.updateVisibleMenu { [weak self] current in self?.menu() ?? current } }
+    didSet {
+      interaction?.updateVisibleMenu { [weak self] current in self?.menu() ?? current }
+      pad?.menu = items.isEmpty ? nil : menu()
+    }
   }
+  /// False over something this view does not hold, such as glass drawn for the whole page: that cannot
+  /// lift out of the page, so the menu opens where the finger is, as a button's does, and a tap is `onTap`.
+  var lifts = true { didSet { if lifts != oldValue { settle() } } }
   var previewColor: UIColor?
   var previewRadius: CGFloat = 10
-  var menuEnabled = true
+  var menuEnabled = true { didSet { if menuEnabled != oldValue { settle() } } }
 
-  private var interaction: UIContextMenuInteraction?
+  private var own: UIContextMenuInteraction?
+  private var pad: MenuPad?
+  private var interaction: UIContextMenuInteraction? { lifts ? own : pad?.contextMenuInteraction }
   // The choice made in the open menu. Items keep the menu up when tapped, so
   // the choice is known before the menu starts to close: one that removes
   // the row runs at once and the lifted row fades where it is, as a delete
@@ -55,7 +67,45 @@ final class HyperMenuView: ExpoView, UIContextMenuInteractionDelegate {
     super.init(appContext: appContext)
     let interaction = UIContextMenuInteraction(delegate: self)
     addInteraction(interaction)
-    self.interaction = interaction
+    own = interaction
+  }
+
+  private func settle() {
+    if let own { if !lifts { removeInteraction(own) } else if own.view == nil { addInteraction(own) } }
+    if lifts || !menuEnabled {
+      // It takes a hold already under way on it along: what that would have opened the menu of is no longer in front.
+      pad?.removeFromSuperview()
+      pad = nil
+    } else if pad == nil {
+      addPad()
+    }
+  }
+
+  private func addPad() {
+    let pad = MenuPad(frame: bounds)
+    pad.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    pad.isAccessibilityElement = false
+    pad.menu = items.isEmpty ? nil : menu()
+    pad.onOpen = { [weak self] in
+      guard let self else { return }
+      (chosen, pending) = (nil, nil)
+      onOpen()
+    }
+    pad.onClose = { [weak self] in
+      guard self?.pending != nil else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.closeTime) { [weak self] in self?.sendPending() }
+    }
+    pad.addAction(UIAction { [weak self, weak pad] _ in
+      let at = pad?.touched ?? .zero
+      self?.onTap(["x": at.x, "y": at.y])
+    }, for: .touchUpInside)
+    addSubview(pad)
+    self.pad = pad
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if let pad { bringSubviewToFront(pad) }
   }
 
   // MARK: - UIContextMenuInteractionDelegate
@@ -196,5 +246,28 @@ final class HyperMenuView: ExpoView, UIContextMenuInteractionDelegate {
       }
       view = current.superview
     }
+  }
+}
+
+/// An invisible button: a tap, or a hold for its menu where the finger is.
+private final class MenuPad: UIButton {
+  var onOpen: (() -> Void)?, onClose: (() -> Void)?
+  private(set) var touched = CGPoint.zero
+
+  override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+    touched = touch.location(in: self)
+    return super.beginTracking(touch, with: event)
+  }
+
+  override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint { touched }
+
+  override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+    super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+    onOpen?()
+  }
+
+  override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+    super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+    onClose?()
   }
 }

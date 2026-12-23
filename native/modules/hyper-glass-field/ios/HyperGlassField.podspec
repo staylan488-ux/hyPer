@@ -15,6 +15,7 @@ Pod::Spec.new do |s|
   s.frameworks = 'Metal', 'QuartzCore'
 
   s.source_files = '**/*.{h,m,swift}'
+  s.resource_bundles = { 'HyperGlassFieldResources' => ['Resources/*.bin'] }
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'SWIFT_COMPILATION_MODE' => 'wholemodule'

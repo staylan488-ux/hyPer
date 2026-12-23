@@ -5,34 +5,29 @@ import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { format, parseISO, startOfMonth } from 'date-fns';
 import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { createSimulatedSource, useRunTracker, type PositionSource } from '@/hooks/useRunTracker';
+import { useRunTracker } from '@/hooks/useRunTracker';
+import { discardIncompleteRun, IncompleteRunSave } from '@/lib/activityDb';
 import { getActivitySessionDateKey } from '@/lib/activitySessions';
-import { gpsScenarios } from '@/lib/gpsScenarios';
 import { NativeRun } from '@/lib/nativeBridge';
 import {
   AUTO_LAP_OPTIONS,
-  DEFAULT_AUTO_LAP,
-  DEFAULT_CUSTOM_AUTO_LAP_M,
   RUN_MODE_LABELS,
   RUN_MODE_OPTIONS,
   RUN_STATUS_LABELS,
-  autoLapDistanceM,
   finishedRunPace,
   finishedRunSplits,
   formatRunClock,
   formatRunDistance,
   formatRunPace,
   gpsDiagnosticsExport,
-  isAutoLapValid,
   livePaceSecPerMile,
   runActivityPace,
-  runLocationBlock,
   runSaveErrorMessage,
   runStatus,
   splitFigure,
@@ -51,29 +46,30 @@ import {
   type TrackerState,
 } from '@/lib/runTracker';
 import { useAppStore } from '@/stores/appStore';
+import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldRow, FormNote, MenuRow, type TextField } from '~/components/Form';
-import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { Hairline, Row } from '~/components/Row';
+import { RunAhead } from '~/components/RunAhead';
+import { closeRun, RunTopBar } from '~/components/RunTopBar';
 import { Section } from '~/components/Section';
 import { announce, speak, spokenClock, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { loadHistoryMonth, selectHistoryDay } from '~/lib/history';
 import { holdRunLinks } from '~/lib/launchLink';
-import { isPreviewActive } from '~/platform/previewFlag';
+import { useRunSetup, type RunSetup, type RunTracker, type SourceChoice } from '~/lib/runSetup';
 import { space, useBlanc } from '~/theme/blanc';
 
-// A GPS run: set up (mode and auto-split), live (pace, time, distance; Split,
+import { HyperPathView } from '../../modules/hyper-glass-field';
+
+// A GPS run: set up (mode and auto-split, or the path ahead in RunAhead), live (pace, time, distance; Split,
 // Rest and Hold to finish), then the finished run to save or discard. The
 // engine, recovery and recorder rules are shared (useRunTracker,
 // lib/runTracker, lib/nativeRunSource); recording goes through
 // modules/hyper-run, which keeps going with the screen locked and puts the run
 // on the lock screen with Split, Rest and Finish.
-
-type SourceChoice = 'gps' | (typeof gpsScenarios)[number]['id'];
-const SIMULATOR_TIME_SCALE = 10;
 
 /**
  * A run reading as VoiceOver should say it: "7:59 /mi" as "7 minutes 59
@@ -98,12 +94,17 @@ const SPOKEN_STATUS: Record<RunStatus, string> = {
   resting: 'Resting',
   acquiring: 'Acquiring GPS',
   weak: 'GPS weak',
-  ok: 'GPS OK',
+  ok: 'GPS ready',
 };
 
 export default function RunScreen() {
   useEffect(holdRunLinks, []);
-  const tracker = useRunTracker();
+  const ownerId = useAuthStore((account) => account.user?.id);
+  return ownerId ? <AccountRun key={ownerId} ownerId={ownerId} /> : null;
+}
+
+function AccountRun({ ownerId }: { ownerId: string }) {
+  const tracker = useRunTracker(ownerId);
   const state = tracker.state;
   const running = state?.status === 'running';
 
@@ -126,100 +127,30 @@ export default function RunScreen() {
     }).catch(() => undefined);
   }, [state, elapsedS, paceLabel, averageLabel, tracker.resting]);
 
-  if (tracker.finishedRun) return <Finished run={tracker.finishedRun} discard={tracker.discard} />;
-  if (running) return <Live tracker={tracker} state={state} />;
-  return <Setup tracker={tracker} />;
-}
+  const setup = useRunSetup(tracker);
 
-type Tracker = ReturnType<typeof useRunTracker>;
-
-function close() {
-  router.dismiss();
-}
-
-/**
- * The run's own top bar: Close, and a title. The screen draws it rather than
- * iOS's header, because a modal that shows and hides its header is rebuilt by
- * iOS, which would drop the run in progress.
- */
-function TopBar({ title, onClose = close }: { title?: string; onClose?: () => void }) {
-  const insets = useSafeAreaInsets();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: insets.top + 6, paddingHorizontal: space.inset, paddingBottom: 6 }}>
-      <GlassButton symbol="xmark" accessibilityLabel="Close" onPress={onClose} />
-      {/* Without a title there is no heading for VoiceOver to stop on. */}
-      <BlancText variant="headline" accessible={Boolean(title)} accessibilityRole={title ? 'header' : undefined} style={{ flex: 1, textAlign: 'center' }}>
-        {title ?? ''}
-      </BlancText>
-      <View style={{ width: 44 }} />
-    </View>
-  );
+  if (tracker.finishedRun?.ownerId === ownerId) return <Finished run={tracker.finishedRun} tracker={tracker} />;
+  const live = running ? <Live tracker={tracker} state={state} /> : null;
+  // The path stays under the run as it comes in, so the two share one page.
+  if (adaptive && HyperPathView) return <RunAhead tracker={tracker} setup={setup} running={running}>{live}</RunAhead>;
+  return live ?? <Setup tracker={tracker} setup={setup} />;
 }
 
 /* ── Before the run ── */
 
-function Setup({ tracker }: { tracker: Tracker }) {
+function Setup({ tracker, setup }: { tracker: RunTracker; setup: RunSetup }) {
   const c = useBlanc();
   const insets = useSafeAreaInsets();
   const large = useLargeText();
-  const preview = isPreviewActive();
-  const [mode, setMode] = useState<RunMode>('free');
-  const [autoLap, setAutoLap] = useState<AutoLapChoice>(DEFAULT_AUTO_LAP);
+  const { preview, mode, setMode, autoLap, setAutoLap, customMetres, setCustomMetres, source, setSource, sourceOptions, valid, locationBlocked, locationMessage, starting, start, discardInterrupted } = setup;
   // Set when Custom distance is chosen, so its field opens ready to type (not on a later visit).
   const [customFocus, setCustomFocus] = useState(false);
   const customField = useRef<TextField>(null);
-  const [customMetres, setCustomMetres] = useState(DEFAULT_CUSTOM_AUTO_LAP_M);
-  const [source, setSource] = useState<SourceChoice>(preview ? gpsScenarios[0].id : 'gps');
-  const [locationBlocked, setLocationBlocked] = useState<'off' | 'approximate' | null>(null);
-  const [starting, setStarting] = useState(false);
-  const valid = mode === 'free' || isAutoLapValid(autoLap, customMetres);
-
-  const sourceOptions = useMemo(
-    () => [
-      { value: 'gps' as SourceChoice, label: 'Real GPS' },
-      ...gpsScenarios.map((scenario) => ({ value: scenario.id as SourceChoice, label: `Simulated ${scenario.label.toLowerCase()} (${SIMULATOR_TIME_SCALE}×)` })),
-    ],
-    [],
-  );
-
-  const simulated = (): PositionSource | undefined => {
-    const scenario = gpsScenarios.find((candidate) => candidate.id === source);
-    return scenario ? createSimulatedSource(scenario.build(), SIMULATOR_TIME_SCALE) : undefined;
-  };
-
-  const start = async () => {
-    if (tracker.resumable || !valid || starting) return;
-    const positions = simulated();
-    if (!positions) {
-      // Ask for location here, so a refusal shows on this screen with a way
-      // to Settings instead of on the live run.
-      setStarting(true);
-      const permission = await NativeRun.requestPermissions().catch(() => null);
-      setStarting(false);
-      const blocked = runLocationBlock(permission);
-      if (blocked) {
-        haptics.error();
-        setLocationBlocked(blocked);
-        return;
-      }
-    }
-    setLocationBlocked(null);
-    tracker.start(mode, mode === 'intervals' ? autoLapDistanceM(autoLap, customMetres) : null, positions);
-  };
-
-  const discardInterrupted = () =>
-    Alert.alert('Discard the interrupted run?', 'Its distance and splits are deleted.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Discard', style: 'destructive', onPress: () => tracker.discard() },
-    ]);
-
-  const locationMessage = `Location is ${locationBlocked === 'approximate' ? 'approximate' : 'off'} for hyPer. Allow it, with Precise Location, to track runs.`;
-  useAnnounce(locationBlocked && locationMessage);
 
   return (
     <>
       <View style={{ flex: 1, backgroundColor: c.ground }}>
-        <TopBar title="Run" />
+        <RunTopBar title="Run" />
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
           {tracker.resumable ? (
             <Label style={{ marginTop: 12, paddingLeft: 18, paddingRight: 16, paddingVertical: 16 }}>
@@ -267,6 +198,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
             <Section title="Auto-split">
               <Label>
                 <MenuRow
+                  over
                   label="Split"
                   value={autoLap}
                   options={AUTO_LAP_OPTIONS}
@@ -282,10 +214,14 @@ function Setup({ tracker }: { tracker: Tracker }) {
                     <FieldRow
                       ref={customField}
                       autoFocus={customFocus}
+                      maxLength={6}
                       selectTextOnFocus
                       // iOS skips selectTextOnFocus for a field focused as it appears: select
                       // the number once it has focus, so typing replaces it.
-                      onFocus={() => (!adaptive || screenReaderRunning()) && requestAnimationFrame(() => customField.current?.setSelection(0, customMetres.length))}
+                      onFocus={() => {
+                        setCustomFocus(false);
+                        if (!adaptive || screenReaderRunning()) requestAnimationFrame(() => customField.current?.setSelection(0, customMetres.length));
+                      }}
                       label="Distance"
                       unit="m"
                       value={customMetres}
@@ -306,7 +242,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
           {preview && !tracker.resumable ? (
             <Section title="Position">
               <Label>
-                <MenuRow label="Source" value={source} options={sourceOptions} onChange={(next) => setSource(next as SourceChoice)} />
+                <MenuRow over label="Source" value={source} options={sourceOptions} onChange={(next) => setSource(next as SourceChoice)} />
               </Label>
               <FormNote>Sample mode only: a simulated route plays at ten times speed.</FormNote>
             </Section>
@@ -341,7 +277,7 @@ function Setup({ tracker }: { tracker: Tracker }) {
 
 /* ── During the run ── */
 
-function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
+function Live({ tracker, state }: { tracker: RunTracker; state: TrackerState }) {
   const c = useBlanc();
   const insets = useSafeAreaInsets();
   const large = useLargeText();
@@ -493,6 +429,7 @@ function Live({ tracker, state }: { tracker: Tracker; state: TrackerState }) {
           {intervals && !tracker.resting ? (
             <BigButton
               title="Split"
+              disabled={status === 'acquiring'}
               primary
               onPress={() => {
                 if (tracker.split()) haptics.success();
@@ -559,13 +496,15 @@ function Detail({ label, value, spoken }: { label: string; value: string; spoken
 }
 
 /** At the accessibility text sizes the run's controls stack: full width, as tall as their words. */
-function BigButton({ title, primary, onPress }: { title: string; primary?: boolean; onPress: () => void }) {
+function BigButton({ title, primary, disabled = false, onPress }: { title: string; primary?: boolean; disabled?: boolean; onPress: () => void }) {
   const c = useBlanc();
   const large = useLargeText();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={title}
+      disabled={disabled}
+      accessibilityState={{ disabled }}
       onPress={onPress}
       style={({ pressed }) => ({
         ...(large ? { minHeight: 64, paddingVertical: 10, paddingHorizontal: 20 } : { flex: 1, height: 64 }),
@@ -574,6 +513,7 @@ function BigButton({ title, primary, onPress }: { title: string; primary?: boole
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: primary ? c.capsule : c.fill,
+        opacity: disabled ? 0.4 : 1,
         transform: [{ scale: pressed ? 0.97 : 1 }],
       })}>
       <BlancText variant="headline" tone={primary ? 'onCapsule' : 'ink'} size={18} style={large ? { textAlign: 'center' } : undefined}>
@@ -710,37 +650,45 @@ async function trySaveTrackedRun(run: FinishedRun) {
   }
 }
 
-function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
+function Finished({ run, tracker }: { run: FinishedRun; tracker: RunTracker }) {
   const c = useBlanc();
   const insets = useSafeAreaInsets();
   const large = useLargeText();
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const busy = useRef(false);
+  const [problem, setProblem] = useState<{ message: string; retrySave: boolean } | null>(null);
   const [exportError, setExportError] = useState(false);
+  const hasTrace = Boolean(run.trace?.length);
   const splits = finishedRunSplits(run);
   const [distance, distanceUnit] = splitFigure(formatRunDistance(run.totalDistanceM));
-  useAnnounce(saveError);
+  useAnnounce(problem?.message);
 
-  const save = async () => {
-    if (saving) return;
-    setSaving(true);
-    setSaveError(null);
-    const result = await trySaveTrackedRun(run);
+  const fail = (message: string, retrySave = false) => {
+    busy.current = false;
     setSaving(false);
+    haptics.error();
+    setProblem({ message, retrySave });
+  };
+  const save = async () => {
+    if (busy.current || !tracker.isCurrent()) return;
+    busy.current = true;
+    setSaving(true);
+    setProblem(null);
+    // Even a crash during the insert should leave enough to find the draft.
+    const attempt = { ...run, saveAttempted: true };
+    tracker.retain(attempt);
+    const result = await trySaveTrackedRun(attempt);
+    if (!tracker.isCurrent()) return;
     if (!result.ok) {
-      haptics.error();
-      setSaveError(runSaveErrorMessage(result.error));
+      if (result.error instanceof IncompleteRunSave) tracker.retain({ ...attempt, pendingActivityId: result.error.activityId });
+      fail(runSaveErrorMessage(result.error), true);
       return;
     }
     const saved = result.saved;
-    if (!saved) {
-      haptics.error();
-      setSaveError('Could not save the run. It stays here until you discard it.');
-      return;
-    }
+    if (!saved) return fail('Could not save the run. It stays here until you discard it.', true);
+    if (!tracker.clearFinished(run)) return fail('Run saved. Could not clear the copy on this phone. Try again.', true);
     haptics.success();
     announce('Run saved');
-    discard();
     // History opens on the run's day, so the run just saved is what shows
     // (a run kept for later can be from another day). That is the day its
     // record is filed under, as History lists it: a retry reuses the record
@@ -756,14 +704,24 @@ function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
 
   const confirmDiscard = () => {
     // A save on its way would put the discarded run in History anyway.
-    if (saving) return;
-    Alert.alert('Discard this run?', 'It is not saved anywhere.', [
+    if (busy.current || !tracker.isCurrent()) return;
+    Alert.alert('Discard this run?', 'Its summary and splits will be deleted.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Discard',
         style: 'destructive',
-        onPress: () => {
-          discard();
+        onPress: async () => {
+          if (busy.current || !tracker.isCurrent()) return;
+          busy.current = true;
+          setSaving(true);
+          try {
+            if (run.saveAttempted || run.pendingActivityId) await discardIncompleteRun(run);
+          } catch (error) {
+            if (tracker.isCurrent()) fail(error instanceof Error ? error.message : 'Could not discard this run. Try again.');
+            return;
+          }
+          if (!tracker.isCurrent()) return;
+          if (!tracker.clearFinished(run)) return fail('Could not discard this run on this phone. Try again.');
           router.dismiss();
         },
       },
@@ -771,8 +729,10 @@ function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
   };
 
   const exportDiagnostics = () => {
+    if (!tracker.isCurrent()) return;
     setExportError(false);
-    const { filename, content } = gpsDiagnosticsExport(run, new Date());
+    // Recovery metadata, including account IDs, is private to this phone.
+    const { filename, content } = gpsDiagnosticsExport({ ...run, ownerId: undefined, pendingActivityId: undefined, saveAttempted: undefined }, new Date());
     void NativeRun.shareDiagnostics({ filename, content }).catch(() => {
       haptics.error();
       setExportError(true);
@@ -781,28 +741,37 @@ function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
 
   // Closing an unsaved run says so, and offers what to do with it.
   const closeFinished = () => {
-    if (saving) return;
+    if (busy.current || !tracker.isCurrent()) return;
+    const options = ['Save run', 'Discard run', 'Keep for later', ...(hasTrace ? ['Export GPS diagnostics'] : []), 'Cancel'];
     presentChoices(
       {
         title: 'Save this run?',
         // The tracker keeps a finished run for 7 days (FINISHED_RUN_RECOVERY_MAX_AGE_MS).
-        message: 'A run kept for later waits on the run screen for up to a week.',
-        options: ['Save run', 'Discard run', 'Keep for later', 'Cancel'],
+        message: hasTrace
+          ? 'The summary and splits stay on this phone for up to a week. Export GPS diagnostics before leaving to keep them too.'
+          : 'Keep the summary and splits on this phone for up to a week.',
+        options,
         destructiveButtonIndex: 1,
-        cancelButtonIndex: 3,
+        cancelButtonIndex: options.length - 1,
       },
       (index) => {
+        if (busy.current || !tracker.isCurrent()) return;
         if (index === 0) void save();
         if (index === 1) confirmDiscard();
-        if (index === 2) close();
+        if (index === 2) {
+          if (tracker.retain(run)) closeRun();
+          else fail('Could not keep this run on this phone. Save it or try Keep for later again.');
+        }
+        if (hasTrace && index === 3) exportDiagnostics();
       },
+      true,
     );
   };
 
   return (
     <>
       <View style={{ flex: 1, backgroundColor: c.ground }}>
-        <TopBar onClose={closeFinished} />
+        <RunTopBar onClose={closeFinished} />
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
           <View style={{ paddingHorizontal: space.gutter, paddingTop: 8 }}>
             {/* The screen's title, as its top bar has none; days and months in full for VoiceOver. */}
@@ -867,7 +836,7 @@ function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
 
           <Section title="More">
             <Label>
-              {run.trace && run.trace.length > 0 ? (
+              {hasTrace ? (
                 <>
                   <Row title="Export GPS diagnostics" detail="Stays on this phone unless you share it" onPress={exportDiagnostics} />
                   <Hairline />
@@ -880,12 +849,12 @@ function Finished({ run, discard }: { run: FinishedRun; discard: () => void }) {
         </ScrollView>
 
         <View style={{ paddingHorizontal: space.inset, paddingTop: 8, paddingBottom: insets.bottom + 12 }}>
-          {saveError ? (
+          {problem ? (
             <BlancText variant="footnote" tone="live" accessibilityRole="alert" style={{ marginHorizontal: 4, marginBottom: 10 }}>
-              {saveError}
+              {problem.message}
             </BlancText>
           ) : null}
-          <Capsule title={saveError ? 'Try again' : 'Save run'} size="large" fill busy={saving} onPress={() => void save()} />
+          <Capsule title={problem?.retrySave ? 'Try again' : 'Save run'} size="large" fill busy={saving} onPress={() => void save()} />
         </View>
       </View>
     </>

@@ -66,6 +66,8 @@ const rows: Record<string, RowProps> = {};
 // Each meal's heading as last drawn, and the shown day's entries, to add to or take from.
 const sections: Record<string, SectionProps> = {};
 const shown: { logs: object[] } = { logs: [] };
+// Each figure's words and size as drawn, and what its margin was worked out for.
+const figures: { drawn: [unknown, number | undefined][]; led: [string, number][] } = { drawn: [], led: [] };
 const marks: MarkProps[] = [];
 const select = vi.fn();
 type WeekEvent = { nativeEvent: { contentOffset: { x: number }; targetContentOffset: { x: number } } };
@@ -97,9 +99,10 @@ const screen: { options?: { title?: string; unstable_headerRightItems?: () => He
 let root: Root | undefined;
 let host: HTMLDivElement;
 
-async function renderFuel({ adaptive = false, day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, spoken = false, milk = false, shake, coffee = false, copyAgain = false, meal = false, fuelModule, gapRow = Empty, portion }: {
+async function renderFuel({ adaptive = false, day = TODAY, logged = true, source, target = null, loaded = true, fontScale = 1, spoken = false, milk = false, shake, coffee = false, copyAgain = false, meal = false, fuelModule, gapRow = Empty, portion, contrast = false }: {
   portion?: { bottom: number; workout: boolean; reduced: boolean; scrollTo: (position: { y: number; animated: boolean }) => void };
   adaptive?: boolean;
+  contrast?: boolean;
   day?: string;
   logged?: boolean;
   source?: string;
@@ -196,7 +199,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     '~/components/Capsule': { Capsule: (props: CapsuleProps) => { capsules[props.title] = props; return null; } },
     '~/components/Label': { Label: ({ children }: PropsWithChildren) => createElement('section', null, children) },
     '~/components/HoldMenu': { showActionSheet: noop },
-    '~/components/RollingText': { RollingText: Wrap },
+    '~/components/RollingText': { RollingText: (props: PropsWithChildren<{ size?: number }>) => { figures.drawn.push([props.children, props.size]); return Wrap(props); } },
     '~/components/Row': { Row: (props: RowProps) => { rows[props.title] = props; return null; }, Hairline: Empty },
     '~/components/Section': {
       Section: (props: SectionProps) => { sections[props.title] = props; return createElement('div', null, props.accessory, props.children); },
@@ -238,15 +241,22 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     '~/lib/meals': meals,
     '~/lib/motion': {},
     '~/lib/you': { useYouMealsStore: (select: (state: { meals: Food[] | null }) => unknown) => select({ meals: null }) },
-    '~/theme/blanc': { useBlanc: () => ({}), space: { gutter: 16 }, figureLead: () => 0, restingFigure: {} },
+    '~/theme/blanc': { useBlanc: () => ({}), space: { gutter: 16 }, figureLead: (text: string, size: number) => { figures.led.push([text, size]); return 0; }, restingFigure: {} },
   };
   const periods = loadNativeModule('fuel/dayPeriods.ts', dependencies);
+  const scene = loadNativeModule('components/DayScene.tsx', {
+    ...dependencies,
+    './BlancText': dependencies['~/components/BlancText'],
+    './DailyPage': dependencies['~/components/DailyPage'],
+  });
   const wholeDay = loadNativeModule('fuel/WholeDay.tsx', {
     ...dependencies,
+    '~/components/DayScene': scene,
     './dayPeriods': periods,
     './QuickPortion': { QuickPortion: () => createElement('i', { 'data-portion': true }) },
     '../../modules/hyper-glass-field': {
-      HyperTideView: ({ progress }: { progress: number }) => createElement('i', { 'data-tide': progress }),
+      HyperTideView: ({ progress, contrast }: { progress: number; contrast?: boolean }) =>
+        createElement('i', { 'data-tide': progress, 'data-tide-contrast': String(Boolean(contrast)) }),
     },
     'expo-router': { ...dependencies['expo-router'], useIsFocused: () => true },
     'react-native-reanimated': {
@@ -263,7 +273,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
       LinearTransition: { duration: noop },
       FadeInDown: { duration: () => ({ withInitialValues: noop }) },
     },
-    '~/theme/blanc': { useBlancTheme: () => ({ c: {}, dark: true }) },
+    '~/theme/blanc': { useBlancTheme: () => ({ c: {}, dark: true, contrast }) },
   });
   const Fuel = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/index.tsx', {
     ...dependencies,
@@ -358,6 +368,15 @@ describe('Adaptive diary', () => {
     expect(host.textContent).toContain(title);
     expect(host.textContent).toContain('20 g protein left');
     expect(host.querySelector('[data-tide]')?.getAttribute('data-tide')).toBe(level);
+  });
+
+  it.each([[false, 56], [true, 30]])('lines the day’s calories up at the size they are drawn (adaptive: %s)', async (adaptive, size) => {
+    figures.drawn = [];
+    figures.led = [];
+    await renderFuel({ adaptive, target: { calories: 2400, protein: 180, carbs: 250, fat: 70 } });
+    if (adaptive) await act(async () => Object.values(pressables).find((each) => each.accessibilityHint === 'Shows daily totals and targets')!.onPress!());
+    expect(figures.drawn).toContainEqual(['150', size]);
+    expect(figures.led.at(-1)).toEqual(['150', size]);
   });
 
   it('does not invent a target for an empty diary', async () => {
@@ -1258,5 +1277,15 @@ describe('FuelScreen lifted saved-meals lookup & SignIn selector scoping', () =>
     // Changing loading (which SignIn reads) DOES re-render SignIn.
     await act(async () => { authStore.setState({ loading: true }); });
     expect(renders).toBe(afterMount + 1);
+  });
+
+  it('passes Increase Contrast from the theme into HyperTideView in FuelOverview', async () => {
+    const target = { calories: 2000, protein: 150, carbs: 200, fat: 60 };
+    await renderFuel({ adaptive: true, target, contrast: false });
+    expect(host?.querySelector('i[data-tide]')?.getAttribute('data-tide-contrast')).toBe('false');
+    await act(async () => { root?.unmount(); });
+    root = undefined;
+    await renderFuel({ adaptive: true, target, contrast: true });
+    expect(host?.querySelector('i[data-tide]')?.getAttribute('data-tide-contrast')).toBe('true');
   });
 });

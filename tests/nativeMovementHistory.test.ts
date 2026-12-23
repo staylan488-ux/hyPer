@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMockClient } from '@/preview/mockSupabase';
 import { previewTables } from '@/preview/previewData';
 
-const spy = vi.hoisted(() => ({ fromCount: 0 }));
+const spy = vi.hoisted(() => ({ fromCount: 0, missingSession: false, sessionReads: 0 }));
 
 vi.mock('@/lib/supabase', () => ({
   supabase: {
-    auth: { getSession: () => client.auth.getSession() },
+    auth: { getSession: () => {
+      spy.sessionReads++;
+      return spy.missingSession ? { data: { session: null } } : client.auth.getSession();
+    } },
     from: (table: string) => {
       spy.fromCount += 1;
       return client.from(table);
@@ -22,6 +25,7 @@ import {
   fetchPriorRecords,
   findNewRecords,
   invalidateMovementHistoryCache,
+  recordsOnTheDay,
   type MovementRecords,
   type MovementSetRow,
 } from '@/lib/movementHistory';
@@ -186,6 +190,23 @@ describe('records a session broke', () => {
 });
 
 describe('the movement read', () => {
+  it('keeps a missing session retryable for records and skips session reads with a known owner', async () => {
+    invalidateMovementHistoryCache();
+    const id = String(previewTables.sets.find((row) => String(row.id).startsWith('wsh'))!.exercise_id);
+    const owner = (await client.auth.getSession()).data.session!.user.id;
+    spy.missingSession = true;
+    try {
+      expect(await fetchMovementSets([id])).toEqual([]);
+      expect(await fetchPriorRecords([id], 'w_current')).toBeNull();
+      spy.sessionReads = 0;
+      expect((await fetchPriorRecords([id], 'w_current', owner))![id].estMax).not.toBeNull();
+      expect(spy.sessionReads).toBe(0);
+    } finally {
+      spy.missingSession = false;
+    }
+    expect((await fetchPriorRecords([id], 'w_current'))![id].estMax).not.toBeNull();
+  });
+
   it('reads each set with its workout\'s day and whether it finished, from the sample backend too', async () => {
     const someSet = previewTables.sets.find((row) => String(row.id).startsWith('wsh'))!;
     const rows = await fetchMovementSets([String(someSet.exercise_id)]);
@@ -284,6 +305,35 @@ describe('the movement page\'s words', () => {
     expect(latestFigure(load)).toEqual({ figure: '239', unit: 'lb', what: 'Est. max' });
     const reps = buildMovementHistory(session('w1', '2026-10-01', [[0, 1]], { exercise: 'pullup' }));
     expect(latestFigure(reps)).toEqual({ figure: '1', unit: 'rep', what: 'Most reps' });
+  });
+});
+
+describe('the bests each day set', () => {
+  const now = new Date('2026-11-08T12:00:00');
+  const w1 = session('w1', '2026-10-01', [[185, 5]]);
+  const w2 = session('w2', '2026-10-08', [[195, 5], [205, 5]]);
+  const w3 = session('w3', '2026-10-15', [[195, 5]]);
+  const w4 = session('w4', '2026-10-22', [[225, 5]]);
+
+  it('holds each session only against the ones before it, so a beaten best stays its day\'s', () => {
+    const bests = recordsOnTheDay([...w4, ...w1, ...w3, ...w2], now);
+    expect([...bests.keys()].sort()).toEqual(['w2', 'w4']);
+    expect(bests.get('w2')).toEqual([{ exerciseId: 'bench', kind: 'max', set: { weight: 205, reps: 5 } }]);
+    expect(bests.get('w4')).toEqual([{ exerciseId: 'bench', kind: 'max', set: { weight: 225, reps: 5 } }]);
+  });
+
+  it('gives a movement none the first time it is done, and each movement its own', () => {
+    const squat = [...session('w2', '2026-10-08', [[315, 5]], { exercise: 'squat' }), ...session('w4', '2026-10-22', [[335, 5]], { exercise: 'squat' })];
+    const bests = recordsOnTheDay([...w1, ...w2, ...w4, ...squat], now);
+    expect(bests.has('w1')).toBe(false);
+    expect(bests.get('w2')!.map((best) => best.exerciseId)).toEqual(['bench']);
+    expect(bests.get('w4')!.map((best) => best.exerciseId).sort()).toEqual(['bench', 'squat']);
+  });
+
+  it('moves them when an old set is corrected or its workout deleted', () => {
+    const corrected = session('w1', '2026-10-01', [[215, 5]]);
+    expect([...recordsOnTheDay([...corrected, ...w2, ...w3, ...w4], now).keys()]).toEqual(['w4']);
+    expect([...recordsOnTheDay([...w1, ...w3, ...w4], now).keys()]).toEqual(['w3', 'w4']);
   });
 });
 

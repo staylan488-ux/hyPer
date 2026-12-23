@@ -8,11 +8,13 @@ import { useKeepAwakeWhile } from '@/lib/keepAwake';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
+import { resetNutritionRange } from '~/components/ProgressCharts';
 import { WorkoutAccessory } from '~/components/WorkoutAccessory';
 import { adaptive } from '~/lib/adaptive';
 import { useTabBarExpand, useWorkoutBarShown } from '~/lib/workoutBar';
 import { useAccountData, useAccountDay } from '~/lib/accountData';
 import { useFinishedStore } from '~/lib/finished';
+import { resetLeaving } from '~/lib/finishWorkout';
 import { resetFuel } from '~/lib/fuel';
 import { useFuelReminder } from '~/lib/fuelReminder';
 import { haptics } from '~/lib/haptics';
@@ -26,15 +28,19 @@ import {
   useFocusStore,
   usePendingSkips,
   usePreviousNotesStore,
+  resetUpcomingTraining,
   usePreviousTargetsLookup,
   usePreviousTargetsStore,
   useSessionModel,
   useWorkoutDayPlan,
 } from '~/lib/session';
 import { isLiveWorkout } from '~/lib/sessionModel';
+import { useTargetEditSync } from '~/lib/targetEdits';
 import { resetTodayPlan, useTodayPlan } from '~/lib/today';
+import { resetTrainingHours } from '~/lib/trainingHours';
 import { useWidgetSnapshot } from '~/lib/widgets';
 import { resetWeekFit } from '~/lib/weekFit';
+import { resetWeekMuscles } from '~/lib/weekMuscles';
 import { useWorkoutActivity } from '~/lib/workoutActivity';
 import { resetWeekCheckIn } from '~/lib/weekCheckIn';
 import { loadWeights, resetYou, useHealthStore } from '~/lib/you';
@@ -205,6 +211,8 @@ function AccountSyncEffects() {
   useAccountData();
   // The optional fuel reminder (You) follows today's food and targets.
   useFuelReminder();
+  // Unsaved target changes kept on the phone restore at launch and retry when the app returns.
+  useTargetEditSync();
   // Snap a meal, Log food or Train pressed outside the app, run once the app is up.
   useLaunchActionRunner();
   // WHOOP catches up when the app comes back, and Apple Health weights flow in
@@ -228,11 +236,16 @@ function AccountSyncEffects() {
       usePendingSkips.setState({ workoutId: null, skips: {} });
       useNotesStore.setState({ workoutId: null, drafts: {}, base: null, status: {} });
       resetHistory();
+      resetLeaving();
       resetYou();
       resetFuel();
       resetWeekCheckIn();
       resetTodayPlan();
+      resetUpcomingTraining();
       resetWeekFit();
+      resetTrainingHours();
+      resetWeekMuscles();
+      resetNutritionRange();
       useWorkoutBarShown.setState({ shown: false });
       useFinishedStore.setState({ summary: null });
       useAccountDay.setState({ loading: true });

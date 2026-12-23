@@ -7,6 +7,7 @@ import { create } from 'zustand';
 
 import { captureAccountScope } from '@/lib/accountScope';
 import { buildMovementHistory, fetchMovementSets, fetchPriorRecords, type MovementHistory, type MovementRecords } from '@/lib/movementHistory';
+import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
 import type { SessionModel } from './sessionModel';
@@ -23,6 +24,63 @@ export const usePriorRecordsStore = create<{ workoutId: string | null; records: 
 
 const NO_RECORDS: Record<string, MovementRecords> = {};
 
+// A batch can cover more movements than Finish needs. Track it by movement
+// so a late addition can load alongside it without re-reading the rest.
+type Lookup = {
+  workoutId: string;
+  userId?: string;
+  current: () => boolean;
+  pending: Map<string, Promise<void>>;
+};
+let lookup: Lookup | undefined;
+
+// A deleted workout may no longer be in memory. Drop the whole small batch,
+// including pending requests, so Finish can only use a post-edit answer.
+useAppStore.subscribe((state, previous) => {
+  if (state.historyRevision === previous.historyRevision) return;
+  lookup = undefined;
+  usePriorRecordsStore.setState({ workoutId: null, records: {} });
+});
+
+function loadMissing(workoutId: string, exerciseIds: string[], userId?: string) {
+  if (!lookup || !lookup.current() || lookup.workoutId !== workoutId || lookup.userId !== userId) {
+    lookup = { workoutId, userId, current: captureAccountScope(), pending: new Map() };
+  }
+  const active = lookup;
+  const records = priorRecordsFor(workoutId);
+  const missing = [...new Set(exerciseIds)].filter((id) => !records[id] && !active.pending.has(id));
+  if (missing.length) {
+    const request = fetchPriorRecords(missing, workoutId, userId).then((found) => {
+      if (found && active === lookup && active.current()) {
+        usePriorRecordsStore.setState({ workoutId, records: { ...priorRecordsFor(workoutId), ...found } });
+      }
+    }).catch(() => {
+      // Leave these movements missing for the next logged set or Finish.
+    }).finally(() => {
+      for (const id of missing) active.pending.delete(id);
+    });
+    for (const id of missing) active.pending.set(id, request);
+  }
+  return Promise.all(new Set(exerciseIds.map((id) => active.pending.get(id))));
+}
+
+/** Finish can use partial history, even if a read stalls offline. */
+export async function ensurePriorRecords(workoutId: string, exerciseIds: string[], userId?: string) {
+  const records = priorRecordsFor(workoutId);
+  if (exerciseIds.every((id) => records[id])) return records;
+  const current = captureAccountScope();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      loadMissing(workoutId, exerciseIds, userId),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, 2500); }),
+    ]);
+    return current() ? priorRecordsFor(workoutId) : NO_RECORDS;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Mounted once (tab layout): reads the live movements' records while a
  * workout is live. A failed read tries again on the next logged set.
@@ -38,10 +96,11 @@ export function usePriorRecordsLookup(session: SessionModel | null) {
     if (!userId || !workoutId || !exerciseKey) return;
     let cancelled = false;
     const isCurrentAccount = captureAccountScope();
-    void fetchPriorRecords(exerciseKey.split(','), workoutId).then((records) => {
+    const ids = exerciseKey.split(',');
+    void loadMissing(workoutId, ids, userId).then(() => {
       if (cancelled || !isCurrentAccount()) return;
-      if (records) usePriorRecordsStore.setState({ workoutId, records });
-      setFailed(!records);
+      const records = priorRecordsFor(workoutId);
+      setFailed(ids.some((id) => !records[id]));
     });
     return () => {
       cancelled = true;
@@ -102,11 +161,7 @@ export function useMovementHistory(exerciseId: string | undefined): MovementHist
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
-    try {
-      await read();
-    } finally {
-      setRefreshing(false);
-    }
+    await read().finally(() => setRefreshing(false));
   }, [read]);
 
   return { history, loading, failed, refreshing, refresh };

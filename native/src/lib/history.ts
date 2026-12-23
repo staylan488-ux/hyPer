@@ -7,10 +7,11 @@ import { Alert } from 'react-native';
 import { create } from 'zustand';
 
 import { captureAccountScope } from '@/lib/accountScope';
-import { guardActivityEdit, resolveActivityTitle } from '@/lib/activitySessions';
+import { formatActivityStartTime, getActivitySessionDateKey, guardActivityEdit, resolveActivityTitle, sortActivitySessionsByStart } from '@/lib/activitySessions';
 import { fetchHistoryMonth, historyDayKey, moveHistoryMovement, orderHistoryMovements, type HistoryWorkout } from '@/lib/historyMonth';
 import { supabase } from '@/lib/supabase';
 import { whoopSyncMessage } from '@/lib/whoopStatus';
+import { fetchMovementSets, recordsOnTheDay } from '@/lib/movementHistory';
 import { runWorkoutEdit } from '@/lib/workoutEdit';
 import { parseWorkoutNotes, serializeWorkoutNotes } from '@/lib/workoutNotes';
 import { useAppStore } from '@/stores/appStore';
@@ -18,6 +19,7 @@ import type { ActivitySession, ActivitySessionInput, Workout, WorkoutDayPlan } f
 
 import { useWorkoutsRevision } from './accountData';
 import { haptics } from './haptics';
+import type { UnnamedBest } from './historyShelves';
 
 export const NOTE_LIMIT = 200;
 
@@ -30,11 +32,18 @@ type HistoryState = {
   activities: ActivitySession[];
   /** Session plans by workout id, loaded when a workout opens (null: none). */
   plans: Record<string, WorkoutDayPlan | null>;
-  /** True until the month on screen has loaded once. */
+  /** Only a complete read can tell us an unoccupied date is empty. */
+  loaded: boolean;
   loading: boolean;
   failed: boolean;
+  /** The bests each workout on screen set on its day, by its id. Empty until they are read. */
+  bests: Record<string, UnnamedBest[]>;
+  /** Which entry took in one that was merged or attached, by the gone one's id. */
+  joined: Record<string, string>;
 };
 
+const NO_BESTS: HistoryState['bests'] = {};
+const NONE_JOINED: HistoryState['joined'] = {};
 const dayKeyOf = (date: Date) => format(date, 'yyyy-MM-dd');
 
 const initial = (): HistoryState => ({
@@ -43,8 +52,11 @@ const initial = (): HistoryState => ({
   workouts: [],
   activities: [],
   plans: {},
+  loaded: false,
   loading: true,
   failed: false,
+  bests: NO_BESTS,
+  joined: NONE_JOINED,
 });
 
 export const useHistoryStore = create<HistoryState>(() => initial());
@@ -120,6 +132,7 @@ function enqueue<T>(workoutId: string, run: () => Promise<T>): Promise<T> {
 /** Leaves nothing of this account behind (sign-out). */
 export function resetHistory() {
   monthRequest += 1;
+  bestsRequest += 1;
   queues.clear();
   removing.clear();
   reloads.clear();
@@ -137,7 +150,7 @@ export async function loadHistoryMonth(month = useHistoryStore.getState().month)
   const changed = !isSameMonth(month, state.month);
   // A retry after a failure shows Loading, not "Nothing logged", until it answers.
   useHistoryStore.setState(
-    changed ? { month, loading: true, failed: false, workouts: [], activities: [] } : { month, failed: false, loading: state.loading || state.failed },
+    changed ? { month, loaded: false, loading: true, failed: false, workouts: [], activities: [] } : { month, failed: false, loading: !state.loaded },
   );
   try {
     const { workouts, activities } = await fetchHistoryMonth(month);
@@ -145,6 +158,7 @@ export async function loadHistoryMonth(month = useHistoryStore.getState().month)
     useHistoryStore.setState((current) => ({
       workouts: mergeMonthRows(workouts, current.workouts, since).map(withoutRemoving),
       activities: mergeMonthRows(activities, current.activities, since),
+      loaded: true,
       loading: false,
     }));
   } catch {
@@ -158,6 +172,28 @@ export function selectHistoryDay(date: Date) {
   const state = useHistoryStore.getState();
   useHistoryStore.setState(setDay(dayKeyOf(date)));
   if (!isSameMonth(date, state.month)) void loadHistoryMonth(startOfMonth(date));
+}
+
+/** The day History is showing, within the month on screen. Nothing is read. */
+export function lookAtHistoryDay(day: string) {
+  useHistoryStore.setState(setDay(day));
+}
+
+let bestsRequest = 0;
+
+/**
+ * Works out which workouts on screen set a best on their day, from every set
+ * of their movements. When those can't be read, none is marked: History never
+ * guesses at one, and an edit may have undone what it knew.
+ */
+export async function loadHistoryBests(workouts: readonly HistoryWorkout[]) {
+  const request = ++bestsRequest;
+  const isCurrent = captureAccountScope();
+  const movements = [...new Set(workouts.flatMap(({ sets }) => sets.filter((set) => set.completed).map((set) => set.exercise_id)))];
+  const rows = movements.length > 0 ? await fetchMovementSets(movements).catch(() => null) : [];
+  if (request !== bestsRequest || !isCurrent()) return;
+  const broken = recordsOnTheDay(rows ?? []);
+  useHistoryStore.setState({ bests: Object.fromEntries(workouts.flatMap(({ id }) => (broken.has(id) ? [[id, broken.get(id)!]] : []))) });
 }
 
 /**
@@ -481,13 +517,29 @@ async function removeActivity(activity: ActivitySession): Promise<boolean> {
   return deleted;
 }
 
+/** Only add a time to names that repeat that day. Two imports can even start in the same minute. */
+export function historyActivityName(activity: ActivitySession, entries: readonly ActivitySession[] = useHistoryStore.getState().activities) {
+  const name = resolveActivityTitle(activity);
+  const day = getActivitySessionDateKey(activity);
+  const alike = entries.filter((other) => getActivitySessionDateKey(other) === day && resolveActivityTitle(other) === name);
+  if (alike.length < 2) return name;
+  const time = formatActivityStartTime(activity.started_at);
+  const sameTime = alike.filter((other) => formatActivityStartTime(other.started_at) === time);
+  const minutes = (row: ActivitySession) => row.duration_seconds ? Math.max(1, Math.round(row.duration_seconds / 60)) : null;
+  const length = minutes(activity);
+  const tied = sameTime.filter((other) => minutes(other) === length);
+  const index = sortActivitySessionsByStart(tied).findIndex((other) => other.id === activity.id);
+  return [name, time, (!time || sameTime.length > 1) && length ? `${length} min` : null,
+    tied.length > 1 && index >= 0 ? `${index + 1} of ${tied.length}` : null].filter(Boolean).join(' · ');
+}
+
 /**
  * Asks before deleting an activity, in the same words wherever it is
  * deleted (one added by hand is gone for good).
  */
 export function confirmDeleteActivity(activity: ActivitySession, hooks: DeleteHooks = {}): Promise<boolean> {
   return confirmDelete(
-    resolveActivityTitle(activity),
+    historyActivityName(activity),
     activity.source === 'whoop' ? 'It is hidden from History; WHOOP will not bring it back.' : 'This can’t be undone.',
     () => removeActivity(activity),
     hooks,
@@ -505,6 +557,7 @@ export async function mergeActivities(chosen: ActivitySession[]): Promise<boolea
     markGone(...absorbed);
     useHistoryStore.setState((state) => ({
       activities: state.activities.filter((activity) => !absorbed.has(activity.id)).map((activity) => (activity.id === merged.id ? merged : activity)),
+      joined: { ...state.joined, ...Object.fromEntries([...absorbed].map((id) => [id, merged.id])) },
     }));
     return true;
   } catch {
@@ -537,6 +590,7 @@ export async function attachStats(workout: Workout, activity: ActivitySession): 
   useHistoryStore.setState((state) => ({
     workouts: state.workouts.map((entry) => (entry.id === updated.id ? { ...entry, ...updated } : entry)),
     activities: state.activities.filter((entry) => entry.id !== activity.id),
+    joined: { ...state.joined, [activity.id]: updated.id },
   }));
   return true;
 }

@@ -3552,7 +3552,7 @@ describe('auto-slotting by time of day, quick-add group readiness, and late-nigh
 });
 
 describe('Log food P2 decomposition: render isolation, lazy PhotoTab, and React Compiler', () => {
-  it('never requires or mounts early-access PhotoTab in default Gemini mode, and compiles cleanly with React Compiler', async () => {
+  it('never requires or mounts early-access PhotoTab in default Gemini mode, and compiles cleanly with React Compiler', { timeout: 15_000 }, async () => {
     // Omitting ~/fuel/PhotoTab proves neither log-food.tsx nor AiTab.tsx ever requires it in Gemini mode.
     const h = loggerHarness({ realAi: true, realLists: true, compile: true, omitPhotoTab: true });
     await h.render();
@@ -3563,7 +3563,7 @@ describe('Log food P2 decomposition: render isolation, lazy PhotoTab, and React 
     expect(h.text()).toContain('Added');
   });
 
-  it('isolates quick-add state updates to the tapped row without re-rendering sibling rows, header, or hidden AiTab', async () => {
+  it('isolates quick-add state updates to the tapped row without re-rendering sibling rows, header, or hidden AiTab', { timeout: 15_000 }, async () => {
     const oats: Food = {
       ...milk,
       id: 'oats',

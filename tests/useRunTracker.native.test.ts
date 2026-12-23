@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NativeRunControl } from '@/lib/nativeBridge';
 import type { NativeRunCursors } from '@/lib/nativeRunSource';
-import { RUN_TRACKER_STORAGE_KEY, RUN_TRACKER_TRACE_STORAGE_KEY, restoreTracker, type GpsSample } from '@/lib/runTracker';
+import { RUN_TRACKER_STORAGE_KEY, RUN_TRACKER_TRACE_STORAGE_KEY, restoreTracker, restoreFinishedRun, serializeFinishedRun, serializeTracker, createTracker, defaultTrackerConfig, finishTracker, type GpsSample } from '@/lib/runTracker';
+import { invalidateAccountScope } from '@/lib/accountScope';
 import { playLapCue } from '@/lib/runTrackerCues';
 import { useRunTracker } from '@/hooks/useRunTracker';
 
@@ -78,7 +79,7 @@ const native = vi.hoisted(() => {
     sources,
     createNativeRunSource,
     isNativeIOS: vi.fn(() => true),
-    NativeRun: { stopRecording: vi.fn(async () => undefined) },
+    NativeRun: { getStatus: vi.fn(async () => ({ runId: 'other', recording: false })), stopRecording: vi.fn(async () => undefined) },
   };
 });
 
@@ -86,6 +87,8 @@ vi.mock('react', () => ({
   useRef: hooks.useRef, useState: hooks.useState, useCallback: hooks.useCallback, useEffect: hooks.useEffect,
 }));
 vi.mock('@/lib/nativeBridge', () => ({ isNativeIOS: native.isNativeIOS, hasNativeRun: native.isNativeIOS, NativeRun: native.NativeRun }));
+const auth = vi.hoisted(() => ({ id: 'anna' }));
+vi.mock('@/stores/authStore', () => ({ useAuthStore: { getState: () => ({ user: { id: auth.id } }) } }));
 vi.mock('@/lib/nativeRunSource', () => ({ createNativeRunSource: native.createNativeRunSource }));
 vi.mock('@/lib/keepAwake', () => ({ useKeepAwakeWhile: () => undefined }));
 vi.mock('@/lib/runTrackerCues', () => ({
@@ -109,10 +112,11 @@ function sample(seq: number, t = T0 + seq * 1_000): GpsSample {
 
 function mount() {
   hooks.reset();
+  const ownerId = auth.id;
   const render = () => {
     hooks.state.cursor = 0;
     // eslint-disable-next-line react-hooks/rules-of-hooks -- renders the hook against the mocked React above
-    return useRunTracker();
+    return useRunTracker(ownerId);
   };
   const first = render();
   hooks.commit();
@@ -122,6 +126,9 @@ function mount() {
 let storage: ReturnType<typeof memoryStorage>;
 
 beforeEach(() => {
+  auth.id = 'anna';
+  native.NativeRun.stopRecording.mockClear();
+  native.NativeRun.getStatus.mockClear();
   storage = memoryStorage();
   native.sources.length = 0;
   native.isNativeIOS.mockReturnValue(true);
@@ -134,6 +141,107 @@ beforeEach(() => {
 afterEach(() => {
   hooks.unmount();
   vi.unstubAllGlobals();
+});
+
+describe('account-bound run recovery', () => {
+  it('isolates an interrupted run even if someone else starts and discards a new one', async () => {
+    const first = mount();
+    first.first.start('intervals', 400);
+    const id = first.render().state!.runId;
+    hooks.unmount();
+    const owner = mount();
+    expect(owner.first.resumable).toBe(true);
+    auth.id = 'ben';
+    owner.first.resume();
+    expect(owner.first.discard()).toBe(false);
+    expect(native.sources).toHaveLength(1);
+    hooks.unmount();
+    const other = mount();
+    expect(other.first.resumable).toBe(false);
+    expect(other.first.finishedRun).toBeNull();
+    other.first.resume();
+    expect(other.first.discard()).toBe(false);
+    expect(native.NativeRun.stopRecording).not.toHaveBeenCalled();
+    native.NativeRun.getStatus.mockResolvedValueOnce({ runId: id, recording: true });
+    other.first.start('free', null);
+    await Promise.resolve();
+    expect(other.render().state).toBeNull();
+    expect(native.sources).toHaveLength(1);
+    other.first.start('free', null);
+    await Promise.resolve();
+    expect(other.render().discard()).toBe(true);
+    hooks.unmount();
+    auth.id = 'anna';
+    const back = mount();
+    back.first.resume();
+    expect(back.render()).toMatchObject({ resumed: true, state: { runId: id, ownerId: 'anna' } });
+  });
+
+  it('preserves a finished run and pending activity ID across account changes and storage retries', async () => {
+    const first = mount();
+    first.first.start('intervals', null);
+    for (let seq = 1; seq <= 8; seq++) native.sources[0].onSample!(sample(seq));
+    const run = { ...first.render().finish()!, pendingActivityId: 'draft', saveAttempted: true };
+    expect(run.trace).toHaveLength(8);
+    storage.setItem.mockImplementationOnce(() => { throw new Error('full'); });
+    expect(first.render().retain(run)).toBe(false);
+    storage.setItem.mockImplementationOnce(() => {});
+    expect(first.render().retain(run)).toBe(false);
+    expect(first.render().retain(run)).toBe(true);
+    const kept = restoreFinishedRun(storage.getItem(RUN_TRACKER_STORAGE_KEY), Date.now());
+    expect(kept).toMatchObject({ ownerId: 'anna', pendingActivityId: 'draft', laps: run.laps });
+    expect(kept?.trace).toBeUndefined();
+    hooks.unmount();
+    auth.id = 'ben';
+    const other = mount();
+    expect(other.first.finishedRun).toBeNull();
+    expect(other.first.retain(run)).toBe(false);
+    expect(other.first.clearFinished(run)).toBe(false);
+    hooks.unmount();
+    auth.id = 'anna';
+    const back = mount();
+    expect(back.first.finishedRun).toEqual(kept);
+    expect(back.first.clearFinished(run)).toBe(true);
+    expect(back.render().finishedRun).toEqual(kept); // dismissal still shows the summary
+    await Promise.resolve();
+    expect(native.NativeRun.stopRecording).not.toHaveBeenCalled(); // native file belongs to a different run
+    expect(storage.getItem(RUN_TRACKER_STORAGE_KEY)).toBeNull();
+  });
+
+  it.each(['finished', 'running'])('never assigns an ownerless %s record to whoever signs in', (status) => {
+    const state = createTracker(defaultTrackerConfig('free'), T0);
+    const raw = status === 'running' ? serializeTracker(state, T0) : serializeFinishedRun(finishTracker(state, T0), T0);
+    storage.setItem(RUN_TRACKER_STORAGE_KEY, raw);
+    const screen = mount();
+    expect(screen.first.resumable).toBe(false);
+    expect(screen.first.finishedRun).toBeNull();
+    screen.first.resume();
+    expect(screen.first.discard()).toBe(false);
+    expect(storage.getItem(RUN_TRACKER_STORAGE_KEY)).toBe(raw);
+    expect(native.sources).toHaveLength(0);
+  });
+
+  it('rejects a delayed discard after sign-out, even if the same account signs in again', () => {
+    const run = mount();
+    run.first.start('free', null);
+    const finished = run.render().finish()!;
+    const stale = run.render();
+    invalidateAccountScope();
+    expect(stale.clearFinished(finished)).toBe(false);
+    expect(stale.retain(finished)).toBe(false);
+    expect(storage.getItem(RUN_TRACKER_STORAGE_KEY)).not.toBeNull();
+  });
+
+  it('ignores Split before lock from either the screen or the recorder, but advances the control cursor', () => {
+    const run = mount();
+    run.first.start('intervals', null);
+    expect(run.render().split()).toBe(false);
+    native.sources[0].onControl!({ sequence: 1, timestampMs: T0, action: 'split' });
+    expect(run.render().state).toMatchObject({ nativeControlSeq: 1, laps: [], hasGpsLock: false });
+    expect(playLapCue).not.toHaveBeenCalled();
+    for (let seq = 1; seq <= 3; seq++) native.sources[0].onSample!(sample(seq));
+    expect(run.render().state).toMatchObject({ hasGpsLock: true, startedAtMs: T0 + 3000 });
+  });
 });
 
 describe('useRunTracker native resume wiring', () => {

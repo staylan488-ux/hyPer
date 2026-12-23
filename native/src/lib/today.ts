@@ -386,7 +386,7 @@ function useTodayDone(userId: string | undefined, dayKey: string, refreshKey: st
 export type FinishedToday = {
   id: string;
   /** Match a record from the just-finished session against the saved sets, including edits in History. */
-  logged: Pick<HistoryWorkout['sets'][number], 'exercise_id' | 'weight' | 'reps'>[];
+  logged: Pick<HistoryWorkout['sets'][number], 'id' | 'exercise_id' | 'completed' | 'completed_at' | 'weight' | 'reps'>[];
   title: string;
   /** The program day it was, if any. */
   splitDayId: string | null;

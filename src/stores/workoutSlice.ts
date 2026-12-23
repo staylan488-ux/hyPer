@@ -5,7 +5,7 @@ import { getSessionUserId } from '@/lib/sessionUser';
 import { captureAccountScope, getAccountScopeGeneration } from '@/lib/accountScope';
 import { createKeyedSingleFlight } from '@/lib/singleFlight';
 import type { FinishedRun } from '@/lib/runTracker';
-import { canResumeWorkout, isAbandonedSplitStart } from '@/lib/workoutSessions';
+import { canResumeWorkout, isAbandonedSplitStart, uniqueWorkoutMovements } from '@/lib/workoutSessions';
 import { runSaveWithRetry, saveWorkoutSet } from '@/lib/saveWorkoutSet';
 import { trackWorkoutSetSave, waitForWorkoutSetSaves } from '@/lib/workoutFinish';
 import { computeWeeklyVolume, trainingWeekRange, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
@@ -159,12 +159,19 @@ export interface WorkoutSlice {
   currentWorkout: Workout | null;
   currentWorkoutDayPlan: WorkoutDayPlan | null;
   weeklyVolume: MuscleVolume[];
+  /** Monday 'yyyy-MM-dd' week key the last successful `weeklyVolume` read belongs to. */
+  weeklyVolumeWeekKey: string | null;
+  historyRevision: number;
   /** Successful reads (including an empty result), independent of the other
    * account data. Failed refreshes keep the last successful values. */
   workoutLoadedForUserId: string | null;
 
   // Workout actions
-  startWorkout: (splitDayId: string) => Promise<Workout | null>;
+  /**
+   * Starts a program day. `items` is the day as changed before starting (order,
+   * swaps, skips, additions): saved as this workout's own plan, never the program's.
+   */
+  startWorkout: (splitDayId: string, items?: FlexiblePlanItem[], onCreated?: (id: string) => void) => Promise<Workout | null>;
   startFlexibleWorkout: (dayLabel: string, templateLabel?: string | null) => Promise<Workout | null>;
   fetchCurrentWorkout: () => Promise<void>;
   fetchCurrentWorkoutDayPlan: (workoutId?: string) => Promise<void>;
@@ -235,6 +242,8 @@ export const initialWorkoutData = {
   currentWorkout: null as Workout | null,
   currentWorkoutDayPlan: null as WorkoutDayPlan | null,
   weeklyVolume: [] as MuscleVolume[],
+  weeklyVolumeWeekKey: null as string | null,
+  historyRevision: 0,
   workoutLoadedForUserId: null as string | null,
 };
 
@@ -243,6 +252,20 @@ export function createWorkoutSlice(
   get: StoreApi<AppState>['getState'],
   markHydrated: (userId: string, part: HydrationPart) => void,
 ): WorkoutSlice {
+  // An edit may have committed before a later read or renumber failed.
+  // Invalidate records after the shared movement cache has been cleared.
+  function writesHistory<Args extends unknown[], Result>(action: (...args: Args) => Promise<Result>) {
+    const write = writesWorkout(action);
+    return async (...args: Args) => {
+      const current = captureAccountScope();
+      try {
+        return await write(...args);
+      } finally {
+        if (current()) set((state) => ({ historyRevision: state.historyRevision + 1 }));
+      }
+    };
+  }
+
   const access: CurrentWorkoutStoreAccess = {
     getCurrentWorkout: () => get().currentWorkout,
     getCurrentWorkoutDayPlan: () => get().currentWorkoutDayPlan,
@@ -289,14 +312,15 @@ export function createWorkoutSlice(
       });
     },
 
-    startWorkout: startsWorkout(async (splitDayId) => {
+    startWorkout: startsWorkout(async (splitDayId, items, onCreated) => {
       const isCurrentAccount = captureAccountScope();
+      const changed = items?.length ? normalizeWorkoutPlanItems(uniqueWorkoutMovements(items)) : null;
       const userId = await getSessionUserId();
       if (!userId || !isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
 
       // The day's exercises depend only on the day, so they load while the
       // resume check runs. A resumed workout ignores them.
-      const splitExercisesRead = readSplitDayExercises(splitDayId);
+      const splitExercisesRead = changed ? null : readSplitDayExercises(splitDayId);
 
       // Resume the latest in-progress workout even if it started before midnight.
       const { data: existing, error: existingError } = await supabase
@@ -345,17 +369,31 @@ export function createWorkoutSlice(
 
       // Create placeholder sets for the split day's exercises and return them
       // with their exercises in one request instead of re-fetching the workout.
-      const { data: splitExercises, error: splitExercisesError } = await splitExercisesRead;
+      const { data: splitExercises, error: splitExercisesError } = (await splitExercisesRead) ?? { data: null, error: null };
+      const planned = changed
+        ? changed.filter((item) => !item.hidden).map((item) => ({ exerciseId: item.exercise_id, from: 1, to: normalizeTargetSets(item.target_sets) }))
+        : uniqueWorkoutMovements(splitExercises || []).map((se) => ({ exerciseId: se.exercise_id, from: 1, to: se.target_sets }));
 
       // Never leave a workout that is missing sets: it would resume for a day.
+      // One changed before starting needs its plan as well, or the changes are lost.
+      const { activeSplit, splits } = get();
+      const dayLabel = [activeSplit, ...splits].flatMap((split) => split?.days ?? []).find((day) => day.id === splitDayId)?.day_name;
+      // A split start without sets can be replaced safely on retry. Once
+      // sets exist, resuming must already have the order, swaps and skips.
+      const planResult = changed ? await supabase
+        .from('workout_day_plans')
+        .insert({ workout_id: workout.id, day_label: dayLabel || 'Workout', items: changed })
+        .select('id, workout_id, day_label, items')
+        .single() : null;
+      const plan = planResult?.data ? toDayPlan(planResult.data) : null;
+      if (changed && (planResult?.error || plan?.workout_id !== workout.id || !deepEqual(plan?.items, normalizeFlexiblePlanItems(changed)))) {
+        await discardStartedWorkout(workout.id);
+        throw new Error(START_WORKOUT_ERROR);
+      }
+      if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
       const { data: insertedSets, error: setsError } = splitExercisesError
         ? { data: [] as WorkoutSet[], error: splitExercisesError }
-        : await insertPlaceholderSets(workout.id, (splitExercises || []).map((se) => ({
-            exerciseId: se.exercise_id,
-            from: 1,
-            to: se.target_sets,
-          })), true);
-
+        : await insertPlaceholderSets(workout.id, planned, true);
       if (setsError) {
         console.error('Error creating workout sets:', setsError);
         await discardStartedWorkout(workout.id);
@@ -364,7 +402,12 @@ export function createWorkoutSlice(
 
       if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
       const completeWorkout: Workout = { ...(workout as Workout), sets: insertedSets };
-      set({ currentWorkout: completeWorkout, currentWorkoutDayPlan: null, workoutLoadedForUserId: userId });
+      set({
+        currentWorkout: completeWorkout,
+        currentWorkoutDayPlan: plan,
+        workoutLoadedForUserId: userId,
+      });
+      if (plan) onCreated?.(completeWorkout.id);
       return completeWorkout;
     }),
 
@@ -930,7 +973,7 @@ export function createWorkoutSlice(
       set({ currentWorkout: { ...latestWorkout, sets: updatedSets } });
     })),
 
-    updateSet: writesWorkout(async (setId, updates) => {
+    updateSet: writesHistory(async (setId, updates) => {
       const isAccountCurrent = captureAccountScope();
       const { error } = await supabase.from('sets').update(updates).eq('id', setId);
       if (error) {
@@ -982,7 +1025,7 @@ export function createWorkoutSlice(
       void get().calculateWeeklyVolume().catch(() => {});
     }),
 
-    deleteWorkout: writesWorkout(async (workoutId) => {
+    deleteWorkout: writesHistory(async (workoutId) => {
       const isAccountCurrent = captureAccountScope();
       // Attaching WHOOP stats hid their activity. It comes back to its day
       // before the workout goes, as when the stats are removed: a failure or a
@@ -1158,7 +1201,7 @@ export function createWorkoutSlice(
       return updated;
     }),
 
-    addSetToWorkout: writesWorkout(async (workoutId, exerciseId, log?: SetLog) => {
+    addSetToWorkout: writesHistory(async (workoutId, exerciseId, log?: SetLog) => {
       const isAccountCurrent = captureAccountScope();
       return addSingleSetForWorkout(workoutId, exerciseId, {
         isAccountCurrent,
@@ -1168,7 +1211,7 @@ export function createWorkoutSlice(
       });
     }),
 
-    removeSetFromWorkout: writesWorkout(async (workoutId, exerciseId, setId) => {
+    removeSetFromWorkout: writesHistory(async (workoutId, exerciseId, setId) => {
       const isAccountCurrent = captureAccountScope();
       const { data: deletedRows, error: deleteError } = await supabase
         .from('sets')
@@ -1272,14 +1315,14 @@ export function createWorkoutSlice(
       }
     }),
 
-    addExerciseToWorkout: writesWorkout(async (workoutId, exercise) => addExerciseForWorkout(workoutId, exercise, {
+    addExerciseToWorkout: writesHistory(async (workoutId, exercise) => addExerciseForWorkout(workoutId, exercise, {
       mode: 'history',
       addSet: (id, exerciseId) => get().addSetToWorkout(id, exerciseId),
       ensurePlan: (id) => get().ensureWorkoutDayPlan(id),
       savePlanItems: (id, items, plan) => get().updateWorkoutDayPlanItems(id, items, plan),
     })),
 
-    removeExerciseFromWorkout: writesWorkout(async (workoutId, exerciseId) => {
+    removeExerciseFromWorkout: writesHistory(async (workoutId, exerciseId) => {
       const isAccountCurrent = captureAccountScope();
       await removeExerciseForWorkout(workoutId, exerciseId, {
         mode: 'history',
@@ -1290,7 +1333,7 @@ export function createWorkoutSlice(
       });
     }),
 
-    syncWorkoutCompletion: writesWorkout(async (workoutId) => {
+    syncWorkoutCompletion: writesHistory(async (workoutId) => {
       const isCurrentAccount = captureAccountScope();
       // Read the workout's own completion state with its sets so an edit can
       // only move it toward complete. A workout finished with skipped sets stays
@@ -1552,7 +1595,7 @@ export function createWorkoutSlice(
       return nextPlan;
     }),
 
-    addSupersetToWorkout: writesWorkout(async (workoutId, baseExerciseId, partner) => {
+    addSupersetToWorkout: writesHistory(async (workoutId, baseExerciseId, partner) => {
       const isAccountCurrent = captureAccountScope();
       const plan = await get().ensureWorkoutDayPlan(workoutId);
       if (!plan) return;
@@ -1699,10 +1742,12 @@ export function createWorkoutSlice(
         .from('workouts')
         .select(`
           id,
+          date,
           sets!inner (
             exercise_id,
             completed,
-            exercise:exercises (muscle_group, muscle_group_secondary)
+            completed_at,
+            exercise:exercises (name, muscle_group, muscle_group_secondary)
           )
         `)
         .eq('user_id', userId)
@@ -1715,10 +1760,11 @@ export function createWorkoutSlice(
       const weeklyVolume = computeWeeklyVolume(workouts as unknown as WeeklyVolumeWorkoutRow[]);
 
       // The first read always lands, even an empty week: Progress tells "not read
-      // yet" from "nothing trained" by the initial list.
+      // yet" from "nothing trained" by the initial list and tracks the Monday week key.
       const stored = get();
-      if (stored.weeklyVolume === initialWorkoutData.weeklyVolume || !deepEqual(stored.weeklyVolume, weeklyVolume)) {
-        set({ weeklyVolume });
+      const volumeChanged = stored.weeklyVolume === initialWorkoutData.weeklyVolume || !deepEqual(stored.weeklyVolume, weeklyVolume);
+      if (volumeChanged || stored.weeklyVolumeWeekKey !== weekStart) {
+        set(volumeChanged ? { weeklyVolume, weeklyVolumeWeekKey: weekStart } : { weeklyVolumeWeekKey: weekStart });
       }
     }),
   };

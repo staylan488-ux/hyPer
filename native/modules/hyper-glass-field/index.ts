@@ -55,10 +55,187 @@ type TideProps = ViewProps & {
   revision: number;
   active: boolean;
   light: boolean;
+  contrast?: boolean;
   expanded: boolean;
 };
 
 /** Older development binaries can still log and show the numerical balance. */
 export const HyperTideView = hasGlassField && requireOptionalNativeModule('HyperTide')
   ? requireNativeView<TideProps>('HyperTide')
+  : null;
+
+type PourProps = ViewProps & {
+  /** One entry for each logged set, oldest first: which movement's tone it takes. */
+  tones: number[];
+  /** The layers that broke a record, from 0 at the floor: they keep a glow. */
+  lit?: number[];
+  /** The sets still to do, etched into the empty glass: which movement's tone each will take. */
+  ahead?: number[];
+  /** The layers of the whole block. */
+  total: number;
+  /** How many of them were already there when the glass was last on screen. */
+  from: number;
+  /** When the last layer has set, in seconds since 1970, or null while the rest is paused. */
+  endsAt: number | null;
+  /** Seconds left while it is paused. */
+  held: number;
+  /** The length of the whole rest, in seconds; 0 when nothing is cooling. */
+  duration: number;
+  /** Nothing is left to log: light keeps moving through the block. */
+  finished: boolean;
+  active: boolean;
+  light: boolean;
+  contrast?: boolean;
+};
+
+/** Null in an older binary: logging and resting work the same without it. */
+export const HyperPourView = hasGlassField && requireOptionalNativeModule('HyperPour')
+  ? requireNativeView<PourProps>('HyperPour')
+  : null;
+
+type BodyProps = ViewProps & {
+  /** For each of anatomy's BODY_MUSCLES, 0 to 1: how much of its planned week is done. */
+  shares: number[];
+  /** For each of them, 0 to 1: how warm it still is from training. */
+  warmth: number[];
+  /** The one the page is talking about, as its place in that list, or -1. The others step back. */
+  chosen: number;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the flat figure stands in. */
+export const HyperBodyView = hasGlassField && requireOptionalNativeModule('HyperBody')
+  ? requireNativeView<BodyProps>('HyperBody')
+  : null;
+
+type OrbsProps = ViewProps & {
+  /** How full each day is, 0 to 1, the oldest first. */
+  levels: number[];
+  /** The days that reached their target, by place: they hold an ember. */
+  lit: number[];
+  /** Of those, the ones past it where that is a warning: their ember is red. */
+  over: number[];
+  /** The day the page is talking about, by place, or -1. The others step back. */
+  chosen: number;
+  /** Between two orbs, in points. */
+  gap: number;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the bar charts stand in. */
+export const HyperOrbsView = hasGlassField && requireOptionalNativeModule('HyperOrbs')
+  ? requireNativeView<OrbsProps>('HyperOrbs')
+  : null;
+
+type TrendProps = ViewProps & {
+  /** The trend a day at a time, the oldest first: 0 at the lowest to 1 at the highest. */
+  line: number[];
+  /** Each day's own reading on the same scale, or -1 for a day without one. */
+  marks: number[];
+  /** Whether there is a reading at all: without one the glass lies cold. */
+  lit: boolean;
+  /** Increments only when a brand-new weigh-in is saved, triggering the flare. */
+  revision?: number;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the small line chart stands in. */
+export const HyperTrendView = hasGlassField && requireOptionalNativeModule('HyperTrend')
+  ? requireNativeView<TrendProps>('HyperTrend')
+  : null;
+
+type ShelfProps = ViewProps & {
+  /** Every `ShelfPiece` (native/src/lib/historyShelves.ts), as JSON. */
+  pieces: string;
+  /** Which month: another one is another set of pieces. */
+  scene: string;
+  /** What the piece up close stands on, from the top of the screen. */
+  floor: number;
+  /** 0 on the shelves, 1 up close. */
+  open?: number;
+  /** Which slot is in front up close, and where between two it is. */
+  at?: number;
+  /** The top of the screen in this view. */
+  origin?: number;
+  /** How far a finger has pulled the piece from its place. */
+  pullX?: number;
+  pullY?: number;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the month grid and its list stand in. */
+export const HyperShelfView = hasGlassField && requireOptionalNativeModule('HyperShelf')
+  ? requireNativeView<ShelfProps>('HyperShelf')
+  : null;
+
+type PlanProps = ViewProps & {
+  /** Every `PlanDay` (native/src/lib/programDays.ts), as JSON. */
+  days: string;
+  /** Which program: another one is another set of days. */
+  scene: string;
+  /** The right edge of the day in front, what it stands on, and what the row of small ones stands on. */
+  right: number;
+  floor: number;
+  row: number;
+  /** The middle of the row's first place, and how far it is to the next. */
+  first: number;
+  gap: number;
+  /** Which day is in front, and where between two it is. */
+  at?: number;
+  /** How far a long row has moved along. */
+  slide?: number;
+  /** The key of the movement being changed, or ''. */
+  chosen: string;
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the lists stand in. */
+export const HyperPlanView = hasGlassField && requireOptionalNativeModule('HyperPlan')
+  ? requireNativeView<PlanProps>('HyperPlan')
+  : null;
+
+type SharesProps = ViewProps & {
+  /** Protein, carbs and fat, each as its part of the calories. Less than all of them leaves the crown empty. */
+  shares: number[];
+  /** The one being changed, by place, 3 for the calories as a whole, or -1. */
+  chosen: number;
+  /** Where the orb stands in this view: the middle of it across and down, and its radius. */
+  orb: number[];
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the list of numbers stands in. */
+export const HyperSharesView = hasGlassField && requireOptionalNativeModule('HyperShares')
+  ? requireNativeView<SharesProps>('HyperShares')
+  : null;
+
+type PathProps = ViewProps & {
+  /** How long a stone is along the path (native/src/lib/runPath.ts). */
+  stone: number;
+  /** 0 whole, 1 cut into stones all the way, 2 with only the first cut made. */
+  cut: 0 | 1 | 2;
+  /** 0 cold, 1 still warm underfoot, 2 heat runs off along it. */
+  heat: 0 | 1 | 2;
+  /** The horizon and where it fades out underfoot, from the top of this view, and how near things look, in points. */
+  stage: number[];
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+};
+
+/** Null in an older binary: the segmented control and its menu stand in. */
+export const HyperPathView = hasGlassField && requireOptionalNativeModule('HyperPath')
+  ? requireNativeView<PathProps>('HyperPath')
   : null;

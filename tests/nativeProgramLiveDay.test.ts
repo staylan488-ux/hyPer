@@ -14,7 +14,7 @@ import * as setRangeNotes from '@/lib/setRangeNotes';
 import * as splitDraft from '@/lib/splitDraft';
 import type { DraftDay, DraftSplit } from '@/lib/splitDraft';
 import type { Split, Workout } from '@/types';
-import * as format from '../native/src/lib/format';
+import * as programTargets from '../native/src/lib/programTargets';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
@@ -41,6 +41,7 @@ const draftOf = (days: DraftDay[]): DraftSplit => ({ id: 'split-1', name: 'Push 
 const alert = vi.fn();
 const prompt = vi.fn();
 const renameDay = vi.fn();
+const select = vi.fn();
 const saveSplitEdit = vi.fn();
 const removeDay = vi.fn();
 const app = create(() => ({
@@ -54,7 +55,7 @@ const splitEdit = create(() => ({
   draft: draftOf([push, pull]) as DraftSplit | null,
   isDirty: true, saving: false, error: null, undo: null, restorable: null, baseSignature: null,
   removeDay,
-  renameDay,
+  live: false, child: null as string | null, renameDay,
 }));
 
 let root: Root;
@@ -74,8 +75,8 @@ function load() {
     '@/stores/appStore': { useAppStore: app },
     '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'user-1' } })) },
     '@/stores/splitEditStore': { useSplitEditStore: splitEdit },
-    './format': format,
-    './haptics': { haptics: { error: noop, success: noop, select: noop } },
+    './programTargets': programTargets,
+    './haptics': { haptics: { error: noop, success: noop, select } },
   });
   return loadNativeModule<{ default: () => ReactNode }>('app/program-edit/index.tsx', {
     '@expo/ui/swift-ui': { Host: Wrap, Picker: Wrap, Text: Wrap },
@@ -147,7 +148,8 @@ beforeEach(() => {
   removeDay.mockClear();
   menus.clear();
   app.setState({ currentWorkout: { id: 'w1', split_day_id: 'day-push', completed: false }, workoutLoadedForUserId: 'user-1' });
-  splitEdit.setState({ draft: draftOf([push, pull]) });
+  splitEdit.setState({ draft: draftOf([push, pull]), live: false, child: null });
+  select.mockClear();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -175,6 +177,23 @@ describe('building a program', () => {
     expect(host.textContent).toContain('Add at least one training day.');
     tap();
     expect(saveSplitEdit).not.toHaveBeenCalled();
+  });
+
+  it('holds the live draft until Rename saves or cancels, and reports a disappeared day', async () => {
+    splitEdit.setState({ live: true });
+    await open();
+    const rename = () => menus.get('Pull')?.find((entry) => entry.title === 'Rename')?.run?.();
+    rename();
+    expect(splitEdit.getState().child).toBe('prompt');
+    prompt.mock.calls[0][2][0].onPress();
+    expect(splitEdit.getState().child).toBeNull();
+    rename();
+    await act(async () => splitEdit.setState({ draft: draftOf([push]) }));
+    prompt.mock.calls[1][2][1].onPress('New name');
+    expect(renameDay).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('Day not renamed', expect.any(String));
+    expect(splitEdit.getState().child).toBeNull();
   });
 
   it('starts typing over a generated name and keeps a custom name editable', async () => {

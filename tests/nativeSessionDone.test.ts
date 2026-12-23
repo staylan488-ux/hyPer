@@ -8,14 +8,17 @@ import { create } from 'zustand';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
+import { bestsOf } from '../native/src/lib/historyShelves';
+import * as pourModel from '../native/src/lib/pourModel';
 import { estimatedMax } from '../src/lib/movementHistory';
 import { weekSessionTarget } from '../src/lib/todayModel';
 import type { PlanSchedule } from '../src/lib/planSchedule';
-import { savedLine, type FinishedSummary } from '../native/src/lib/finished';
+import { recordWords, savedLine, type FinishedSummary } from '../native/src/lib/finished';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// Session complete (native/src/app/session-done.tsx) is top-anchored, its
+// Session complete in the earlier layout (native/src/app/session-done.tsx; the
+// Adaptive one is nativeFinishedPiece.test.ts) is top-anchored, its
 // reward first: the day as the large title, one quiet line saying how the
 // session ended and when, then the card with the tally, the beats in ink and
 // the facts. A session left short is never called complete.
@@ -73,13 +76,14 @@ function finished(sets: number, beat: number): FinishedSummary {
     minutes: 52,
     best: { name: 'Bench Press', weight: 185, reps: 6 },
     records: [],
+    block: { tones: [], planned: 9, pouredAt: null, movements: [] },
   };
 }
 
 let root: Root;
 let host: HTMLDivElement;
 
-async function open(adaptive = false) {
+async function open() {
   const { default: SessionDone } = loadNativeModule<{ default: () => ReactNode }>(
     'app/session-done.tsx',
     {
@@ -95,8 +99,8 @@ async function open(adaptive = false) {
       '@/stores/authStore': { useAuthStore: create(() => ({ user })) },
       '~/components/BlancText': { BlancText: Text },
       '~/components/Capsule': { Capsule },
-      '~/components/DailyPage': { Headline: Text, Rule: View, MainAction: Capsule },
-      '~/lib/adaptive': { adaptive },
+      '~/components/FinishedPiece': {},
+      '~/lib/adaptive': { adaptive: false },
       '~/components/Label': { Label: View },
       '~/components/Tally': { Tally },
       '~/lib/accessibility': silentAccessibility,
@@ -148,15 +152,6 @@ describe('Session complete\'s title and line', () => {
     summary = finished(5, 0);
     await open();
     expect(spanNamed('5 of 9 sets · Friday, November 6 · 1:17 AM')).toBeDefined();
-    expect(host.textContent).not.toContain('complete');
-  });
-
-  it('keeps the exact count and date on the adaptive summary after a partial session', async () => {
-    summary = finished(5, 0);
-    await open(true);
-    expect(spanNamed('5 of 9 sets')).toBeDefined();
-    expect(spanNamed('Fri, Nov 6')).toBeDefined();
-    expect(spanNamed('Started at 1:17 AM')).toBeDefined();
     expect(host.textContent).not.toContain('complete');
   });
 
@@ -260,7 +255,7 @@ describe('Session complete\'s records', () => {
     summary = { ...finished(9, 0), records: [{ exerciseId: 'row', name: 'Barbell Row', kind: 'heaviest', set: { weight: 155, reps: 8 } }] };
     await open();
     expect(spanNamed('New record')).toBeDefined();
-    // It says which record: the heaviest load here, beside a best set with more volume.
+    // It says which record: the heaviest load here, beside a best set with a higher estimated max.
     expect(spanNamed('Heaviest · 155 lb × 8')).toBeDefined();
     expect(spanNamed('Best set')).toBeDefined();
     act(() => root.unmount());
@@ -273,8 +268,10 @@ describe('Session complete\'s records', () => {
 
 describe('Today after finishing', () => {
   it('only features a result that still matches the saved workout and its corrected sets', async () => {
-    const bench = { exercise_id: 'bench', weight: 185, reps: 6 };
-    const pull = { exercise_id: 'pullup', weight: 0, reps: 14 };
+    const done = { completed: true, completed_at: null };
+    const bench = { ...done, id: 'b1', exercise_id: 'bench', weight: 185, reps: 6 };
+    const pull = { ...done, id: 'p1', exercise_id: 'pullup', weight: 0, reps: 14 };
+    const glass: { tones: number[]; lit: number[] }[] = [];
     summary = {
       ...finished(2, 1),
       records: [
@@ -283,6 +280,10 @@ describe('Today after finishing', () => {
       ],
     };
     const record = { id: summary.workoutId, title: 'Upper A', minutes: 52, marks: summary.marks, sets: 2, logged: [bench, pull] };
+    const finishedStore = create(() => ({ summary: summary as FinishedSummary | null }));
+    const history = create(() => ({ workouts: [{ id: record.id }], bests: {} }));
+    const loadHistoryBests = vi.fn(async () => {});
+    let press: { accessibilityHint: string } | undefined;
     const { FinishedCover } = loadNativeModule<{
       FinishedCover: (props: { record: typeof record; next: null; open: () => void }) => ReactNode;
     }>('components/DailyTraining.tsx', {
@@ -290,41 +291,66 @@ describe('Today after finishing', () => {
       'expo-symbols': { SymbolView: View },
       'react-native': { View, Pressable: View, useWindowDimensions: () => ({ width: 402, fontScale: 1 }) },
       'react-native-reanimated': { default: { View }, FadeIn: { duration: () => undefined } },
-      '@/lib/movementHistory': { estimatedMax },
       '~/lib/accessibility': silentAccessibility,
-      '~/lib/finished': { useFinishedStore: create(() => ({ summary })) },
+      '~/lib/finished': { recordWords, useFinishedStore: finishedStore },
+      '../../modules/hyper-glass-field': { HyperPourView: View },
+      '@/lib/movementHistory': { fetchMovementSets: async () => null },
+      '~/lib/history': { useHistoryStore: history, loadHistoryBests },
+      '~/lib/historyShelves': { bestsOf },
+      '~/lib/pourModel': pourModel,
       '~/lib/format': format,
+      '~/lib/lineup': { useLineup: () => null },
       '~/lib/openTrain': {},
       '~/lib/rest': {},
-      '~/theme/blanc': { useBlanc: () => ({}), editorial: { figure: () => ({}) }, figureLead: () => 0 },
-      '~/theme/textSize': { roleScale: () => 1 },
+      '~/theme/blanc': { useBlanc: () => ({}) },
       './BlancText': { BlancText: Text },
-      '~/lib/motion': {},
       './DailyPage': {
         ActionLine: ({ children, action }: { children: ReactNode; action: ReactNode }) => createElement(View, null, children, action),
         moveActions: () => ({}), Headline: Text, MainAction: Capsule,
       },
+      './DayScene': {
+        SceneTitle: Text,
+        useObjectSize: () => 144,
+        DayScene: ({ words, action, object, press: next }: Record<string, ReactNode> & { press: typeof press }) => {
+          press = next;
+          return createElement(View, null, words, action, object);
+        },
+      },
       './LiveClock': {},
-      './RollingText': { RollingText: Text },
-      './Tally': { Tally },
+      './WorkoutGlass': { Glass: (props: (typeof glass)[number]) => { glass.push(props); return null; } },
     }, { compile: true });
     const show = async (change: Partial<typeof record>) => {
       await act(async () => root.render(createElement(FinishedCover, { record: { ...record, ...change }, next: null, open: vi.fn() })));
     };
     await show({});
-    expect(spanNamed('New estimated max')).toBeDefined();
-    expect(spanNamed('222')).toBeDefined();
-    expect(host.textContent).toContain('185 lb × 6');
+    expect(spanNamed('New est. max · 222 lb')).toBeDefined();
+    expect(spanNamed('Bench Press')).toBeDefined();
+    // Both records are lit in the block.
+    expect(glass.at(-1)).toMatchObject({ tones: [0, 1], lit: [0, 1] });
     await show({ logged: [{ ...bench, weight: 175 }, pull] });
-    expect(spanNamed('222')).toBeUndefined();
-    expect(spanNamed('New rep record')).toBeDefined();
-    expect(spanNamed('14')).toBeDefined();
+    expect(host.textContent).not.toContain('222');
+    expect(spanNamed('Most reps yet · 14 reps')).toBeDefined();
+    expect(glass.at(-1)).toMatchObject({ lit: [1] });
     for (const change of [{ id: 'another-day' }, { sets: 1, logged: [bench] }, { logged: [{ ...bench, reps: 5 }, { ...pull, reps: 13 }] }]) {
       await show(change);
-      expect(host.textContent).not.toContain('New');
-      expect(spanNamed((change.sets ?? record.sets) + ' of 9 sets · 52 min')).toBeDefined();
-      expect(host.textContent).toContain('View summary');
+      expect(host.textContent).not.toMatch(/New|yet/);
+      expect(glass.at(-1)).toMatchObject({ lit: [] });
+      expect(spanNamed('Done · ' + (change.sets ?? record.sets) + ' of 9 sets · 52 min')).toBeDefined();
+      expect(host.textContent).not.toContain('View summary');
+      expect(press?.accessibilityHint).toBe('Opens the workout');
     }
+    // A cold launch has no just-finished result. History supplies the record.
+    loadHistoryBests.mockImplementation(async () => {
+      history.setState({ bests: { [record.id]: [summary.records[1]] } });
+    });
+    await act(async () => finishedStore.setState({ summary: null }));
+    await show({ logged: [bench, { ...pull, weight: null, reps: '14', exercise: { name: 'Pull-up' } } as unknown as typeof pull] });
+    expect(loadHistoryBests).toHaveBeenCalledWith(history.getState().workouts);
+    expect(spanNamed('Most reps yet · 14 reps')).toBeDefined();
+    expect(spanNamed('Pull-up')).toBeDefined();
+    expect(glass.at(-1)).toMatchObject({ lit: [1] });
+    await show({ logged: [bench, { ...pull, reps: 12 }] });
+    expect(glass.at(-1)).toMatchObject({ lit: [] });
   });
 });
 

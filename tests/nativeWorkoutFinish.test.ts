@@ -12,7 +12,7 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Button = { text: string; onPress?: () => void };
 const session = (workoutId: string) => ({
-  workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{}],
+  workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{ completed: true, exercise_id: 'row' }],
   movements: [{ exerciseId: 'row', skipped: false }],
 }) as unknown as SessionModel;
 function deferred() {
@@ -21,17 +21,26 @@ function deferred() {
   return { promise, resolve };
 }
 
+let auth: ReturnType<typeof account>;
+const account = () => create(() => ({ user: { id: 'owner' } as { id: string } | null }));
+let resetLeaving: () => void;
 let root: Root;
 let host: HTMLDivElement;
 let buttons: Button[];
 let currentSession: SessionModel | null;
 let useFinishWorkout: (value: SessionModel | null) => { finish: () => void; closing: boolean };
+let leaving: () => { session: SessionModel; rest: unknown } | null;
+let rest: { workoutId: string; status: string } | null = null;
+const keepGlassPlace = vi.fn();
+const ensurePriorRecords = vi.fn<() => Promise<object>>();
+const summarize = vi.fn((value: SessionModel) => ({ workoutId: value.workoutId }));
 const push = vi.fn();
 const showSummary = vi.fn();
 const deletePastWorkout = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
 const flushNotes = vi.fn<() => Promise<boolean>>();
 const store = {
-  currentWorkout: { id: 'workout-A' } as { id: string } | null,
+  historyRevision: 0,
+  currentWorkout: { id: 'workout-A' } as { id: string; user_id?: string } | null,
   currentWorkoutDayPlan: { day_label: 'Pull' },
   flexTemplates: [],
   saveFlexibleTemplateFromCurrentWorkout: vi.fn<() => Promise<void>>(),
@@ -53,8 +62,11 @@ async function confirm(saveTemplate = true) {
 describe('Finish keeps the confirmed workout and account', () => {
   beforeEach(async () => {
     invalidateAccountScope();
+    auth = account();
     currentSession = session('workout-A');
-    store.currentWorkout = { id: 'workout-A' };
+    store.currentWorkout = { id: 'workout-A', user_id: 'owner' };
+    ensurePriorRecords.mockReset().mockResolvedValue({});
+    summarize.mockClear();
     push.mockReset();
     showSummary.mockReset();
     deletePastWorkout.mockClear();
@@ -63,22 +75,30 @@ describe('Finish keeps the confirmed workout and account', () => {
     store.completeWorkout.mockReset().mockImplementation(async () => { store.currentWorkout = null; currentSession = null; });
     store.fetchFlexTemplates.mockReset().mockResolvedValue();
     store.removeUnloggedSets.mockReset().mockResolvedValue();
-    ({ useFinishWorkout } = loadNativeModule<{ useFinishWorkout: typeof useFinishWorkout }>('lib/finishWorkout.ts', {
+    rest = null;
+    keepGlassPlace.mockClear();
+    const module = loadNativeModule<{ resetLeaving: () => void; useFinishWorkout: typeof useFinishWorkout; useLeaving: { getState: () => { page: ReturnType<typeof leaving> } } }>('lib/finishWorkout.ts', {
       'expo-router': { router: { push } },
       'react-native': { Keyboard: { dismiss: vi.fn() }, Alert: { alert: (_title: string, _message: string, next: Button[]) => { buttons = next; } } },
       zustand: { create },
       '@/lib/accountScope': { captureAccountScope },
+      '@/stores/authStore': { useAuthStore: auth },
       '@/stores/appStore': { useAppStore: { getState: () => store } },
       '@/lib/workoutFinish': finishRules,
-      './finished': { summarize: (value: SessionModel) => ({ workoutId: value.workoutId }), useFinishedStore: { getState: () => ({ set: showSummary }) } },
+      './finished': { summarize, useFinishedStore: { getState: () => ({ set: showSummary }) } },
       './haptics': { haptics: { error: vi.fn(), success: vi.fn() } },
       './history': { deletePastWorkout },
       './notes': { flushNotes },
-      './rest': { stopRest: vi.fn() },
+      './rest': { stopRest: vi.fn(), useRestStore: { getState: () => ({ session: rest }) } },
+      './adaptive': { adaptive: true },
+      './workoutGlass': { keepGlassPlace, layersSeen: () => undefined },
       './session': { liveSessionModel: () => currentSession, previousHistoryFor: () => ({}), previousStartsFor: () => ({}), previousTargetsFor: () => ({}) },
-      './records': { priorRecordsFor: () => ({}) },
+      './records': { ensurePriorRecords },
       './sessionModel': { skippedLine: () => '' },
-    }));
+    }, { compile: true });
+    resetLeaving = module.resetLeaving;
+    useFinishWorkout = module.useFinishWorkout;
+    leaving = () => module.useLeaving.getState().page;
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -89,11 +109,73 @@ describe('Finish keeps the confirmed workout and account', () => {
     host.remove();
   });
 
+  it.each(['account', 'workout'])('stops before summarizing if the %s changes during the history read', async (change) => {
+    const read = deferred();
+    ensurePriorRecords.mockReturnValueOnce(read.promise.then(() => ({})));
+    await confirm();
+    expect(ensurePriorRecords).toHaveBeenCalledWith('workout-A', ['row'], 'owner');
+    if (change === 'account') invalidateAccountScope();
+    else store.currentWorkout = { id: 'workout-B' };
+    await act(async () => read.resolve());
+    expect(summarize).not.toHaveBeenCalled();
+    expect(store.saveFlexibleTemplateFromCurrentWorkout).not.toHaveBeenCalled();
+    expect(store.completeWorkout).not.toHaveBeenCalled();
+    expect(host.querySelector('button')!.disabled).toBe(false);
+  });
+
+  it('passes recovered records for completed movements into the summary', async () => {
+    const prior = { row: { heaviest: { weight: 100 } } };
+    ensurePriorRecords.mockResolvedValueOnce(prior);
+    currentSession = { ...session('workout-A'), sets: [...session('workout-A').sets, { exercise_id: 'curl', completed: false }] } as SessionModel;
+    await confirm(false);
+    expect(ensurePriorRecords).toHaveBeenCalledWith('workout-A', ['row'], 'owner');
+    expect(summarize).toHaveBeenCalledWith(expect.objectContaining({ workoutId: 'workout-A' }), {}, expect.any(Date), prior, {}, {}, undefined);
+    expect(store.completeWorkout).toHaveBeenCalledOnce();
+  });
+
+  it('does not claim a record invalidated while the workout closes', async () => {
+    ensurePriorRecords.mockResolvedValueOnce({ row: { heaviest: { weight: 80 } } });
+    store.completeWorkout.mockImplementationOnce(async () => { store.historyRevision++; store.currentWorkout = null; });
+    await confirm(false);
+    expect(summarize).toHaveBeenCalledWith(expect.anything(), {}, expect.any(Date), {}, {}, {}, undefined);
+    expect(push).toHaveBeenCalledWith('/session-done');
+  });
+
   it('still completes the confirmed session and shows its summary after the template saves', async () => {
     await confirm();
     expect(store.completeWorkout).toHaveBeenCalledTimes(1);
     expect(showSummary).toHaveBeenCalledWith({ workoutId: 'workout-A', savedQuickStart: true });
     expect(push).toHaveBeenCalledWith('/session-done');
+  });
+
+  it('leaves the workout’s page up, rest and all, until the finished block is over it', async () => {
+    rest = { workoutId: 'workout-A', status: 'running' };
+    // Read as the summary opens: the workout is already closed by then.
+    let during: ReturnType<typeof leaving> = null;
+    push.mockImplementation(() => { during = leaving(); });
+    vi.useFakeTimers();
+    try {
+      await confirm(false);
+      expect(during).toMatchObject({ session: { workoutId: 'workout-A' }, rest });
+      expect(keepGlassPlace).toHaveBeenCalledWith('workout-A', rest);
+      vi.advanceTimersByTime(2000);
+      expect(leaving()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets go of the page when the workout could not be saved', async () => {
+    store.completeWorkout.mockRejectedValue(new Error('offline'));
+    vi.useFakeTimers();
+    try {
+      await confirm(false);
+      vi.advanceTimersByTime(2000);
+      expect(leaving()).toBeNull();
+      expect(push).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers a way out of a mistaken start without counting a workout', async () => {
@@ -211,6 +293,54 @@ describe('Finish keeps the confirmed workout and account', () => {
     await act(async () => { host.querySelector('button')!.click(); });
     expect(buttons.map((button) => button.text)).toEqual(['Finish', 'Keep going']);
     expect(store.completeWorkout).not.toHaveBeenCalled();
+  });
+
+  it('clears the outgoing page immediately on failure and releases the lock', async () => {
+    store.completeWorkout.mockRejectedValueOnce(new Error('offline'));
+    await confirm(false);
+    expect(leaving()).toBeNull();
+    expect(host.querySelector('button')!.disabled).toBe(false);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('clears the prior account synchronously even if completion stalls and a new account starts finishing', async () => {
+    const first = deferred(), second = deferred();
+    store.completeWorkout.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await confirm(false);
+    expect(leaving()).toMatchObject({ userId: 'owner' });
+    await act(async () => auth.setState({ user: null }));
+    expect(leaving()).toBeNull();
+    currentSession = session('workout-B');
+    store.currentWorkout = { id: 'workout-B', user_id: 'other' };
+    await act(async () => auth.setState({ user: { id: 'other' } }));
+    await confirm(false);
+    expect(leaving()).toMatchObject({ userId: 'other' });
+    await act(async () => first.resolve());
+    expect(host.querySelector('button')!.disabled).toBe(true);
+    expect(leaving()).toMatchObject({ userId: 'other' });
+    await act(async () => resetLeaving());
+    expect(leaving()).toBeNull();
+    expect(host.querySelector('button')!.disabled).toBe(false);
+    await act(async () => second.resolve());
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('never clears a newer workout when the previous handover timeout fires', async () => {
+    vi.useFakeTimers();
+    try {
+      await confirm(false);
+      vi.advanceTimersByTime(300);
+      currentSession = session('workout-B');
+      store.currentWorkout = { id: 'workout-B', user_id: 'owner' };
+      await act(async () => root.render(createElement(Probe)));
+      await confirm(false);
+      vi.advanceTimersByTime(400);
+      expect(leaving()?.session.workoutId).toBe('workout-B');
+      vi.advanceTimersByTime(300);
+      expect(leaving()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reenables editing when Finish cannot save', async () => {

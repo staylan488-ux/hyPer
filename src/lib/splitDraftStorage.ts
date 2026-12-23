@@ -153,9 +153,14 @@ export function createSplitDraftAutosaver({
       cancel();
       return;
     }
+    // Saved, or not touched yet: a copy still waiting to be written is old.
+    if (!state.isDirty) {
+      lastDraft = state.draft;
+      cancel();
+      return;
+    }
     if (state.draft === lastDraft) return;
     lastDraft = state.draft;
-    if (!state.isDirty) return;
     pending = state;
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(flush, delayMs);
