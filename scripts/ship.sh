@@ -44,9 +44,29 @@ trap 'rm -rf "$BUILD_REPO/native/build" "$BUILD_REPO/native/ios"' EXIT
 # gitignored so it survives reset --hard, but seed/refresh it from the stash.
 [ -f "$ENV_SEED" ] && cp "$ENV_SEED" "$BUILD_REPO/.env"
 
+# A ship needs about 5 GB while it runs. Running out part-way wastes the work
+# done so far (2026-11-25, during the pods), so check before starting any.
+MIN_FREE_GB="${HYPER_SHIP_MIN_FREE_GB:-6}"
+free_gb="$(( $(df -Pk "$BUILD_REPO" | awk 'NR == 2 { print $4 }') / 1048576 ))"
+if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
+  echo "FATAL: only $free_gb GB free on this Mac; a ship needs $MIN_FREE_GB GB. Free some space and ship again."
+  exit 1
+fi
+
 echo "==> Installing locked dependencies"
 npm ci --no-audit --no-fund
+# npm ci empties node_modules, and with it the ExpoModulesJSI framework the last
+# ship compiled. Expo's build step keeps a hash of its sources, headers and Xcode
+# beside it and compiles again when any of them changed, so hand it back and let
+# that step decide.
+JSI_BUILT="native/node_modules/expo-modules-jsi/apple/Products"
+JSI_KEPT="$BUILD_REPO/.git/hyper-ship-jsi"
+rm -rf "$JSI_KEPT"
+[ ! -d "$JSI_BUILT" ] || mv "$JSI_BUILT" "$JSI_KEPT"
 (cd native && npm ci --no-audit --no-fund)
+if [ -d "$JSI_KEPT" ] && [ -d "$(dirname "$JSI_BUILT")" ] && [ ! -e "$JSI_BUILT" ]; then
+  mv "$JSI_KEPT" "$JSI_BUILT"
+fi
 
 # Gate: a failing test, lint error or native type error stops the ship before
 # anything reaches TestFlight (set -e). eslint only, so a docs/instruction slip
