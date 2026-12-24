@@ -174,6 +174,44 @@ describe('the compiled lift views', () => {
     expect(readAll).toHaveBeenCalledTimes(1);
   });
 
+  it('reads every set again only after a write here, a pull, a failure or ten minutes', async () => {
+    const now = vi.spyOn(Date, 'now');
+    const start = 1_800_000_000_000;
+    now.mockReturnValue(start);
+    const back = async () => {
+      act(() => root!.unmount());
+      await mount();
+    };
+    await mount();
+    expect(readAll).toHaveBeenCalledTimes(1);
+    const shown = browser.lifts;
+    now.mockReturnValue(start + 9 * 60_000);
+    await back();
+    expect(readAll).toHaveBeenCalledTimes(1);
+    expect(browser).toMatchObject({ loaded: true, loading: false, refreshing: false });
+    expect(browser.lifts).toEqual(shown);
+
+    // Any set written on this phone, in the live workout too.
+    movement.invalidateMovementHistoryCache();
+    await back();
+    expect(readAll).toHaveBeenCalledTimes(2);
+
+    await act(async () => { await browser.refresh(); });
+    expect(readAll).toHaveBeenCalledTimes(3);
+
+    readAll.mockResolvedValueOnce(null);
+    await act(async () => { await browser.refresh(); });
+    expect(browser.failed).toBe(true);
+    await back();
+    expect(readAll).toHaveBeenCalledTimes(5);
+    expect(browser.failed).toBe(false);
+
+    // A set corrected from another device.
+    now.mockReturnValue(start + 20 * 60_000);
+    await back();
+    expect(readAll).toHaveBeenCalledTimes(6);
+  });
+
   it('retains the display through refresh, failure and retry, and re-reads both views on a history edit', async () => {
     await mount();
     const shown = browser.lifts;
