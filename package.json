@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check:instructions": "node scripts/check-agent-instructions.mjs",
-    "lint": "npm run check:instructions && eslint . && npm run typecheck:tests",
+    "lint": "npm run check:instructions && eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ && npm run typecheck:tests",
     "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

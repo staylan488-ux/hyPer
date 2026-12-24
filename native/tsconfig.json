@@ -2,6 +2,8 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/native.tsbuildinfo",
     "lib": ["es2023", "dom"],
     "allowImportingTsExtensions": true,
     "paths": {
