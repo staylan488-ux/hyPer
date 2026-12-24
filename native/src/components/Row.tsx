@@ -49,6 +49,8 @@ type RowProps = {
   onLongPress?: { label: string; run: () => void };
   /** Shown but not usable for now (a save is running): dimmed and inert. */
   disabled?: boolean;
+  /** A row that opens in place: whether it is open, for VoiceOver. Its chevron goes in `trailing`. */
+  expanded?: boolean;
   /** More VoiceOver actions (Move up, Move down) for what a gesture does by sight. */
   actions?: { label: string; run: () => void }[];
   accessibilityLabel?: string;
@@ -59,7 +61,7 @@ type RowProps = {
  * the accessibility text sizes its words wrap and the value moves under the
  * title, as in iOS's own lists, instead of being cut short.
  */
-export function Row({ title, detail: given, detailMark, value, leading, trailing, chevron, quiet, destructive, form, onPress, menu, onLongPress, disabled, actions: extra = [], accessibilityLabel }: RowProps) {
+export function Row({ title, detail: given, detailMark, value, leading, trailing, chevron, quiet, destructive, form, onPress, menu, onLongPress, disabled, expanded, actions: extra = [], accessibilityLabel }: RowProps) {
   const c = useBlanc();
   const large = useLargeText();
   const detail = detailLine(given);
@@ -182,7 +184,7 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={disabled ? { disabled: true } : undefined}
+      accessibilityState={disabled || expanded !== undefined ? { disabled, expanded } : undefined}
       disabled={disabled}
       accessibilityActions={actions.length > 0 ? actions : undefined}
       onAccessibilityAction={(event) => onAction(event.nativeEvent.actionName)}

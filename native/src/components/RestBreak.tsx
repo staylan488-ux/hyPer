@@ -4,11 +4,11 @@ import { SymbolView } from 'expo-symbols';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 
-import type { RestTimerSession } from '@/lib/restTimer';
+import { MAX_REST_INPUT_SECONDS, type RestTimerSession } from '@/lib/restTimer';
 import { announce, speak, spokenClock, useLargeText, useReduceMotion } from '~/lib/accessibility';
 import { formatClock, formatSet } from '~/lib/format';
 import { GLASS_HEIGHT } from '~/lib/pourModel';
-import { adjustRest, pauseRest, restLeft, resumeRest, stopRest, useRestStore } from '~/lib/rest';
+import { adjustRest, pauseRest, restLeft, restSecondsFor, resumeRest, stopRest, useRestStore } from '~/lib/rest';
 import { REST_CONTROL_EXTEND_SECONDS as step } from '~/lib/restControls';
 import type { Movement, SessionModel } from '~/lib/session';
 import { answerRestAlerts, canOfferRestAlerts, scheduleRestEndNotification } from '~/platform/restNotifications';
@@ -19,6 +19,7 @@ import { BlancText } from './BlancText';
 import { CapsuleGroup } from './Capsule';
 import { between, MainAction, pageInset, row, Rule, tap, TextAction, usePageHeight } from './DailyPage';
 import { useSecondClock } from './LiveClock';
+import { isCustomRest, RestLengthTrack, SaveRestLength, unsavedRestLength } from './RestLength';
 import { RollingText } from './RollingText';
 import { SkipAction } from './SkipAction';
 import { WorkoutGlass } from './WorkoutGlass';
@@ -97,7 +98,7 @@ export function RestAdjustment({ rest, size = 'regular' }: { rest: RestTimerSess
   const c = useBlanc();
   const { left } = useRestClock(rest);
   const button = (subtract: boolean) => {
-    const disabled = subtract ? left <= step : left === 0;
+    const disabled = subtract ? left <= step : left === 0 || rest.durationSeconds + step > MAX_REST_INPUT_SECONDS;
     return (
       <Pressable
         accessibilityRole="button"
@@ -127,8 +128,77 @@ export function RestAdjustment({ rest, size = 'regular' }: { rest: RestTimerSess
   );
 }
 
-/** What the rest page holds besides the glass: the header, the timer with its controls, and what's next. */
-const AROUND_GLASS = 430;
+/**
+ * The movement's saved length, under the controls that change only this rest.
+ * It opens the lengths in its own place, as the effort rating does under Log
+ * set. Once − or + leaves this rest at another length, Save keeps that one.
+ */
+function SavedLength({ rest, name, upNext }: {
+  rest: RestTimerSession;
+  /** The movement this rest follows; null for a rest that follows none. */
+  name: string | null;
+  /** The same movement is up next, so the page already names it. */
+  upNext: boolean;
+}) {
+  const c = useBlanc();
+  const { width, fontScale } = useWindowDimensions();
+  const [open, setOpen] = useState(false);
+  const prefs = useRestStore((state) => state.prefs);
+  const chosen = useRestStore((state) => state.chosen);
+  const exerciseId = rest.exerciseId ?? null;
+  const length = restSecondsFor(exerciseId, prefs, chosen);
+  const unsaved = unsavedRestLength(rest, length);
+  // On one line a long name gives way, so Save never moves the page. Larger text wraps instead.
+  const wrap = width < 360 || fontScale > 1.18;
+  const save = unsaved !== null ? (
+    <SaveRestLength exerciseId={exerciseId} name={name} seconds={unsaved} onSaved={() => setOpen(false)} />
+  ) : null;
+
+  if (open) {
+    const title = isCustomRest(length) ? `${name ?? 'Rest length'} · ${formatClock(length)}` : name ? `${name} rest` : 'Rest length';
+    return (
+      <Animated.View entering={FadeIn.duration(150)}>
+        <View style={[between, wrap && { flexWrap: 'wrap' }]}>
+          <BlancText variant="secondary" tone="graphite" accessibilityRole="header" numberOfLines={wrap ? undefined : 1} style={{ flexShrink: 1 }}>{title}</BlancText>
+          <View style={row}>
+            {save}
+            <TextAction label="Close rest lengths" symbol="xmark" iconOnly onPress={() => setOpen(false)} />
+          </View>
+        </View>
+        <RestLengthTrack exerciseId={exerciseId} name={name} length={length} onChosen={() => setOpen(false)} />
+      </Animated.View>
+    );
+  }
+  const time = formatClock(length);
+  const lead = upNext ? null : name ?? 'Rest length';
+  const splits = lead !== null && !wrap;
+  return (
+    <View style={[row, { justifyContent: 'center' }, wrap && { flexWrap: 'wrap' }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${name ? `Rest after each ${name} set` : 'Rest length'}, ${spokenClock(length)}`}
+        accessibilityHint="Shows other lengths"
+        accessibilityState={{ expanded: false }}
+        onPress={() => tap(() => setOpen(true))}
+        style={({ pressed }) => [row, { gap: 6, minHeight: 44, flexShrink: 1, justifyContent: 'center', paddingHorizontal: 10, opacity: pressed ? 0.6 : 1 }]}>
+        <View style={{ flexDirection: 'row', flexShrink: 1 }}>
+          {/* Its own text on one line, so a long name is cut short and the time never is. */}
+          {splits ? (
+            <BlancText variant="secondary" tone="graphite" spoken={false} numberOfLines={1} style={{ flexShrink: 1 }}>{lead}</BlancText>
+          ) : null}
+          <BlancText variant="secondary" tone="graphite" spoken={false} style={{ fontVariant: ['tabular-nums'], textAlign: 'center', flexShrink: splits ? 0 : 1 }}>
+            {splits ? ` · ${time}` : lead ? `${lead} · ${time}` : `${time} after each set`}
+          </BlancText>
+        </View>
+        <SymbolView name="chevron.down" size={10} tintColor={c.graphite} />
+      </Pressable>
+      {save ? <Animated.View entering={FadeIn.duration(150)}>{save}</Animated.View> : null}
+    </View>
+  );
+}
+
+/** What the rest page holds besides the glass: the header, the timer with its controls and saved length, and what's next. */
+const AROUND_GLASS = 478;
 
 /** A rest belongs to the live workout, including changes from the lock screen. */
 export function RestBreak({ rest, session, next, moment, showList, skip }: {
@@ -178,14 +248,21 @@ export function RestBreak({ rest, session, next, moment, showList, skip }: {
         ) : null}
         <Animated.View
           entering={reduced ? FadeIn.duration(150) : FadeInDown.delay(95).duration(285)}
-          style={{ alignItems: 'center', gap: large ? 24 : 18 }}>
+          style={{ width: '100%', alignItems: 'center', gap: large ? 24 : 18 }}>
           <Countdown rest={rest} />
-          <View style={[row, { flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' }]}>
-            <RestAdjustment rest={rest} />
-            <MainAction title="End rest" onPress={() => {
-              stopRest();
-              announce('Rest ended');
-            }} />
+          <View style={{ width: '100%', gap: 4 }}>
+            <View style={[row, { flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' }]}>
+              <RestAdjustment rest={rest} />
+              <MainAction title="End rest" onPress={() => {
+                stopRest();
+                announce('Rest ended');
+              }} />
+            </View>
+            <SavedLength
+              rest={rest}
+              name={session.movements.find((item) => item.exerciseId === rest.exerciseId)?.name ?? null}
+              upNext={!!rest.exerciseId && rest.exerciseId === current?.movement.exerciseId}
+            />
           </View>
         </Animated.View>
         <RestAlerts />

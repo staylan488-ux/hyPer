@@ -62,8 +62,12 @@ After changing a muscle's shape in [anatomy](../native/src/lib/anatomy.ts), run
   Yesterday at 12:30 AM still counts toward Yesterday with its time kept, and the
   diary date never changes by itself.
 - Minus and plus change only this rest, by 30 seconds. Minus dims with 30 seconds
-  or less left, so only End rest can cut it short. Rest timer in the workout menu
-  saves a length for the movement, and time already rested counts toward it.
+  or less left, so only End rest can cut it short. The movement's saved length
+  sits under them and opens its choices in place; once a rest runs to another
+  length, Save beside it keeps that one. +30 s alone never saves, since it is
+  often tapped on the lock screen or while distracted. Time already rested
+  counts toward a new length, and changing one movement's never moves a rest
+  that follows another.
 - Older days in Fuel show what was eaten, not what was left.
 - Calculate and the coach are still forms.
 

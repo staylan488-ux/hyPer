@@ -72,7 +72,7 @@ const stop = vi.fn();
 const setRestLength = vi.fn();
 let length = 90;
 /** The rest under way, if any, and the seconds it has left. */
-let rest: { status: 'running' | 'paused' | 'completed'; exerciseId: string | null } | null = null;
+let rest: { status: 'running' | 'paused' | 'completed'; exerciseId: string | null; durationSeconds?: number } | null = null;
 let left: number | null = null;
 // A tabular "1" leads by more than a proportional one; the stand-in tells them apart.
 const figureLead = vi.fn((_text: string, _size: number, opts?: { tabular?: boolean }) => (opts?.tabular === false ? -3 : -10));
@@ -83,16 +83,32 @@ let host: HTMLDivElement;
 async function open({ realChip = false, focused = true, adaptive = false } = {}) {
   const useRestStore = create(() => ({ session: rest, prefs: {}, chosen: null }));
   stop.mockImplementation(() => useRestStore.setState({ session: null }));
+  // The sheet's track, with its Custom prompt, is the app's shared one.
+  const restLength = loadNativeModule<Record<string, unknown>>(
+    'components/RestLength.tsx',
+    {
+      'react-native': { Alert: { prompt, alert: vi.fn() }, Pressable, View },
+      '@/lib/restTimer': restTimer,
+      '~/lib/accessibility': silentAccessibility,
+      '~/lib/format': format,
+      '~/lib/haptics': { haptics: { error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn() } },
+      '~/lib/rest': { setRestLength, useRestStore },
+      '~/theme/blanc': { useBlanc: () => ({}) },
+      './BlancText': { BlancText: Text },
+      './Chip': { Chip: realChip ? RealChip : Chip },
+    },
+    { compile: true },
+  );
   const { default: RestSheet } = loadNativeModule<{ default: () => ReactNode }>(
     'app/rest.tsx',
     {
       'expo-router': { router: { back: close }, useNavigation: () => ({ isFocused: () => focused }) },
-      'react-native': { Alert: { prompt, alert: vi.fn() }, ScrollView: View, View, useWindowDimensions: () => ({ width: 393, fontScale: 1 }) },
+      'react-native': { ScrollView: View, View, useWindowDimensions: () => ({ width: 393, fontScale: 1 }) },
       '@/lib/restTimer': restTimer,
       '~/components/BlancText': { BlancText: Text },
       '~/components/Capsule': { Capsule },
-      '~/components/Chip': { Chip: realChip ? RealChip : Chip },
       '~/components/RestBreak': { RestAdjustment: () => createElement('span', null, 'Adjust this rest') },
+      '~/components/RestLength': restLength,
       '~/components/RollingText': { RollingText },
       '~/components/SheetHeader': { SheetHeader: () => null },
       '~/lib/accessibility': silentAccessibility,
@@ -105,7 +121,6 @@ async function open({ realChip = false, focused = true, adaptive = false } = {})
         restLeft: () => left,
         restSecondsFor: () => length,
         resumeRest: vi.fn(),
-        setRestLength,
         startRest: vi.fn(),
         stopRest: stop,
         useRestStore,
@@ -253,6 +268,21 @@ describe('the rest sheet\'s timer', () => {
     expect(host.textContent).not.toContain('+30 s');
     expect(host.textContent).toContain('Resume');
     expect(host.textContent).toContain('End rest');
+  });
+
+  it('offers to save an adjusted rest in one tap, in Adaptive alone', async () => {
+    const save = () => [...host.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Save'));
+    rest = { status: 'paused', exerciseId: 'row', durationSeconds: 90 };
+    left = 54;
+    await open({ adaptive: true });
+    expect(save()).toBeUndefined();
+    rest = { ...rest, durationSeconds: 180 };
+    await open();
+    expect(save()).toBeUndefined();
+    await open({ adaptive: true });
+    expect(save()?.textContent).toBe('Save 3:00');
+    act(() => save()!.click());
+    expect(setRestLength).toHaveBeenCalledWith('row', 180);
   });
 
   it('shows zero as a running rest ends, then steps aside once', async () => {

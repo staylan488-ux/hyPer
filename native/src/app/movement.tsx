@@ -11,24 +11,27 @@ import type { WorkoutSet } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Chip } from '~/components/Chip';
+import { Disclosure } from '~/components/Disclosure';
 import { FigureInput } from '~/components/FigureInput';
 import { FieldArea, FormNote, type TextField } from '~/components/Form';
 import { GlassButton } from '~/components/GlassButton';
 import { Label } from '~/components/Label';
 import { LoggedSetRow } from '~/components/LoggedSetRow';
+import { RestLengthTrack } from '~/components/RestLength';
 import { RollingText } from '~/components/RollingText';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { Stepper } from '~/components/Stepper';
-import { announce, speak, useLargeText, useScreenReader } from '~/lib/accessibility';
+import { announce, speak, spokenClock, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { gainOnLastTime } from '~/lib/beatLastTime';
 import { haptics } from '~/lib/haptics';
 import { howToFor, useHowToFold } from '~/lib/howTo';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { changeSetCount, confirmRemoveMovement, errorMessage, setSkipped, switchBack, unlinkSuperset } from '~/lib/movement';
-import { formatSet, formatWhole } from '~/lib/format';
+import { formatClock, formatSet, formatWhole } from '~/lib/format';
 import { editNote, NOTE_LIMIT, saveNoteNow, useMovementNote } from '~/lib/notes';
 import { usePriorRecordsStore } from '~/lib/records';
+import { restSecondsFor, useRestStore } from '~/lib/rest';
 import { usePreviousNotesStore, usePreviousTargets, useSessionModel, usePreviousHistory, usePreviousStarts, type SessionModel, type Movement } from '~/lib/session';
 import { sessionTargets, setTargetFor, targetLine, isLastSet } from '~/lib/setTargets';
 import { movementLine } from '~/lib/sessionModel';
@@ -37,7 +40,7 @@ import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 /**
  * One movement of the live workout: how to do it, correct a logged set,
- * change how many sets it has, keep a note, or swap or skip it for this
+ * change how many sets it has and the rest after each, keep a note, or swap or skip it for this
  * workout only. In a
  * flexible session it can also be paired as a superset or taken out; a
  * movement added to a planned session can be taken out again.
@@ -305,6 +308,12 @@ function MovementDetail({
               onPlus={() => void changeSets('add')}
             />
           </View>
+          {adaptive ? (
+            <>
+              <Hairline />
+              <MovementRest exerciseId={movement.exerciseId} name={movement.name} />
+            </>
+          ) : null}
         </Label>
       </Section>
 
@@ -427,6 +436,30 @@ function MovementDetail({
           </Label>
           {!removable ? <FormNote>Your program stays the same.</FormNote> : null}
         </Section>
+      ) : null}
+    </>
+  );
+}
+
+/** The rest after each set, changed in place. A rest under way after another movement is left alone. */
+function MovementRest({ exerciseId, name }: { exerciseId: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  const prefs = useRestStore((state) => state.prefs);
+  const length = restSecondsFor(exerciseId, prefs);
+  return (
+    <>
+      <Row
+        title="Rest"
+        value={formatClock(length)}
+        accessibilityLabel={`Rest after each set, ${spokenClock(length)}`}
+        expanded={open}
+        trailing={<Disclosure open={open} />}
+        onPress={() => setOpen(!open)}
+      />
+      {open ? (
+        <Animated.View entering={FadeIn.duration(150)} style={{ paddingLeft: space.labelPad, paddingRight: space.gutter, paddingBottom: 10 }}>
+          <RestLengthTrack exerciseId={exerciseId} name={name} length={length} onChosen={() => setOpen(false)} />
+        </Animated.View>
       ) : null}
     </>
   );

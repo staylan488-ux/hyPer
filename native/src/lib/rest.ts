@@ -29,6 +29,7 @@ import {
   createRestTimerSession,
   extendRestTimerSession,
   getRestTimerRemainingSeconds,
+  MAX_REST_INPUT_SECONDS,
   pauseRestTimerSession,
   readRestTimerSession,
   resumeRestTimerSession,
@@ -137,11 +138,14 @@ export function extendRest(seconds: number) {
 
 /** A quick adjustment only applies to this rest. Leave ending it to End rest,
  * even when the second ticks over between drawing the button and tapping it.
+ * Adding stops at the longest length that can be saved; a rest the lock screen
+ * took past it stays as it is.
  */
 export function adjustRest(seconds: number) {
   const { session } = useRestStore.getState();
   if (!session) return;
-  const next = setRestTimerDuration(session, session.durationSeconds + seconds);
+  const wanted = Math.min(MAX_REST_INPUT_SECONDS, session.durationSeconds + seconds);
+  const next = setRestTimerDuration(session, seconds > 0 ? Math.max(session.durationSeconds, wanted) : wanted);
   if (next && next !== session) commit(next);
 }
 
@@ -167,14 +171,16 @@ export function stopRest() {
 
 /**
  * Save the movement's default. Adaptive counts time already rested toward
- * the new length, even when the person is changing it while paused.
+ * the new length, even when the person is changing it while paused. A rest
+ * that follows another movement keeps its own length.
  */
 export function setRestLength(exerciseId: string | null, seconds: number) {
   const userId = useAuthStore.getState().user?.id;
   const { session } = useRestStore.getState();
   if (userId && exerciseId) useRestStore.setState({ prefs: saveRestPreference(userId, exerciseId, seconds) });
   else useRestStore.setState({ chosen: seconds });
-  if (session && session.status !== 'completed') {
+  const sameMovement = !exerciseId || !session?.exerciseId || session.exerciseId === exerciseId;
+  if (session && session.status !== 'completed' && sameMovement) {
     if (adaptive) {
       const next = setRestTimerDuration(session, seconds);
       if (next !== session) commit(next);

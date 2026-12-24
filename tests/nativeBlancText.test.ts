@@ -93,11 +93,13 @@ const sessionStore = create<{ session: MockSession | null }>(() => ({ session: n
 let screenReader = false;
 const placementSpy = vi.fn(() => 'regular');
 const restStore = create<{ session: RestTimerSession | null }>(() => ({ session: null }));
+const push = vi.fn();
+const openTrain = vi.fn();
 
-const { WorkoutAccessory } = loadNativeModule<{ WorkoutAccessory: () => ReactNode }>(
+const loadAccessory = (adaptive: boolean) => loadNativeModule<{ WorkoutAccessory: () => ReactNode }>(
   'components/WorkoutAccessory.tsx',
   {
-    'expo-router': { router: { push: vi.fn() } },
+    'expo-router': { router: { push } },
     'expo-router/native-tabs': { NativeTabs: { BottomAccessory: { usePlacement: placementSpy } } },
     'expo-symbols': { SymbolView: () => null },
     'react-native': { Pressable, View },
@@ -106,6 +108,7 @@ const { WorkoutAccessory } = loadNativeModule<{ WorkoutAccessory: () => ReactNod
       spokenClock: silentAccessibility.spokenClock,
       useScreenReader: () => screenReader,
     },
+    '~/lib/adaptive': { adaptive },
     '~/lib/format': format,
     '~/lib/haptics': { haptics: { tap: vi.fn() } },
     '~/lib/rest': {
@@ -115,12 +118,13 @@ const { WorkoutAccessory } = loadNativeModule<{ WorkoutAccessory: () => ReactNod
     },
     '~/lib/session': { useSessionModel: () => sessionStore((state) => state.session) },
     '~/theme/blanc': { useBlanc: () => ({ ink: '#000' }) },
-    '~/lib/openTrain': { openTrain: vi.fn() },
+    '~/lib/openTrain': { openTrain },
     './BlancText': { BlancText },
     './LiveClock': liveClockModule,
   },
   { compile: true },
 );
+const { WorkoutAccessory } = loadAccessory(true);
 
 let sectionRenders = 0;
 const { AnalysisProgress } = loadNativeModule<{
@@ -333,6 +337,24 @@ describe('shared 1 s clock ticker (LiveClock & WorkoutAccessory)', () => {
     } finally {
       setSpy.mockRestore();
     }
+  });
+});
+
+describe('the workout bar during a rest', () => {
+  it.each([[true, 0, 'Open workout.'], [false, 1, 'Open rest timer.']])('goes to the rest itself (adaptive %s)', async (adaptive, panels, says) => {
+    push.mockClear();
+    openTrain.mockClear();
+    const Bar = loadAccessory(adaptive).WorkoutAccessory;
+    sessionStore.setState({ session: { dayName: 'Push', startedAt: new Date(), movements: [], sets: [], current: null } });
+    restStore.setState({ session: {
+      workoutId: 'w1', durationSeconds: 90, startedAt: '', endsAt: '', remainingSeconds: 75, status: 'paused', completedAt: null,
+    } });
+    await act(async () => root.render(createElement(Bar)));
+    const bar = host.querySelector('button')!;
+    expect(bar.getAttribute('aria-label')).toContain(says);
+    act(() => bar.click());
+    expect(openTrain).toHaveBeenCalledOnce();
+    expect(push).toHaveBeenCalledTimes(panels);
   });
 });
 
