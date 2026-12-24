@@ -32,6 +32,29 @@ function reactCompile(source: string, filename: string): string {
   return result.code;
 }
 
+type ModuleBody = (require: (name: string) => unknown, module: { exports: unknown }, exports: unknown) => void;
+
+// Translating a screen costs far more than running it, and a test file loads
+// the same few screens for every test, so each source is translated once per
+// test file (Vitest gives every file its own copy of this module). Only the
+// translation is kept: each load still runs the body again, so module state
+// never carries from one test to the next.
+const bodies = new Map<string, ModuleBody>();
+
+function moduleBody(path: string, compile: boolean): ModuleBody {
+  const key = `${compile ? 'compiled' : 'plain'}:${path}`;
+  let body = bodies.get(key);
+  if (!body) {
+    const read = readFileSync(path, 'utf8');
+    const { outputText } = transpileModule(compile ? reactCompile(read, path) : read, {
+      compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.ReactJSX, target: ScriptTarget.ES2022 },
+    });
+    body = new Function('require', 'module', 'exports', outputText) as ModuleBody;
+    bodies.set(key, body);
+  }
+  return body;
+}
+
 /**
  * Runs a native component's real hooks and callbacks in the DOM test renderer.
  * Native views and device services are supplied explicitly by each test; an
@@ -40,18 +63,13 @@ function reactCompile(source: string, filename: string): string {
  * React Compiler.
  */
 export function loadNativeModule<Exports>(file: string, imports: Record<string, unknown>, options: { compile?: boolean } = {}): Exports {
-  const path = resolve(nativeRoot, 'src', file);
-  const read = readFileSync(path, 'utf8');
-  const source = options.compile ? reactCompile(read, path) : read;
-  const { outputText } = transpileModule(source, {
-    compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.ReactJSX, target: ScriptTarget.ES2022 },
-  });
+  const body = moduleBody(resolve(nativeRoot, 'src', file), options.compile ?? false);
   const dependencies = { ...imports, react: React, 'react/jsx-runtime': jsxRuntime, 'react/compiler-runtime': compilerRuntime };
   const require = (name: string) => {
     if (!(name in dependencies)) throw new Error(`Test must supply ${name} for ${file}`);
     return dependencies[name as keyof typeof dependencies];
   };
   const module = { exports: {} };
-  new Function('require', 'module', 'exports', outputText)(require, module, module.exports);
+  body(require, module, module.exports);
   return module.exports as Exports;
 }
