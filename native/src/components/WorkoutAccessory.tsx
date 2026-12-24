@@ -5,6 +5,7 @@ import { Pressable, View, type TextStyle } from 'react-native';
 
 import type { RestTimerSession } from '@/lib/restTimer';
 import { speak, spokenClock, useScreenReader } from '~/lib/accessibility';
+import { adaptive } from '~/lib/adaptive';
 import { formatClock } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { restLeft, useRestStore } from '~/lib/rest';
@@ -23,9 +24,9 @@ const ACCESSORY_MAX_SCALE = 1.2;
 
 /**
  * The live workout above the tab bar, like Music's now-playing bar: what's
- * next, or the rest countdown. Tap to return to the workout; during a rest the
- * tap also opens the rest panel (pause, +30 s, length, end), as the timer
- * button in Train's header does. iOS shows two copies (full and inline), so
+ * next, or the rest countdown. Tap to return to the workout, which is the rest
+ * itself while one is under way. In the previous layout the tap also opens the
+ * rest panel then, as the timer button in Train's header does. iOS shows two copies (full and inline), so
  * all state comes from the stores.
  */
 export function WorkoutAccessory() {
@@ -78,12 +79,12 @@ function ActiveWorkoutAccessory({ session }: { session: SessionModel }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={speak(
-        `${session.dayName}, ${spokenStatus}${spokenElapsed}. ${running || paused ? 'Open rest timer.' : 'Open workout.'}`,
+        `${session.dayName}, ${spokenStatus}${spokenElapsed}. ${!adaptive && (running || paused) ? 'Open rest timer.' : 'Open workout.'}`,
       )}
       onPress={() => {
         haptics.tap();
         openTrain();
-        if (running || paused) router.push('/rest');
+        if (!adaptive && (running || paused)) router.push('/rest');
       }}
       style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18 }}>
       {placement === 'inline' ? (

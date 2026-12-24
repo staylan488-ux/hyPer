@@ -1,12 +1,12 @@
 import { router, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, useWindowDimensions, View } from 'react-native';
+import { ScrollView, useWindowDimensions, View } from 'react-native';
 
-import { parseRestInput, type RestTimerSession } from '@/lib/restTimer';
+import type { RestTimerSession } from '@/lib/restTimer';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { Chip } from '~/components/Chip';
 import { RestAdjustment } from '~/components/RestBreak';
+import { RestLengthTrack, SaveRestLength, TRACK_REACH, unsavedRestLength } from '~/components/RestLength';
 import { RollingText } from '~/components/RollingText';
 import { SheetHeader } from '~/components/SheetHeader';
 import { announce, spokenClock, useLargeText } from '~/lib/accessibility';
@@ -19,33 +19,12 @@ import {
   restLeft,
   restSecondsFor,
   resumeRest,
-  setRestLength,
   startRest,
   stopRest,
   useRestStore,
 } from '~/lib/rest';
 import { useSessionModel } from '~/lib/session';
 import { figureLead, restingFigure, space, useBlanc } from '~/theme/blanc';
-
-/**
- * The lengths offered on the track, the 90 s default among them; anything
- * else is a custom length, chosen under Custom.
- */
-const PRESETS = [60, 90, 120, 180, 300];
-
-/**
- * Each choice on the track shares its width out, as a segmented control's do
- * (a 44 pt target at the least): at the standard text size all six fit one
- * line on the narrowest iPhone, 375 pt.
- */
-const TRACK_CHIP = { flexGrow: 1, minWidth: 44, paddingHorizontal: 8 };
-
-/**
- * The clear band above and below the track's fill: 34 pt chips on a 2 pt
- * pad make a 38 pt fill, and 3 pt more each way makes the 44 pt a chip's
- * hitSlop needs to reach inside the track's bounds.
- */
-const TRACK_REACH = 3;
 
 /** Seconds left on the rest just after a button changed it. */
 function restLeftNow(): number {
@@ -89,43 +68,10 @@ export default function RestSheet() {
   // A rest in progress belongs to the movement it follows; otherwise the next one.
   const exerciseId = rest ? (rest.exerciseId ?? null) : (session?.current?.movement.exerciseId ?? null);
   const movementName = session?.movements.find((movement) => movement.exerciseId === exerciseId)?.name ?? null;
-  // Quick adjustments change only this rest. The track sets the saved length.
+  // Quick adjustments change only this rest, until Save. The track sets the saved length.
   const stack = large || (adaptive && !!rest && width < 70 + 280 * fontScale);
   const length = restSecondsFor(exerciseId, prefs, chosen);
-  const custom = !PRESETS.includes(length);
-
-  const choose = (seconds: number) => {
-    haptics.select();
-    setRestLength(exerciseId, seconds);
-  };
-
-  const chooseCustom = () => {
-    haptics.tap();
-    setTypingLength(true);
-    Alert.prompt(
-      'Rest length',
-      'Minutes, or minutes and seconds like 1:30.',
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => setTypingLength(false) },
-        {
-          text: 'Set',
-          onPress: (value?: string) => {
-            setTypingLength(false);
-            const seconds = parseRestInput(value ?? '');
-            if (seconds === null) {
-              haptics.error();
-              Alert.alert('Not a rest length', 'Use 0:05 to 60:00, like 1:30 or 4.');
-              return;
-            }
-            choose(seconds);
-          },
-        },
-      ],
-      'plain-text',
-      formatClock(length),
-      'numbers-and-punctuation',
-    );
-  };
+  const unsaved = adaptive ? unsavedRestLength(rest, length) : null;
 
   // The buttons' results, for VoiceOver: the figure changes, or the buttons
   // change under its focus, without a word.
@@ -169,65 +115,25 @@ export default function RestSheet() {
       {/* The big time only reads: the length, or the rest left. The track below is the one way to change the length. */}
       <RestFigure rest={rest} length={length} />
 
-      {/* The lengths share one track, as a segmented control's choices do, so the chosen one reads at a glance;
-          Custom, last, types any other and reads as chosen while the length is none of the presets. The track
-          spans the sheet's inset like Start rest below, and wraps only when its lengths outgrow one line.
-          A chip's reach (its hitSlop) ends at the track's edge, so the track is a clear 44 pt band around the
-          fill it draws, and its margins take the band back out: it looks and sits as the 38 pt fill alone. */}
-      <View
-        pointerEvents={finished ? 'none' : 'auto'}
-        style={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          gap: 2,
-          marginTop: 22 - TRACK_REACH,
-          marginBottom: -TRACK_REACH,
-          marginHorizontal: space.inset,
-          paddingHorizontal: 2,
-          paddingVertical: 2 + TRACK_REACH,
-        }}>
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            top: TRACK_REACH,
-            bottom: TRACK_REACH,
-            left: 0,
-            right: 0,
-            borderRadius: 19,
-            borderCurve: 'continuous',
-            backgroundColor: c.fill,
-          }}
-        />
-        {PRESETS.map((seconds) => (
-          <Chip
-            key={seconds}
-            label={formatClock(seconds)}
-            accessibilityLabel={spokenClock(seconds)}
-            selected={length === seconds}
-            tabular
-            inTrack
-            haptic={false}
-            style={TRACK_CHIP}
-            onPress={() => choose(seconds)}
-          />
-        ))}
-        <Chip
-          label="Custom"
-          accessibilityLabel={custom ? `Custom, ${spokenClock(length)}` : 'Custom'}
-          accessibilityHint="Type a rest length"
-          selected={custom}
-          inTrack
-          haptic={false}
-          style={TRACK_CHIP}
-          onPress={chooseCustom}
-        />
-      </View>
+      {/* The track's margins take its clear band back out: it looks and sits as the 38 pt fill alone. */}
+      <RestLengthTrack
+        exerciseId={exerciseId}
+        name={movementName}
+        length={length}
+        onTyping={setTypingLength}
+        disabled={finished}
+        style={{ marginTop: 22 - TRACK_REACH, marginBottom: -TRACK_REACH, marginHorizontal: space.inset }}
+      />
+      {unsaved !== null ? (
+        <View style={{ alignItems: 'center', marginTop: 8 }}>
+          <SaveRestLength exerciseId={exerciseId} name={movementName} seconds={unsaved} />
+        </View>
+      ) : null}
 
       {/* At the accessibility text sizes the buttons stack, each as wide as the sheet. */}
       <View
         pointerEvents={finished ? 'none' : 'auto'}
-        style={{ flexDirection: stack ? 'column' : 'row', gap: 10, marginTop: 24, paddingHorizontal: space.inset, opacity: finished ? 0.4 : 1 }}>
+        style={{ flexDirection: stack ? 'column' : 'row', gap: 10, marginTop: unsaved !== null ? 8 : 24, paddingHorizontal: space.inset, opacity: finished ? 0.4 : 1 }}>
         {rest ? (
           <>
             {adaptive ? <RestAdjustment rest={rest} size="large" /> : (
