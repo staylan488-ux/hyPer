@@ -47,8 +47,8 @@ export function TrainMasthead({ scheduled }: { scheduled?: boolean }) {
   if (early) options.push({ title: 'Run', icon: 'figure.run', press: () => router.push('/run') });
   return (
     <Masthead title="Train">
-      <View style={row}>
-        <TextAction label="History" symbol="clock.arrow.circlepath" iconOnly onPress={() => router.push('/train/history')} />
+      <View style={[row, { columnGap: 14 }]}>
+        <TextAction label="History" onPress={() => router.push('/train/history')} />
         {options.length > 1 ? <More options={options} /> : options.length === 1 ? (
           <TextAction label={options[0].title} symbol={options[0].icon} iconOnly onPress={options[0].press} />
         ) : null}

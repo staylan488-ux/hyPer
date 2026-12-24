@@ -108,6 +108,12 @@ let session: State | null;
 let root: Root;
 let host: HTMLDivElement;
 const router = { push: vi.fn(), dismissTo: vi.fn() };
+const openTrain = vi.fn();
+// The tab History is open in, and the lifts it lists instead of the days.
+let home: '/train' | '/you';
+const lifts = { lifts: [], loaded: true, loading: false, failed: false, refreshing: false, refresh: vi.fn(async () => {}) };
+const useLiftsSummary = vi.fn<(on: boolean) => typeof lifts>(() => lifts);
+let refreshControl: { onRefresh: () => void };
 const loadHistoryMonth = vi.fn(async () => {});
 const loadHistoryBests = vi.fn(async () => {});
 // Another month is empty until it has been read.
@@ -119,7 +125,7 @@ const read = (state: State) => act(async () => { store.setState({ loaded: !state
 const lookAtHistoryDay = vi.fn((key: string) => store.setState({ day: key }));
 const remove = vi.fn();
 
-async function open(state: State = {}) {
+async function open(state: State = {}, tab: 'days' | 'lifts' = 'days') {
   store = create<State>(() => ({
     month: new Date('2026-11-01T00:00:00'), day, loaded: !state.loading && !state.failed, loading: false, failed: false, bests: {}, joined: {},
     workouts: [workout('w3', '2026-11-03', 'Lower A'), workout('w9', '2026-11-09', 'Upper A')],
@@ -144,7 +150,7 @@ async function open(state: State = {}) {
     './MonthCalendar': MonthCalendar,
     './DailyPage': { pageTop: 62, Rule: Empty },
   };
-  const reactNative = { Pressable: Box, RefreshControl: Empty, StyleSheet: { absoluteFill: {} }, View: Box, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1 }) };
+  const reactNative = { Pressable: Box, RefreshControl: (props: typeof refreshControl) => { refreshControl = props; return null; }, StyleSheet: { absoluteFill: {} }, View: Box, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1 }) };
   const { HistoryClose } = loadNativeModule<{ HistoryClose: unknown }>('components/HistoryClose.tsx', {
     ...common,
     'react-native': reactNative,
@@ -156,7 +162,7 @@ async function open(state: State = {}) {
     './Capsule': { Capsule: Button },
     './HoldMenu': { HoldTap, menuAccessibility: (actions: Menu) => ({ actions: actions.map(({ title }) => ({ name: title, label: title })), run: vi.fn() }) },
   }, { compile: true });
-  const { HistoryShelves } = loadNativeModule<{ HistoryShelves: () => ReactNode }>('components/HistoryShelves.tsx', {
+  const { HistoryShelves } = loadNativeModule<{ HistoryShelves: (props: { tab: 'days' | 'lifts'; onTab: (tab: 'days' | 'lifts') => void }) => ReactNode }>('components/HistoryShelves.tsx', {
     ...common,
     'react-native': reactNative,
     'zustand/react/shallow': { useShallow },
@@ -168,21 +174,32 @@ async function open(state: State = {}) {
     '~/lib/history': { historyActivityName: history.historyActivityName, followToday, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, selectHistoryDay, useHistoryStore: store },
     '~/lib/historyActions': {
       useWhoopSync: () => ({ syncing: false, sync: vi.fn() }),
-      workoutActions: ({ id }: { id: string }) => ({ open: () => router.push(`open ${id}`), menu: [{ title: 'Open', run: vi.fn() }, { title: 'Delete workout', run: () => remove(id) }] }),
+      workoutActions: ({ id }: { id: string }, base: string) => ({ open: () => router.push(base === '/train' ? `open ${id}` : `open ${id} in ${base}`), menu: [{ title: 'Open', run: vi.fn() }, { title: 'Delete workout', run: () => remove(id) }] }),
       activityActions: ({ id }: { id: string }) => ({ open: () => router.push(`open ${id}`), menu: [{ title: 'Open', run: vi.fn() }, { title: 'Delete', run: () => remove(id) }] }),
     },
+    '~/lib/historyRoutes': { useHistoryBase: () => home },
     '~/lib/motion': { rowLayout: {} },
+    '~/lib/openTrain': { openTrain },
+    '~/lib/records': { useLiftsSummary },
     '~/lib/session': { useNow, useSessionModel: () => session },
     '~/lib/workoutBar': { useWorkoutBarShown: () => false },
     '~/platform/previewFlag': { isPreviewActive: () => false },
     '~/theme/blanc': { useBlancTheme: () => ({ c: {}, dark: true, contrast: false }) },
     '../../modules/hyper-glass-field': { HyperShelfView: (props: Props) => { glass = props; return null; } },
     './HistoryClose': { HistoryClose },
+    './HistoryLifts': { HistoryLifts: () => createElement('div', { 'data-lifts': 'true' }) },
+    './HistorySwitch': { HistorySwitch: ({ tab: chosen, onTab }: { tab: string; onTab: (tab: 'days' | 'lifts') => void }) => createElement('div', { 'data-switch': chosen },
+      createElement(Button, { title: 'Days', onPress: () => onTab('days') }), createElement(Button, { title: 'Lifts', onPress: () => onTab('lifts') })) },
     './HoldMenu': { HoldTap, menuAccessibility: (actions: Menu) => ({ actions: actions.map(({ title }) => ({ name: title, label: title })), run: vi.fn() }) },
     './Row': { Row: ({ title, detail, onPress }: Props) => createElement(Button, { title: `${title as string} · ${detail as string}`, onPress }) },
-    './TabScroll': { TabScroll: Box, tabBarCover: () => 83 },
+    './TabScroll': { TabScroll: ({ refreshControl: control, children }: Props) => createElement('div', null, control as ReactNode, children), tabBarCover: () => 83 },
   }, { compile: true });
-  await act(async () => { root.render(createElement(HistoryShelves)); });
+  // As the screen holds it, so the switch stays put while what is under it changes.
+  const Screen = () => {
+    const [shown, setShown] = useState(tab);
+    return createElement(HistoryShelves, { tab: shown, onTab: setShown });
+  };
+  await act(async () => { root.render(createElement(Screen)); });
 }
 
 const cell = (label: string) => host.querySelector<HTMLElement>(`[aria-label^="${label}"]`)!;
@@ -195,6 +212,7 @@ const items = () => options.unstable_headerRightItems().map(({ label }) => label
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(`${day}T20:00:00`), toFake: ['Date'] });
   session = null;
+  home = '/train';
   delayed = null;
   clock.setState({ today: day });
   menus = [];
@@ -236,7 +254,8 @@ describe('the shelves', () => {
     expect(swims.querySelector<HTMLElement>('[data-hold]')!.dataset.hold).toBe('Swim · 7:00 AM,Swim · 4:45 PM');
     history.useHistoryStore.setState({ activities: [first, second] });
     const { activityActions } = loadNativeModule<{ activityActions: (item: State, all: State[]) => { remove: () => void; menu: Menu } }>('lib/historyActions.ts', {
-      'expo-router': { router }, 'react-native': { Alert: { alert } }, '@/lib/activitySessions': activitySessions,
+      'expo-router': { router }, 'react-native': { Alert: { alert } }, '@/lib/accountScope': { captureAccountScope: () => () => true },
+      '@/lib/activitySessions': activitySessions,
       '@/lib/historyMonth': historyMonth, '~/components/HoldMenu': {}, './history': history, './historyDay': historyDay,
       './accessibility': silentAccessibility, './haptics': {},
     });
@@ -314,6 +333,77 @@ describe('the shelves', () => {
     expect(selectHistoryDay).toHaveBeenCalled();
     expect(dates.format(store.getState().month as Date, 'yyyy-MM')).toBe('2026-10');
     expect(items()).toEqual(['Today', 'Add an activity']);
+  });
+});
+
+describe('the switch under the title', () => {
+  const choose = (title: string) => tap([...host.querySelectorAll('[data-switch] button')].find((button) => button.textContent === title)!);
+
+  it('swaps the month for the lifts and back, and the bar goes with it', async () => {
+    await open();
+    expect(host.querySelector('[data-switch]')!.getAttribute('data-switch')).toBe('days');
+    expect(useLiftsSummary).toHaveBeenLastCalledWith(false);
+    expect(items()).toEqual(['Add an activity']);
+    const control = host.querySelector('[data-switch]');
+    await choose('Lifts');
+    // The same control, so its thumb slides instead of starting over.
+    expect(host.querySelector('[data-switch]')).toBe(control);
+    expect(host.querySelector('[data-lifts]')).not.toBeNull();
+    expect(host.textContent).not.toContain('November');
+    expect(items()).toEqual([]);
+    expect(useLiftsSummary).toHaveBeenLastCalledWith(true);
+    await choose('Days');
+    expect(host.querySelector('[data-lifts]')).toBeNull();
+    expect(host.textContent).toContain('November');
+    expect(items()).toEqual(['Add an activity']);
+  });
+
+  it('can be opened on the lifts, and a pull reads what is on screen', async () => {
+    await open({}, 'lifts');
+    expect(host.querySelector('[data-lifts]')).not.toBeNull();
+    loadHistoryMonth.mockClear();
+    await act(async () => refreshControl.onRefresh());
+    expect(lifts.refresh).toHaveBeenCalledTimes(1);
+    expect(loadHistoryMonth).not.toHaveBeenCalled();
+    await choose('Days');
+    await act(async () => refreshControl.onRefresh());
+    expect(lifts.refresh).toHaveBeenCalledTimes(1);
+    expect(loadHistoryMonth).toHaveBeenCalledTimes(1);
+  });
+
+  it('steps out of the way of a piece up close', async () => {
+    await open();
+    const header = () => host.querySelector('[data-switch]')!.closest('[data-touch]')!;
+    expect(header().getAttribute('data-touch')).toBe('auto');
+    await lift('Tuesday, November 3');
+    expect(header().getAttribute('data-touch')).toBe('none');
+    expect(header().getAttribute('aria-hidden')).toBe('true');
+  });
+
+  // The title is above the part that slides, and the glass still has to start at the top of the page.
+  it('leaves the glass at the top of the page, behind the title', async () => {
+    await open();
+    const style = glass.style as { top: number; height: number };
+    expect(style.top).toBeLessThan(0);
+    const [piece] = JSON.parse(glass.pieces as string) as Array<{ shelf?: { y: number }; y?: number }>;
+    expect(piece).toBeDefined();
+    expect(style.height).toBeGreaterThanOrEqual(874);
+  });
+});
+
+describe('opened from You', () => {
+  it('opens a workout in You, and the one under way in Train', async () => {
+    home = '/you';
+    session = { workoutId: 'now', sets: [set('a', 'bench')] };
+    await open({ workouts: [workout('w3', '2026-11-03', 'Lower A'), workout('now', day, 'Upper B', [set('a', 'bench')], false)], activities: [] });
+    await lift('Tuesday, November 3');
+    await tap(upClose().querySelector('[aria-label^="Lower A"] [data-hold]')!);
+    expect(router.push).toHaveBeenCalledWith('open w3 in /you');
+    await act(async () => options.unstable_headerLeftItems!()[0].onPress!());
+    await lift('Thursday, November 12');
+    await tap(upClose().querySelector('[aria-label^="Upper B"] [data-hold]')!);
+    expect(openTrain).toHaveBeenCalledTimes(1);
+    expect(router.dismissTo).not.toHaveBeenCalled();
   });
 });
 

@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { invalidateAccountScope } from '@/lib/accountScope';
 import { createMockClient } from '@/preview/mockSupabase';
 import { previewTables } from '@/preview/previewData';
 
@@ -19,13 +20,16 @@ vi.mock('@/lib/supabase', () => ({
 }));
 
 import {
+  buildLiftSummaries,
   buildMovementHistory,
   estimatedMax,
+  fetchAllMovementSets,
   fetchMovementSets,
   fetchPriorRecords,
   findNewRecords,
   invalidateMovementHistoryCache,
   recordsOnTheDay,
+  type AllMovementSetRow,
   type MovementRecords,
   type MovementSetRow,
 } from '@/lib/movementHistory';
@@ -144,6 +148,77 @@ describe('a movement\'s history', () => {
   });
 });
 
+describe('the Lifts browser', () => {
+  const todayKey = '2026-10-20';
+  const now = new Date('2026-10-20T21:00:00');
+  const lift = (name: string, day: string, hour = 12, completed = true) =>
+    session(`${name}-${day}-${hour}`, day, [[100, 5], [95, 6]], { exercise: name, hour, completed })
+      .map((row) => ({ ...row, exercise: { name } }));
+
+  it('sorts today by start, frequency and name, then the rest by frequency, day, start and name', () => {
+    const rows = [
+      ...lift('Row', todayKey, 19), ...lift('Curl', todayKey, 9), ...lift('Press', todayKey, 9),
+      ...lift('Press', '2026-10-11'), ...lift('Bench', todayKey, 9),
+      ...lift('Squat', '2026-10-01'), ...lift('Squat', '2026-10-02'), ...lift('Squat', '2026-10-03'),
+      ...lift('Dip', '2026-10-18'), ...lift('Fly', '2026-10-19', 8),
+      ...lift('Chin', '2026-10-19', 8), ...lift('Raise', '2026-10-19', 17),
+    ];
+    const summaries = buildLiftSummaries(rows, { todayKey, now });
+    expect(summaries.map((entry) => entry.name)).toEqual(['Row', 'Press', 'Bench', 'Curl', 'Squat', 'Raise', 'Chin', 'Fly', 'Dip']);
+    expect(summaries.filter((entry) => entry.trainedToday)).toHaveLength(4);
+    expect(summaries[1]).toMatchObject({ sessionCount: 2, lastDay: todayKey, lastStartedAt: todayKey + 'T09:00:00' });
+    expect(buildLiftSummaries(rows.reverse(), { todayKey, now })).toEqual(summaries);
+    expect(buildLiftSummaries(rows, { now })[0]).toMatchObject({ name: 'Squat', trainedToday: false });
+  });
+
+  it('matches the progression page for abandoned, resumable, missing and zero-rep sets', () => {
+    const rows: AllMovementSetRow[] = [
+      ...lift('Live only', todayKey, 18, false), ...lift('Bench', todayKey, 19, false),
+      ...lift('Bench', '2026-10-08', 8, false), ...session('miss', todayKey, [[100, 0]], { exercise: 'miss' }),
+      ...session('missing', todayKey, [[0, null]], { exercise: 'missing' }),
+      ...session('unlogged', todayKey, [[100, 10]], { exercise: 'unlogged' }).map((row) => ({ ...row, completed: false })),
+    ];
+    const [miss, bench] = buildLiftSummaries(rows, { todayKey, now });
+    expect(buildLiftSummaries(rows, { todayKey, now })).toHaveLength(2);
+    expect(miss).toMatchObject({ name: 'Movement', latestTopLoad: null, latestTopReps: null, latestEstMax: null, trend: [], hitBestInLatest: false });
+    expect(bench).toMatchObject({ name: 'Bench', sessionCount: 1, lastDay: '2026-10-08', trainedToday: false, hitBestInLatest: false });
+    expect(buildLiftSummaries([])).toEqual([]);
+  });
+
+  it('uses the first nonblank name, search terms and the same bodyweight records and trend as the page', () => {
+    const rows: AllMovementSetRow[] = [
+      ...session('prior', '2026-10-04', [[0, 8]]).map((row) => ({ ...row, exercise: { name: '   ' } })),
+      ...session('latest', todayKey, [[null, 12], [0, 10]]),
+    ];
+    rows[1].exercise = { name: '  Pull-up ', muscle_group: 'back', muscle_group_secondary: 'biceps', equipment: 'bar' };
+    const [lift] = buildLiftSummaries(rows, { todayKey, now });
+    const page = buildMovementHistory(rows, { now });
+    expect(lift).toMatchObject({
+      name: 'Pull-up', muscleGroup: 'back', muscleGroupSecondary: 'biceps', equipment: 'bar',
+      mode: 'reps', latestTopLoad: null, latestEstMax: null, latestTopReps: { weight: 0, reps: 12 }, hitBestInLatest: true,
+      records: page.records, trend: page.trend,
+    });
+    expect(lift.trend.map((point) => point.value)).toEqual([8, 12]);
+  });
+
+  it.each([
+    [225, 7, true], [235, 2, true], [225, 5, false], [220, 5, false], [225.005, 5, false], [0, 20, false],
+  ] as const)('checks %s × %s against the all-time best, including ties and the first set of a different kind', (weight, reps, hit) => {
+    const rows = [
+      ...session('record', '2026-10-01', [[225, 5]]), ...session('easier', '2026-10-08', [[150, 4]]),
+      ...session('latest', todayKey, [[weight, reps]]),
+    ];
+    const [summary] = buildLiftSummaries(rows, { todayKey, now });
+    const page = buildMovementHistory(rows, { now });
+    expect(summary.hitBestInLatest).toBe(hit);
+    expect(summary.hitBestInLatest).toBe(recordsOnTheDay(rows, now).has('latest'));
+    expect(summary.latestTopLoad).toEqual(page.sessions[0].topLoad);
+    expect(summary.latestEstMax).toEqual(page.sessions[0].estMax);
+    expect(summary.records).toEqual(page.records);
+    if (!hit) expect(summary.records.estMax?.workoutId).toBe('record');
+  });
+});
+
 describe('records a session broke', () => {
   const bench = (weight: number, reps: number, completed = true) => ({ exercise_id: 'bench', weight, reps, completed, exercise: { name: 'Bench Press' } });
   const pullup = (reps: number) => ({ exercise_id: 'pullup', weight: 0, reps, completed: true, exercise: { name: 'Pull-up' } });
@@ -186,6 +261,115 @@ describe('records a session broke', () => {
       ['Pull-up', 'reps'],
       ['Bench Press', 'max'],
     ]);
+  });
+});
+
+describe('the all-lifts read', () => {
+  const userId = 'lift-test-owner';
+  afterEach(() => {
+    previewTables.workouts = previewTables.workouts.filter((row) => row.user_id !== userId);
+    previewTables.sets = previewTables.sets.filter((row) => row.workout_id !== 'test-workout');
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    spy.missingSession = false;
+    invalidateMovementHistoryCache();
+  });
+
+  it('pages the preview relationships once, scopes to the owner, and seeds even a large library', async () => {
+    invalidateMovementHistoryCache();
+    const exercise = previewTables.exercises[0];
+    previewTables.workouts.push({ id: 'test-workout', user_id: userId, date: '2026-10-01', completed: true });
+    previewTables.sets.push(...Array.from({ length: 1002 }, (_, i) => ({
+      id: 'test-' + String(i).padStart(4, '0'), workout_id: 'test-workout', exercise_id: i < 2 ? exercise.id : 'e' + i,
+      set_number: i + 1, weight: 100, reps: 5, completed: i !== 1001,
+    })).reverse());
+    spy.fromCount = 0;
+    const [first, second] = await Promise.all([fetchAllMovementSets({ userId }), fetchAllMovementSets({ userId })]);
+    expect(first).toBe(second);
+    expect(first).toHaveLength(1001);
+    expect(first![0]).toMatchObject({
+      id: 'test-0000', workout: { completed: true, date: '2026-10-01' },
+      exercise: { name: exercise.name, muscle_group: exercise.muscle_group, equipment: exercise.equipment },
+    });
+    expect(first!.at(-1)?.id).toBe('test-1000');
+    expect(new Set(first!.map((row) => row.id)).size).toBe(1001);
+    expect(await fetchAllMovementSets({ userId })).toBe(first);
+    expect(await fetchMovementSets([String(exercise.id)], { userId })).toEqual(first!.slice(0, 2));
+    expect(await fetchMovementSets(['e1000'], { userId })).toEqual(first!.slice(-1));
+    expect(await fetchMovementSets(['e1000'], { userId, beforeDate: '2026-10-01' })).toEqual([]);
+    expect(spy.fromCount).toBe(2);
+    expect((await fetchAllMovementSets())!.some((row) => row.workout_id === 'test-workout')).toBe(false);
+    expect((await fetchMovementSets([String(exercise.id)]))!.some((row) => row.workout_id === 'test-workout')).toBe(false);
+  });
+
+  it('shares the cache lifetime, force refresh and invalidation with a single lift', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    invalidateMovementHistoryCache();
+    spy.fromCount = 0;
+    const first = await fetchAllMovementSets();
+    const exerciseId = first![0].exercise_id;
+    await fetchMovementSets([exerciseId]);
+    expect(spy.fromCount).toBe(1);
+    await fetchAllMovementSets({ force: true });
+    expect(spy.fromCount).toBe(2);
+    vi.advanceTimersByTime(60_001);
+    await fetchAllMovementSets();
+    expect(spy.fromCount).toBe(3);
+    invalidateMovementHistoryCache();
+    await fetchMovementSets([exerciseId]);
+    await fetchAllMovementSets();
+    expect(spy.fromCount).toBe(5);
+    invalidateAccountScope();
+    await fetchAllMovementSets();
+    expect(spy.fromCount).toBe(6);
+  });
+
+  it('keeps failures retryable and skips the query entirely for a signed-out session', async () => {
+    spy.missingSession = true;
+    spy.fromCount = 0;
+    expect(await fetchAllMovementSets()).toEqual([]);
+    expect(spy.fromCount).toBe(0);
+    spy.missingSession = false;
+    vi.spyOn(client, 'from').mockImplementationOnce(() => { throw new Error('offline'); });
+    expect(await fetchAllMovementSets()).toBeNull();
+    expect((await fetchAllMovementSets())!.length).toBeGreaterThan(0);
+    expect(spy.fromCount).toBe(2);
+  });
+
+  it('never seeds either cache with a read overtaken by an edit or account change', async () => {
+    spy.fromCount = 0;
+    const stale = fetchAllMovementSets({ userId });
+    await Promise.resolve();
+    expect(spy.fromCount).toBe(1);
+    invalidateMovementHistoryCache();
+    expect(await stale).toBeNull();
+    const switching = fetchAllMovementSets({ userId });
+    await Promise.resolve();
+    invalidateAccountScope();
+    expect(await switching).toBeNull();
+    await fetchMovementSets(['bench'], { userId });
+    await fetchAllMovementSets({ userId });
+    expect(spy.fromCount).toBe(4);
+
+    // Forced fetchAllMovementSets bypasses an already in-flight non-forced read.
+    invalidateMovementHistoryCache();
+    spy.fromCount = 0;
+    const firstRead = fetchAllMovementSets({ userId });
+    const forcedRead = fetchAllMovementSets({ userId, force: true });
+    await Promise.all([firstRead, forcedRead]);
+    expect(spy.fromCount).toBe(2);
+  });
+
+  it('does not cache an empty read if account scope changes while resolving session', async () => {
+    invalidateMovementHistoryCache();
+    const someSet = previewTables.sets.find((row) => String(row.id).startsWith('wsh'))!;
+    const exerciseId = String(someSet.exercise_id);
+    const pending = fetchMovementSets([exerciseId]);
+    invalidateAccountScope();
+    expect(await pending).toBeNull();
+    // Subsequent signed-in read still returns real rows rather than a poisoned empty cache.
+    const fresh = await fetchMovementSets([exerciseId]);
+    expect(fresh!.length).toBeGreaterThan(0);
   });
 });
 

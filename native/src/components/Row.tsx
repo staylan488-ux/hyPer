@@ -72,10 +72,11 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
   const parts = typeof given !== 'string' && given && given.length > 1 && given[0] && !large ? given : null;
   // VoiceOver offers the menu's items (or the long-press action) and any
   // swipe actions around the row. A swipe action the menu covers (Delete in
-  // both, or More, which opens the same items) is left out.
+  // both, Remove where the menu says from what, or More, which opens the same
+  // items) is left out.
   const held = menu && menu.length > 0 ? menuAccessibility(menu) : null;
-  const heldLabels = new Set(held ? ['More', ...held.actions.map((action) => action.label)] : []);
-  const swipe = (useSwipeActions() ?? []).filter((action) => !heldLabels.has(action.label));
+  const heldLabels = held ? ['More', ...held.actions.map((action) => action.label)] : [];
+  const swipe = (useSwipeActions() ?? []).filter((action) => !heldLabels.some((label) => label === action.label || label.startsWith(`${action.label} `)));
   const actions = [
     ...(held ? held.actions : onLongPress ? [{ name: 'longpress', label: onLongPress.label }] : []),
     ...swipe.map((action) => ({ name: `swipe:${action.label}`, label: action.label })),

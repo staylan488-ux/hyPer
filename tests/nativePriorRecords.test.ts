@@ -29,9 +29,12 @@ describe('prior records for a live workout', () => {
       'expo-router': {},
       zustand: { create },
       '@/lib/accountScope': { captureAccountScope },
+      '@/lib/exerciseSearch': {},
       '@/lib/movementHistory': { fetchPriorRecords: read },
       '@/stores/appStore': { useAppStore: app },
       '@/stores/authStore': { useAuthStore: () => 'owner' },
+      './accountData': {},
+      './history': { onPastMovementRemoved: vi.fn() },
     });
   });
 

@@ -124,19 +124,29 @@ interface SearchFields {
   otherWords: string[];
 }
 
+/** Library rows and lift summaries both carry just these search terms. */
+interface SearchableExercise {
+  name: string;
+  equipment?: string | null;
+  muscle_group?: MuscleGroup | null;
+  muscle_group_secondary?: MuscleGroup | null;
+  muscleGroup?: MuscleGroup | null;
+  muscleGroupSecondary?: MuscleGroup | null;
+}
+
 /**
  * Each row's fields, worked out once per row object: the picker searches the
  * same library rows on every keystroke.
  */
-const fieldsCache = new WeakMap<Exercise, SearchFields>();
+const fieldsCache = new WeakMap<SearchableExercise, SearchFields>();
 
-function searchFields(exercise: Exercise): SearchFields {
+function searchFields(exercise: SearchableExercise): SearchFields {
   const cached = fieldsCache.get(exercise);
   if (cached) return cached;
 
   const name = normalize(exercise.name);
   const aliases = NAME_ALIASES.filter(([pattern]) => pattern.test(name)).map(([, extra]) => extra);
-  const muscles = [exercise.muscle_group, exercise.muscle_group_secondary]
+  const muscles = [exercise.muscle_group ?? exercise.muscleGroup, exercise.muscle_group_secondary ?? exercise.muscleGroupSecondary]
     .filter((group): group is NonNullable<typeof group> => Boolean(group))
     .map((group) => `${group} ${MUSCLE_GROUP_LABELS[group] ?? ''} ${MUSCLE_ALIASES[group] ?? ''}`);
 
@@ -173,7 +183,7 @@ function wordScore(forms: string[], fields: SearchFields): number {
   return best;
 }
 
-function queryScore(exercise: Exercise, query: SearchQuery): number {
+function queryScore(exercise: SearchableExercise, query: SearchQuery): number {
   const fields = searchFields(exercise);
   let total = 0;
   for (const forms of query.wordForms) {
@@ -193,13 +203,13 @@ function queryScore(exercise: Exercise, query: SearchQuery): number {
  * Every word of the query has to match somewhere, in any order, so
  * "incline press" finds "Incline Dumbbell Bench Press".
  */
-export function exerciseSearchScore(exercise: Exercise, query: string): number {
+export function exerciseSearchScore(exercise: SearchableExercise, query: string): number {
   const prepared = searchQuery(query);
   return prepared ? queryScore(exercise, prepared) : 1;
 }
 
-/** Exercises matching the query, best match first (ties keep name order). */
-export function searchExercises<T extends Exercise>(exercises: T[], query: string): T[] {
+/** Exercises matching the query, best match first (ties keep input order). */
+export function searchExercises<T extends SearchableExercise>(exercises: T[], query: string): T[] {
   const prepared = searchQuery(query);
   if (!prepared) return exercises;
   return exercises

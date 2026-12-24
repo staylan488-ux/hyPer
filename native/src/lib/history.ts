@@ -248,23 +248,27 @@ export async function loadPlan(workoutId: string) {
 
 /** Reloads one workout and its plan after an edit, syncing completion first on a clean save. */
 async function refreshWorkout(workoutId: string, syncCompletion: boolean) {
+  const isCurrent = captureAccountScope();
   const store = useAppStore.getState();
   let completionError: unknown;
   if (syncCompletion) {
     const wasCompleted = useHistoryStore.getState().workouts.find((item) => item.id === workoutId)?.completed ?? false;
     try {
       const { completed } = await store.syncWorkoutCompletion(workoutId);
+      if (!isCurrent()) return;
       // Today and Train count finished workouts, and this edit finished one.
       if (completed && !wasCompleted) useWorkoutsRevision.getState().bump();
     } catch (error) {
       completionError = error;
     }
   }
+  if (!isCurrent()) return;
   const [workout, plan] = await Promise.all([
     store.fetchWorkoutById(workoutId),
     // undefined: the plan could not be read, so the plan shown stays.
     store.fetchWorkoutDayPlanByWorkoutId(workoutId, { throwOnError: true }).catch(() => undefined),
   ]);
+  if (!isCurrent()) return;
   if (workout) {
     reloads.set(workoutId, (reloads.get(workoutId) ?? 0) + 1);
     markChanged(workoutId);
@@ -286,11 +290,93 @@ async function refreshWorkout(workoutId: string, syncCompletion: boolean) {
  * holds even after a partial failure. This week's volume follows the edit.
  */
 export function editPastWorkout(workoutId: string, mutate: () => Promise<void>): Promise<boolean> {
+  const isCurrent = captureAccountScope();
   return enqueue(workoutId, async () => {
-    const saved = await runWorkoutEdit(mutate, (syncCompletion) => refreshWorkout(workoutId, syncCompletion));
+    if (!isCurrent()) return false;
+    const saved = await runWorkoutEdit(mutate, async (syncCompletion) => {
+      if (isCurrent()) await refreshWorkout(workoutId, syncCompletion);
+    });
+    if (!isCurrent()) return false;
     void useAppStore.getState().calculateWeeklyVolume();
     return saved;
   });
+}
+
+/** What would remain on the workout, including movements with unlogged sets. */
+export async function inspectWorkoutMovementRemoval(
+  workoutId: string,
+  exerciseId: string,
+): Promise<{ otherMovementCount: number } | null> {
+  const isCurrent = captureAccountScope();
+  const pending = queues.get(workoutId);
+  if (pending) await pending.catch(() => undefined);
+  if (!isCurrent()) return null;
+  const { workouts, plans } = useHistoryStore.getState();
+  const workout = workouts.find((entry) => entry.id === workoutId);
+  // Only trust the cached History copy when the workout was already completed; an incomplete copy can hold stale unlogged sets.
+  if (workout?.completed && workout.sets.length) {
+    // History shows only plan items that still have sets.
+    const movements = orderHistoryMovements(workout.sets, plans[workoutId] ?? null);
+    return { otherMovementCount: new Set(movements.map((item) => item.exerciseId).filter((id) => id !== exerciseId)).size };
+  }
+  try {
+    const { data, error } = await supabase.from('sets').select('exercise_id').eq('workout_id', workoutId);
+    if (!isCurrent() || error || !data) return null;
+    return { otherMovementCount: new Set(data.map((row) => row.exercise_id).filter((id) => id !== exerciseId)).size };
+  } catch {
+    return null;
+  }
+}
+
+// Both lift views can still be showing their previous read when the server
+// confirms a removal. Drop its rows even if the next history read fails.
+type RemovalListener = (workoutId: string, exerciseId: string) => void;
+const removalListeners = new Set<RemovalListener>();
+
+export function onPastMovementRemoved(listener: RemovalListener) {
+  removalListeners.add(listener);
+  return () => { removalListeners.delete(listener); };
+}
+
+/** Removes only this movement's sets and plan entry, leaving the workout itself intact. */
+export async function removePastMovement(workoutId: string, exerciseId: string): Promise<boolean> {
+  const isCurrent = captureAccountScope();
+  let removed = false;
+  let reloadsBefore = 0;
+  const notifyRemoved = () => {
+    for (const listener of removalListeners) listener(workoutId, exerciseId);
+    // Keep the confirmed change on screen even if the workout reload fails.
+    const { workouts } = useHistoryStore.getState();
+    if (workouts.some((workout) => workout.id === workoutId)) {
+      markChanged(workoutId);
+      useHistoryStore.setState({
+        workouts: workouts.map((workout) => workout.id === workoutId
+          ? { ...workout, sets: workout.sets.filter((set) => set.exercise_id !== exerciseId) }
+          : workout),
+      });
+    }
+  };
+  await editPastWorkout(workoutId, async () => {
+    reloadsBefore = reloads.get(workoutId) ?? 0;
+    await useAppStore.getState().removeExerciseFromWorkout(workoutId, exerciseId);
+    if (!isCurrent()) return;
+    removed = true;
+    notifyRemoved();
+  });
+  if (!isCurrent()) return false;
+  // If sets were deleted on the server before a follow-up plan save failed, the reload confirms the movement is gone.
+  if (!removed && (reloads.get(workoutId) ?? 0) > reloadsBefore) {
+    const reloaded = useHistoryStore.getState().workouts.find((workout) => workout.id === workoutId);
+    if (reloaded && !reloaded.sets.some((set) => set.exercise_id === exerciseId)) {
+      removed = true;
+      notifyRemoved();
+    }
+  }
+  const { workouts } = useHistoryStore.getState();
+  if (removed && workouts.some((workout) => workout.id === workoutId || workout.sets.some((set) => set.exercise_id === exerciseId))) {
+    void loadHistoryBests(workouts);
+  }
+  return removed;
 }
 
 /**

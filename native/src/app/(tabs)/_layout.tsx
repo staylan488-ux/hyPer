@@ -22,7 +22,7 @@ import { useHealthCarryOver } from '~/lib/healthCarryOver';
 import { resetHistory } from '~/lib/history';
 import { useLaunchActionRunner } from '~/lib/launch';
 import { useNotesStore } from '~/lib/notes';
-import { usePriorRecordsLookup, usePriorRecordsStore } from '~/lib/records';
+import { resetLiftsSummary, usePriorRecordsLookup, usePriorRecordsStore } from '~/lib/records';
 import { useRestFinish, useRestLifecycle, useRestPreferences, useRestStore } from '~/lib/rest';
 import {
   useFocusStore,
@@ -236,6 +236,7 @@ function AccountSyncEffects() {
       usePendingSkips.setState({ workoutId: null, skips: {} });
       useNotesStore.setState({ workoutId: null, drafts: {}, base: null, status: {} });
       resetHistory();
+      resetLiftsSummary();
       resetLeaving();
       resetYou();
       resetFuel();

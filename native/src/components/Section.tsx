@@ -9,6 +9,7 @@ import { space, useBlanc } from '~/theme/blanc';
 import { BlancText } from './BlancText';
 import { Capsule } from './Capsule';
 import { Disclosure } from './Disclosure';
+import { closeOpenSwipeRow } from './SwipeRow';
 
 type SectionProps = {
   title: string;
@@ -32,15 +33,18 @@ type SectionProps = {
    * out the content.
    */
   fold?: { open: boolean; onToggle: () => void };
+  /** A heading that opens the page about what it names (a past workout's movement): what VoiceOver says it does, and doing it. */
+  opens?: { hint: string; onPress: () => void };
   children: ReactNode;
   style?: ViewStyle;
 };
 
 /** A titled block of a screen. Sections are separated by space, never boxes. */
-export function Section({ title, action, note, accessory, page, actions, fold, children, style }: SectionProps) {
+export function Section({ title, action, note, accessory, page, actions, fold, opens, children, style }: SectionProps) {
   // At the accessibility text sizes the title and its action share the line
   // only while both fit; then the action wraps below.
   const large = useLargeText();
+  const c = useBlanc();
   // The note is a nested text, which VoiceOver reads raw.
   const spoken = speak(note ? `${title}, ${note}` : title);
   const spokenActions = actions?.length ? actions.map((entry) => ({ name: entry.label, label: entry.label })) : undefined;
@@ -95,6 +99,25 @@ export function Section({ title, action, note, accessory, page, actions, fold, c
             style={({ pressed }) => ({ flexGrow: 1, flexShrink: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 6, opacity: pressed ? 0.5 : 1 })}>
             {heading}
             <Disclosure open={fold.open} />
+          </Pressable>
+        ) : opens ? (
+          // Still a heading to VoiceOver, which says what it opens.
+          <Pressable
+            accessibilityRole="header"
+            accessibilityLabel={spoken}
+            accessibilityHint={opens.hint}
+            accessibilityActions={spokenActions}
+            onAccessibilityAction={act}
+            hitSlop={{ top: 4, bottom: 4, left: space.gutter }}
+            onPress={() => {
+              // A tap while a row stands open only closes that row, as in Mail.
+              if (closeOpenSwipeRow()) return;
+              haptics.tap();
+              opens.onPress();
+            }}
+            style={({ pressed }) => ({ flexGrow: 1, flexShrink: 1, minHeight: 36, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 6, opacity: pressed ? 0.5 : 1 })}>
+            {heading}
+            <SymbolView name="chevron.right" size={12} weight="semibold" tintColor={c.upcoming} />
           </Pressable>
         ) : (
           heading

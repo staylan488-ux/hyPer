@@ -1,5 +1,5 @@
 import { addMonths, format, isSameMonth, isToday, parseISO, startOfMonth } from 'date-fns';
-import { router, Stack, useFocusEffect } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, View } from 'react-native';
@@ -11,7 +11,9 @@ import { getWorkoutDurationMs } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import type { ActivitySession } from '@/types';
 import { BlancText } from '~/components/BlancText';
+import { HistoryLifts } from '~/components/HistoryLifts';
 import { HistoryShelves } from '~/components/HistoryShelves';
+import { HistorySwitch, historyTab, type HistoryTab } from '~/components/HistorySwitch';
 import { Label } from '~/components/Label';
 import { MonthCalendar } from '~/components/MonthCalendar';
 import { Hairline, Row } from '~/components/Row';
@@ -33,7 +35,10 @@ import {
 } from '~/lib/history';
 import { activityActions, useWhoopSync, workoutActions } from '~/lib/historyActions';
 import { activityDetail, dayEntries } from '~/lib/historyDay';
+import { useHistoryBase } from '~/lib/historyRoutes';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
+import { openTrain } from '~/lib/openTrain';
+import { useLiftsSummary } from '~/lib/records';
 import { useSessionModel, type SessionModel } from '~/lib/session';
 import { isPreviewActive } from '~/platform/previewFlag';
 import { useBlanc, type Palette } from '~/theme/blanc';
@@ -49,13 +54,17 @@ const TALLY_MAX_SETS = 20;
  */
 const lengthOf = (ms: number | null | undefined) => (ms && ms > 0 ? formatMinutes(Math.max(1, Math.round(ms / 60000))) : null);
 
-/** History, on shelves where this build has the glass for them. */
+/** History by day or by lift, its days on shelves where this build has the glass for them. A link can ask for either with `tab`. */
 export default function HistoryScreen() {
-  return adaptive && HyperShelfView ? <HistoryShelves /> : <HistoryList />;
+  const { tab: asked } = useLocalSearchParams<{ tab?: HistoryTab }>();
+  const [tab, setTab] = useState<HistoryTab>(() => historyTab(asked));
+  return adaptive && HyperShelfView ? <HistoryShelves tab={tab} onTab={setTab} /> : <HistoryList tab={tab} onTab={setTab} />;
 }
 
 /** A month of training at a glance, and the chosen day's workouts and activities. */
-function HistoryList() {
+function HistoryList({ tab, onTab }: { tab: HistoryTab; onTab: (tab: HistoryTab) => void }) {
+  const byLift = tab === 'lifts';
+  const lifts = useLiftsSummary(byLift);
   const month = useHistoryStore((state) => state.month);
   const day = useHistoryStore((state) => state.day);
   const workouts = useHistoryStore((state) => state.workouts);
@@ -92,7 +101,7 @@ function HistoryList() {
   const entries = useMemo(() => dayEntries(dayWorkouts, dayActivities, liveId), [dayWorkouts, dayActivities, liveId]);
   const date = parseISO(day);
   const onToday = isToday(date);
-  useAnnounce(failed && !loading ? "Couldn't load this month" : null);
+  useAnnounce(failed && !loading && !byLift ? "Couldn't load this month" : null);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -105,7 +114,7 @@ function HistoryList() {
       <Stack.Screen
         options={{
           title: 'History',
-          unstable_headerRightItems: () => [
+          unstable_headerRightItems: () => byLift ? [] : [
             ...(!onToday
               ? [
                   {
@@ -145,7 +154,15 @@ function HistoryList() {
           ],
         }}
       />
-      <TabScroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <TabScroll
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        refreshControl={byLift
+          ? <RefreshControl refreshing={lifts.refreshing} onRefresh={() => void lifts.refresh()} />
+          : <RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+        <HistorySwitch tab={tab} onTab={onTab} />
+        {byLift ? <HistoryLifts lifts={lifts.lifts} loaded={lifts.loaded} failed={lifts.failed} refresh={lifts.refresh} /> : (
+        <>
         <Calendar month={month} day={day} workouts={workouts} activities={activities} />
 
         {/* Closer under the calendar than sections usually sit: the heading is the chosen day's, so it reads with the grid. */}
@@ -183,6 +200,8 @@ function HistoryList() {
               )}
           </Label>
         </Section>
+        </>
+        )}
       </TabScroll>
     </>
   );
@@ -287,10 +306,11 @@ const tallyFits = (sets: number, large: boolean) => !large && sets > 0 && sets <
  */
 function WorkoutRow({ workout, live }: { workout: HistoryWorkout; live: SessionModel | null }) {
   const c = useBlanc();
+  const base = useHistoryBase();
   const large = useLargeText();
   const title = historyWorkoutTitle(workout);
   if (live) {
-    const train = () => router.dismissTo('/train');
+    const train = () => (base === '/you' ? openTrain() : router.dismissTo('/train'));
     const time = formatActivityStartTime(live.startedAt.toISOString());
     const count = live.sets.length > 0 ? `${live.doneCount} of ${live.sets.length} sets` : live.movements.length === 0 ? 'No movements yet' : null;
     const tally = tallyFits(live.sets.length, large);
@@ -330,7 +350,7 @@ function WorkoutRow({ workout, live }: { workout: HistoryWorkout; live: SessionM
   // the name; otherwise (no sets, a long session, the accessibility sizes) in words.
   const tally = tallyFits(progress.totalSets, large);
   const detail = tally ? duration ?? undefined : [duration, progress.totalSets > 0 ? sets : 'No sets'].filter(Boolean).join(' · ');
-  const { open, remove, menu } = workoutActions(workout);
+  const { open, remove, menu } = workoutActions(workout, base);
 
   return (
     <SwipeRow name={title} actions={[{ label: 'Delete', destructive: true, onPress: remove }]}>
@@ -370,7 +390,7 @@ function LiveDot({ c }: { c: Palette }) {
 /** An activity: tap to open it; swipe to merge or delete (asks first); hold for the menu. */
 function ActivityRow({ activity, sameDay }: { activity: ActivitySession; sameDay: ActivitySession[] }) {
   const title = resolveActivityTitle(activity);
-  const { open, remove, merge, menu } = activityActions(activity, sameDay);
+  const { open, remove, merge, menu } = activityActions(activity, sameDay, useHistoryBase());
   const detail = activityDetail(activity);
   return (
     <SwipeRow
