@@ -122,12 +122,13 @@ export default function YouScreen() {
         <WeightCard />
         {adaptive ? (
           <Animated.View layout={rowLayout}>
+            {/* What was done, by day or by lift. It opens in You, so Back stays here. */}
+            <DailyLink title="History" onPress={() => router.push('/you/history')} />
             <DailyLink
               title="Nutrition targets"
               value={targetValue}
               onPress={() => router.push('/you/targets')}
             />
-            <DailyLink title="This week" onPress={() => router.push('/today/progress')} />
             <DailyLink title="Preferences" expanded={preferences} onPress={() => setPreferences(!preferences)} />
           </Animated.View>
         ) : null}

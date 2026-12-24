@@ -542,7 +542,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
         '~/lib/history': { resetHistory: noop },
         '~/lib/launch': { useLaunchActionRunner: noop },
         '~/lib/notes': { useNotesStore: dummyStore },
-        '~/lib/records': { usePriorRecordsLookup: noop, usePriorRecordsStore: dummyStore },
+        '~/lib/records': { resetLiftsSummary: noop, usePriorRecordsLookup: noop, usePriorRecordsStore: dummyStore },
         '~/lib/rest': { useRestFinish: noop, useRestLifecycle: noop, useRestPreferences: noop, useRestStore: restStore },
         '~/lib/session': {
           resetUpcomingTraining: noop,

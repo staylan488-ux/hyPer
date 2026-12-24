@@ -7,6 +7,7 @@ import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { calculateE1RM, toFiniteNumber } from '@/lib/workoutProgress';
 import { canResumeWorkout, getWorkoutStartDateKey } from '@/lib/workoutSessions';
+import type { MuscleGroup } from '@/types';
 
 /** A logged set as the read returns it, with the workout it belongs to. */
 export interface MovementSetRow {
@@ -19,6 +20,17 @@ export interface MovementSetRow {
   completed?: boolean | null;
   completed_at?: string | null;
   workout?: { date: string; created_at?: string | null; completed?: boolean | null } | null;
+}
+
+/** The browser also needs the exercise's name and search terms. */
+export interface AllMovementSetRow extends MovementSetRow {
+  exercise?: {
+    id?: string;
+    name?: string | null;
+    muscle_group?: MuscleGroup | null;
+    muscle_group_secondary?: MuscleGroup | null;
+    equipment?: string | null;
+  } | null;
 }
 
 /** A set's numbers. Weight 0 is bodyweight. */
@@ -77,6 +89,27 @@ export interface MovementHistory {
   records: MovementRecords;
   mode: MovementMode;
   /** Oldest first: each session's estimated max (load) or most reps (reps), sessions without one left out. */
+  trend: TrendPoint[];
+}
+
+export interface LiftSummary {
+  exerciseId: string;
+  name: string;
+  muscleGroup: MuscleGroup | null;
+  muscleGroupSecondary: MuscleGroup | null;
+  equipment: string | null;
+  sessionCount: number;
+  lastDay: string;
+  lastStartedAt: string | null;
+  trainedToday: boolean;
+  mode: MovementMode;
+  latestTopLoad: SetFigures | null;
+  latestEstMax: number | null;
+  latestTopReps: SetFigures | null;
+  records: MovementRecords;
+  /** True only when the newest session broke a prior all-time record. */
+  hitBestInLatest: boolean;
+  /** Oldest first, as on the movement's page. */
   trend: TrendPoint[];
 }
 
@@ -280,20 +313,70 @@ function brokenRecord(done: SetFigures[], before: MovementRecords): Pick<NewReco
   return null;
 }
 
+function rowsByExercise<T extends MovementSetRow>(rows: readonly T[]): Map<string, T[]> {
+  const byExercise = new Map<string, T[]>();
+  for (const row of rows) {
+    const own = byExercise.get(row.exercise_id);
+    if (own) own.push(row);
+    else byExercise.set(row.exercise_id, [row]);
+  }
+  return byExercise;
+}
+
+/** Today's lifts by start time, then the rest by frequency and recency. */
+function compareLifts(a: LiftSummary, b: LiftSummary): number {
+  if (a.trainedToday !== b.trainedToday) return a.trainedToday ? -1 : 1;
+  const byStart = (b.lastStartedAt ?? '').localeCompare(a.lastStartedAt ?? '');
+  const byCount = b.sessionCount - a.sessionCount;
+  const order = a.trainedToday ? byStart || byCount : byCount || b.lastDay.localeCompare(a.lastDay) || byStart;
+  return order || a.name.localeCompare(b.name) || a.exerciseId.localeCompare(b.exerciseId);
+}
+
+/** One entry per movement with logged history, using the same sessions and records as its page. */
+export function buildLiftSummaries(
+  rows: readonly AllMovementSetRow[],
+  { todayKey, now = new Date() }: { todayKey?: string; now?: Date } = {},
+): LiftSummary[] {
+  const lifts: LiftSummary[] = [];
+  for (const [exerciseId, own] of rowsByExercise(rows)) {
+    const { sessions, records, mode, trend } = buildMovementHistory(own, { now });
+    const latest = sessions[0];
+    if (!latest) continue;
+    const exercise = own.find((row) => row.exercise?.name?.trim())?.exercise ?? own.find((row) => row.exercise)?.exercise;
+    // Holding a record is different from breaking one, especially when a
+    // movement has just switched between bodyweight and loaded sets.
+    const prior = noRecords();
+    for (let i = sessions.length - 1; i > 0; i--) keepRecords(prior, sessions[i]);
+    lifts.push({
+      exerciseId,
+      name: exercise?.name?.trim() || 'Movement',
+      muscleGroup: exercise?.muscle_group ?? null,
+      muscleGroupSecondary: exercise?.muscle_group_secondary ?? null,
+      equipment: exercise?.equipment ?? null,
+      sessionCount: sessions.length,
+      lastDay: latest.day,
+      lastStartedAt: latest.startedAt,
+      trainedToday: Boolean(todayKey && latest.day === todayKey),
+      mode,
+      latestTopLoad: latest.topLoad,
+      latestEstMax: latest.estMax,
+      latestTopReps: latest.topReps,
+      records,
+      hitBestInLatest: Boolean(brokenRecord(latest.sets, prior)),
+      trend,
+    });
+  }
+  return lifts.sort(compareLifts);
+}
+
 /**
  * The records each past workout broke on its day, by workout: every session is
  * held only against the ones before it, so a best that was beaten since is
  * still that day's best. `rows` are every logged set of the movements.
  */
 export function recordsOnTheDay(rows: readonly MovementSetRow[], now: Date = new Date()): Map<string, Array<Omit<NewRecord, 'name'>>> {
-  const byExercise = new Map<string, MovementSetRow[]>();
-  for (const row of rows) {
-    const own = byExercise.get(row.exercise_id);
-    if (own) own.push(row);
-    else byExercise.set(row.exercise_id, [row]);
-  }
   const broken = new Map<string, Array<Omit<NewRecord, 'name'>>>();
-  for (const [exerciseId, own] of byExercise) {
+  for (const [exerciseId, own] of rowsByExercise(rows)) {
     const records = noRecords();
     for (const session of sessionsOf(own, { now }).reverse()) {
       const broke = brokenRecord(session.sets, records);
@@ -312,6 +395,7 @@ const PAGE_SIZE = 1_000;
  * instead of scanning all tenants' sets for popular shared exercises.
  */
 const SELECT = 'id, workout_id, exercise_id, set_number, weight, reps, completed, completed_at, workout:workouts!inner(date, created_at, completed)';
+const ALL_SELECT = 'id, workout_id, exercise_id, set_number, weight, reps, completed, completed_at, exercise:exercises(id, name, muscle_group, muscle_group_secondary, equipment), workout:workouts!inner(date, created_at, completed)';
 
 const MOVEMENT_CACHE_TTL_MS = 60_000;
 const MOVEMENT_CACHE_MAX_ENTRIES = 250;
@@ -319,13 +403,29 @@ const MOVEMENT_CACHE_MAX_ENTRIES = 250;
 type MovementCacheEntry = { rows: MovementSetRow[]; at: number };
 let movementCacheVersion = 0;
 const movementCache = new Map<string, MovementCacheEntry>();
+const allMovementCache = new Map<string, { rows: AllMovementSetRow[]; at: number }>();
 const movementInFlight = new Map<string, Promise<MovementSetRow[] | null>>();
 
 /** Clears cached movement history (called after workout/set mutations and account resets). */
 export function invalidateMovementHistoryCache(): void {
   movementCacheVersion += 1;
   movementCache.clear();
+  allMovementCache.clear();
   movementInFlight.clear();
+}
+
+/** Monotonic version incremented on every movement-history cache invalidation. */
+export function getMovementCacheVersion(): number {
+  return movementCacheVersion;
+}
+
+function cacheMovements(prefix: string, byExercise: Map<string, MovementSetRow[]>, at: number) {
+  for (const [exerciseId, rows] of byExercise) {
+    const key = prefix + exerciseId;
+    movementCache.delete(key);
+    movementCache.set(key, { rows, at });
+    if (movementCache.size > MOVEMENT_CACHE_MAX_ENTRIES) movementCache.delete(movementCache.keys().next().value!);
+  }
 }
 
 export interface FetchMovementSetsOptions {
@@ -345,14 +445,15 @@ async function resolveMovementUserId(explicitUserId?: string): Promise<string | 
 }
 
 async function queryMovementSetsPages(
-  exerciseIds: string[],
+  exerciseIds: string[] | undefined,
   userId: string | undefined,
   beforeDate: string | undefined,
-): Promise<MovementSetRow[] | null> {
-  const rows: MovementSetRow[] = [];
+): Promise<AllMovementSetRow[] | null> {
+  const rows: AllMovementSetRow[] = [];
   let after: string | null = null;
   for (;;) {
-    let query = supabase.from('sets').select(SELECT).in('exercise_id', exerciseIds).eq('completed', true);
+    let query = supabase.from('sets').select(exerciseIds ? SELECT : ALL_SELECT).eq('completed', true);
+    if (exerciseIds) query = query.in('exercise_id', exerciseIds);
     if (userId) query = query.eq('workout.user_id', userId);
     if (beforeDate) query = query.lt('workout.date', beforeDate);
     if (after !== null) query = query.gt('id', after);
@@ -361,11 +462,50 @@ async function queryMovementSetsPages(
       console.error('Error loading movement history:', error);
       return null;
     }
-    const page = (data || []) as unknown as MovementSetRow[];
+    const page = (data || []) as unknown as AllMovementSetRow[];
     rows.push(...page);
     if (page.length < PAGE_SIZE) return rows;
     after = page[page.length - 1].id;
   }
+}
+
+/** All logged sets for the Lifts browser, including the details needed for search. */
+export async function fetchAllMovementSets(
+  options: { userId?: string; force?: boolean } = {},
+): Promise<AllMovementSetRow[] | null> {
+  const scope = getAccountScopeGeneration();
+  const version = movementCacheVersion;
+  const current = () => scope === getAccountScopeGeneration() && version === movementCacheVersion;
+  let userId: string | null | undefined;
+  try {
+    userId = await resolveMovementUserId(options.userId);
+  } catch {
+    return null;
+  }
+  if (userId === null) return [];
+  if (!current()) return null;
+  const read = () => queryMovementSetsPages(undefined, userId, undefined).catch(() => null);
+  if (!userId) return read();
+
+  const prefix = `${scope}:${version}:${userId}:`;
+  const cached = allMovementCache.get(prefix);
+  if (!options.force && cached && Date.now() - cached.at < MOVEMENT_CACHE_TTL_MS) return cached.rows;
+
+  const pending = options.force ? undefined : movementInFlight.get(prefix);
+  if (pending) return pending;
+  const request = read().then((rows) => {
+    if (!rows || !current()) return null;
+    const at = Date.now();
+    allMovementCache.set(prefix, { rows, at });
+    // A refresh can also remove the last set of a movement.
+    for (const key of movementCache.keys()) if (key.startsWith(prefix)) movementCache.delete(key);
+    cacheMovements(prefix, rowsByExercise(rows), at);
+    return rows;
+  }).finally(() => {
+    if (movementInFlight.get(prefix) === request) movementInFlight.delete(prefix);
+  });
+  movementInFlight.set(prefix, request);
+  return request;
 }
 
 /**
@@ -380,11 +520,17 @@ export async function fetchMovementSets(
   const uniqueIds = [...new Set(exerciseIds)];
   if (uniqueIds.length === 0) return [];
 
-  const userId = await resolveMovementUserId(options.userId);
-  if (userId === null) return [];
-
   const scopeGen = getAccountScopeGeneration();
   const cacheVersion = movementCacheVersion;
+  let userId: string | null | undefined;
+  try {
+    userId = await resolveMovementUserId(options.userId);
+  } catch {
+    return null;
+  }
+  if (userId === null) return [];
+  if (getAccountScopeGeneration() !== scopeGen) return null;
+
   const cachePrefix = userId ? `${scopeGen}:${cacheVersion}:${userId}:` : null;
   const now = Date.now();
 
@@ -405,6 +551,16 @@ export async function fetchMovementSets(
       } else {
         missingIds.push(exerciseId);
       }
+    }
+    // A large library can outgrow the per-movement cache. Its remaining
+    // movements are still available in the browser's complete read.
+    const all = missingIds.length ? allMovementCache.get(cachePrefix) : undefined;
+    if (all && now - all.at < MOVEMENT_CACHE_TTL_MS) {
+      const missing = new Set(missingIds);
+      for (const row of all.rows) {
+        if (missing.has(row.exercise_id) && (!options.beforeDate || (row.workout && row.workout.date < options.beforeDate))) cachedRows.push(row);
+      }
+      return cachedRows;
     }
   } else {
     missingIds.push(...uniqueIds);
@@ -434,13 +590,11 @@ export async function fetchMovementSets(
   if (!fetched) return null;
 
   if (cachePrefix && !options.beforeDate && getAccountScopeGeneration() === scopeGen && movementCacheVersion === cacheVersion) {
-    if (movementCache.size + missingIds.length > MOVEMENT_CACHE_MAX_ENTRIES) movementCache.clear();
+    // A pull on the detail page may have found a change made elsewhere.
+    if (options.force) allMovementCache.delete(cachePrefix);
     const byExercise = new Map<string, MovementSetRow[]>(missingIds.map((id) => [id, []]));
     for (const row of fetched) byExercise.get(row.exercise_id)?.push(row);
-    const stamped = Date.now();
-    for (const [exerciseId, rows] of byExercise) {
-      movementCache.set(`${cachePrefix}${exerciseId}`, { rows, at: stamped });
-    }
+    cacheMovements(cachePrefix, byExercise, Date.now());
   }
 
   return cachedRows.length > 0 ? [...cachedRows, ...fetched] : fetched;
@@ -450,7 +604,12 @@ export async function fetchMovementSets(
 export async function fetchPriorRecords(exerciseIds: string[], workoutId: string, userId?: string): Promise<Record<string, MovementRecords> | null> {
   if (!exerciseIds.length) return {};
   // Signed-out history reads return [], but a missing session cannot establish a first lift.
-  const owner = await resolveMovementUserId(userId);
+  let owner: string | null | undefined;
+  try {
+    owner = await resolveMovementUserId(userId);
+  } catch {
+    return null;
+  }
   if (owner === null) return null;
   const rows = await fetchMovementSets(exerciseIds, { userId: owner });
   if (!rows) return null;

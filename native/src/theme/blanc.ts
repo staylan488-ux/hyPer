@@ -7,7 +7,7 @@
 // details use Menlo, the closest monospaced face apps can name. Chalk ground
 // (true black in dark), black ink; no cards and no accent colour: hierarchy
 // comes from type, space and hairlines on the 16 pt gutter. Red is reserved
-// for "live", "over the limit" and the P.
+// for "live", "over the limit" and the P; a copper dot marks an all-time best.
 import { createContext, createElement, useContext, type ReactNode } from 'react';
 import { Appearance, DynamicColorIOS, Platform, useColorScheme, type TextStyle } from 'react-native';
 
@@ -128,6 +128,13 @@ export const palettes = {
     brand: '#E0604F',
   },
 } as const;
+
+/**
+ * The all-time best, and only that: the copper the glass runs into a lift's
+ * peak, as a dot beside its figures. A mark at 3:1 or more, never words or a
+ * fill, so it is kept apart from the palette every page is written in.
+ */
+export const copper = { light: '#B0622F', dark: '#D88A52', lightContrast: '#8E4A1F', darkContrast: '#F0A46A' } as const satisfies Record<keyof typeof palettes, string>;
 
 export type Palette = { [K in keyof typeof palettes.light]: string };
 

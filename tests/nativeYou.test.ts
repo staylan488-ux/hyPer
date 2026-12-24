@@ -839,6 +839,8 @@ const clock = { key: '' };
 const clockKey = () => clock.key || dateFns.format(new Date(), 'yyyy-MM-dd');
 
 type ChartProps = { calendar?: weightHistory.WeightChartWindow; summary?: string; span?: string; points?: weightTrend.WeightTrendPoint[]; compact?: boolean };
+/** Where the You pages last went. */
+const pushed = vi.fn();
 type RowSeen = { title: string; detail?: string; value?: string; quiet?: boolean; accessibilityLabel?: string; onPress?: () => void };
 type PressSeen = {
   accessibilityLabel?: string;
@@ -936,7 +938,7 @@ function weightScreenImports(you: YouModule, seen: Seen) {
       tag: (value: string) => ({ tag: value }),
     },
     'date-fns': dateFns,
-    'expo-router': { router: { push: vi.fn() }, Stack: { Screen: () => null } },
+    'expo-router': { router: { push: pushed }, Stack: { Screen: () => null } },
     'react-native': {
       ActivityIndicator: () => null,
       Alert: { alert: (title: string) => { seen.alerts?.push(title); } },
@@ -1675,6 +1677,19 @@ describe("You's weight card", () => {
     expect([...new Set(sections.map((section) => section.title))]).toEqual(['Body weight', 'Food', 'App']);
     expect(sections.find((section) => section.title === 'Body weight')?.action?.title).toBe('Log');
     expect(sections.filter((section) => section.title !== 'Body weight').every((section) => !section.action)).toBe(true);
+  });
+});
+
+describe("You's links", () => {
+  it('leads to History, in You, and no longer to the week', async () => {
+    const { harness, you } = youWeights();
+    const rows: RowSeen[] = [];
+    await mount(createElement(loadYouScreen(you, { rows }, harness, [], { compile: true }, [])));
+    const titles = [...new Set(rows.map((row) => row.title))];
+    expect(titles.filter((title) => ['History', 'Nutrition targets', 'Preferences', 'This week'].includes(title!))).toEqual(['History', 'Nutrition targets', 'Preferences']);
+    pushed.mockClear();
+    rows.find((row) => row.title === 'History')!.onPress!();
+    expect(pushed).toHaveBeenCalledWith('/you/history');
   });
 });
 

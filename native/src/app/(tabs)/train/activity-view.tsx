@@ -1,6 +1,6 @@
-import { format, isValid, parseISO } from 'date-fns';
+import { format, isSameMonth, isValid, parseISO } from 'date-fns';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import {
@@ -23,7 +23,7 @@ import { TabScroll } from '~/components/TabScroll';
 import { speak, spokenClock, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { formatMinutes } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
-import { useHistoryStore } from '~/lib/history';
+import { selectHistoryDay, useHistoryStore } from '~/lib/history';
 import { space, useBlanc } from '~/theme/blanc';
 
 const SOURCE_LABELS: Record<string, string> = { whoop: 'WHOOP', gps: 'Recorded in hyPer', manual: 'Added by hand' };
@@ -47,16 +47,27 @@ export default function ActivityViewScreen() {
   const c = useBlanc();
   const { id } = useLocalSearchParams<{ id: string }>();
   const stored = useHistoryStore((state) => state.activities.find((entry) => entry.id === id) ?? null);
+  const month = useHistoryStore((state) => state.month);
+  const monthLoaded = useHistoryStore((state) => state.loaded);
   // The last one seen: deleted from its edit sheet, it stays drawn under the
   // sheet, and this screen goes back as soon as it is showing again.
   const [seen, setSeen] = useState(stored);
   if (stored && stored !== seen) setSeen(stored);
   const activity = stored ?? seen;
-  const gone = stored === null && seen !== null;
+  const shownDay = useRef<string | null>(null);
+  if (stored) shownDay.current = getActivitySessionDateKey(stored);
+  const ownMonth = !month || !shownDay.current || isSameMonth(month, parseISO(shownDay.current));
+  const gone = stored === null && seen !== null && ownMonth && monthLoaded !== false;
   useFocusEffect(
     useCallback(() => {
+      if (stored) return;
+      if (seen && shownDay.current && !ownMonth) {
+        // Another tab's History moved to a different month; restore this activity's month instead of dismissing it.
+        selectHistoryDay(parseISO(shownDay.current));
+        return;
+      }
       if (gone) router.back();
-    }, [gone]),
+    }, [stored, seen, ownMonth, gone]),
   );
   const [segments, setSegments] = useState<ActivitySegment[] | null | undefined>(undefined);
   useAnnounce(segments === null && 'Splits could not load');

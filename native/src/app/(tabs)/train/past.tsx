@@ -1,6 +1,6 @@
 import { presentChoices } from '~/lib/choices';
 import { format, parseISO } from 'date-fns';
-import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
@@ -42,6 +42,8 @@ import {
   showWorkoutInHistory,
   useHistoryStore,
 } from '~/lib/history';
+import { confirmRemoveMovement } from '~/lib/historyActions';
+import { useHistoryBase } from '~/lib/historyRoutes';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { planTarget } from '~/lib/program';
 import { space, useBlanc } from '~/theme/blanc';
@@ -251,7 +253,7 @@ function runEdit(workoutId: string, mutate: () => Promise<void>, failed = 'Not s
   });
 }
 
-/** One movement: its sets (tap to correct, swipe to delete) and a menu for the rest. */
+/** One movement: its name opens its progress, its sets are tapped to correct and swiped to delete, and a menu holds the rest. */
 function MovementBlock({
   workout,
   movement,
@@ -266,6 +268,15 @@ function MovementBlock({
   previous: PreviousWorkoutSetMap;
 }) {
   const c = useBlanc();
+  const base = useHistoryBase();
+  const focused = useIsFocused();
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = focused;
+    return () => {
+      here.current = false;
+    };
+  }, [focused]);
   const store = useAppStore.getState;
   // One set with an RPE keeps the column on every row, so the numbers line up.
   const rpeColumn = movement.sets.some((set) => set.completed && set.rpe);
@@ -307,20 +318,16 @@ function MovementBlock({
     );
 
   const confirmRemove = () =>
-    Alert.alert(`Remove ${movement.name}?`, 'Its sets are deleted from this workout.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () =>
-          void runEdit(workout.id, () => store().removeExerciseFromWorkout(workout.id, movement.exerciseId), 'Not removed', `${movement.name} removed`),
-      },
-    ]);
+    void confirmRemoveMovement({
+      workoutId: workout.id,
+      exerciseId: movement.exerciseId,
+      name: movement.name,
+      when: null,
+      stillHere: () => here.current,
+    });
 
   const menu = () => {
     const actions: { label: string; run: () => void }[] = [
-      // Every session of this movement, its records and its trend.
-      { label: 'History', run: () => router.push({ pathname: '/train/exercise', params: { id: movement.exerciseId, name: movement.name } }) },
       { label: 'Add set', run: () => addSet() },
       { label: note ? 'Edit note' : 'Add note', run: editNote },
     ];
@@ -363,6 +370,11 @@ function MovementBlock({
     <Section
       title={movement.name}
       note={target ?? undefined}
+      // Every session of this movement, its records and its trend.
+      opens={{
+        hint: 'Shows its progress over time',
+        onPress: () => router.push({ pathname: `${base}/exercise`, params: { id: movement.exerciseId, name: movement.name } }),
+      }}
       accessory={
         <Pressable
           accessibilityRole="button"

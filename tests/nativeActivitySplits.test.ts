@@ -109,7 +109,10 @@ async function renderScreen() {
     '~/components/TabScroll': { TabScroll: ({ children }: { children?: ReactNode }) => createElement('div', null, children) },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/haptics': { haptics: { tap: vi.fn() } },
-    '~/lib/history': { useHistoryStore: (select: (state: { activities: ActivitySession[] }) => unknown) => select({ activities: [activity] }) },
+    '~/lib/history': {
+      selectHistoryDay: vi.fn(),
+      useHistoryStore: (select: (state: { activities: ActivitySession[]; month?: Date; loaded?: boolean }) => unknown) => select({ activities: [activity] }),
+    },
     '~/lib/format': format,
     '~/theme/blanc': { space: { gutter: 16 }, useBlanc: () => ({ pressed: '#eee' }) },
   });
@@ -153,5 +156,61 @@ describe('a saved run’s splits in History', () => {
     await renderScreen();
 
     expect(splitRows()[1]).toEqual({ text: '2 | 67 m | 1:00 · 24:01 /mi', label: 'Split 2, 67 meters, 1 minute, 24 minutes 1 second per mile' });
+  });
+
+  it('restores its own month instead of dismissing when another tab switches History to a different month', async () => {
+    segments = savedSegments();
+    const back = vi.fn();
+    const selectHistoryDay = vi.fn();
+    let storeState: { activities: ActivitySession[]; month: Date; loaded: boolean } = {
+      activities: [activity],
+      month: new Date('2026-10-01T12:00:00'),
+      loaded: true,
+    };
+    const focusCallbacks: Array<() => void> = [];
+    const { default: ActivityViewScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/train/activity-view.tsx', {
+      'date-fns': dateFns,
+      'expo-router': {
+        router: { back, push: vi.fn() },
+        Stack: { Screen: () => null },
+        useFocusEffect: (cb: () => void) => { focusCallbacks.push(cb); },
+        useLocalSearchParams: () => ({ id: 'activity-1' }),
+      },
+      'react-native': {
+        View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+        Pressable: ({ children }: { children?: ReactNode }) => createElement('button', null, children),
+      },
+      '@/lib/activityMetrics': activityMetrics,
+      '@/lib/activitySessions': activitySessions,
+      '@/lib/runDisplay': runDisplay,
+      '@/stores/appStore': { useAppStore: { getState: () => ({ fetchActivitySegmentsBySessionIds: async () => segments }) } },
+      '~/components/BlancText': { BlancText: ({ children }: { children?: ReactNode }) => createElement('p', null, children) },
+      '~/components/Label': { Label: ({ children }: { children?: ReactNode }) => createElement('div', null, children) },
+      '~/components/Row': { Hairline: () => null, Row: () => null },
+      '~/components/Section': { Section: ({ children }: { children?: ReactNode }) => createElement('section', null, children) },
+      '~/components/TabScroll': { TabScroll: ({ children }: { children?: ReactNode }) => createElement('div', null, children) },
+      '~/lib/accessibility': silentAccessibility,
+      '~/lib/haptics': { haptics: { tap: vi.fn() } },
+      '~/lib/history': {
+        selectHistoryDay,
+        useHistoryStore: (select: (state: typeof storeState) => unknown) => select(storeState),
+      },
+      '~/lib/format': format,
+      '~/theme/blanc': { space: { gutter: 16 }, useBlanc: () => ({ pressed: '#eee' }) },
+    });
+    await act(async () => { root.render(createElement(ActivityViewScreen)); });
+    // Another tab switches History to November, clearing October's activities.
+    storeState = { activities: [], month: new Date('2026-11-01T12:00:00'), loaded: true };
+    focusCallbacks.length = 0;
+    await act(async () => { root.render(createElement(ActivityViewScreen)); });
+    focusCallbacks.forEach((cb) => cb());
+    expect(back).not.toHaveBeenCalled();
+    expect(selectHistoryDay).toHaveBeenCalledTimes(1);
+    // When October reloads and the activity is truly deleted, returning goes back.
+    storeState = { activities: [], month: new Date('2026-10-01T12:00:00'), loaded: true };
+    focusCallbacks.length = 0;
+    await act(async () => { root.render(createElement(ActivityViewScreen)); });
+    focusCallbacks.forEach((cb) => cb());
+    expect(back).toHaveBeenCalledTimes(1);
   });
 });

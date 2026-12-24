@@ -84,6 +84,7 @@ const accountData = loadNativeModule<{ useAccountDay: { setState: (state: { dayK
 });
 
 let large = false;
+let params: { tab?: string } = {};
 let root: Root;
 let host: HTMLDivElement;
 
@@ -105,7 +106,7 @@ async function open() {
   });
   const { default: HistoryScreen } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/train/history.tsx', {
     'date-fns': dates,
-    'expo-router': { router: { dismissTo: vi.fn(), push: vi.fn() }, Stack: { Screen: Empty }, useFocusEffect: () => undefined },
+    'expo-router': { router: { dismissTo: vi.fn(), push: vi.fn() }, Stack: { Screen: Empty }, useFocusEffect: () => undefined, useLocalSearchParams: () => params },
     'expo-symbols': { SymbolView: Empty },
     'react-native': { Alert: { alert: vi.fn() }, Pressable: Box, RefreshControl: Empty, View: Box },
     'react-native-reanimated': { default: { View: Box } },
@@ -115,7 +116,12 @@ async function open() {
     '@/lib/workoutSessions': workoutSessions,
     '@/stores/appStore': { useAppStore: Object.assign(create(() => ({ whoopConnection: null })), { getState: () => ({ fetchWhoopConnection: vi.fn() }) }) },
     '~/components/BlancText': { BlancText: Box },
+    '~/components/HistoryLifts': { HistoryLifts: () => createElement('div', { 'data-lifts': 'true' }) },
     '~/components/HistoryShelves': { HistoryShelves: Empty },
+    '~/components/HistorySwitch': {
+      historyTab: (asked: unknown) => (asked === 'lifts' ? 'lifts' : 'days'),
+      HistorySwitch: ({ tab, onTab }: { tab: string; onTab: (tab: string) => void }) => createElement('button', { 'data-switch': tab, onClick: () => onTab(tab === 'days' ? 'lifts' : 'days') }),
+    },
     '~/components/Label': { Label: Box },
     '~/components/MonthCalendar': { MonthCalendar },
     '~/components/Row': { Hairline: Empty, Row },
@@ -150,7 +156,10 @@ async function open() {
     '~/lib/historyDay': {
       dayEntries: (workouts: unknown[]) => workouts.map((workout) => ({ kind: 'workout', workout })),
     },
+    '~/lib/historyRoutes': { useHistoryBase: () => '/train' },
     '~/lib/motion': { blockExit: {}, rowEnter: {}, rowExit: {}, rowLayout: {} },
+    '~/lib/openTrain': { openTrain: vi.fn() },
+    '~/lib/records': { useLiftsSummary: () => ({ lifts: [], loaded: true, failed: false, refreshing: false, refresh: vi.fn() }) },
     '~/lib/session': { useSessionModel: () => session },
     '~/platform/previewFlag': { isPreviewActive: () => false },
     '~/theme/blanc': { useBlanc: () => ({ live: 'live' }) },
@@ -166,6 +175,7 @@ const time = activitySessions.formatActivityStartTime(startedAt.toISOString());
 
 beforeEach(() => {
   large = false;
+  params = {};
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -174,6 +184,26 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+});
+
+describe('Days and lifts, in a build without the shelves', () => {
+  it('opens on the days, and the switch lists the lifts instead', async () => {
+    await open();
+    const control = host.querySelector<HTMLElement>('[data-switch]')!;
+    expect(control.dataset.switch).toBe('days');
+    expect(row('Lower A')).not.toBeNull();
+    await act(async () => control.click());
+    expect(host.querySelector('[data-lifts]')).not.toBeNull();
+    expect(row('Lower A')).toBeNull();
+    await act(async () => control.click());
+    expect(row('Lower A')).not.toBeNull();
+  });
+
+  it('opens on the lifts when a link asks for them', async () => {
+    params = { tab: 'lifts' };
+    await open();
+    expect(host.querySelector('[data-lifts]')).not.toBeNull();
+  });
 });
 
 describe('History\'s strength sessions', () => {

@@ -17,6 +17,8 @@ struct Trend {
   float glow, flare;
   // How many points of its top have scrolled out of sight.
   float hidden;
+  // Where along the trend the best of them is and how much its copper shows; the same for the one being read.
+  float crest, crestGlow, picked, held;
 };
 // A day: the height of the trend and of its weigh-in in points, and how much of a weigh-in there is.
 struct Day { float trend, mark, has, spare; };
@@ -59,6 +61,10 @@ fragment float4 trendFragment(float4 position [[position]],
     h+=slope*reach*(1.-past);
     slope*=past;
   }
+  // The best of them, and the one being read: how far to the side each is.
+  bool best=v.crestGlow>.001,read=v.held>.001;
+  float2 top=best?float2(v.crest*v.ends*size.x,trendAt(days,v.count,v.crest)):float2(0.);
+  float2 at=read?float2(v.picked*v.ends*size.x,trendAt(days,v.count,v.picked)):float2(0.);
   // Above it, straight up and along the shortest way.
   float above=y-h,d=above/sqrt(1.+slope*slope);
   float2 tip=float2(v.ends*size.x,days[int(v.count)-1].trend);
@@ -95,6 +101,19 @@ fragment float4 trendFragment(float4 position [[position]],
     float3 hot=mix(mix(float3(.17,.028,.018),float3(.62,.145,.045),sat(ember*1.45)),float3(1.,.50,.20),pow(sat(ember),2.4)*.72);
     glass=mix(glass,hot*(.62+.62*shine)+glass*.38,smoothstep(.02,.42,ember));
     glass+=hot*.35*seam*sat(ember*2.);
+    if(best){
+      // Copper run into the glass under the best of them: a thin vein that wanders as it sinks and cools.
+      float deep=sat(depth/70.),side=p.x-top.x-(noise(float2(depth*.040+3.1,t*.045))-.5)*20.*deep;
+      float vein=bell(side,1.15+2.6*deep)*exp(-depth/62.),near=bell(side,9.+16.*deep)*exp(-depth/44.);
+      float3 fire=mix(float3(.86,.36,.12),float3(1.,.78,.46),sat(vein*vein*1.2));
+      glass=mix(glass,glass*.55+fire*(.74+.30*shine),sat(vein*.86+near*.30)*v.crestGlow);
+      glass+=fire*near*seam*.30*v.crestGlow;
+    }
+    if(read){
+      // Light let down through the layers, as wide as a hair, and a little of it on the glass beside it.
+      float fall=exp(-depth/96.);
+      glass+=float3(1.,.86,.72)*(bell(p.x-at.x,.60+.20*v.contrast)*(.58+.24*v.contrast)+bell(p.x-at.x,12.)*.085)*fall*v.held;
+    }
     float3 rim=mix(float3(.74,.80,.88),float3(1.,.80,.62),heat);
     glass+=rim*bell(d+2.,2.4)*(.08+.30*heat)*flick*mix(.10,1.,after);
     float a=body*foot;
@@ -121,8 +140,28 @@ fragment float4 trendFragment(float4 position [[position]],
       if(dot>.001)c=over(c,mix(light&&body<.5?float3(.24,.24,.25):float3(.72,.76,.82),float3(1.,.82,.66),light&&body<.5?0.:sat(u*u)*v.glow),dot);
     }
   }
+  if(best){
+    // Its ember, set in the edge.
+    float r=length(p-top);
+    float warm=(bell(r,13.)*.26+bell(r,30.)*.07)*v.crestGlow*(1.-body*.5);
+    if(light)c=over(c,float3(.86,.44,.20),sat(warm*.9));else c.rgb+=float3(.86,.36,.12)*warm;
+    c=over(c,mix(float3(.80,.36,.14),float3(1.,.76,.48),bell(r,1.7)),smoothstep(3.7,2.5,r)*v.crestGlow);
+  }
+  if(read){
+    // Above the glass the hair of light goes out quickly, short of the words.
+    float hair=bell(p.x-at.x,.60+.20*v.contrast)*exp(-max(0.,above)/26.)*(1.-body)*v.held;
+    if(light)c=over(c,float3(.52,.30,.17),sat(hair*(.62+.30*v.contrast)));else c.rgb+=float3(1.,.86,.72)*hair*(.50+.30*v.contrast);
+    float r=length(p-at);
+    float warm=(bell(r,12.)*.34+bell(r,34.)*.10)*v.held*(1.-body*.4);
+    if(light)c=over(c,float3(.97,.50,.25),sat(warm*.85));else c.rgb+=float3(.93,.35,.128)*warm;
+  }
   // The latest of them.
   c=over(c,float3(1.,.95,.89),sat(bell(far,2.9*(1.+.5*v.flare))*1.35)*v.glow);
+  if(read){
+    float r=length(p-at);
+    if(light)c=over(c,float3(.62,.27,.10),smoothstep(5.2,4.0,r)*v.held*.85);
+    c=over(c,float3(1.,.95,.89),smoothstep(3.9,2.7,r)*v.held);
+  }
   float grain=(fract(52.982*fract(dot(position.xy,float2(.06711,.00583))))-.5)*.010;
   c.rgb=clamp(c.rgb+grain*sat(max(c.a,air*8.)),0.,1.);
   // It dissolves as it scrolls away instead of being cut off by the edge of the page.

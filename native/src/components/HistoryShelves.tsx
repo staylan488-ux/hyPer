@@ -14,12 +14,15 @@ import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
 import { followToday, historyActivityName, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, selectHistoryDay, useHistoryStore } from '~/lib/history';
 import { activityActions, useWhoopSync, workoutActions } from '~/lib/historyActions';
+import { useHistoryBase } from '~/lib/historyRoutes';
 import { FALL, FLICK, letGo, RISE, SLIDE, step, type ShelfMotion } from '~/lib/historyMotion';
 import {
   bestsOf, closeStage, GUTTER, keepPlace, monthCount, monthShelves, monthStops, monthTitle, shelfPieces, standingPlaces, stopGlass, stopUnder,
   type Places, type ShelfDay, type ShelfWeek, type Stop,
 } from '~/lib/historyShelves';
 import { rowLayout } from '~/lib/motion';
+import { openTrain } from '~/lib/openTrain';
+import { useLiftsSummary } from '~/lib/records';
 import { useNow, useSessionModel } from '~/lib/session';
 import { useWorkoutBarShown } from '~/lib/workoutBar';
 import { isPreviewActive } from '~/platform/previewFlag';
@@ -29,6 +32,8 @@ import { HyperShelfView } from '../../modules/hyper-glass-field';
 import { BlancText } from './BlancText';
 import { pageTop, Rule } from './DailyPage';
 import { HistoryClose } from './HistoryClose';
+import { HistoryLifts } from './HistoryLifts';
+import { HistorySwitch, type HistoryTab } from './HistorySwitch';
 import { HoldTap, menuAccessibility, type MenuAction } from './HoldMenu';
 import { MonthArrow, WEEKDAYS } from './MonthCalendar';
 import { Row } from './Row';
@@ -44,16 +49,17 @@ const CELL_TEXT_MAX = 1.3;
 const WORDS_MAX = 1.9;
 
 /** What is up close. `ids` and `base` place the month's pieces in their row, the first of them in slot `base`. */
-type Close = { open: boolean; front: number; base: number; ids: string; emptyDay: string | null };
-const SHUT: Close = { open: false, front: 0, base: 0, ids: '', emptyDay: null };
+type Close = { open: boolean; front: number; base: number; ids: string; emptyDay: string | null; monthKey: string };
+const SHUT: Close = { open: false, front: 0, base: 0, ids: '', emptyDay: null, monthKey: '' };
 
 /**
  * A month of training standing on shelves, each week its own, every workout a
  * block of glass and every run or swim a pebble. A tap lifts one off until it
  * fills the screen while the rest fold into a strip along the bottom; a flick
- * goes on to the next, and a pull down puts it back.
+ * goes on to the next, and a pull down puts it back. The switch under the title
+ * lists the lifts instead, and stays where it is while a month slides by.
  */
-export function HistoryShelves() {
+export function HistoryShelves({ tab = 'days', onTab = () => {} }: { tab?: HistoryTab; onTab?: (tab: HistoryTab) => void }) {
   const { dark, contrast } = useBlancTheme();
   const { width, height, fontScale } = useWindowDimensions();
   const focused = useIsFocused();
@@ -69,8 +75,13 @@ export function HistoryShelves() {
   const covered = tabBarCover(useWorkoutBarShown((state) => state.shown));
   const [refreshing, setRefreshing] = useState(false);
   const [close, setClose] = useState<Close>(SHUT);
-  // Where the weeks start down the page, once its heading is laid out.
-  const [gridTop, setGridTop] = useState(128);
+  const home = useHistoryBase();
+  const byLift = tab === 'lifts';
+  const lifts = useLiftsSummary(byLift);
+  // How tall the title and the switch are, and where the weeks start under them, once both are laid out.
+  const [head, setHead] = useState(101);
+  const [monthTop, setMonthTop] = useState(74);
+  const gridTop = head + monthTop;
 
   useEffect(() => {
     // Left on a today that has passed, it opens on the new today (and reads it).
@@ -80,7 +91,7 @@ export function HistoryShelves() {
   useFocusEffect(useCallback(() => { followToday(parseISO(today)); }, [today]));
   // The running workout is still being written: it has set nothing yet.
   useEffect(() => { void loadHistoryBests(workouts); }, [workouts]);
-  useAnnounce(failed && !loading ? loaded ? "Couldn't refresh" : "Couldn't load this month" : null);
+  useAnnounce(failed && !loading && !byLift ? loaded ? "Couldn't refresh" : "Couldn't load this month" : null);
 
   const liveSets = useMemo(() => (live ? { workoutId: live.workoutId, sets: live.sets } : null), [live]);
   const stops = useMemo(() => monthStops(month, workouts, activities, liveSets, loaded ? close.emptyDay : null), [month, workouts, activities, liveSets, loaded, close.emptyDay]);
@@ -90,9 +101,13 @@ export function HistoryShelves() {
   const stage = useMemo(() => closeStage(height, TOP, covered, text), [height, covered, text]);
   const places = useMemo(() => standingPlaces(weeks, month, { width, top: gridTop, strip: stage.strip }), [weeks, month, width, gridTop, stage.strip]);
 
+  const monthKey = format(month, 'yyyy-MM');
+  // Up close, the month being turned to: the side its pieces come in from, and which of them is wanted.
+  const [turning, setTurning] = useState<{ to: string; side: -1 | 1; newest: boolean } | null>(null);
+  const externalMonthChange = close.open && !turning && Boolean(close.monthKey) && close.monthKey !== monthKey;
   // What is in front stays in front when something is added, deleted or merged, even into another.
   const ids = stops.map((stop) => stop.id).join();
-  if (ids !== close.ids) {
+  if (ids !== close.ids && !externalMonthChange) {
     // Adding an activity replaces the date placeholder with a real ID, in the same slot.
     const filled = close.emptyDay && stops.find((stop) => stop.day === close.emptyDay && stop.kind !== 'empty');
     const before = close.ids.split(',').map((id) => filled && id === close.emptyDay ? filled.id : joined[id] ?? id);
@@ -113,8 +128,6 @@ export function HistoryShelves() {
   const thisMonth = isSameMonth(month, parseISO(today));
   // History looks back: the month after this one is all days to come.
   const hasNext = startOfMonth(month) < startOfMonth(parseISO(today));
-  // Up close, the month being turned to: the side its pieces come in from, and which of them is wanted.
-  const [turning, setTurning] = useState<{ to: string; side: -1 | 1; newest: boolean } | null>(null);
   const turnNumber = useSharedValue(0);
   const flying = useSharedValue(false);
   const goTo = (target: Date) => {
@@ -157,18 +170,27 @@ export function HistoryShelves() {
 
   // The month turned to up close has been read: its nearest piece comes in from that side.
   useLayoutEffect(() => {
-    if (!close.open || !turning || loading || format(month, 'yyyy-MM') !== turning.to) return;
+    if (!close.open || !turning || loading || monthKey !== turning.to) return;
     const { side, newest } = turning;
     setTurning(null);
     const front = newest ? Math.max(0, stops.length - 1) : 0;
-    setClose((was) => ({ ...was, base: 0, front }));
+    setClose((was) => ({ ...was, base: 0, front, monthKey }));
     at.set(front - side * 1.5);
     at.set(withSpring(front, FLICK));
     if (stops[front]) lookAtHistoryDay(stops[front].day);
-  }, [close.open, turning, month, loading, stops, at]);
+  }, [close.open, turning, monthKey, loading, stops, at]);
 
   // ── Up close ──────────────────────────────────────────────────
   const lifted = useRef(false), opensOn = useRef(0);
+  // Another tab's History switched to a different month while a piece was lifted here: close cleanly rather than showing an unrelated item.
+  useLayoutEffect(() => {
+    if (!externalMonthChange) return;
+    lifted.current = false;
+    turnNumber.set(turnNumber.get() + 1);
+    flying.set(false);
+    cancelAnimation(at);
+    setClose(SHUT);
+  }, [externalMonthChange, turnNumber, flying, at]);
   const shut = () => {
     lifted.current = false;
     turnNumber.set(turnNumber.get() + 1);
@@ -194,7 +216,7 @@ export function HistoryShelves() {
     opensOn.current = front;
     haptics.tap();
     lookAtHistoryDay(day);
-    setClose({ open: true, front, base: 0, ids: next.map((stop) => stop.id).join(), emptyDay: next === stops ? close.emptyDay : day });
+    setClose({ open: true, front, base: 0, ids: next.map((stop) => stop.id).join(), emptyDay: next === stops ? close.emptyDay : day, monthKey });
   };
   const opened = close.open;
   const settled = useCallback(() => setClose((was) => (was.open || !was.emptyDay ? was : { ...was, emptyDay: null })), []);
@@ -248,10 +270,10 @@ export function HistoryShelves() {
   // ── What each piece can do ────────────────────────────────────
   const actionsOf = (stop: Stop): { open: () => void; menu: MenuAction[] } => {
     if (stop.kind === 'empty') return { open: () => addActivity(stop.day), menu: [] };
-    if (stop.kind === 'activity') return activityActions(stop.activity, stops.flatMap((other) => (other.kind === 'activity' && other.day === stop.day ? [other.activity] : [])));
-    if (!stop.live) return workoutActions(stop.workout);
+    if (stop.kind === 'activity') return activityActions(stop.activity, stops.flatMap((other) => (other.kind === 'activity' && other.day === stop.day ? [other.activity] : [])), home);
+    if (!stop.live) return workoutActions(stop.workout, home);
     // The one running now is not a past one: it leads back to Train.
-    const train = () => router.dismissTo('/train');
+    const train = () => (home === '/you' ? openTrain() : router.dismissTo('/train'));
     return { open: train, menu: [{ title: 'Open', symbol: 'arrow.up.right.square', run: train }] };
   };
   const addActivity = (day: string) => router.push({ pathname: '/activity', params: { day } });
@@ -260,6 +282,14 @@ export function HistoryShelves() {
     setRefreshing(true);
     await loadHistoryMonth();
     setRefreshing(false);
+  };
+  const show = (next: HistoryTab) => {
+    // The month comes back as it does when one is turned to.
+    if (next === 'days') {
+      veil.set(0);
+      veil.set(withTiming(1, { duration: 220, reduceMotion: ReduceMotion.Never }));
+    }
+    onTab(next);
   };
 
   const glassProps = useAnimatedProps(() => ({ open: openness.get(), at: at.get(), origin: origin.get(), pullX: pullX.get(), pullY: pullY.get() }));
@@ -300,7 +330,8 @@ export function HistoryShelves() {
             ? () => [{ type: 'button', label: 'Back', icon: { type: 'sfSymbol', name: 'chevron.backward' }, onPress: shut }]
             : undefined,
           headerTitle: () => <BarTitle open={openness} scrollY={scrollY} />,
-          unstable_headerRightItems: () => [
+          // The lifts have no month to go to, and nothing is added to them here.
+          unstable_headerRightItems: () => byLift ? [] : [
             ...(!thisMonth ? [{ type: 'button' as const, label: 'Today', onPress: () => { haptics.tap(); turn(1, true); } }] : []),
             {
               type: 'button' as const,
@@ -330,15 +361,28 @@ export function HistoryShelves() {
       <TabScroll
         scrollEnabled={!opened}
         onScrollY={(y) => { 'worklet'; scrollY.set(y); }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        refreshControl={byLift
+          ? <RefreshControl refreshing={lifts.refreshing} onRefresh={() => void lifts.refresh()} />
+          : <RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+        <Animated.View
+          style={shelvesStyle}
+          pointerEvents={opened ? 'none' : 'auto'}
+          accessibilityElementsHidden={opened}
+          importantForAccessibility={opened ? 'no-hide-descendants' : 'auto'}
+          onLayout={({ nativeEvent }) => setHead(nativeEvent.layout.height)}>
+          <BlancText variant="title" accessibilityRole="header" dynamicTypeRamp="largeTitle" maxFontSizeMultiplier={WORDS_MAX}
+            style={{ fontSize: 34, lineHeight: 41, marginHorizontal: GUTTER + 4, marginTop: 6 }}>
+            History
+          </BlancText>
+          <HistorySwitch tab={tab} onTab={show} />
+        </Animated.View>
+        {byLift ? <HistoryLifts lifts={lifts.lifts} loaded={lifts.loaded} failed={lifts.failed} refresh={lifts.refresh} /> : (
         <GestureDetector gesture={swipe}>
           <Animated.View style={pageStyle}>
             <Animated.View style={shelvesStyle} accessibilityElementsHidden={opened} importantForAccessibility={opened ? 'no-hide-descendants' : 'auto'}>
-              <BlancText variant="title" accessibilityRole="header" dynamicTypeRamp="largeTitle" maxFontSizeMultiplier={WORDS_MAX}
-                style={{ fontSize: 34, lineHeight: 41, marginHorizontal: GUTTER + 4, marginTop: 6 }}>
-                History
-              </BlancText>
-              <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, marginTop: 6, paddingLeft: GUTTER, paddingRight: 4 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, marginTop: 10, paddingLeft: GUTTER, paddingRight: 4 }}>
                 <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 9 }}>
                   <BlancText variant="section" accessibilityRole="header">{monthTitle(month, today)}</BlancText>
                   {count ? (
@@ -359,7 +403,7 @@ export function HistoryShelves() {
                   <BlancText key={index} variant="footnote" tone="upcoming" maxFontSizeMultiplier={CELL_TEXT_MAX} style={{ flex: 1, textAlign: 'center' }}>{weekday}</BlancText>
                 ))}
               </View>
-              <View style={{ height: gridHeight }} onLayout={({ nativeEvent }) => setGridTop(nativeEvent.layout.y)}>
+              <View style={{ height: gridHeight }} onLayout={({ nativeEvent }) => setMonthTop(nativeEvent.layout.y)}>
                 {weeks.map((week) => (
                   <Week key={week.key} week={week} top={gridTop + week.top} places={places} today={today} left={GUTTER} column={(width - GUTTER * 2) / 7} loaded={loaded} enabled={!opened} actionsOf={actionsOf} onLift={lift} />
                 ))}
@@ -373,8 +417,9 @@ export function HistoryShelves() {
             {Shelf ? (
               <Shelf
                 pointerEvents="none"
-                // It reaches the foot of the screen wherever the page was scrolled to when a piece was opened.
-                style={{ position: 'absolute', top: 0, left: 0, width, height: Math.max(height, gridTop + gridHeight + covered + 80) }}
+                // It starts at the top of the page, behind the title, and reaches the foot of the
+                // screen wherever the page was scrolled to when a piece was opened.
+                style={{ position: 'absolute', top: -head, left: 0, width, height: Math.max(height, gridTop + gridHeight + covered + 80) }}
                 pieces={pieces}
                 scene={format(month, 'yyyy-MM')}
                 floor={stage.floor}
@@ -386,8 +431,9 @@ export function HistoryShelves() {
             ) : null}
           </Animated.View>
         </GestureDetector>
+        )}
       </TabScroll>
-      <HistoryClose
+      {byLift ? null : <HistoryClose
         open={opened}
         motion={motion}
         veil={veil}
@@ -406,7 +452,7 @@ export function HistoryShelves() {
         onTurn={turn}
         onShut={shut}
         onRetry={() => void loadHistoryMonth()}
-      />
+      />}
     </View>
   );
 }

@@ -140,6 +140,10 @@ type TrendProps = ViewProps & {
   lit: boolean;
   /** Increments only when a brand-new weigh-in is saved, triggering the flare. */
   revision?: number;
+  /** Where along the line the best of them is, 0 the oldest to 1 the newest: copper runs into the glass there. Left out or -1 for none. */
+  peak?: number;
+  /** The one being read, on the same scale: a hair of light stands on it. Left out or -1 for none. */
+  selected?: number;
   active: boolean;
   light: boolean;
   contrast: boolean;
