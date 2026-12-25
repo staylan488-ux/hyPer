@@ -145,9 +145,6 @@ export function plausibleAnchor(anchor: MarkAnchor): boolean {
  * How long the intro waits for the first screen's resting mark, in ms.
  * firstScreen: the first screen is known but has no mark yet, so start
  * without one after this long. noAnchor: the word is spelled out and still
- * no mark is on screen, so fade out in place after this long. A screen that a
- * widget or card opened (markless) has no mark to wait for.
+ * no mark is on screen, so fade out in place after this long.
  */
-export function introWaits(markless: boolean): { firstScreen: number; noAnchor: number } {
-  return markless ? { firstScreen: 0, noAnchor: 0 } : { firstScreen: 600, noAnchor: 1200 };
-}
+export const INTRO_WAITS = { firstScreen: 600, noAnchor: 1200 };

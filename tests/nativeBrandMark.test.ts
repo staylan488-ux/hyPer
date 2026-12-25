@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BLOOM,
+  INTRO_WAITS,
   LIGHT_GLYPHS,
   P_DRAWN,
   P_GLYPH,
@@ -13,7 +14,6 @@ import {
   WORD_SIZE,
   drawnMark,
   glyphBox,
-  introWaits,
   landing,
   markBox,
   markInkInsets,
@@ -97,22 +97,9 @@ describe('the cold-launch intro’s waits for a resting mark', () => {
   const native = (file: string) => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../native', file), 'utf8');
 
   it('waits a moment for the first screen’s mark, then fades in place without one', () => {
-    expect(introWaits(false)).toEqual({ firstScreen: 600, noAnchor: 1200 });
-  });
-
-  it('waits for no mark on a screen a widget or card opened', () => {
-    expect(introWaits(true)).toEqual({ firstScreen: 0, noAnchor: 0 });
-  });
-
-  it('takes both waits from that rule, told by the root layout whether a launch link opened the app', () => {
+    expect(INTRO_WAITS).toEqual({ firstScreen: 600, noAnchor: 1200 });
     const intro = native('src/components/BrandIntro.tsx');
-    expect(intro).toContain('setTimeout(() => setFirstScreen(true), introWaits(markless).firstScreen)');
-    expect(intro).toContain('setTimeout(() => setNoAnchor(true), introWaits(markless).noAnchor)');
-
-    const layout = native('src/app/_layout.tsx');
-    const flag = layout.match(/const \[(\w+)\] = useState\(\(\) => pendingLaunchLink\(\) !== null\);/)?.[1];
-    expect(flag).toBeTruthy();
-    const start = layout.indexOf('<BrandIntro ');
-    expect(layout.slice(start, layout.indexOf('/>', start))).toContain(`markless={${flag}}`);
+    expect(intro).toContain('setTimeout(() => setFirstScreen(true), INTRO_WAITS.firstScreen)');
+    expect(intro).toContain('setTimeout(() => setNoAnchor(true), INTRO_WAITS.noAnchor)');
   });
 });

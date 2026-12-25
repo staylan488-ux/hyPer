@@ -23,7 +23,7 @@ import {
   BLOOM,
   drawnMark,
   FOLD,
-  introWaits,
+  INTRO_WAITS,
   landing,
   P_DRAWN,
   P_SIZE,
@@ -111,15 +111,9 @@ type BrandIntroProps = {
   hurry?: boolean;
   /** The intro has handed over; unmount it. */
   onDone: () => void;
-  /**
-   * The first screen has no resting mark to land on (a widget or card opened
-   * Fuel, Train or Targets), so the intro fades out in place without waiting
-   * for one.
-   */
-  markless?: boolean;
 };
 
-export function BrandIntro({ ready, hurry, onDone, markless = false }: BrandIntroProps) {
+export function BrandIntro({ ready, hurry, onDone }: BrandIntroProps) {
   const c = useBlanc();
   const { width, height } = useWindowDimensions();
   const origin = { x: width / 2, y: height * ORIGIN_Y };
@@ -184,9 +178,9 @@ export function BrandIntro({ ready, hurry, onDone, markless = false }: BrandIntr
       setFirstScreen(true);
       return;
     }
-    const timer = setTimeout(() => setFirstScreen(true), introWaits(markless).firstScreen);
+    const timer = setTimeout(() => setFirstScreen(true), INTRO_WAITS.firstScreen);
     return () => clearTimeout(timer);
-  }, [ready, measure, firstScreen, markless]);
+  }, [ready, measure, firstScreen]);
 
   const frames = useFrameCallback((frame) => {
     const gap = frame.timeSincePreviousFrame;
@@ -292,12 +286,12 @@ export function BrandIntro({ ready, hurry, onDone, markless = false }: BrandIntr
   useEffect(() => {
     if (!started || leaving || !(spelled || skipped) || !ready) return;
     if (!measure) {
-      const timer = setTimeout(() => setNoAnchor(true), introWaits(markless).noAnchor);
+      const timer = setTimeout(() => setNoAnchor(true), INTRO_WAITS.noAnchor);
       return () => clearTimeout(timer);
     }
     setLeaving(true);
     void land(measure, skipped);
-  }, [started, leaving, spelled, skipped, ready, measure, markless]);
+  }, [started, leaving, spelled, skipped, ready, measure]);
 
   useEffect(() => {
     if (!noAnchor || leaving) return;
