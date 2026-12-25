@@ -24,11 +24,13 @@ import {
   addExerciseForWorkout,
   addSingleSetForWorkout,
   addSupersetForWorkout,
+  buildDayPlanItems,
   clearSupersetForWorkout,
   deepEqual,
   deleteUncompletedSetsSafely,
   discardStartedWorkout,
   extractEmbeddedDayPlan,
+  insertDayPlan,
   insertPlaceholderSets,
   normalizeFlexiblePlanItems,
   normalizeTargetSets,
@@ -331,6 +333,24 @@ export function createWorkoutSlice(
     },
     setCurrentWorkoutDayPlan: (plan) => set({ currentWorkoutDayPlan: plan }),
     setSessionState: (patch) => set(patch),
+  };
+
+  /**
+   * The plan the live workout is following while it has none of its own: its
+   * program day, as the screen shows it. Null when it has one, or when that day
+   * is not on the phone.
+   */
+  const programDayPlan = (workoutId: string): Omit<WorkoutDayPlan, 'id'> | null => {
+    const { currentWorkout, currentWorkoutDayPlan, activeSplit, splits } = get();
+    if (currentWorkout?.id !== workoutId || currentWorkout.completed || !currentWorkout.split_day_id) return null;
+    if (currentWorkoutDayPlan?.workout_id === workoutId) return null;
+    const day = [activeSplit, ...splits].flatMap((split) => split?.days ?? []).find((entry) => entry.id === currentWorkout.split_day_id);
+    if (!day?.exercises.length) return null;
+    return {
+      workout_id: workoutId,
+      day_label: day.day_name || 'Workout',
+      items: normalizeWorkoutPlanItems(buildDayPlanItems(day.exercises, currentWorkout.sets)),
+    };
   };
 
   return {
@@ -686,7 +706,7 @@ export function createWorkoutSlice(
       }
       const preparedPlan = get().currentWorkoutDayPlan?.workout_id === initial.id
         ? get().currentWorkoutDayPlan
-        : await get().ensureWorkoutDayPlan(initial.id);
+        : programDayPlan(initial.id) ? null : await get().ensureWorkoutDayPlan(initial.id);
       if (!await waitForWorkoutSetSaves(initial.id)) throw new Error('The set could not save. Retry it before swapping.');
       refuseUnsavedSets(get(), [exerciseId], 'swapping');
       const { currentWorkout, currentWorkoutDayPlan } = get();
@@ -696,9 +716,12 @@ export function createWorkoutSlice(
       const sourceSets = currentWorkout.sets.filter((entry) => entry.exercise_id === exerciseId);
       if (!sourceSets.some((entry) => !entry.completed)) throw new Error('This movement has no remaining sets.');
 
-      const plan = currentWorkoutDayPlan?.workout_id === currentWorkout.id
+      const saved = currentWorkoutDayPlan?.workout_id === currentWorkout.id
         ? currentWorkoutDayPlan
         : preparedPlan;
+      // Without a plan of its own yet, the workout gets one with the swap already in it.
+      const fresh = saved ? null : programDayPlan(currentWorkout.id);
+      const plan: WorkoutDayPlan | null = saved ?? (fresh && { id: crypto.randomUUID(), ...fresh });
       if (!plan) throw new Error('Could not prepare the workout. Please try again.');
 
       // Rejects a duplicate before anything is written. The replacement's loads
@@ -717,23 +740,50 @@ export function createWorkoutSlice(
         exercise_id: replacement.id, set_number: setNumber, completed: false,
         weight: null, reps: null, rpe: null, completed_at: null,
       }));
-      const { error: insertError } = await supabase.from('sets').insert(rows);
-      if (insertError) throw new Error('Could not add the replacement. Please try again.');
-
+      // The new sets and the plan save together. The old sets go only once both
+      // are in, so a swap cut short never leaves the movement without sets.
+      let taken = false;
+      let failed = 'Could not swap the exercise. Please try again.';
+      const addSets = async () => {
+        const { error } = await supabase.from('sets').insert(rows);
+        if (error) throw error;
+      };
+      const savePlan = async () => {
+        if (fresh) {
+          const created = await insertDayPlan({ ...plan, items: nextItems });
+          taken = created.taken;
+          if (!created.plan) throw created.error ?? new Error('No plan came back.');
+          return;
+        }
+        const { error } = await supabase.from('workout_day_plans').update({ items: nextItems }).eq('id', plan.id);
+        if (error) throw error;
+      };
+      let landed = false;
       try {
-        const { error: planError } = await supabase.from('workout_day_plans').update({ items: nextItems }).eq('id', plan.id);
-        if (planError) throw planError;
+        const saves = await Promise.allSettled([addSets(), savePlan()]);
+        landed = saves.some((save) => save.status === 'fulfilled');
+        if (saves[0].status === 'rejected') failed = 'Could not add the replacement. Please try again.';
+        if (saves.some((save) => save.status === 'rejected')) throw new Error(failed);
         const { error } = await supabase.from('sets').delete()
           .eq('workout_id', currentWorkout.id).eq('exercise_id', exerciseId).eq('completed', false);
         if (error) throw error;
       } catch {
-        const { error: cleanupError } = await supabase.from('sets').delete().in('id', rows.map((row) => row.id));
-        const rollback = await supabase.from('workout_day_plans').update({ items: plan.items }).eq('id', plan.id);
-        if (cleanupError || rollback.error) {
+        // By id, so a save whose answer was lost is undone too.
+        const undone = await Promise.allSettled([
+          runSaveWithRetry((signal) => supabase.from('sets').delete().in('id', rows.map((row) => row.id)).abortSignal(signal)),
+          runSaveWithRetry((signal) => supabase.from('workout_day_plans').update({ items: plan.items }).eq('id', plan.id).abortSignal(signal)),
+        ]);
+        const undoFailed = undone.some((undo) => undo.status === 'rejected' || undo.value.error);
+        // With no signal nothing was saved, so there is nothing to warn about.
+        if (undoFailed && landed) {
           await get().fetchCurrentWorkout();
           throw new Error('The swap only partly saved. Check the workout before trying again.');
         }
-        throw new Error('Could not swap the exercise. Please try again.');
+        // The workout already had a plan the phone had not seen: read it, then swap in that one.
+        if (taken && !undoFailed && isAccountCurrent() && await get().fetchWorkoutDayPlanByWorkoutId(currentWorkout.id, { throwOnError: true })) {
+          return get().substituteWorkoutExercise(exerciseId, replacement);
+        }
+        throw new Error(failed);
       }
 
       const latest = get().currentWorkout;
@@ -1542,6 +1592,18 @@ export function createWorkoutSlice(
 
     ensureWorkoutDayPlan: writesWorkout(async (workoutId, fallbackLabel) => {
       const isCurrentAccount = captureAccountScope();
+      // The live workout on its program day: the phone holds all a first plan needs.
+      const shown = programDayPlan(workoutId);
+      if (shown) {
+        const created = await insertDayPlan(shown);
+        if (!isCurrentAccount()) throw new Error('The signed-in account changed.');
+        if (created.plan) return created.plan;
+        if (!created.taken) {
+          console.error('Error creating workout day plan:', created.error);
+          throw new Error('Could not create the workout plan. Try again.');
+        }
+        // It has one the phone had not seen (another device's, or a save whose answer was lost).
+      }
       const existing = await get().fetchWorkoutDayPlanByWorkoutId(workoutId, { throwOnError: true });
       if (!isCurrentAccount()) throw new Error('The signed-in account changed.');
       if (existing) return existing;
@@ -1570,17 +1632,6 @@ export function createWorkoutSlice(
       if (setsError) {
         console.error('Error fetching workout sets for day plan creation:', setsError);
         throw new Error('Could not load the workout sets. Try again.');
-      }
-
-      const setCountByExercise = new Map<string, number>();
-      const setExerciseNames = new Map<string, string>();
-      for (const row of workoutSets || []) {
-        const exerciseId = row.exercise_id as string;
-        setCountByExercise.set(exerciseId, (setCountByExercise.get(exerciseId) || 0) + 1);
-        const exercise = row.exercise as { name?: string } | null;
-        if (exercise?.name) {
-          setExerciseNames.set(exerciseId, exercise.name);
-        }
       }
 
       const splitDayId = (workout.split_day_id as string | null) ?? null;
@@ -1622,57 +1673,14 @@ export function createWorkoutSlice(
         }
       }
 
-      const orderedExerciseIds: string[] = [];
-      const splitExerciseById = new Map(splitExerciseRows.map((row) => [row.exercise_id, row]));
-
-      for (const row of splitExerciseRows) {
-        if (!orderedExerciseIds.includes(row.exercise_id)) {
-          orderedExerciseIds.push(row.exercise_id);
-        }
-      }
-
-      for (const row of workoutSets || []) {
-        const exerciseId = row.exercise_id as string;
-        if (!orderedExerciseIds.includes(exerciseId)) {
-          orderedExerciseIds.push(exerciseId);
-        }
-      }
-
-      const items: FlexiblePlanItem[] = orderedExerciseIds.map((exerciseId, index) => {
-        const splitMeta = splitExerciseById.get(exerciseId);
-        const splitExerciseName = splitMeta?.exercise?.name || null;
-        const setCount = setCountByExercise.get(exerciseId) || 0;
-
-        return {
-          exercise_id: exerciseId,
-          exercise_name: splitExerciseName || setExerciseNames.get(exerciseId) || null,
-          order: index,
-          target_sets: normalizeTargetSets(splitMeta?.target_sets ?? (setCount > 0 ? setCount : 1)),
-          target_reps_min: splitMeta?.target_reps_min ?? 8,
-          target_reps_max: splitMeta?.target_reps_max ?? 12,
-          notes: splitMeta?.notes ?? null,
-          hidden: false,
-          superset_group_id: splitMeta?.superset_group_id ?? null,
-        };
-      });
-
       if (!isCurrentAccount()) throw new Error('The signed-in account changed.');
-      const { data: createdPlan, error: createError } = await supabase
-        .from('workout_day_plans')
-        .insert({
-          workout_id: workoutId,
-          day_label: dayLabel,
-          items: normalizeWorkoutPlanItems(items),
-        })
-        .select('id, workout_id, day_label, items')
-        .single();
-
-      if (createError || !createdPlan) {
-        if (createError) console.error('Error creating workout day plan:', createError);
+      const items = buildDayPlanItems(splitExerciseRows, (workoutSets ?? []) as unknown as Parameters<typeof buildDayPlanItems>[1]);
+      const created = await insertDayPlan({ workout_id: workoutId, day_label: dayLabel, items: normalizeWorkoutPlanItems(items) });
+      if (!created.plan) {
+        if (created.error) console.error('Error creating workout day plan:', created.error);
         throw new Error('Could not create the workout plan. Try again.');
       }
-
-      return toDayPlan(createdPlan);
+      return created.plan;
     }),
 
     // Pass the plan the caller just loaded to skip reading it again.

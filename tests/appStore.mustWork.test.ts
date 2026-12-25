@@ -2728,9 +2728,16 @@ describe('session-only exercise substitution', () => {
     chain.insert.mockResolvedValue({ error: { message: 'offline' } });
     supabaseMock.from.mockReturnValue(chain);
     useAppStore.setState({ currentWorkout: makeWorkoutWithSet(original) });
+    const planBefore = useAppStore.getState().currentWorkoutDayPlan!;
     await expect(useAppStore.getState().substituteWorkoutExercise('original', replacement)).rejects.toThrow('Could not add');
     expect(useAppStore.getState().currentWorkout!.sets).toEqual([original]);
-    expect(chain.delete).not.toHaveBeenCalled();
+    expect(useAppStore.getState().currentWorkoutDayPlan).toBe(planBefore);
+    // Only the new sets are taken back out (their save may have landed), and the plan is put back.
+    const added = (chain.insert.mock.calls[0][0] as { id: string }[]).map((row) => row.id);
+    expect(chain.delete).toHaveBeenCalledOnce();
+    expect(chain.in).toHaveBeenCalledWith('id', added);
+    expect(chain.eq).not.toHaveBeenCalledWith('completed', false);
+    expect(lastPlanWrite(chain)).toEqual(planBefore.items);
   });
 
   it('rolls back replacement rows if removing pending original sets fails', async () => {
