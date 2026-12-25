@@ -335,17 +335,22 @@ export function createWorkoutSlice(
     setSessionState: (patch) => set(patch),
   };
 
+  /** A swap that did not save and could not be taken back either: it may be on the server. */
+  let unfinishedUndo: { workoutId: string; plan: WorkoutDayPlan | null; sets: string[]; undo: (withPlan: boolean) => Promise<boolean> } | null = null;
+
   /**
    * The plan the live workout is following while it has none of its own: its
-   * program day, as the screen shows it. Null when it has one, or when that day
-   * is not on the phone.
+   * program day, as the screen shows it. Null when it has one, or when the
+   * phone's copy of that day is missing or is not the one the workout started from.
    */
   const programDayPlan = (workoutId: string): Omit<WorkoutDayPlan, 'id'> | null => {
     const { currentWorkout, currentWorkoutDayPlan, activeSplit, splits } = get();
     if (currentWorkout?.id !== workoutId || currentWorkout.completed || !currentWorkout.split_day_id) return null;
     if (currentWorkoutDayPlan?.workout_id === workoutId) return null;
     const day = [activeSplit, ...splits].flatMap((split) => split?.days ?? []).find((entry) => entry.id === currentWorkout.split_day_id);
-    if (!day?.exercises.length) return null;
+    const inDay = new Set(day?.exercises.map((entry) => entry.exercise_id));
+    const inWorkout = new Set(currentWorkout.sets.map((entry) => entry.exercise_id));
+    if (!day || inDay.size === 0 || inDay.size !== inWorkout.size || [...inWorkout].some((id) => !inDay.has(id))) return null;
     return {
       workout_id: workoutId,
       day_label: day.day_name || 'Workout',
@@ -704,6 +709,15 @@ export function createWorkoutSlice(
       if (!isAccountCurrent() || get().currentWorkout?.id !== initial.id || get().currentWorkout?.completed) {
         throw new Error('This workout is no longer open.');
       }
+      const left = unfinishedUndo;
+      if (left?.workoutId === initial.id) {
+        // A read since then has shown what landed: that stands. Otherwise the
+        // earlier swap is taken back first, or this one would come on top of it.
+        // A plan changed since then is newer than the one to go back to.
+        const unseen = !initial.sets.some((entry) => left.sets.includes(entry.id));
+        if (unseen && !await left.undo(get().currentWorkoutDayPlan === left.plan)) throw new Error('Could not add the replacement. Please try again.');
+        unfinishedUndo = null;
+      }
       const preparedPlan = get().currentWorkoutDayPlan?.workout_id === initial.id
         ? get().currentWorkoutDayPlan
         : programDayPlan(initial.id) ? null : await get().ensureWorkoutDayPlan(initial.id);
@@ -743,7 +757,6 @@ export function createWorkoutSlice(
       // The new sets and the plan save together. The old sets go only once both
       // are in, so a swap cut short never leaves the movement without sets.
       let taken = false;
-      let failed = 'Could not swap the exercise. Please try again.';
       const addSets = async () => {
         const { error } = await supabase.from('sets').insert(rows);
         if (error) throw error;
@@ -758,33 +771,34 @@ export function createWorkoutSlice(
         const { error } = await supabase.from('workout_day_plans').update({ items: nextItems }).eq('id', plan.id);
         if (error) throw error;
       };
-      let landed = false;
-      try {
-        const saves = await Promise.allSettled([addSets(), savePlan()]);
-        landed = saves.some((save) => save.status === 'fulfilled');
-        if (saves[0].status === 'rejected') failed = 'Could not add the replacement. Please try again.';
-        if (saves.some((save) => save.status === 'rejected')) throw new Error(failed);
-        const { error } = await supabase.from('sets').delete()
-          .eq('workout_id', currentWorkout.id).eq('exercise_id', exerciseId).eq('completed', false);
-        if (error) throw error;
-      } catch {
+      const partly = 'The swap only partly saved. Check the workout before trying again.';
+      const saves = await Promise.allSettled([addSets(), savePlan()]);
+      if (saves.some((save) => save.status === 'rejected')) {
+        const sets = rows.map((row) => row.id);
         // By id, so a save whose answer was lost is undone too.
-        const undone = await Promise.allSettled([
-          runSaveWithRetry((signal) => supabase.from('sets').delete().in('id', rows.map((row) => row.id)).abortSignal(signal)),
-          runSaveWithRetry((signal) => supabase.from('workout_day_plans').update({ items: plan.items }).eq('id', plan.id).abortSignal(signal)),
-        ]);
-        const undoFailed = undone.some((undo) => undo.status === 'rejected' || undo.value.error);
-        // With no signal nothing was saved, so there is nothing to warn about.
-        if (undoFailed && landed) {
-          await get().fetchCurrentWorkout();
-          throw new Error('The swap only partly saved. Check the workout before trying again.');
-        }
-        // The workout already had a plan the phone had not seen: read it, then swap in that one.
-        if (taken && !undoFailed && isAccountCurrent() && await get().fetchWorkoutDayPlanByWorkoutId(currentWorkout.id, { throwOnError: true })) {
+        const undo = async (withPlan: boolean) => (await Promise.allSettled([
+          runSaveWithRetry((signal) => supabase.from('sets').delete().in('id', sets).eq('completed', false).abortSignal(signal)),
+          withPlan ? runSaveWithRetry((signal) => supabase.from('workout_day_plans').update({ items: plan.items }).eq('id', plan.id).abortSignal(signal)) : { error: null },
+        ])).every((result) => result.status === 'fulfilled' && !result.value.error);
+        if (!await undo(true)) {
+          unfinishedUndo = { workoutId: currentWorkout.id, plan: currentWorkoutDayPlan, sets, undo };
+          // With no signal most likely nothing saved, so there is nothing to warn about.
+          if (saves.some((save) => save.status === 'fulfilled')) {
+            await get().fetchCurrentWorkout();
+            throw new Error(partly);
+          }
+        } else if (taken && isAccountCurrent() && await get().fetchWorkoutDayPlanByWorkoutId(currentWorkout.id, { throwOnError: true })) {
+          // The workout already had a plan the phone had not seen: with it read, swap in that one.
           return get().substituteWorkoutExercise(exerciseId, replacement);
         }
-        throw new Error(failed);
+        throw new Error(saves[0].status === 'rejected' ? 'Could not add the replacement. Please try again.' : 'Could not swap the exercise. Please try again.');
       }
+
+      // Both are in, so the swap stands from here: undoing it after a delete
+      // whose answer was lost would leave the movement with no sets at all.
+      const cleared = await runSaveWithRetry((signal) => supabase.from('sets').delete()
+        .eq('workout_id', currentWorkout.id).eq('exercise_id', exerciseId).eq('completed', false).abortSignal(signal))
+        .then(({ error }) => !error, () => false);
 
       const latest = get().currentWorkout;
       if (!isAccountCurrent() || !latest || latest.id !== currentWorkout.id) return;
@@ -792,12 +806,17 @@ export function createWorkoutSlice(
         currentWorkout: {
           ...latest,
           sets: [
-            ...latest.sets.filter((entry) => entry.exercise_id !== exerciseId || entry.completed),
+            // A read during the save may have brought the new sets already.
+            ...latest.sets.filter((entry) => (entry.exercise_id !== exerciseId || entry.completed) && !rows.some((row) => row.id === entry.id)),
             ...rows.map((row) => ({ ...row, exercise: replacement } as WorkoutSet)),
           ],
         },
         currentWorkoutDayPlan: { ...plan, items: nextItems },
       });
+      if (!cleared) {
+        await get().fetchCurrentWorkout();
+        throw new Error(partly);
+      }
     }),
 
     switchBackWorkoutExercise: async (exerciseId) => {
