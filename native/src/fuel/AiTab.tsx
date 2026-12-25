@@ -26,8 +26,10 @@ import {
 } from '@/lib/foodTrial';
 import { usageResetLabel } from '@/lib/foodTrialUsage';
 import { portionUnit } from '@/lib/foodUnits';
+import { forgetEstimate, keepEstimate, readKeptEstimate } from '@/lib/keptEstimates';
 import { createMealIngredient } from '@/lib/mealComposition';
 import { mealFoodsUnconfirmed, saveMealFoods } from '@/lib/saveMealFoods';
+import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldArea, FieldRow, FormNote, NumberFieldRow, ToggleRow, type TextField } from '~/components/Form';
@@ -98,6 +100,14 @@ function limitWords(kind: AiLimit): { title: string; line: string } {
   const reset = usageResetLabel();
   if (kind === 'daily') return { title: 'You’ve used today’s AI estimates', line: `They start again ${reset}. You can enter this meal yourself.` };
   return { title: 'AI estimates are off until later', line: `hyPer reached today’s limit for everyone. It starts again ${reset}. You can enter this meal yourself.` };
+}
+
+const signedInUser = () => useAuthStore.getState().user?.id;
+
+/** What VoiceOver hears when an estimate shows, as the screen titles it. */
+function readyWords({ items }: FoodTrialResult): string {
+  const kcal = items.reduce((sum, item) => sum + trialFoodTotals(item).calories, 0);
+  return `Estimate ready · ${items.length} food${items.length === 1 ? '' : 's'} · ${formatWhole(kcal)} kcal`;
 }
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
@@ -260,6 +270,11 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
   };
 
+  const showAnswer = (answer: FoodTrialResult) => {
+    setOpen(null);
+    setDraft((current) => ({ ...current, answer: '', result: answer, items: answer.items.map((item) => ({ ...item, key: crypto.randomUUID() })) }));
+  };
+
   // Snap a meal passes the photos it just added; every other call uses the draft's.
   const analyze = async (options?: { clarify?: boolean; photos?: PickedPhoto[] }) => {
     const clarify = options?.clarify ?? false;
@@ -267,6 +282,18 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     if (busy || (!clarify && !draft.hint.trim() && photos.length === 0)) return;
     // Nothing leaves the phone before the person allows it, once.
     if (!(await askAiConsent()) || !live.current) return;
+    // The same words as before, and no photo: the estimate is on the phone.
+    const userId = clarify || photos.length > 0 || isPreviewActive() ? undefined : signedInUser();
+    const kept = userId ? readKeptEstimate(userId, draft.hint) : null;
+    if (kept) {
+      setError(null);
+      setLimit(null);
+      Keyboard.dismiss();
+      showAnswer(kept);
+      haptics.success();
+      announce(readyWords(kept));
+      return;
+    }
     const controller = new AbortController();
     abortRef.current = controller;
     backgroundCardUp.current = false;
@@ -303,11 +330,10 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     if (live.current && !controller.signal.aborted) {
       if (outcome.ok) {
         const { response } = outcome;
-        setOpen(null);
-        setDraft((current) => ({ ...current, answer: '', result: response, items: response.items.map((item) => ({ ...item, key: crypto.randomUUID() })) }));
+        if (userId) keepEstimate(userId, draft.hint, response);
+        showAnswer(response);
         const needsClarification = Boolean(response.clarification || response.items.length === 0);
         const clarifyText = clarify ? 'We couldn’t estimate this meal yet.' : response.clarification || 'What is the main food in this meal?';
-        const kcal = response.items.reduce((sum, item) => sum + trialFoodTotals(item).calories, 0);
         if (!isAppVisible()) {
           // Finished while the person is in another app: expand the Dynamic Island
           // with the outcome and keep the compact ready pill until they return.
@@ -325,7 +351,7 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
           announce(
             needsClarification
               ? clarifyText
-              : `Estimate ready · ${response.items.length} food${response.items.length === 1 ? '' : 's'} · ${formatWhole(kcal)} kcal`,
+              : readyWords(response),
           );
         }
       } else {
@@ -407,6 +433,9 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
       backgroundCardUp.current = false;
       endFoodAnalysisActivity();
     }
+    // Not the estimate they wanted: the same words ask again next time.
+    const userId = signedInUser();
+    if (userId) forgetEstimate(userId, draft.hint);
     setError(null);
     setLimit(null);
     setOpen(null);

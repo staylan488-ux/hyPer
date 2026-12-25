@@ -244,7 +244,8 @@ async function previewSteps(onProgress: (step: AnalysisProgress) => void, signal
   }
 }
 
-function parseFoodTrialPayload(payload: Record<string, unknown>, clarificationUsed?: boolean): FoodTrialResult {
+/** Checks an estimate from the service, or one kept on the phone, and takes only what the app uses. */
+export function parseFoodTrialPayload(payload: Record<string, unknown>, clarificationUsed?: boolean): FoodTrialResult {
   if (payload.provider !== 'gemini' || payload.model !== FOOD_TRIAL_MODEL) throw new Error('The trial returned an unexpected model. Nothing was saved.');
   if (payload.researchProvider !== 'tavily') throw new Error('The meal research service needs an update. Nothing was saved.');
   const items = validateTrialItems(payload.items);

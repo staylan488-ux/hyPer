@@ -7,8 +7,11 @@ import * as analysisProgress from '@/lib/analysisProgress';
 import * as foodAnalysisActivitySync from '@/lib/foodAnalysisActivitySync';
 import * as foodTrialReview from '@/lib/foodTrialReview';
 import * as foodUnits from '@/lib/foodUnits';
+import { previewFoodTrialResult } from '@/lib/foodTrial';
+import * as keptEstimates from '@/lib/keptEstimates';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { memoryStorage } from './memoryStorage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,6 +52,7 @@ const announce = vi.fn();
 // The steps the progress card is showing, by their running words.
 let shownTrail: string[] | null = null;
 const openSettings = vi.fn();
+const ask = vi.fn<(title: string, words: string, choices: { text: string; onPress?: () => void }[]) => void>();
 const enterManually = vi.fn();
 const logger = {
   purpose: 'log',
@@ -85,7 +89,7 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
   // Each symbol by its name, inside the pressable VoiceOver names.
   'expo-symbols': { SymbolView: ({ name }: { name: string }) => createElement('i', { 'data-symbol': name }) },
   'react-native': {
-    Alert: { alert: vi.fn() },
+    Alert: { alert: ask },
     Linking: { openSettings },
     Pressable: (props: Press) => {
       if (props.accessibilityLabel) pressables[props.accessibilityLabel] = props;
@@ -107,6 +111,8 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
   '@/lib/foodAnalysisActivitySync': foodAnalysisActivitySync,
   '@/lib/foodTrialReview': foodTrialReview,
   '@/lib/foodUnits': foodUnits,
+  '@/lib/keptEstimates': keptEstimates,
+  '@/stores/authStore': { useAuthStore: { getState: () => ({ user: { id: 'user-1' } }) } },
   '@/lib/foodTrial': {
     aiLimitOf: (error: unknown) => (error instanceof Refusal ? error.limit : null),
     analyzeFoodTrial: analyze,
@@ -527,5 +533,74 @@ describe('AI tab: background continuation and Dynamic Island', () => {
       detail: 'Was it chicken or tofu?',
       alertTitle: 'One quick detail',
     }));
+  });
+});
+
+describe('a meal described again in the same words', () => {
+  const answer = { ...previewFoodTrialResult, summary: 'Two foods.' };
+  const describeMeal = async (hint: string, photos: Photo[] = []) => {
+    await render(0, { ...emptyAi(hint), photos });
+    await act(async () => { capsules['Analyze meal'].onPress(); });
+    await settle();
+  };
+  const closeSheet = async () => {
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    analysis = deferred();
+  };
+  beforeEach(() => {
+    ask.mockReset();
+    vi.stubGlobal('localStorage', memoryStorage());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows its estimate at once the next time, and asks the AI nothing', async () => {
+    await describeMeal('Six samosas');
+    await act(async () => { analysis.resolve(answer); });
+    await settle();
+    await closeSheet();
+    startBgTask.mockClear();
+    syncActivity.mockClear();
+    announce.mockClear();
+    await describeMeal(' six  Samosas');
+    expect(analyze).toHaveBeenCalledOnce();
+    expect(current.items).toMatchObject([{ name: 'Example samosas (test fixture)', key: expect.any(String) }]);
+    expect(current.result).toMatchObject({ summary: 'Two foods.' });
+    expect(announce).toHaveBeenCalledWith('Estimate ready · 1 food · 0 kcal');
+    expect(startBgTask).not.toHaveBeenCalled();
+    expect(syncActivity).not.toHaveBeenCalled();
+  });
+
+  it('asks again after the estimate was discarded', async () => {
+    await describeMeal('Six samosas');
+    await act(async () => { analysis.resolve(answer); });
+    await settle();
+    await act(async () => { capsules['Change meal'].onPress(); });
+    await act(async () => { ask.mock.calls[0][2].find(({ text }) => text === 'Discard')!.onPress!(); });
+    analysis = deferred();
+    await act(async () => { capsules['Analyze meal'].onPress(); });
+    await settle();
+    expect(analyze).toHaveBeenCalledTimes(2);
+  });
+
+  it('always asks about a photo, and keeps neither its estimate nor a question', async () => {
+    await describeMeal('Six samosas', [shot]);
+    await act(async () => { analysis.resolve(answer); });
+    await settle();
+    await closeSheet();
+    await describeMeal('Six samosas');
+    await act(async () => { analysis.resolve({ ...answer, items: [], clarification: 'How big?' }); });
+    await settle();
+    await closeSheet();
+    await describeMeal('Six samosas');
+    expect(analyze).toHaveBeenCalledTimes(3);
+  });
+
+  it('still asks before anything was allowed, even for a kept estimate', async () => {
+    keptEstimates.keepEstimate('user-1', 'Six samosas', answer);
+    allowed = false;
+    await describeMeal('Six samosas');
+    expect(current.result).toBeNull();
+    expect(analyze).not.toHaveBeenCalled();
   });
 });
