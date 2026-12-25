@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invalidateAccountScope } from '@/lib/accountScope';
 import type { Exercise, FlexiblePlanItem, Split, Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
 
 // The first swap, reorder, skip or added movement in a program workout gives it
@@ -105,18 +106,29 @@ const requests = () => server.log.map(({ trip, request }) => `${trip} ${request}
 const plans = () => server.tables.workout_day_plans as unknown as WorkoutDayPlan[];
 const setsOnServer = () => server.tables.sets.map((entry) => `${entry.exercise_id} ${entry.set_number}${entry.completed ? ' done' : ''}`).sort();
 const setsOnScreen = () => app().currentWorkout!.sets.map((entry) => `${entry.exercise_id} ${entry.set_number}${entry.completed ? ' done' : ''}`).sort();
+/** Waits for the old sets to be taken out, which happens behind the screen. */
+const cleaned = async () => {
+  await vi.waitFor(() => expect(server.log.at(-1)?.request).toBe('delete sets'));
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+};
 const order = (items: readonly FlexiblePlanItem[]) => items.map((item) => item.exercise_id);
 const otherDevicePlan = (): Row => ({
   id: 'theirs', workout_id: ID, day_label: 'Pull',
   items: [{ exercise_id: 'curl', order: 0, target_sets: 2 }, { exercise_id: 'row', order: 1, target_sets: 2 }],
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Lets the last test's old sets go first.
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
   tests += 1;
   ID = `workout-${tests}`;
   const workout = makeWorkout();
   server.tables = {
-    workouts: [{ id: ID, user_id: 'user', split_day_id: 'day' }],
+    workouts: [{
+      id: ID, user_id: 'user', split_day_id: 'day', completed: false, date: '2026-12-25', created_at: workout.created_at,
+      get sets() { return server.tables.sets; },
+      get workout_day_plans() { return server.tables.workout_day_plans; },
+    }],
     sets: structuredClone(workout.sets) as unknown as Row[],
     workout_day_plans: [],
     split_days: [{ id: 'day', day_name: 'Pull' }],
@@ -132,8 +144,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('the first swap in a program workout', () => {
-  it('reads nothing, saves the new sets and the plan together, then takes the old sets out', async () => {
+  it('reads nothing, shows once the new sets and the plan are in, then takes the old sets out', async () => {
     await app().substituteWorkoutExercise('row', pullUp);
+    expect(setsOnScreen()).toEqual(['curl 1', 'curl 2', 'pull-up 1', 'row 1 done']);
+    expect(server.trip, 'only the first trip is back').toBe(2);
+    await cleaned();
 
     expect(requests()).toEqual(['1 insert sets', '1 insert workout_day_plans', '2 delete sets']);
     expect(setsOnServer()).toEqual(['curl 1', 'curl 2', 'pull-up 1', 'row 1 done']);
@@ -145,11 +160,13 @@ describe('the first swap in a program workout', () => {
     expect(app().currentWorkoutDayPlan).toMatchObject({ id: saved.id, items: saved.items });
   });
 
-  it('takes two trips again for the next one, in the plan it made', async () => {
+  it('takes one trip again for the next one, in the plan it made', async () => {
     await app().substituteWorkoutExercise('row', pullUp);
+    await cleaned();
     server.log = [];
     server.trip = 1;
     await app().substituteWorkoutExercise('curl', dip);
+    await cleaned();
 
     expect(requests()).toEqual(['1 insert sets', '1 update workout_day_plans', '2 delete sets']);
     expect(plans()).toHaveLength(1);
@@ -192,27 +209,90 @@ describe('the first swap in a program workout', () => {
       return result;
     };
 
-    it('says to try again, not that half of it saved, and leaves everything as it was', async () => {
-      const refresh = vi.fn();
-      useAppStore.setState({ fetchCurrentWorkout: refresh });
+    /** The app reads the live workout again, as on a return to it. */
+    const read = async () => {
+      const reading = app().fetchCurrentWorkout();
+      await vi.runAllTimersAsync();
+      await reading;
+    };
+    const curlItem = { target_sets: 2, target_reps_min: 6, target_reps_max: 10, superset_group_id: 'pair' };
+
+    it('says to try again, and leaves everything as it was', async () => {
       server.offline = () => true;
       expect(await swap()).toBe('Could not add the replacement. Please try again.');
       expect(setsOnServer()).toEqual(['curl 1', 'curl 2', 'row 1 done', 'row 2']);
       expect(setsOnScreen()).toEqual(setsOnServer());
       expect(plans()).toEqual([]);
-      expect(refresh).not.toHaveBeenCalled();
 
       server.offline = () => false;
       expect(await swap()).toBe('saved');
       expect(setsOnServer()).toEqual(['curl 1', 'curl 2', 'pull-up 1', 'row 1 done']);
     });
 
-    it.each(['insert sets', 'insert workout_day_plans'])('says it only partly saved when it goes with just the %s in', async (saved) => {
-      const refresh = vi.fn();
-      useAppStore.setState({ fetchCurrentWorkout: refresh });
+    it.each(['insert sets', 'insert workout_day_plans'])('takes back a swap that went with just the %s in before the workout is read again', async (saved) => {
       server.offline = (request) => request !== saved;
-      expect(await swap()).toContain('only partly saved');
-      expect(refresh).toHaveBeenCalledOnce();
+      expect(await swap('curl', dip)).toContain('Please try again.');
+      expect(setsOnScreen()).toEqual(['curl 1', 'curl 2', 'row 1 done', 'row 2']);
+
+      server.offline = () => false;
+      await read();
+      expect(setsOnServer()).toEqual(['curl 1', 'curl 2', 'row 1 done', 'row 2']);
+      expect(setsOnScreen()).toEqual(setsOnServer());
+      expect(plans().flatMap((plan) => order(plan.items))).not.toContain('dip');
+
+      expect(await swap('curl', dip)).toBe('saved');
+      expect(plans()).toHaveLength(1);
+      expect(order(plans()[0].items)).toEqual(['row', 'dip']);
+      expect(plans()[0].items[1]).toMatchObject(curlItem);
+    });
+
+    it('puts the plan back even when a read showed the failed swap’s own', async () => {
+      // The plan lands, the sets do not, and only reads get through for a while.
+      server.offline = (request) => ['insert sets', 'delete sets', 'update workout_day_plans'].includes(request);
+      expect(await swap('curl', dip)).toContain('Please try again.');
+      await read();
+      expect(order(app().currentWorkoutDayPlan!.items)).toEqual(['row', 'dip']);
+
+      server.offline = () => false;
+      expect(await swap('curl', dip)).toBe('saved');
+      // As planned: the place, the target and the superset of the movement it replaces.
+      expect(order(plans()[0].items)).toEqual(['row', 'dip']);
+      expect(plans()[0].items[1]).toMatchObject(curlItem);
+      expect(app().currentWorkoutDayPlan!.items).toEqual(plans()[0].items);
+      expect(setsOnServer()).toEqual(['dip 1', 'dip 2', 'row 1 done', 'row 2']);
+    });
+
+    it('keeps a skip made in the failed swap’s own plan', async () => {
+      server.offline = (request) => ['insert sets', 'delete sets', 'update workout_day_plans'].includes(request);
+      await swap('curl', dip);
+      await read();
+      server.offline = (request) => request === 'delete sets';
+      const skip = app().skipWorkoutExercise(ID, 'row', true);
+      await vi.runAllTimersAsync();
+      await skip;
+      server.offline = () => false;
+      await read();
+      expect(app().currentWorkoutDayPlan!.items.find((item) => item.exercise_id === 'row')).toMatchObject({ skipped: true });
+    });
+
+    it('takes it back before a reorder makes the workout’s plan', async () => {
+      server.offline = (request) => request !== 'insert workout_day_plans';
+      await swap('curl', dip);
+      server.offline = () => false;
+      const reorder = app().reorderWorkoutExercises(ID, ['curl', 'row']);
+      await vi.runAllTimersAsync();
+      await reorder;
+      expect(order(plans()[0].items)).toEqual(['curl', 'row']);
+    });
+
+    it('leaves another account alone', async () => {
+      server.offline = () => true;
+      await swap();
+      server.offline = () => false;
+      server.log = [];
+      invalidateAccountScope();
+      await read();
+      expect(server.log.map(({ request }) => request)).toEqual(['select workouts']);
     });
 
     it('undoes what saved once a short gap closes', async () => {
@@ -278,13 +358,10 @@ describe('the first swap in a program workout', () => {
     });
 
     it('leaves what landed alone once a read has shown it', async () => {
-      const workout = app().currentWorkout!;
-      useAppStore.setState({ fetchCurrentWorkout: async () => {
-        useAppStore.setState({ currentWorkout: { ...workout, sets: structuredClone(server.tables.sets) as unknown as WorkoutSet[] } });
-      } });
       server.answers = { 'insert sets': { error: { message: 'Network request failed' }, landed: true } };
       server.offline = (request) => request === 'delete sets';
-      expect(await swap()).toContain('only partly saved');
+      expect(await swap()).toContain('Please try again.');
+      await read();
       expect(setsOnScreen()).toContain('pull-up 1');
 
       server.offline = () => false;
@@ -293,33 +370,44 @@ describe('the first swap in a program workout', () => {
     });
 
     it.each([
-      ['its answer was lost', true, ['curl 1', 'curl 2', 'pull-up 1', 'row 1 done']],
-      ['it never arrived', false, ['curl 1', 'curl 2', 'pull-up 1', 'row 1 done', 'row 2']],
-    ])('never takes a saved swap back when the old sets’ delete fails (%s)', async (_name, landed, server_) => {
-      const refresh = vi.fn();
-      useAppStore.setState({ fetchCurrentWorkout: refresh });
+      ['its answer was lost', true],
+      ['it never arrived', false],
+    ])('keeps a saved swap when the old sets’ delete fails, and takes them out before the next read (%s)', async (_name, landed) => {
       server.offline = (request) => {
         if (request !== 'delete sets') return false;
         if (landed) server.tables.sets = server.tables.sets.filter((entry) => entry.id !== 'row-2');
         return true;
       };
-      expect(await swap()).toContain('only partly saved');
-      expect(setsOnServer()).toEqual(server_);
-      // The screen follows the swap that saved, then the server.
-      expect(setsOnScreen()).toEqual(['curl 1', 'curl 2', 'pull-up 1', 'row 1 done']);
-      expect(refresh).toHaveBeenCalledOnce();
+      expect(await swap()).toBe('saved');
+      const swapped = ['curl 1', 'curl 2', 'pull-up 1', 'row 1 done'];
+      expect(setsOnScreen()).toEqual(swapped);
+      expect(setsOnServer()).toEqual(landed ? swapped : [...swapped, 'row 2']);
+
+      server.offline = () => false;
+      await read();
+      expect(setsOnServer()).toEqual(swapped);
+      expect(setsOnScreen()).toEqual(swapped);
       expect(order(plans()[0].items)).toEqual(['row', 'pull-up', 'curl']);
     });
 
-    it('finishes a swap whose old sets’ delete was missed once', async () => {
+    it('takes the old sets out at the second try when the first was missed', async () => {
       let tries = 0;
       server.offline = (request) => request === 'delete sets' && (tries += 1) === 1;
       expect(await swap()).toBe('saved');
       expect(setsOnServer()).toEqual(['curl 1', 'curl 2', 'pull-up 1', 'row 1 done']);
     });
 
+    it('never takes out an old set logged elsewhere, nor the new ones after a switch back', async () => {
+      server.offline = (request) => request === 'delete sets';
+      expect(await swap('curl', dip)).toBe('saved');
+      Object.assign(server.tables.sets.find((entry) => entry.id === 'curl-1')!, { completed: true });
+      server.offline = () => false;
+      expect(await swap('dip', curl)).toBe('saved');
+      expect(setsOnServer()).toEqual(['curl 1', 'curl 1 done', 'curl 2', 'row 1 done', 'row 2']);
+      expect(server.tables.sets.filter((entry) => entry.exercise_id === 'curl' && !entry.completed).map((entry) => entry.id)).not.toContain('curl-2');
+    });
+
     it('does not start over in another device\'s plan while its own sets may still be in', async () => {
-      useAppStore.setState({ fetchCurrentWorkout: vi.fn() });
       server.tables.workout_day_plans = [otherDevicePlan()];
       server.answers = { 'insert sets': { error: { message: 'timed out' }, landed: true } };
       server.offline = (request) => request === 'delete sets';

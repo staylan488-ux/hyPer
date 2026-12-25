@@ -2744,14 +2744,17 @@ describe('session-only exercise substitution', () => {
     const insert = createChain();
     const planned = createChain();
     const removal = createChain({ error: { message: 'refused' } } as unknown as Partial<Chain>);
-    const refresh = vi.fn();
     supabaseMock.from.mockReturnValueOnce(insert).mockReturnValueOnce(planned).mockReturnValueOnce(removal);
-    useAppStore.setState({ currentWorkout: makeWorkoutWithSet(original), fetchCurrentWorkout: refresh });
-    await expect(useAppStore.getState().substituteWorkoutExercise('original', replacement)).rejects.toThrow('only partly saved');
+    // Its own workout: the next swap in it would first try that delete again.
+    const workout = { ...makeWorkoutWithSet({ ...original, workout_id: 'workout-kept' }), id: 'workout-kept' };
+    useAppStore.setState({ currentWorkout: workout, currentWorkoutDayPlan: { ...useAppStore.getState().currentWorkoutDayPlan!, workout_id: 'workout-kept' } });
+    await useAppStore.getState().substituteWorkoutExercise('original', replacement);
+    await vi.waitFor(() => expect(removal.delete).toHaveBeenCalled());
     // Nothing is taken back: the delete may have gone through without its answer.
     expect(supabaseMock.from).toHaveBeenCalledTimes(3);
+    expect(removal.in).toHaveBeenCalledWith('id', ['original-set']);
+    expect(removal.eq).toHaveBeenCalledWith('completed', false);
     expect(useAppStore.getState().currentWorkout!.sets.map((entry) => entry.exercise_id)).toEqual([replacement.id]);
-    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it('rejects duplicates and finished movements before writing', async () => {
