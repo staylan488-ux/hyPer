@@ -20,6 +20,9 @@ assistants read and log a user's data.
 - Do not change auth flows or the database schema unless asked. Never commit
   .env files.
 - Local edits do not imply a release, a production write or a merge.
+- docs/ and .agents/ hold decisions with their reasons, and traps. Most code
+  changes need no edit there: correct a line your change made untrue, and never
+  describe how a feature works.
 - For a redesign, say how you read the request in one sentence and get a yes,
   then show one real moment in the app before spreading it. Work inside an
   approved direction needs no new approval.
