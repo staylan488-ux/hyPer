@@ -996,6 +996,8 @@ function CurrentSetCard({
     if (!isCurrentAccount() || useAppStore.getState().currentWorkout?.id !== session.workoutId) return;
     if (!saved) {
       loggedAt.current = 0;
+      // Logged without an answer: an open question would keep it from saving by itself.
+      setRatingFor((open) => (open === key ? null : open));
       feel('error');
       onBeat((latest) => (latest?.id === logged.id ? null : latest));
       // Nothing touched since: back to this set, with its numbers and Retry.

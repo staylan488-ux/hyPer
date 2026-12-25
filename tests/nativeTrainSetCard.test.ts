@@ -1218,6 +1218,16 @@ describe('logging a set before its save has landed', () => {
       expect(writes[1].values).toMatchObject({ weight: 80, reps: 8, rpe: 8 });
     });
 
+    it('saves one logged with its effort left unanswered', async () => {
+      await start();
+      await act(async () => host.querySelector<HTMLElement>('[aria-label="Add reps in reserve"]')!.click());
+      await press('Log set');
+      await failed(0);
+      expect(button('2 left')).toBeUndefined();
+      await signalReturns();
+      expect(writes).toHaveLength(2);
+    });
+
     it('sends it once when Retry was tapped just before', async () => {
       await start();
       await press('Log set');
