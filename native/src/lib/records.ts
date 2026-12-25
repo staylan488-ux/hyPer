@@ -128,6 +128,9 @@ export function filterLifts(lifts: readonly LiftSummary[], query: string): LiftS
 type LiftsCache = {
   loadedAccountKey: string | null;
   loadedRevision: number | null;
+  /** The movement cache's version and the time of the last read, to know when another is needed. */
+  loadedVersion: number | null;
+  loadedAt: number;
   rows: AllMovementSetRow[] | null;
   loading: boolean;
   failed: boolean;
@@ -135,9 +138,15 @@ type LiftsCache = {
 };
 
 const EMPTY_LIFTS: LiftsCache = {
-  loadedAccountKey: null, loadedRevision: null, rows: null, loading: false, failed: false, refreshing: false,
+  loadedAccountKey: null, loadedRevision: null, loadedVersion: null, loadedAt: 0, rows: null, loading: false, failed: false, refreshing: false,
 };
 export const useLiftsStore = create<LiftsCache>(() => EMPTY_LIFTS);
+/**
+ * The Lifts list holds every set ever logged, so it is read again only when a
+ * set was written on this phone since, or after this long (a set corrected from
+ * another device or an assistant). A pull to refresh always reads.
+ */
+const LIFTS_FRESH_MS = 10 * 60_000;
 let liftsRequest = 0;
 let activeLiftsFetch: { account: string; revision: number; promise: Promise<void> } | null = null;
 
@@ -170,6 +179,11 @@ async function loadLifts(account: string | null, revision: number, force = false
   if (!force && activeLiftsFetch && activeLiftsFetch.account === account && activeLiftsFetch.revision === revision) {
     return activeLiftsFetch.promise;
   }
+  const kept = useLiftsStore.getState();
+  if (
+    !force && kept.rows && !kept.failed && kept.loadedAccountKey === account && kept.loadedRevision === revision
+    && kept.loadedVersion === getMovementCacheVersion() && Date.now() - kept.loadedAt < LIFTS_FRESH_MS
+  ) return;
   const id = ++liftsRequest;
   const isCurrent = captureAccountScope();
   useLiftsStore.setState((state) => {
@@ -188,7 +202,7 @@ async function loadLifts(account: string | null, revision: number, force = false
   const promise = readOnce(force).then((found) => {
     if (id !== liftsRequest || !isCurrent() || historyOwner(account, revision) !== userId) return;
     useLiftsStore.setState({
-      ...(found && { rows: found, loadedRevision: revision }),
+      ...(found && { rows: found, loadedRevision: revision, loadedVersion: getMovementCacheVersion(), loadedAt: Date.now() }),
       failed: !found, loading: false, refreshing: false,
     });
   }).finally(() => {
@@ -220,7 +234,7 @@ export function useLiftsSummary(on = true): LiftsSummaryState {
   const lifts = useMemo(() => rows && on ? buildLiftSummaries(rows, { todayKey }) : [], [rows, todayKey, on]);
 
   // A revision changes the callback while focused. Returning after Finish
-  // also checks the shared cache, which live workout writes invalidate.
+  // reads again too: live workout writes raise the movement cache's version.
   useFocusEffect(useCallback(() => { if (on) void loadLifts(account, revision); }, [account, revision, on]));
   const refresh = useCallback(() => loadLifts(account, revision, true), [account, revision]);
   return { lifts, loaded: rows !== null, loading: Boolean(account && !rows && !failed), failed, refreshing, refresh };
