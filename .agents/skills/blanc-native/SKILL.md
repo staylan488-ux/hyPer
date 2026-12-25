@@ -175,8 +175,12 @@ Settled; do not reopen or "improve" them without being asked.
   does).
 - Rest starts only after a set saves; a failed save keeps the numbers and the
   button becomes Retry. Once the signal is back it goes up by itself, unless its
-  numbers were changed. A page that says it could not load passes its Retry to
-  [useRetryWhenBack](../../../src/hooks/useRetryWhenBack.ts).
+  numbers were changed. With no signal a load fails at once, not after the
+  client's seconds of trying again, so every load needs a way back: a page that
+  says it could not load passes its Retry to
+  [useRetryWhenBack](../../../src/hooks/useRetryWhenBack.ts), and one that fails
+  without a word runs again on `useSignalReturns`. Never take a failed load for
+  an empty answer: a food logged on one went into no meal.
 - A screen with unsaved edits uses `useLeaveGuard`
   ([leaveGuard](../../../native/src/lib/leaveGuard.ts)). Never re-dispatch the
   held action straight from `usePreventRemove`'s callback; the guard is still

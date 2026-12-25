@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
+import { useRetryWhenBack, useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle } from '@/lib/activitySessions';
 import { historyDayKey, historyWorkoutTitle, moveHistoryMovement, orderHistoryMovements, type HistoryMovement, type HistoryWorkout } from '@/lib/historyMonth';
 import { parseWorkoutNotes } from '@/lib/workoutNotes';
@@ -77,6 +78,7 @@ export default function PastWorkoutScreen() {
   useEffect(() => {
     if (id) void loadPlan(id);
   }, [id]);
+  useRetryWhenBack(id !== undefined && plan === undefined, () => loadPlan(id));
 
   const movements = useMemo(() => (workout ? orderHistoryMovements(workout.sets, plan ?? null) : []), [workout, plan]);
   const notes = useMemo(() => parseWorkoutNotes(workout?.notes ?? null).movementNotes, [workout?.notes]);
@@ -88,6 +90,7 @@ export default function PastWorkoutScreen() {
   const workoutId = workout?.id ?? null;
   const workoutDate = workout?.date ?? null;
   const workoutStartedAt = workout?.created_at ?? null;
+  const returns = useSignalReturns();
   useEffect(() => {
     if (!userId || !workoutId || !workoutDate || !exerciseKey) return;
     let on = true;
@@ -97,7 +100,7 @@ export default function PastWorkoutScreen() {
     return () => {
       on = false;
     };
-  }, [userId, workoutId, workoutDate, workoutStartedAt, exerciseKey]);
+  }, [userId, workoutId, workoutDate, workoutStartedAt, exerciseKey, returns]);
 
   if (!workout) {
     return (

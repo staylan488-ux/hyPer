@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react
 import { Alert, Keyboard, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
+import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { saveSplitEdit } from '@/lib/splitEditActions';
 import type { ProgramDesignAnswers } from '@/lib/programDesigner';
 import {
@@ -309,6 +310,7 @@ function Editor({ notice }: { notice: string | null }) {
   const focused = useIsFocused();
   // The library, for suggestions that add a movement; raising one the program has needs none.
   const [library, setLibrary] = useState<Exercise[]>(() => peekExerciseLibrary() ?? []);
+  const returns = useSignalReturns();
   useEffect(() => {
     let live = true;
     getExerciseLibrary().then((rows) => {
@@ -317,7 +319,7 @@ function Editor({ notice }: { notice: string | null }) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [returns]);
 
   const save = () => {
     Keyboard.dismiss();

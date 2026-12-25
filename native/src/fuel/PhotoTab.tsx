@@ -480,7 +480,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
       mealId,
       draft,
       editingId: editing?.id,
-      destination: actions.getDestination(),
+      destination: await (actions.resolveQuickAddDestination ?? actions.getDestination)(),
       unconfirmed: unconfirmed.current,
     });
     if (failure) {

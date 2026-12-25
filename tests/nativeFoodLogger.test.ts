@@ -165,7 +165,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   /** What the phone kept of Recent from the launch before. */
   keptRecent?: recentFoods.RecentLog[] | null;
   /** Runs a custom loadDayGroups promise (e.g. deferred) for the sheet's day. */
-  readDayGroups?: (key: string) => Promise<NutritionGroup[]>;
+  readDayGroups?: (key: string) => Promise<NutritionGroup[] | null>;
   realClock?: boolean;
   /** The real WhenBlock instead of an empty stand-in. */
   realWhen?: boolean;
@@ -283,7 +283,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     getState: () => mealsState,
     setState: (update: (state: typeof mealsState) => Partial<typeof mealsState>) => Object.assign(mealsState, update(mealsState)),
   };
-  const loadSaved = vi.fn(async () => ({ meals: savedFoods }));
+  const loadSaved = vi.fn(async (): Promise<{ meals: Food[]; error?: unknown }> => ({ meals: savedFoods }));
   const loadYou = vi.fn(async () => { mealsState.meals = savedFoods; });
   type Replaced = { id: string | null; retireFailed: boolean };
   const replaceSimple = vi.fn(async (_userId: string, id: string, values: Pick<Food, 'name' | 'calories' | 'protein' | 'carbs' | 'fat'>): Promise<Replaced> => {
@@ -1337,6 +1337,18 @@ describe('native food logger transitions', () => {
     await h.click('Save changes');
     expect(h.saveMeal).toHaveBeenCalledWith(expect.anything(), 'user-a', expect.objectContaining({ editSavedMealId: recipe.id, editEntryId: undefined }));
     expect(h.back).toHaveBeenCalledOnce();
+  });
+
+  it('has the saved meals once the signal is back, when they could not load without one', async () => {
+    const h = loggerHarness({});
+    h.loadSaved.mockResolvedValueOnce({ meals: [], error: new Error('offline') });
+    await h.render();
+    const reads = h.loadSaved.mock.calls.length;
+    h.loadSaved.mockResolvedValue({ meals: [recipe] });
+    await signalReturns();
+    expect(h.captured.context!.savedMeals).toEqual([recipe]);
+    await signalReturns();
+    expect(h.loadSaved).toHaveBeenCalledTimes(reads + 1);
   });
 
   it('edits a simple saved food separately and returns to the untouched entry draft', async () => {
@@ -3700,6 +3712,164 @@ describe('auto-slotting by time of day, quick-add group readiness, and late-nigh
     // Tick stays on Lunch once the sheet updates to Lunch, and tapping it takes the entry back out.
     expect(h.text()).toContain('Adds to Lunch');
     expect(h.captured.pressables['Milk added. Take it out']).toBeDefined();
+  });
+
+  describe('when the day’s meals can’t be read', () => {
+    const lunchtime: NutritionGroup[] = (['breakfast', 'lunch', 'dinner'] as const).map((label, sort_order) => (
+      { id: `2026-11-28:${label}`, user_id: 'user-a', date: '2026-11-28', kind: 'meal', label, sort_order }
+    ));
+    const intoLunch = { date: '2026-11-28', group_id: '2026-11-28:lunch', meal_type: 'lunch' };
+    /** Log food at lunchtime, opened with no signal. */
+    async function openOffline(real: Parameters<typeof loggerHarness>[0] = {}) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-28T12:30:00'));
+      const readDayGroups = vi.fn<() => Promise<NutritionGroup[] | null>>(async () => null);
+      const h = loggerHarness({ realClock: true, realLists: true, ...real, readDayGroups });
+      await h.render();
+      return { h, readDayGroups };
+    }
+
+    it('reads them again once the signal is back, and picks the meal', async () => {
+      const { h, readDayGroups } = await openOffline();
+      expect(h.text()).not.toContain('Adds to Lunch');
+      readDayGroups.mockImplementation(async () => lunchtime);
+      await signalReturns();
+      await h.flush();
+      expect(h.text()).toContain('Adds to Lunch');
+      await h.press('Add Milk');
+      expect(readDayGroups).toHaveBeenCalledTimes(2);
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining(intoLunch)]);
+      await signalReturns();
+      expect(readDayGroups).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads them before a + logs, and logs nothing without them', async () => {
+      const { h, readDayGroups } = await openOffline();
+      await h.press('Add Milk');
+      await h.flush();
+      expect(readDayGroups).toHaveBeenCalledTimes(2);
+      expect(h.persistEntry).not.toHaveBeenCalled();
+      expect(h.text()).toContain('Not logged. Tap + to try again.');
+      readDayGroups.mockImplementation(async () => lunchtime);
+      await h.press('Add Milk');
+      await h.flush();
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining(intoLunch)]);
+      expect(h.text()).toContain('Adds to Lunch');
+      expect(h.text()).not.toContain('Not logged.');
+      expect(h.captured.guard!.on).toBe(false);
+    });
+
+    it('still says a food was not logged once the signal is back and the meal is known', async () => {
+      const { h, readDayGroups } = await openOffline();
+      await h.press('Add Milk');
+      await h.flush();
+      readDayGroups.mockImplementation(async () => lunchtime);
+      await signalReturns();
+      await h.flush();
+      expect(h.text()).toContain('Adds to Lunch');
+      expect(h.text()).toContain('Not logged. Tap + to try again.');
+      expect(h.captured.guard).toMatchObject({ on: true, message: { title: 'Leave without logging?' } });
+      await h.press('Add Milk');
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining(intoLunch)]);
+      expect(h.text()).toContain('Added');
+      expect(h.captured.guard!.on).toBe(false);
+    });
+
+    it('takes only a food that was not sent along to another meal', async () => {
+      const { h, readDayGroups } = await openOffline();
+      const pick = async (groupId: string) => {
+        const sheet = h.captured.context as unknown as { when: object; setWhen: (when: object) => void };
+        await act(async () => { sheet.setWhen({ ...sheet.when, groupId }); });
+      };
+      await h.press('Add Milk');
+      await h.flush();
+      await pick('2026-11-28:dinner');
+      expect(h.text()).toContain('Not logged. Tap + to try again.');
+      readDayGroups.mockImplementation(async () => lunchtime);
+      h.persistEntry.mockRejectedValueOnce(new Error('Network request failed'));
+      await h.press('Add Milk');
+      await h.flush();
+      expect(h.text()).toContain("Couldn't confirm. Tap + to try again.");
+      await pick('2026-11-28:breakfast');
+      expect(h.text()).not.toContain('Tap + to try again.');
+      expect(h.captured.guard).toMatchObject({ on: true, message: { title: 'Leave without confirming?' } });
+    });
+
+    it('keeps a food that was sent and may be in the log as it was, when the meals arrive', async () => {
+      const { h, readDayGroups } = await openOffline();
+      readDayGroups.mockImplementation(async () => lunchtime);
+      h.persistEntry.mockRejectedValueOnce(new Error('Network request failed'));
+      await h.press('Add Milk');
+      await h.flush();
+      const unconfirmed = () => {
+        expect(h.text()).toContain("Couldn't confirm. Tap + to try again.");
+        expect(h.captured.guard).toMatchObject({ on: true, message: { title: 'Leave without confirming?' } });
+      };
+      unconfirmed();
+      await signalReturns();
+      await h.flush();
+      unconfirmed();
+      await h.press('Add Milk');
+      const [first, again] = h.persistEntry.mock.calls;
+      expect(again.slice(0, 3)).toEqual(first.slice(0, 3));
+      expect(h.captured.guard!.on).toBe(false);
+    });
+
+    it('logs a + that waits for the meals where the person says meanwhile', async () => {
+      const { h, readDayGroups } = await openOffline();
+      const reading = deferred<NutritionGroup[] | null>();
+      readDayGroups.mockImplementation(() => reading.promise);
+      await h.press('Add Milk');
+      const sheet = h.captured.context as unknown as { when: object; setWhen: (when: object) => void };
+      await act(async () => { sheet.setWhen({ ...sheet.when, groupId: null }); });
+      await act(async () => { reading.resolve(null); });
+      await h.flush();
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining({ group_id: null })]);
+      expect(h.text()).toContain('Added');
+    });
+
+    describe('and one of the main buttons logs', () => {
+      const oats = { key: 'oats', name: 'Oats', quantity: 1, unit: 'cup', basisQuantity: 1, calories: 300, protein: 10, carbs: 50, fat: 5, evidence: 'estimate' as const, notes: '', sourceIndexes: [], amountConfirmed: true };
+      type Logger = Awaited<ReturnType<typeof openOffline>>['h'];
+
+      it.each<[string, Parameters<typeof loggerHarness>[0], string, 'saveFood' | 'saveTogether', (h: Logger) => Promise<void>]>([
+        ['a food’s own page', { realReview: true }, 'Log entry', 'saveFood', async (h) => {
+          await act(async () => { h.captured.context!.chooseFood(milk); });
+        }],
+        ['Manual', {}, 'Log entry', 'saveFood', async (h) => {
+          await h.tab('manual');
+          await act(async () => {
+            h.captured.fields.Name.onChangeText('Oats');
+            h.captured.fields.Calories.onChangeText('150');
+          });
+        }],
+        ['an estimate', { realAi: true }, 'Log meal', 'saveTogether', async (h) => {
+          const result = { provider: 'gemini', summary: 'Oats', clarification: null, items: [oats], sources: [], originalText: '' } as unknown as foodTrial.FoodTrialResult;
+          await act(async () => { h.captured.ai!.setDraft((draft) => ({ ...draft, hint: 'oats', result, items: [oats] })); });
+        }],
+        ['a photo', { worker: true }, 'Log 1 item', 'saveTogether', async (h) => {
+          await h.tab('photo');
+          await act(async () => { h.captured.photo!.setDraft((draft) => ({ ...draft, items: [photoItem] })); });
+        }],
+      ])('reads them first, and logs into the meal, from %s', async (_name, real, button, saved, fill) => {
+        const { h, readDayGroups } = await openOffline(real);
+        await fill(h);
+        readDayGroups.mockImplementation(async () => lunchtime);
+        await h.click(button);
+        await h.flush();
+        const [[sent]] = h[saved].mock.calls as unknown as [[{ when: { groupId: string | null }; groups: NutritionGroup[] }]];
+        expect(sent.when.groupId).toBe(intoLunch.group_id);
+        expect(sent.groups).toEqual(lunchtime);
+      });
+    });
+
+    it('logs where the person says, without them', async () => {
+      const { h } = await openOffline();
+      const sheet = h.captured.context as unknown as { when: object; setWhen: (when: object) => void };
+      await act(async () => { sheet.setWhen({ ...sheet.when, groupId: null }); });
+      await h.press('Add Milk');
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining({ group_id: null })]);
+    });
   });
 
   it('keeps search indexing out of the opening transition and cancels idle work on unmount', async () => {

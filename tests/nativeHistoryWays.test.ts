@@ -14,6 +14,7 @@ import * as workoutSessions from '@/lib/workoutSessions';
 
 import * as format from '../native/src/lib/format';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -117,10 +118,13 @@ describe('a past workout', () => {
   const workout = { id: 'w1', date: day, created_at: `${day}T18:00:00`, completed: true, notes: null, sets: [set('a', 'squat', 'Back Squat'), set('b', 'incline', 'Incline Press')] };
   const presentChoices = vi.fn<(sheet: { options: string[]; destructiveButtonIndex: number }, choose: (index: number) => void) => void>();
   const confirmRemoveMovement = vi.fn(async () => true);
+  const loadPlan = vi.fn(async () => {});
+  const fetchPreviousSetTargets = vi.fn<() => Promise<object | null>>(async () => null);
+  const store = create<{ plans: Record<string, object | null> }>(() => ({ workouts: [workout], plans: {}, activities: [], loading: false, failed: false }));
   let home = '/train';
 
   async function open() {
-    const store = create(() => ({ workouts: [workout], plans: {}, activities: [], loading: false, failed: false }));
+    store.setState({ plans: {} });
     const { default: Past } = loadNativeModule<{ default: () => ReactNode }>('app/(tabs)/train/past.tsx', {
       'date-fns': dates,
       'expo-router': { router, Stack: { Screen: Empty }, useFocusEffect: () => undefined, useIsFocused: () => true, useLocalSearchParams: () => ({ id: 'w1' }) },
@@ -129,9 +133,9 @@ describe('a past workout', () => {
       'react-native-reanimated': { default: { View: Box } },
       '@/lib/activitySessions': activitySessions, '@/lib/historyMonth': historyMonth, '@/lib/workoutNotes': workoutNotes, '@/lib/workoutSessions': workoutSessions,
       '@/lib/workoutWhoop': { activityHasStats: () => false, workoutHasWhoopStats: () => false, searchWhoopForWorkout: () => null },
-      '@/lib/previousSetTargets': { fetchPreviousSetTargets: async () => null },
+      '@/lib/previousSetTargets': { fetchPreviousSetTargets },
       '@/stores/appStore': { useAppStore: Object.assign(() => null, { getState: () => ({}) }) },
-      '@/stores/authStore': { useAuthStore: () => null },
+      '@/stores/authStore': { useAuthStore: () => 'me' },
       '~/lib/choices': { presentChoices },
       '~/components/BlancText': { BlancText: Text }, '~/components/Label': { Label: Box }, '~/components/LoggedSetRow': { LoggedSetRow: Empty },
       '~/components/Row': { Hairline: Empty, Row: Empty }, '~/components/SwipeRow': { SwipeRow: Box }, '~/components/TabScroll': { TabScroll: Box }, '~/components/Tally': { Tally: Empty },
@@ -143,7 +147,7 @@ describe('a past workout', () => {
       '~/lib/beatLastTime': { gainOnLastTime: () => null },
       '~/lib/format': format,
       '~/lib/haptics': { haptics },
-      '~/lib/history': { useHistoryStore: store, loadPlan: vi.fn(), loadHistoryMonth: vi.fn() },
+      '~/lib/history': { useHistoryStore: store, loadPlan, loadHistoryMonth: vi.fn() },
       '~/lib/historyActions': { confirmRemoveMovement },
       '~/lib/historyRoutes': { useHistoryBase: () => home },
       '~/lib/motion': {},
@@ -161,6 +165,19 @@ describe('a past workout', () => {
       await act(async () => movement('Incline Press').querySelector('button')!.click());
       expect(router.push).toHaveBeenLastCalledWith({ pathname: `${tab}/exercise`, params: { id: 'incline', name: 'Incline Press' } });
     }
+  });
+
+  it('reads its plan and last time’s numbers again once the signal is back, and the plan only until it is there', async () => {
+    await open();
+    loadPlan.mockClear();
+    fetchPreviousSetTargets.mockClear();
+    await signalReturns({ reads: true });
+    expect(loadPlan).toHaveBeenCalledExactlyOnceWith('w1');
+    expect(fetchPreviousSetTargets).toHaveBeenCalledTimes(1);
+    // It has none of its own.
+    await act(async () => store.setState({ plans: { w1: null } }));
+    await signalReturns({ reads: true });
+    expect(loadPlan).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the menu for changes, and removes a movement the same careful way its history does', async () => {

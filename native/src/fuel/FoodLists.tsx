@@ -32,8 +32,8 @@ import { saveQuickAdd, useQuickAdd } from './useQuickAdd';
 export { saveQuickAdd, useQuickAdd };
 export type AddState = QuickAddState;
 
-/** A quick add whose save did not answer: it may have landed, and + retries the same entry. */
-const QUICK_ADD_UNCONFIRMED = "Couldn't confirm. Tap + to try again.";
+/** What a failed + says: its save did not answer and may have landed (+ retries the same entry), or it was never sent. */
+const QUICK_ADD_FAILED = { error: "Couldn't confirm.", unsent: 'Not logged.' } as const;
 
 /** How many USDA portions this session keeps. */
 const USDA_CACHE_LIMIT = 50;
@@ -236,8 +236,9 @@ export function FoodRow({ food, compact, rowHeight, selected, state, opening, on
   const [pressed, setPressed] = useState(false);
   // A failed quick add may still have landed, so the row says only what is
   // known; its retry reuses the same entry id, so it can't log twice.
-  const line = state === 'error'
-    ? QUICK_ADD_UNCONFIRMED
+  const failure = state === 'error' || state === 'unsent' ? QUICK_ADD_FAILED[state] : null;
+  const line = failure
+    ? `${failure} Tap + to try again.`
     : selected ? servingLabel({ servings, food })
     : state === 'done'
       ? 'Added'
@@ -245,7 +246,7 @@ export function FoodRow({ food, compact, rowHeight, selected, state, opening, on
         ? detail
         : foodLine(food, servings, showBasis ? food.serving_label ?? `${formatMeasurementAmount(food.serving_size || 100)} ${food.serving_unit || 'g'}` : null, composed);
   // The same line in words: "150 g · 31 g protein" as "150 grams, 31 grams protein", "+" as Add.
-  const spokenLine = state === 'error' ? "Couldn't confirm. Use Add to try again." : speak(line);
+  const spokenLine = failure ? `${failure} Use Add to try again.` : speak(line);
   const row = (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 16, backgroundColor: pressed ? c.pressed : 'transparent' }}>
       <Pressable
@@ -293,7 +294,7 @@ export function FoodRow({ food, compact, rowHeight, selected, state, opening, on
             {food.name}
           </BlancText>
           {line ? (
-            <BlancText variant="secondary" tone={state === 'error' ? 'live' : 'graphite'} size={compact ? 14 : undefined} style={{ marginTop: compact ? 4 : 1 }} numberOfLines={large || state === 'error' ? undefined : 1}>
+            <BlancText variant="secondary" tone={failure ? 'live' : 'graphite'} size={compact ? 14 : undefined} style={{ marginTop: compact ? 4 : 1 }} numberOfLines={large || failure ? undefined : 1}>
               {line}
             </BlancText>
           ) : null}

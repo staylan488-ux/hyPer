@@ -10,6 +10,7 @@ import * as targets from '../native/src/lib/programTargets';
 import * as pour from '../native/src/lib/pourModel';
 import * as days from '../native/src/lib/programDays';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -101,6 +102,29 @@ it('fits the measured recommendation above All muscles and pauses the small body
     }
     await show('bench');
     expect(small).toHaveBeenLastCalledWith(50, false);
+  } finally { act(() => root.unmount()); }
+});
+
+it('suggests a movement to add once the signal is back, when the library could not load without one', async () => {
+  let library: object[] | null = null;
+  const { ProgramWeek } = loadNativeModule<{ ProgramWeek: Component }>('components/ProgramWeek.tsx', {
+    ...shared, 'react-native': { View: Wrap, ScrollView: Wrap, Pressable: Wrap }, '../../modules/hyper-glass-field': { HyperPlanView: null, HyperBodyView: Empty },
+    '@/lib/exerciseLibrary': { getExerciseLibrary: async () => { if (!library) throw new Error('offline'); return library; }, peekExerciseLibrary: () => null },
+    '@/lib/muscleProgress': { programVolumeLine: () => 'Chest is low' }, '@/lib/muscleVolume': { programVolume: () => new Map(), lowMainMuscles: () => [], volumeRows: () => [] },
+    '@/lib/volumeSuggestions': { volumeSuggestions: (_program: object, rows: object[]) => (rows.length > 0 ? [{ label: 'Chest', title: 'Add Chest Press' }] : []) },
+    '~/lib/anatomy': { BODY_MUSCLES: [] }, '~/lib/bodyGlass': { BODY_BOX: { width: 1, height: 2 } },
+    './Capsule': { Capsule: ({ title, accessibilityLabel }: { title: string; accessibilityLabel: string }) => createElement('button', { 'aria-label': accessibilityLabel }, title) },
+    './MuscleFigure': { choosing: () => ({ element: {} }) },
+  }, { compile: true });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const program = { days: [] };
+  try {
+    await act(async () => root.render(createElement(ProgramWeek, { program, width: 375, head: 0, foot: 600, wordsHeight: 80, measureWords: Empty, active: true, onFix: Empty })));
+    expect(host.querySelector('button')).toBeNull();
+    library = [{ id: 'chest-press' }];
+    await signalReturns({ reads: true });
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Add Chest Press');
   } finally { act(() => root.unmount()); }
 });
 

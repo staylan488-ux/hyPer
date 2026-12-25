@@ -39,7 +39,7 @@ import { createPendingEntryId, entryWriteId } from '@/lib/pendingEntryId';
 import { persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { onSignalBack, watchSignal } from '@/lib/signal';
 import {
-  LONG_REQUEST_TIMEOUT_MS, REFRESH_REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS, requestTimeoutMs, timedFetch,
+  LONG_REQUEST_TIMEOUT_MS, NO_SIGNAL_PAUSE_MS, REFRESH_REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS, requestTimeoutMs, timedFetch,
 } from '@/lib/timedFetch';
 
 const BASE = 'https://timed-fetch.test';
@@ -374,23 +374,6 @@ describe('telling a lost signal', () => {
     expect(back).toHaveBeenCalledExactlyOnceWith({ reads });
   });
 
-  it('knows a read that failed for good after the signal had flickered back', async () => {
-    stop();
-    let signal = false;
-    stop = watchSignal(async () => { if (!signal) throw new TypeError('Network request failed'); return true; });
-    refused();
-    const read = settled(Promise.resolve(supabase.from('splits').select('*')));
-    await vi.advanceTimersByTimeAsync(3_500);
-    // Back between two of its tries, and gone again before the last.
-    signal = true;
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(back).toHaveBeenLastCalledWith({ reads: false });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(read.value).toMatchObject({ error: expect.anything() });
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(back).toHaveBeenLastCalledWith({ reads: true });
-  });
-
   it.each<[string, RequestInit | undefined, boolean]>([
     ['read', undefined, true],
     ['save', { method: 'POST' }, false],
@@ -434,5 +417,179 @@ describe('telling a lost signal', () => {
     expect(await answer.json()).toEqual({ message: 'no' });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(back).not.toHaveBeenCalled();
+  });
+});
+
+describe('with no signal', () => {
+  const ask = () => settled(Promise.resolve(supabase.from('splits').select('*')));
+  const failed = expect.objectContaining({ data: null, status: 0, error: expect.objectContaining({ message: 'AbortError: Network request failed' }) });
+  const back = vi.fn();
+  let signal: boolean;
+  let phone: ReturnType<typeof vi.fn<typeof fetch>>;
+  let undo: Array<() => void>;
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  const reached = async () => {
+    if (!signal) throw new TypeError('Network request failed');
+    return true;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
+    signal = false;
+    back.mockClear();
+    phone = vi.fn<typeof fetch>(async () => {
+      await reached();
+      return new Response('[{"id":"split"}]', { headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', phone);
+    undo = [watchSignal(reached), onSignalBack(back)];
+  });
+  afterEach(() => { for (const run of undo) run(); });
+
+  /** The first load to fail, which is how the app learns of it. */
+  async function goneFor(ms: number) {
+    void timedFetch(`${BASE}/rest/v1/foods`, { method: 'POST' }).catch(() => {});
+    await wait(ms);
+    phone.mockClear();
+  }
+
+  it('says a load failed after a moment, sent once more, and loads it again once the signal is back', async () => {
+    await goneFor(10_000);
+    const load = ask();
+    await wait(NO_SIGNAL_PAUSE_MS - 1);
+    expect(load.done).toBe(false);
+    await wait(1);
+    expect(load.value).toEqual(failed);
+    await wait(60_000);
+    expect(phone).toHaveBeenCalledTimes(2);
+    signal = true;
+    await wait(2_000);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: true });
+  });
+
+  it('sends the first load again, until it is clear that the signal is gone', async () => {
+    const load = ask();
+    await wait(3_000 + NO_SIGNAL_PAUSE_MS - 1);
+    expect(load.done).toBe(false);
+    await wait(1);
+    expect(load.value).toEqual(failed);
+    // At once, after 1 and 2 seconds more, and once more after the moment.
+    expect(phone).toHaveBeenCalledTimes(4);
+  });
+
+  it('loads on a later try when the signal was gone for a moment only', async () => {
+    const load = ask();
+    await wait(1_500);
+    signal = true;
+    await wait(1_500);
+    expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
+  });
+
+  it.each([
+    ['before any check has noticed', 10_000],
+    ['and a check has just noticed', 3_900],
+  ])('loads when the signal comes back within the moment, %s', async (_when, gone) => {
+    await goneFor(gone);
+    const load = ask();
+    await wait(50);
+    signal = true;
+    await wait(NO_SIGNAL_PAUSE_MS);
+    expect(phone).toHaveBeenCalledTimes(2);
+    expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
+  });
+
+  it('keeps trying a load refused right after the server answered', async () => {
+    await goneFor(10_000);
+    signal = true;
+    await timedFetch(`${BASE}/rest/v1/sets`, { method: 'DELETE' });
+    signal = false;
+    const load = ask();
+    await wait(1_500);
+    expect(load.done).toBe(false);
+    signal = true;
+    await wait(1_500);
+    expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
+  });
+
+  it('keeps trying a load refused again when the server answered something else within the moment', async () => {
+    await goneFor(10_000);
+    const load = ask();
+    await wait(50);
+    signal = true;
+    await timedFetch(`${BASE}/rest/v1/sets`, { method: 'DELETE' });
+    signal = false;
+    await wait(NO_SIGNAL_PAUSE_MS);
+    expect(load.done).toBe(false);
+    signal = true;
+    await wait(1_000);
+    expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
+  });
+
+  it('does not send a load its screen has left once more', async () => {
+    await goneFor(10_000);
+    const left = new AbortController();
+    const load = settled(timedFetch(`${BASE}/rest/v1/splits`, { signal: left.signal }));
+    await wait(50);
+    left.abort();
+    await wait(NO_SIGNAL_PAUSE_MS);
+    expect(load.done).toBe(true);
+    expect(phone).toHaveBeenCalledTimes(1);
+    // Nor is it one that failed: nobody waits for it.
+    signal = true;
+    await wait(2_000);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: false });
+  });
+
+  it('counts a load its screen left during its last try as no failure', async () => {
+    await goneFor(10_000);
+    const left = new AbortController();
+    const load = settled(timedFetch(`${BASE}/rest/v1/splits`, { signal: left.signal }));
+    phone.mockImplementationOnce(() => new Promise(() => {}));
+    await wait(NO_SIGNAL_PAUSE_MS + 100);
+    left.abort();
+    await wait(0);
+    expect(load.done).toBe(true);
+    signal = true;
+    await wait(2_000);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: false });
+  });
+
+  it('looks for the signal every couple of seconds after a load failed at once, however far apart the checks had got', async () => {
+    // A signal that goes again as soon as it is back: the checks are up to a minute apart.
+    for (let time = 0; time < 6; time += 1) {
+      signal = false;
+      void timedFetch(`${BASE}/rest/v1/foods`, { method: 'POST' }).catch(() => {});
+      signal = true;
+      const before = back.mock.calls.length;
+      while (back.mock.calls.length === before) await wait(500);
+    }
+    signal = false;
+    await goneFor(60_000);
+    back.mockClear();
+    const load = ask();
+    await wait(NO_SIGNAL_PAUSE_MS);
+    expect(load.value).toEqual(failed);
+    signal = true;
+    await wait(2_000);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: true });
+  });
+
+  it('leaves saves, the sign-in and other servers as they are', async () => {
+    await goneFor(10_000);
+    for (const [url, method] of [[`${BASE}/rest/v1/sets`, 'PATCH'], [`${BASE}/auth/v1/user`, 'GET'], ['https://elsewhere.test/rest', 'GET']]) {
+      const request = settled(timedFetch(url, { method }));
+      await wait(0);
+      expect(request.error).toEqual(new TypeError('Network request failed'));
+    }
+  });
+
+  it('keeps trying where the network takes requests and never answers', async () => {
+    undo.push(watchSignal(async () => false));
+    await goneFor(10_000);
+    const load = ask();
+    await wait(6_000);
+    signal = true;
+    await wait(2_000);
+    expect(load.value).toMatchObject({ data: [{ id: 'split' }] });
   });
 });

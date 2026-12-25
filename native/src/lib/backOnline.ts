@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/authStore';
 
 import { relearnTargets, reloadAccount } from './accountData';
 import { useFuelStore } from './fuel';
-import { loadHistoryMonth, useHistoryStore } from './history';
+import { loadHistoryBests, loadHistoryMonth, useHistoryStore } from './history';
 import { saveTargetEdits } from './targetEdits';
 import { refreshTodayPlan } from './today';
 import { loadWeekCheckIn, useWeekCheckInStore } from './weekCheckIn';
@@ -16,13 +16,17 @@ import { loadAgentActions, loadAgentGrants, loadTargets, loadWeights, loadYouMea
 /**
  * Asks again for what could not load without a signal. The account load (the
  * day, the program, the live workout, targets) keeps what is on screen without
- * a word when it fails, so it runs again whenever `reads` failed. The rest say
- * so in their stores. Pages that read for themselves use useRetryWhenBack.
+ * a word when it fails, so it runs again whenever `reads` failed, with the
+ * profile and WHOOP, as quiet. The rest say so in their stores. Pages that read
+ * for themselves use useRetryWhenBack or useSignalReturns.
  */
 async function askAgain({ reads }: { reads: boolean }) {
-  if (!useAuthStore.getState().user) return;
+  const { user, profile, fetchProfile, earlyAccess } = useAuthStore.getState();
+  if (!user) return;
   void saveTargetEdits();
-  if (useHistoryStore.getState().failed) void loadHistoryMonth();
+  const history = useHistoryStore.getState();
+  if (history.failed) void loadHistoryMonth();
+  if (history.bestsFailed) void loadHistoryBests(history.workouts);
   const weights = useWeightStore.getState();
   if (weights.failed || weights.allFailed) void loadWeights({ all: true });
   if (useYouMealsStore.getState().failed) void loadYouMeals();
@@ -32,7 +36,11 @@ async function askAgain({ reads }: { reads: boolean }) {
   if (useAgentActionsStore.getState().failed) void loadAgentActions();
   if (!reads) return;
   refreshTodayPlan();
-  void useAppStore.getState().fetchFlexTemplates({ force: true });
+  if (!profile) void fetchProfile();
+  const { fetchFlexTemplates, fetchWhoopConnection, whoopConnection } = useAppStore.getState();
+  void fetchFlexTemplates({ force: true });
+  // Early access syncs as well (useWhoopForegroundSync), from its own read.
+  if (whoopConnection && !earlyAccess) void fetchWhoopConnection();
   await reloadAccount();
   relearnTargets();
   // The month Fuel shows, when it is not the one today is in.

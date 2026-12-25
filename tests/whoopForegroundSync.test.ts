@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
     onAppVisible: vi.fn<(callback: () => void) => () => void>(),
     stopWatching: vi.fn(),
     visible: null as (() => void) | null,
+    signalBack: null as ((lost: { reads: boolean }) => void) | null,
     getEarlyAccess: () => earlyAccess,
     setEarlyAccess: (value: boolean) => {
       earlyAccess = value;
@@ -28,6 +29,12 @@ vi.mock('@/lib/appVisibility', () => ({
   onAppVisible: (callback: () => void) => {
     mocks.visible = callback;
     return mocks.onAppVisible(callback);
+  },
+}));
+vi.mock('@/lib/signal', () => ({
+  onSignalBack: (listener: (lost: { reads: boolean }) => void) => {
+    mocks.signalBack = listener;
+    return () => { mocks.signalBack = null; };
   },
 }));
 vi.mock('@/stores/authStore', async () => {
@@ -133,6 +140,19 @@ describe('useWhoopForegroundSync early-access gating', () => {
 
     await act(async () => { mocks.visible?.(); });
     expect(mocks.fetchWhoopConnection).toHaveBeenCalledTimes(2);
+  });
+
+  it('syncs once the signal is back, when the connection could not be read without one', async () => {
+    mocks.setEarlyAccess(true);
+    await render({ userId: 'offline-user' });
+    expect(mocks.syncWhoop).not.toHaveBeenCalled();
+    mocks.fetchWhoopConnection.mockResolvedValue({ last_synced_at: null });
+    await act(async () => { mocks.signalBack?.({ reads: false }); });
+    expect(mocks.fetchWhoopConnection).toHaveBeenCalledTimes(1);
+    await act(async () => { mocks.signalBack?.({ reads: true }); });
+    expect(mocks.syncWhoop).toHaveBeenCalledTimes(1);
+    await render({ userId: 'offline-user', enabled: false });
+    expect(mocks.signalBack).toBeNull();
   });
 
   it('respects an explicit enabled override', async () => {

@@ -39,6 +39,8 @@ type HistoryState = {
   failed: boolean;
   /** The bests each workout on screen set on its day, by its id. Empty until they are read. */
   bests: Record<string, UnnamedBest[]>;
+  /** They could not be read: none is marked until they are read again. */
+  bestsFailed: boolean;
   /** Which entry took in one that was merged or attached, by the gone one's id. */
   joined: Record<string, string>;
 };
@@ -57,6 +59,7 @@ const initial = (): HistoryState => ({
   loading: true,
   failed: false,
   bests: NO_BESTS,
+  bestsFailed: false,
   joined: NONE_JOINED,
 });
 
@@ -227,7 +230,7 @@ export async function loadHistoryBests(workouts: readonly HistoryWorkout[]) {
   const rows = movements.length > 0 ? await fetchMovementSets(movements).catch(() => null) : [];
   if (request !== bestsRequest || !isCurrent()) return;
   const broken = recordsOnTheDay(rows ?? []);
-  useHistoryStore.setState({ bests: Object.fromEntries(workouts.flatMap(({ id }) => (broken.has(id) ? [[id, broken.get(id)!]] : []))) });
+  useHistoryStore.setState({ bestsFailed: rows === null, bests: Object.fromEntries(workouts.flatMap(({ id }) => (broken.has(id) ? [[id, broken.get(id)!]] : []))) });
 }
 
 /**

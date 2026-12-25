@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { fetchMovementSets, recordsOnTheDay, type NewRecord } from '@/lib/movementHistory';
 import type { SplitDay, WorkoutSet } from '@/types';
 import { speak, useLargeText } from '~/lib/accessibility';
@@ -184,6 +185,9 @@ function useTodayBests(record: FinishedToday, recent: NewRecord[] | undefined) {
   const historyBests = useHistoryStore((state) => state.bests[record.id]);
   const [own, setOwn] = useState<{ record: FinishedToday; bests: UnnamedBest[] } | null>(null);
   const inMonth = workouts.some((workout) => workout.id === record.id);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useRetryWhenBack(failed, () => setAttempt((value) => value + 1));
   useEffect(() => {
     if (recent || !record.logged.length) return;
     if (inMonth) {
@@ -194,11 +198,13 @@ function useTodayBests(record: FinishedToday, recent: NewRecord[] | undefined) {
     // History can be looking at a different month. Leave that month alone.
     let cancelled = false;
     const ids = [...new Set(record.logged.map((set) => set.exercise_id))];
-    void fetchMovementSets(ids).then((rows) => {
-      if (!cancelled && rows) setOwn({ record, bests: recordsOnTheDay(rows).get(record.id) ?? [] });
-    }).catch(() => {});
+    void fetchMovementSets(ids).catch(() => null).then((rows) => {
+      if (cancelled) return;
+      setFailed(!rows);
+      if (rows) setOwn({ record, bests: recordsOnTheDay(rows).get(record.id) ?? [] });
+    });
     return () => { cancelled = true; };
-  }, [recent, record, workouts, inMonth]);
+  }, [recent, record, workouts, inMonth, attempt]);
   // useFinishedToday retains the full History sets, including exercise names.
   return recent ?? bestsOf(record.logged as WorkoutSet[], inMonth ? historyBests : own?.record === record ? own.bests : undefined);
 }

@@ -9,6 +9,7 @@ import * as timer from '@/lib/restTimer';
 import * as format from '../native/src/lib/format';
 import * as controls from '../native/src/lib/restControls';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: () => ({ upsert: async () => ({}) }) } }));
@@ -28,6 +29,7 @@ type Rest = {
   restLeft: (session: timer.RestTimerSession | null, now: number) => number | null;
   setRestLength: (exerciseId: string | null, seconds: number) => void;
   startRest: (exerciseId: string | null, loggedSetId?: string, from?: Date) => void;
+  useRestPreferences: () => void;
 };
 
 const announce = vi.fn();
@@ -53,10 +55,10 @@ const blanc = { useBlanc: () => ({}), editorial: { figure: Empty }, space: { lab
 const lat = { exerciseId: 'lat', name: 'Lat Pull-down', sets: [] };
 const row = { exerciseId: 'row', name: 'Seated Row', sets: [] };
 
-function loadRest(adaptive = true) {
+function loadRest(adaptive = true, own: Partial<typeof preferences> = {}) {
   return loadNativeModule<Rest>('lib/rest.ts', {
     'react-native': {}, zustand: { create }, '@/lib/exerciseLibrary': { peekExerciseLibrary: () => [] },
-    '@/lib/restPreferences': preferences, '@/lib/restTimer': timer, '@/lib/restTimerWorkoutGuard': {},
+    '@/lib/restPreferences': { ...preferences, ...own }, '@/lib/restTimer': timer, '@/lib/restTimerWorkoutGuard': {},
     '@/stores/appStore': { useAppStore: create(() => ({ currentWorkout: { id: 'w', sets: [] } })) },
     '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'me' } })) },
     '~/platform/liveActivity': {}, '~/platform/restNotifications': {}, '../../modules/hyper-activity': {},
@@ -114,6 +116,21 @@ describe('the saved length and the rest under way', () => {
     expect(rest.restLeft(session(), Date.now())).toBe(40);
     rest.startRest('lat', 'set-2', new Date(Date.now() - 60_000));
     expect(session()).toBeNull();
+  });
+
+  it('asks for the lengths saved on another phone again once the signal is back', async () => {
+    const fromServer = vi.fn(async (userId: string) => preferences.loadRestPreferences(userId));
+    rest = loadRest(true, { loadRestPreferencesAsync: fromServer });
+    const Probe = () => {
+      rest.useRestPreferences();
+      return null;
+    };
+    await act(async () => root.render(createElement(Probe)));
+    expect(rest.restSecondsFor('squat')).not.toBe(240);
+    fromServer.mockImplementation(async (userId) => ({ ...preferences.loadRestPreferences(userId), squat: { restSeconds: 240, updatedAt: '2026-12-01T00:00:00Z' } }));
+    await signalReturns({ reads: true });
+    expect(rest.restSecondsFor('squat')).toBe(240);
+    expect(rest.restSecondsFor('lat')).toBe(60);
   });
 
   it('leaves another movement\'s rest alone in the previous layout too', () => {

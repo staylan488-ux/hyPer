@@ -390,7 +390,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, on
       draft,
       savedMeals,
       editing,
-      destination: actions.getDestination(),
+      destination: await (actions.resolveQuickAddDestination ?? actions.getDestination)(),
       servingsValue,
       pending,
       cachedOneOff: oneOff.current,

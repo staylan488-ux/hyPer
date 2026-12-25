@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
 import { bestsOf } from '../native/src/lib/historyShelves';
@@ -52,14 +53,15 @@ let summary: FinishedSummary;
 let user: { id: string } | null = null;
 let schedule: PlanSchedule | null = null;
 let weekSessions = 0;
+let weekFails = false;
 /** The week's completed sessions, as the workouts read answers. */
 const weekRead = {
   from: () => weekRead,
   select: () => weekRead,
   eq: () => weekRead,
   gte: () => weekRead,
-  then: (resolve: (result: { data: { id: string }[]; error: null }) => void) =>
-    resolve({ data: Array.from({ length: weekSessions }, (_, index) => ({ id: `w${index}` })), error: null }),
+  then: (resolve: (result: { data: { id: string }[]; error: object | null }) => void) =>
+    resolve(weekFails ? { data: [], error: {} } : { data: Array.from({ length: weekSessions }, (_, index) => ({ id: `w${index}` })), error: null }),
 };
 
 /** Upper A on Friday, November 6 at 1:17 AM: nine sets planned. */
@@ -283,6 +285,7 @@ describe('Today after finishing', () => {
     const finishedStore = create(() => ({ summary: summary as FinishedSummary | null }));
     const history = create(() => ({ workouts: [{ id: record.id }], bests: {} }));
     const loadHistoryBests = vi.fn(async () => {});
+    const fetchMovementSets = vi.fn(async (): Promise<object[] | null> => null);
     let press: { accessibilityHint: string } | undefined;
     const { FinishedCover } = loadNativeModule<{
       FinishedCover: (props: { record: typeof record; next: null; open: () => void }) => ReactNode;
@@ -294,7 +297,7 @@ describe('Today after finishing', () => {
       '~/lib/accessibility': silentAccessibility,
       '~/lib/finished': { recordWords, useFinishedStore: finishedStore },
       '../../modules/hyper-glass-field': { HyperPourView: View },
-      '@/lib/movementHistory': { fetchMovementSets: async () => null },
+      '@/lib/movementHistory': { fetchMovementSets, recordsOnTheDay: () => new Map([[record.id, [summary.records[1]]]]) },
       '~/lib/history': { useHistoryStore: history, loadHistoryBests },
       '~/lib/historyShelves': { bestsOf },
       '~/lib/pourModel': pourModel,
@@ -351,6 +354,18 @@ describe('Today after finishing', () => {
     expect(glass.at(-1)).toMatchObject({ lit: [1] });
     await show({ logged: [bench, { ...pull, reps: 12 }] });
     expect(glass.at(-1)).toMatchObject({ lit: [] });
+
+    // History on another month: read for itself, and again once the signal is back.
+    fetchMovementSets.mockClear();
+    await act(async () => history.setState({ workouts: [], bests: {} }));
+    expect(fetchMovementSets).toHaveBeenCalledTimes(1);
+    await show({});
+    expect(glass.at(-1)).toMatchObject({ lit: [] });
+    fetchMovementSets.mockClear().mockResolvedValue([{}]);
+    await signalReturns();
+    expect(glass.at(-1)).toMatchObject({ lit: [1] });
+    await signalReturns();
+    expect(fetchMovementSets).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -369,6 +384,18 @@ describe('Session complete\'s week count', () => {
     summary = finished(9, 0);
     await open();
     expect(spanNamed('Saved to History · session 2 of 5 this week')).toBeTruthy();
+  });
+
+  it('counts it once the signal is back, when it could not without one', async () => {
+    user = { id: 'user-1' };
+    weekSessions = 2;
+    weekFails = true;
+    summary = finished(9, 0);
+    await open();
+    expect(host.textContent).not.toContain('this week');
+    weekFails = false;
+    await signalReturns({ reads: true });
+    expect(spanNamed('Saved to History · session 2 of 4 this week')).toBeTruthy();
   });
 
   it('counts against the program’s days when there are no weekdays to go by', async () => {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { trainingWeekRange } from '@/lib/dates';
 import { muscleProgressRows } from '@/lib/muscleProgress';
 import { plannedWeekDays, programVolume, type UsualWeek } from '@/lib/muscleVolume';
@@ -140,6 +141,9 @@ export function useWeekMuscles({ includeUsual = true }: { includeUsual?: boolean
     if (!userId || !includeUsual) return;
     await fetchAndStoreUsualWeek(userId, dayKey);
   }, [userId, dayKey, includeUsual]);
+
+  // The usual week goes missing without a word when it can't be read.
+  useRetryWhenBack(includeUsual && usual === null, readUsual);
 
   const read = useCallback(async () => {
     await (includeUsual ? Promise.all([readVolume(), readUsual()]) : readVolume());

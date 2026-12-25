@@ -323,6 +323,7 @@ describe('a Fuel reminder tap', () => {
       'expo-notifications': notifications,
       zustand,
       '@/lib/appVisibility': { onAppVisible: () => () => {} },
+      '@/lib/signal': { onSignalBack: () => () => {} },
       '@/stores/appStore': { useAppStore: fakeStore({}) },
       '@/stores/authStore': { useAuthStore: fakeStore({ user: null }) },
       './fuel': { useFuelStore: fakeStore({}) },

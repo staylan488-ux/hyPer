@@ -224,6 +224,22 @@ describe('restPreferences', () => {
       expect(loadRestPreferences('user1')['ex-a']?.restSeconds).toBe(200);
     });
 
+    it('keeps a rest length saved while a DB read that fails is still out', async () => {
+      saveRestPreference('user1', 'ex-a', 60);
+      let answer: (result: { data: null; error: { message: string } }) => void = () => {};
+      supabaseMock.from.mockReturnValueOnce({
+        upsert: vi.fn(() => Promise.resolve({ error: null })),
+        select: vi.fn(() => ({
+          eq: vi.fn(() => new Promise<{ data: unknown[] | null; error: { message: string } | null }>((resolve) => { answer = resolve; })),
+        })),
+      });
+
+      const loading = loadRestPreferencesAsync('user1');
+      saveRestPreference('user1', 'ex-a', 240);
+      answer({ data: null, error: { message: 'offline' } });
+      expect((await loading)['ex-a']?.restSeconds).toBe(240);
+    });
+
     it('falls back to cache when the DB errors', async () => {
       saveRestPreference('user1', 'ex-a', 150);
       supabaseMock.from.mockReturnValueOnce({

@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert } from 'react-native';
 import { create } from 'zustand';
 
+import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { onAppVisible } from '@/lib/appVisibility';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import { closeRelatives, readFirstTimes, type FirstTimeRead } from '@/lib/firstTimeTargets';
@@ -175,7 +176,7 @@ async function readMissing(missing: MissingMovement[], workoutId: string | null,
 /**
  * Mounted once (tab layout): looks up last time's numbers while a workout is
  * live, from the shared lookup. A failed lookup tries again on the next
- * logged set.
+ * logged set, or once the signal is back.
  */
 export function usePreviousTargetsLookup(session: SessionModel | null) {
   const userId = useAuthStore((state) => state.user?.id ?? null);
@@ -183,7 +184,8 @@ export function usePreviousTargetsLookup(session: SessionModel | null) {
   const exerciseKey = session ? session.movements.map((movement) => movement.exerciseId).sort().join(',') : '';
   const workoutId = session?.workoutId ?? null;
   const date = session?.date ?? null;
-  const retry = failed ? (session?.doneCount ?? 0) : -1;
+  const returns = useSignalReturns();
+  const retry = failed ? `${session?.doneCount ?? 0}:${returns}` : '';
 
   useEffect(() => {
     if (!userId || !workoutId || !date || !exerciseKey) return;
@@ -352,6 +354,7 @@ export function usePreviousNotes(session: SessionModel | null): PreviousMovement
   const workoutId = session?.workoutId ?? null;
   const date = session?.date ?? null;
   const notes = usePreviousNotesStore((state) => (state.workoutId === workoutId ? state.notes : null));
+  const returns = useSignalReturns();
 
   useEffect(() => {
     if (!userId || !workoutId || !date || !exerciseKey) return;
@@ -362,7 +365,7 @@ export function usePreviousNotes(session: SessionModel | null): PreviousMovement
     return () => {
       cancelled = true;
     };
-  }, [userId, workoutId, date, exerciseKey]);
+  }, [userId, workoutId, date, exerciseKey, returns]);
 
   return notes ?? {};
 }

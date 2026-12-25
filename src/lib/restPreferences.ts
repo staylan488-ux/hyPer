@@ -171,14 +171,13 @@ export function saveRestPreference(
 /**
  * Load preferences from the DB, merge with the local cache (newest wins per
  * movement), persist the merged result, and return it. On any DB failure,
- * returns the cached map. Call once on workout page mount.
+ * returns the cached map as it is by then, with a length saved meanwhile.
  */
 export async function loadRestPreferencesAsync(
   userId: string,
   storage?: PrefStorage | null,
 ): Promise<RestPreferences> {
-  const cached = loadRestPreferences(userId, storage);
-  if (!userId) return cached;
+  if (!userId) return {};
 
   try {
     const { data, error } = await supabase
@@ -186,19 +185,18 @@ export async function loadRestPreferencesAsync(
       .select('exercise_id, rest_seconds, updated_at')
       .eq('user_id', userId);
 
-    if (error || !data) return cached;
+    if (error || !data) return loadRestPreferences(userId, storage);
 
     const remote: RestPreferences = {};
     for (const row of data as Array<{ exercise_id: string; rest_seconds: number; updated_at: string }>) {
       remote[row.exercise_id] = { restSeconds: row.rest_seconds, updatedAt: row.updated_at };
     }
 
-    // Read the cache again: a rest length saved while the request was out is
-    // not in `cached`, and merging from that would write over it.
+    // The cache as it is now, with a rest length saved while the request was out.
     const merged = mergeRestPreferences(loadRestPreferences(userId, storage), remote);
     saveLocalCache(userId, merged, storage);
     return merged;
   } catch {
-    return cached;
+    return loadRestPreferences(userId, storage);
   }
 }

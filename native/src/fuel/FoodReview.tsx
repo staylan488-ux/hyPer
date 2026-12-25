@@ -216,7 +216,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
       meta,
       servings,
       editing,
-      destination: actions.getDestination(),
+      destination: await (actions.resolveQuickAddDestination ?? actions.getDestination)(),
       pending,
     });
     if (ok) {

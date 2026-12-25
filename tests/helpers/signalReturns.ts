@@ -3,11 +3,11 @@ import { vi } from 'vitest';
 
 import { answered, CHECK_AFTER_MS, noAnswer, watchSignal } from '@/lib/signal';
 
-/** The signal goes and is back, for a page already showing that it could not load. */
-export async function signalReturns(): Promise<void> {
+/** The signal goes and is back, for a page already showing that it could not load. `reads`: for a load that failed without a word. */
+export async function signalReturns({ reads = false } = {}): Promise<void> {
   const stop = watchSignal(async () => true);
   await act(async () => {
-    noAnswer();
+    noAnswer({ failedRead: reads });
     const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + CHECK_AFTER_MS);
     answered();
     now.mockRestore();

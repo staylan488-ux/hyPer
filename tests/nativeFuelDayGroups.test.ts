@@ -13,7 +13,7 @@ import * as keptMonths from '../native/src/lib/keptMonths';
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 
 type FuelModule = {
-  loadDayGroups: (key: string) => Promise<NutritionGroup[]>;
+  loadDayGroups: (key: string) => Promise<NutritionGroup[] | null>;
   suggestedGroup: (groups: NutritionGroup[], at?: Date) => NutritionGroup | null;
   useFuelStore: { getState: () => { copyToToday: (entries: unknown[], group: NutritionGroup | null) => Promise<boolean> }; setState: (state: object) => void };
   today: () => string;
@@ -89,7 +89,7 @@ describe("a day outside Fuel's loaded month", () => {
     fuel.useFuelStore.setState({ loadedMonth: '2020-01' });
 
     const groups = await fuel.loadDayGroups(key);
-    expect(groups.map((group) => group.label)).toEqual(['breakfast', 'lunch', 'dinner']);
+    expect(groups?.map((group) => group.label)).toEqual(['breakfast', 'lunch', 'dinner']);
     expect(ensureDefaultGroups).toHaveBeenCalledWith('user-a', key, []);
     // the next look at the day finds them there and makes nothing
     expect(await fuel.loadDayGroups(key)).toEqual(groups);
@@ -102,7 +102,7 @@ describe("a day outside Fuel's loaded month", () => {
     failOrder = true;
 
     const groups = await fuel.loadDayGroups(key);
-    expect(groups.map((group) => group.label)).toEqual(['breakfast', 'lunch', 'dinner']);
+    expect(groups?.map((group) => group.label)).toEqual(['breakfast', 'lunch', 'dinner']);
     expect(dayReads).toBe(2);
   });
 
