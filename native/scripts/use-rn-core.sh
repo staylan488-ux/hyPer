@@ -9,6 +9,10 @@
 # install removes the markers). A Debug build after a Release one can then fail
 # to link (undefined facebook::react::Sealable) or crash at launch (missing
 # hermes cdp symbols).
+#
+# When this script put these same frameworks in place and nothing has touched
+# them since, it leaves them alone: new dates on them make Xcode compile most of
+# the app again.
 set -euo pipefail
 
 config="${1:?usage: use-rn-core.sh Debug|Release}"
@@ -22,6 +26,23 @@ hermes_tarball="$(ls "$pods/hermes-engine-artifacts/" | grep -i -- "-$(echo "$co
 hermes_version="$(echo "$hermes_tarball" | sed -E 's/^hermes-ios-(.*)-(debug|release)\.tar\.gz$/\1/')"
 
 cd "$pods"
+# What is in place: the frameworks asked for, and every swap marker with its
+# date. A swap inside a build or a pod install rewrites or removes a marker, so
+# the record no longer matches even if the configuration does.
+stamp=".hyper-rn-core"
+in_place() {
+  [ -e React-Core-prebuilt/React.xcframework/Info.plist ] && [ -d hermes-engine/destroot ] || return 1
+  echo "$config $rn_version $hermes_tarball"
+  for marker in React-Core-prebuilt/.last_build_configuration hermes-engine/.last_build_configuration */artifacts/.last_build_configuration; do
+    [ ! -e "$marker" ] || echo "$marker $(cat "$marker") $(/usr/bin/stat -f '%Fm' "$marker")"
+  done
+}
+if [ -f "$stamp" ] && now="$(in_place)" && [ "$now" = "$(cat "$stamp")" ]; then
+  echo "$config frameworks are already in place."
+  exit 0
+fi
+rm -f "$stamp"
+
 # Mark the other configuration so each script really swaps.
 echo "$other" > React-Core-prebuilt/.last_build_configuration
 node "$rn/scripts/replace-rncore-version.js" -c "$config" -r "$rn_version" -p "$pods"
@@ -49,3 +70,4 @@ find React-Core-prebuilt/React.xcframework hermes-engine -exec touch {} +
 if [ "${#expo_modules[@]}" -gt 0 ]; then
   find "${expo_modules[@]}" -exec touch {} +
 fi
+in_place > "$stamp" || rm -f "$stamp"

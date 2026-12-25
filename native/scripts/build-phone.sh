@@ -58,7 +58,11 @@ bundle_id="$(cd "$NATIVE" && npx expo config --type public --json 2>/dev/null | 
 
 mkdir -p "$DD"
 "$NATIVE/scripts/use-rn-core.sh" Release > /dev/null
-rm -rf "$DD/Build/Products/Release-iphoneos/XCFrameworkIntermediates"
+# Xcode's copies of the frameworks stay good while the frameworks do.
+frameworks="$NATIVE/ios/Pods/.hyper-rn-core"
+if ! cmp -s "$frameworks" "$DD/frameworks-built"; then
+  rm -rf "$DD/Build/Products/Release-iphoneos/XCFrameworkIntermediates" "$DD/frameworks-built"
+fi
 echo "Building Release for the phone (log: $LOG)..."
 if ! (
   cd "$NATIVE/ios" &&
@@ -71,6 +75,7 @@ if ! (
   echo "Build failed; see $LOG."
   exit 1
 fi
+[ ! -f "$frameworks" ] || cp "$frameworks" "$DD/frameworks-built"
 
 APP="$DD/Build/Products/Release-iphoneos/hyPerNative.app"
 BUNDLE="$APP/main.jsbundle"
