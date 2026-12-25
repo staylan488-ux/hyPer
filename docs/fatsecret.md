@@ -12,6 +12,9 @@ never in this repository, a pull request, a chat or the app.
   app's own cleaned USDA list first, then packaged and restaurant food from
   FatSecret under "Brands". FatSecret is asked for brands only: its plain
   foods are USDA's, which the app already carries.
+  The phone keeps each account's last 50 answered searches for 30 days
+  (`src/lib/keptSearches.ts`), so the same words show their foods at once. A
+  phone that has not yet been told FatSecret is off still shows those.
 - **Barcodes.** The scanner asks FatSecret first, then USDA's branded records,
   then Open Food Facts.
 - Not used yet: autocomplete and food categories.
