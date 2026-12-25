@@ -228,9 +228,11 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       '~/components/WorkoutStage': {
         WorkoutStage: ({ children, editing, cancel, header }: Props) => createElement('div', null,
           header as ReactNode, children, editing ? createElement('button', { onClick: cancel as () => void }, 'Cancel') : null),
-        WorkingSet: ({ numbers, cue, extras, message, failed, log, ready }: Props) => createElement('div', null,
+        // Busy, its button still takes the press here, as Magic Tap does: the page has to refuse it.
+        WorkingSet: ({ line, numbers, cue, extras, message, failed, saving, log, ready }: Props) => createElement('div', { 'data-page': line },
           numbers as ReactNode, cue as ReactNode, extras as ReactNode, message as ReactNode,
-          createElement('button', { disabled: !ready, onClick: log as () => void }, failed ? 'Retry' : 'Log set')),
+          createElement('button', { disabled: !ready, 'aria-busy': Boolean(saving), onClick: log as () => void }, failed ? 'Retry' : 'Log set')),
+        FinishStage: () => 'Finish stage',
         EffortChoices: ({ choose }: { choose: (value: number) => void }) => createElement('button', { onClick: () => choose(8) }, '2 left'),
       },
       'expo-router': { router: { push }, Stack: { Screen } },
@@ -813,6 +815,10 @@ describe('logging a set before its save has landed', () => {
   const up = () => live.liveSessionModel()?.current?.set.id;
   const field = (label: string) => host.querySelector<HTMLElement>(`[data-field="${label}"]`)?.textContent;
   const resting = () => rest.useRestStore.getState().session;
+  /** The set the page shows, with its weight. */
+  const page = () => [host.querySelector<HTMLElement>('[data-page]')?.dataset.page, field('Weight in pounds')];
+  /** What a slow save holds the logged set's page for, before the next set comes up. */
+  const HOLD = 1_200;
   const row = (id: string) => realAppStore.getState().currentWorkout!.sets.find((entry) => entry.id === id)!;
 
   async function start(adaptive = true) {
@@ -874,7 +880,74 @@ describe('logging a set before its save has landed', () => {
     vi.useRealTimers();
   });
 
-  it('is on the next set at the tap, and rests only once the save lands, counted from the tap', async () => {
+  it('keeps a logged set up until its rest, so the next one never flashes by', async () => {
+    await start();
+    await type('Weight in pounds', '82.5');
+    const seen: unknown[] = [];
+    const stop = new MutationObserver(() => seen.push(...page()));
+    stop.observe(host, { subtree: true, childList: true, characterData: true, attributes: true });
+    await press('Log set');
+    expect(row('s1')).toMatchObject({ weight: 82.5, reps: 8, completed: true });
+    expect(page()).toEqual(['Set 1 of 3', '82.5']);
+    expect(button('Log set').getAttribute('aria-busy')).toBe('true');
+    await wait(HOLD - 100);
+    expect(page()).toEqual(['Set 1 of 3', '82.5']);
+    await answer(0, 'save');
+    stop.disconnect();
+    expect(host.textContent).toContain('Resting');
+    expect(seen).not.toContain('Set 2 of 3');
+    await act(async () => rest.stopRest());
+    expect(page()[0]).toBe('Set 2 of 3');
+    expect(button('Log set').getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('brings up the next set when the save is slow, and its numbers can be changed', async () => {
+    await start();
+    await press('Log set');
+    await wait(HOLD);
+    expect(page()[0]).toBe('Set 2 of 3');
+    await type('Weight in pounds', '95');
+    expect(field('Weight in pounds')).toBe('95');
+  });
+
+  it('never leaves a set that fails at once for want of a signal', async () => {
+    await start();
+    await type('Weight in pounds', '82.5');
+    await press('Log set');
+    await wait(1_000);
+    expect(page()).toEqual(['Set 1 of 3', '82.5']);
+    await answer(0, 'fail');
+    expect(page()).toEqual(['Set 1 of 3', '82.5']);
+    expect(button('Retry').getAttribute('aria-busy')).toBe('false');
+    expect(host.textContent).toContain('Not saved. Your numbers are kept.');
+    // Theirs to change again, and logged as changed.
+    await type('Weight in pounds', '85');
+    await press('Retry');
+    expect(writes[1]).toMatchObject({ id: 's1', values: { weight: 85, reps: 8 } });
+  });
+
+  it('keeps the set up now when an older save lands', async () => {
+    await start();
+    await press('Log set');
+    await wait(5_000);
+    await press('Log set');
+    await answer(0, 'save');
+    expect(page()[0]).toBe('Set 2 of 3');
+    await answer(1, 'save');
+    expect(host.textContent).toContain('Resting');
+  });
+
+  it('moves on at the tap when no rest follows the set', async () => {
+    const { currentWorkout } = realAppStore.getState();
+    // The last set planned: nothing is left to rest for.
+    realAppStore.setState({ currentWorkout: { ...currentWorkout!, sets: currentWorkout!.sets.slice(0, 1) } });
+    await start();
+    await press('Log set');
+    expect(host.querySelector('[data-page]')).toBeNull();
+    expect(host.textContent).toContain('Finish stage');
+  });
+
+  it('counts a set as logged at the tap, and rests only once the save lands, counted from the tap', async () => {
     await start();
     await press('Log set');
     expect(row('s1')).toMatchObject({ weight: 80, reps: 8, completed: true });
@@ -954,6 +1027,7 @@ describe('logging a set before its save has landed', () => {
   it('keeps the set being filled in when an earlier one fails, and saves that one from its notice', async () => {
     await start();
     await press('Log set');
+    await wait(HOLD);
     await type('Weight in pounds', '95');
     await answer(0, 'fail');
     expect(up()).toBe('s2');
@@ -985,6 +1059,7 @@ describe('logging a set before its save has landed', () => {
   it('starts no rest when an older set is saved after a later one was logged and rested', async () => {
     await start();
     await press('Log set');
+    await wait(HOLD);
     await type('Weight in pounds', '95');
     await answer(0, 'fail');
     await wait(60_000);
@@ -1019,6 +1094,7 @@ describe('logging a set before its save has landed', () => {
     await type('Weight in pounds', '95');
     await type('Reps', '8');
     await press('Log set');
+    await wait(HOLD);
     const figures = () => [field('Weight in pounds'), field('Reps')];
     // Taken from set 1: there is no target and no last time.
     expect([up(), ...figures()]).toEqual(['s2', '95', '8']);
@@ -1060,7 +1136,11 @@ describe('logging a set before its save has landed', () => {
     await wait(150);
     await press('Log set');
     expect(writes.map(({ id }) => id)).toEqual(['s1']);
+    // Still on the first one, as Magic Tap would find it.
     await wait(600);
+    await press('Log set');
+    expect(writes.map(({ id }) => id)).toEqual(['s1']);
+    await wait(HOLD);
     await press('Log set');
     expect(writes.map(({ id }) => id)).toEqual(['s1', 's2']);
   });

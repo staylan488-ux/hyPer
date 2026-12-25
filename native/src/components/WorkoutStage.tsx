@@ -250,7 +250,7 @@ export function WorkoutStage({ session, unsaved, header, list, resting, editing,
   );
 }
 
-export function WorkingSet({ first, name, line, spoken, open, numbers, cue, extras, message, failed, ready, log, editing }: {
+export function WorkingSet({ first, name, line, spoken, open, numbers, cue, extras, message, saving, failed, ready, log, editing }: {
   /** Nothing is logged yet: the lift is already on the page Start was on, so it stays put. */
   first?: boolean;
   name: string;
@@ -261,6 +261,7 @@ export function WorkingSet({ first, name, line, spoken, open, numbers, cue, extr
   cue: ReactNode;
   extras: ReactNode;
   message: ReactNode;
+  saving: boolean;
   failed: boolean;
   ready: boolean;
   log: () => void;
@@ -305,7 +306,7 @@ export function WorkingSet({ first, name, line, spoken, open, numbers, cue, extr
             onLayout={(event) => detailsHeight.set(event.nativeEvent.layout.height)}
             style={{ flexShrink: 0, alignItems: 'center', gap: 10, paddingTop: 18, paddingBottom: 12 }}>
             {message}
-            <MainAction title={failed ? 'Retry' : 'Log set'} tone="effort" disabled={!ready} onPress={log} />
+            <MainAction title={failed ? 'Retry' : 'Log set'} tone="effort" busy={saving} disabled={!ready} onPress={log} />
             <View style={[row, { justifyContent: 'center', flexWrap: 'wrap' }]}>{extras}</View>
             {cue}
           </Animated.View>
