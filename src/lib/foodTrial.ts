@@ -469,7 +469,8 @@ export async function analyzeFoodTrial(input: {
 
 type ServingFoodWithCalories = ServingFood & { calories?: number };
 
-const CALORIE_TARGET_PATTERN = /^(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k?cals?|calories?)$/;
+// Keep grouped thousands ("1,200 cal") distinct from a decimal comma ("125,5 cal").
+const CALORIE_TARGET_PATTERN = /^(?:(\d{1,3}(?:,\d{3})+(?:\.\d+)?)|(\d+(?:\.\d+|,\d{1,2})?|\.\d+))\s*(?:k?cals?|calories?)$/;
 const CALORIE_PREFIX_PATTERN = /^(?:(?:i\s+(?:ate|had|want|need|aim\s+for)|about|around|roughly|~)\s+)+/;
 
 /** Resolve a calorie target like "500 cal" or "500 kcal" locally from the food's calories per serving. */
@@ -479,7 +480,7 @@ export function resolveCaloriesLocally(food: ServingFoodWithCalories, text: stri
   const stripped = cleaned.replace(CALORIE_PREFIX_PATTERN, '').trim();
   const match = stripped.match(CALORIE_TARGET_PATTERN);
   if (!match) return null;
-  const quantity = Number(match[1].replace(/,/g, ''));
+  const quantity = Number(match[1] ? match[1].replace(/,/g, '') : match[2].replace(',', '.'));
   if (!Number.isFinite(quantity) || quantity <= 0) {
     return { status: 'clarification', message: 'Enter a calorie target greater than zero.' };
   }

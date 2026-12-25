@@ -342,6 +342,18 @@ describe('Gemini + independent web food pipeline', () => {
       return JSON.parse(data.slice(data.indexOf('\n') + 1)).sources as { sourceIndex: number; url: string }[];
     };
 
+    it('pays once for the same public search and keeps both items in the meal', async () => {
+      const products = [plan.products[0], { ...plan.products[0], product: ' samosas ' }];
+      const fetcher = researchFetch(meal([item, { ...item, productIndex: 1, quantity: 3 }]), { ...plan, products });
+      vi.stubGlobal('fetch', fetcher);
+      const progress = vi.fn();
+      const result = await analyzeMeal(input, 'g', 't', progress);
+      expect(fetcher.mock.calls.filter(([url]) => url === 'https://api.tavily.com/search')).toHaveLength(1);
+      expect(progress).toHaveBeenCalledWith({ step: 'search', products: ['Fixture samosas'] });
+      expect(result.usage.webResearch).toMatchObject({ searchRequests: 1, estimatedCredits: 1.4, reportedCredits: 1 });
+      expect(result.items.map(i => i.quantity)).toEqual([6, 3]);
+    });
+
     it('searches both products at once and keeps their order', async () => {
       let resolveFirst!: (response: Response) => void;
       const fetcher = vi.fn().mockResolvedValueOnce(json(envelope(twoPlan)))
