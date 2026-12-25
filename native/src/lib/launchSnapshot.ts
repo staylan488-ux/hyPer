@@ -152,6 +152,16 @@ function ownedValueOf<T>(body: unknown, userId: string, shaped: (value: Row) => 
   return { value: body.value as unknown as T };
 }
 
+/** Recent's logs, or null when there is nothing to show from them. */
+export function recentOf(body: unknown): RecentLog[] | null {
+  if (!isObject(body) || !Array.isArray(body.logs) || body.logs.length === 0) return null;
+  const shaped = body.logs.every((log) => isObject(log) && typeof log.food_id === 'string' && finite(log.servings)
+    && typeof log.date === 'string' && DAY_KEY.test(log.date)
+    && (log.food === null || (isObject(log.food) && typeof log.food.id === 'string' && typeof log.food.name === 'string'
+      && typeof log.food.serving_unit === 'string' && finite(log.food.serving_size) && isTotals(log.food))));
+  return shaped ? (body.logs as RecentLog[]) : null;
+}
+
 function isSeedHero(value: unknown): value is SeedHero {
   if (!isObject(value)) return false;
   if (value.kind === 'planned') return typeof value.dayId === 'string';
@@ -240,16 +250,6 @@ function monthOf(body: unknown, userId: string, now: Date, saved: TodayBody, cur
   if (!sameTotals(todayTotalsOf(logs, saved.dayKey), saved.totals)) return null;
   if (!sameTotals(todayTotalsOf(logs, current.dayKey), current.totals)) return null;
   return { month, dayKey: saved.dayKey, logs, groups: body.groups as unknown as NutritionGroup[] };
-}
-
-/** Recent's logs, or null when there is nothing to show from them. */
-export function recentOf(body: unknown): RecentLog[] | null {
-  if (!isObject(body) || !Array.isArray(body.logs) || body.logs.length === 0) return null;
-  const shaped = body.logs.every((log) => isObject(log) && typeof log.food_id === 'string' && finite(log.servings)
-    && typeof log.date === 'string' && DAY_KEY.test(log.date)
-    && (log.food === null || (isObject(log.food) && typeof log.food.id === 'string' && typeof log.food.name === 'string'
-      && typeof log.food.serving_unit === 'string' && finite(log.food.serving_size) && isTotals(log.food))));
-  return shaped ? (body.logs as RecentLog[]) : null;
 }
 
 /** The part of today's hero worth keeping for the next cold start the same day. */
