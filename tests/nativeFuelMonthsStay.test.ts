@@ -11,8 +11,17 @@ const server = vi.hoisted(() => ({
   held: false,
   delete: async (): Promise<boolean> => true,
   make: async () => {},
+  defaults: async (): Promise<unknown> => null,
+  session: async (): Promise<string | null> => 'u1',
 }));
-vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'u1' }));
+vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: () => server.session() }));
+vi.mock('@/lib/repeatEntries', async (original) => ({
+  ...(await original<typeof import('@/lib/repeatEntries')>()),
+  saveRepeatedEntries: async (_user: string, entries: { date: string }[], ids: string[]) => {
+    entries.forEach((entry, index) => server.rows.push({ ...row(ids[index], entry.date), ...entry }));
+    return { ok: true };
+  },
+}));
 vi.mock('@/lib/nutritionLogQueries', () => ({
   fetchNutritionLogsWithFoods: (_user: string, { from, to }: { from: string; to: string }) => {
     const rows = (server.rows as Row[]).filter((row) => row.date >= from && row.date <= to);
@@ -26,7 +35,7 @@ vi.mock('@/lib/nutritionLogQueries', () => ({
 }));
 vi.mock('@/lib/nutritionDay', async (original) => ({
   ...(await original<typeof import('@/lib/nutritionDay')>()),
-  ensureDefaultGroups: async () => null,
+  ensureDefaultGroups: () => server.defaults(),
   deleteNutritionEntry: () => server.delete(),
   createNutritionGroup: async (_user: string, date: string) => {
     await server.make();
@@ -40,7 +49,8 @@ vi.mock('@/lib/supabase', () => ({
     from: () => {
       const range = { from: '', to: '' };
       const query = {
-        select: () => query, eq: () => query,
+        select: () => query, eq: () => query, update: () => query,
+        maybeSingle: async () => ({ data: { id: 'changed' }, error: null }),
         gte: (_column: string, value: string) => { range.from = value; return query; },
         lte: (_column: string, value: string) => { range.to = value; return query; },
         order: async () => ({ data: server.groups.filter((group) => group.date >= range.from && group.date <= range.to), error: null }),
@@ -52,7 +62,7 @@ vi.mock('@/lib/supabase', () => ({
 
 import { invalidateAccountScope } from '@/lib/accountScope';
 import {
-  fuelMonthBeside, isFuelMonthFromCopy, isFuelMonthFromPhone, keptFuelLogs, prepareFuelMonth, resetFuel, restoreFuelCopy, useFuelStore,
+  fuelMonthBeside, isFuelMonthFromCopy, isFuelMonthFromPhone, keptFuelLogs, prepareFuelMonth, resetFuel, restoreFuelCopy, todayLogsInMatchingMeal, useFuelStore,
 } from '../native/src/lib/fuel';
 
 const flush = async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); };
@@ -74,6 +84,8 @@ beforeEach(async () => {
   server.held = false;
   server.delete = async () => true;
   server.make = async () => {};
+  server.defaults = async () => null;
+  server.session = async () => 'u1';
   resetFuel();
   await fuel().loadToday(TODAY);
   expect(shown()).toEqual({ month: '2026-12', ids: ['dec'], status: 'ready' });
@@ -242,6 +254,89 @@ describe('Fuel months already read', () => {
     expect(shown()).toEqual({ month: '2026-12', ids: ['dec'], status: 'ready' });
   });
 
+  it('does the same while the sign-in is still being renewed', async () => {
+    let renew!: (userId: string) => void;
+    const renewed = new Promise<string>((resolve) => { renew = resolve; });
+    server.session = () => renewed;
+    await go('2026-10-28');
+    expect(shown()).toMatchObject({ month: '2026-12', status: 'loading' });
+    await go(TODAY);
+    renew('u1');
+    await flush();
+    expect(shown()).toEqual({ month: '2026-12', ids: ['dec'], status: 'ready' });
+  });
+
+  it('says a month could not load when the sign-in ran out and could not be renewed', async () => {
+    server.session = async () => null;
+    await go('2026-10-28');
+    expect(shown()).toEqual({ month: '2026-12', ids: ['dec'], status: 'error' });
+    await go(TODAY);
+    expect(shown().ids).toEqual(['dec']);
+    server.session = async () => 'u1';
+    await go('2026-10-28');
+    expect(shown()).toEqual({ month: '2026-10', ids: ['oct'], status: 'ready' });
+  });
+
+  it('never shows today without the food just copied to it', async () => {
+    await go('2026-11-28');
+    server.held = true;
+    const copying = fuel().copyToToday(fuel().logs, null);
+    await flush();
+    expect(fuel().selected).toBe(TODAY);
+    expect(shown()).toMatchObject({ month: '2026-11', status: 'loading' });
+    await server.reads.at(-1)!.fail();
+    expect(await copying).toBe(true);
+    // Saved, and today says it could not load. A second copy knows it can't tell what today holds.
+    expect(shown().status).toBe('error');
+    expect(todayLogsInMatchingMeal(null)).toBeNull();
+    await go(TODAY);
+    await server.reads.at(-1)!.land();
+    expect(shown().ids).toHaveLength(2);
+  });
+
+  it('counts today from its newest read when something was logged elsewhere meanwhile', async () => {
+    await go('2026-11-28');
+    server.rows.push(row('elsewhere', TODAY, 300));
+    await fuel().loadToday(TODAY);
+    expect(fuel().todayTotals.calories).toBe(400);
+    server.held = true;
+    fuel().select(TODAY);
+    // The month kept from before would have made 400 less 100 nothing.
+    expect(shown().month).toBe('2026-11');
+    await flush();
+    await server.reads.at(-1)!.land();
+    server.held = false;
+    await fuel().deleteEntry('dec');
+    expect(fuel().todayTotals.calories).toBe(300);
+  });
+
+  it('keeps today’s month when its newest read found the same', async () => {
+    await go('2026-11-28');
+    await fuel().loadToday(TODAY);
+    server.held = true;
+    fuel().select(TODAY);
+    expect(shown()).toEqual({ month: '2026-12', ids: ['dec'], status: 'ready' });
+  });
+
+  it('keeps a month read back after a portion changed in it', async () => {
+    server.rows = (server.rows as Row[]).map((entry) => (entry.id === 'dec' ? { ...entry, servings: 2 } : entry));
+    expect(await fuel().changePortion(fuel().logs[0], 2)).toBe(true);
+    await flush();
+    await go('2026-11-28');
+    expect(keptFuelLogs('2026-12')?.map((log) => log.servings)).toEqual([2]);
+  });
+
+  it('stays on the month moved on to when the last one could not make its meals', async () => {
+    let answer!: (result: unknown) => void;
+    server.defaults = () => new Promise((resolve) => { answer = resolve; });
+    await go('2026-12-02');
+    server.defaults = async () => null;
+    await go('2026-11-28');
+    answer({ ok: false, inserted: false });
+    await flush();
+    expect(shown()).toEqual({ month: '2026-11', ids: ['nov'], status: 'ready' });
+  });
+
   it('keeps no month that is still the copy from another launch', async () => {
     resetFuel();
     server.held = true;
@@ -295,6 +390,11 @@ describe('Fuel months read ahead', () => {
     fuel().invalidateTotals();
     await ahead.land();
     expect(keptFuelLogs('2026-11')).toBeNull();
+    // Not again after every change, only once a few minutes have passed.
+    prepareFuelMonth('2026-11');
+    await flush();
+    expect(server.reads.at(-1)).toBe(ahead);
+    vi.setSystemTime(new Date(`${TODAY}T10:05:00`));
     prepareFuelMonth('2026-11');
     await flush();
     expect(server.reads.at(-1)).not.toBe(ahead);

@@ -130,6 +130,14 @@ const deletedEntries = new Map<string, Promise<boolean>>();
 // Undo's writes on their way, so a second Undo waits for the first instead of writing again.
 const restoringEntries = new Map<string, Promise<boolean>>();
 
+/** The same entries with the same amounts and figures, in any order. */
+function sameEntries(a: readonly FoodLog[], b: readonly FoodLog[]): boolean {
+  const written = (logs: readonly FoodLog[]) => logs
+    .map(({ id, food_id, servings, food }) => JSON.stringify([id, food_id, servings, food?.calories, food?.protein, food?.carbs, food?.fat]))
+    .sort().join();
+  return written(a) === written(b);
+}
+
 /** A month's entries and meal groups, or null when either could not be read. */
 async function readMonth(userId: string, month: string, expectedFoodIds?: string[]): Promise<{ logs: FoodLog[]; groups: NutritionGroup[] } | null> {
   const start = parseISO(`${month}-01`);
@@ -161,6 +169,8 @@ export const useFuelStore = create<FuelState>((set, get) => {
       set({ loadedMonth: month, logs: copy.logs.filter((log) => !deletedEntries.has(log.id)), groups: copy.groups, status: 'ready' });
     };
     show(kept.get(month));
+    // From here, so coming straight back is noticed even while the sign-in is being renewed.
+    if (loadedMonth && get().loadedMonth !== month) set({ status: 'loading' });
     void kept.coming(month)?.then(show);
   };
 
@@ -169,9 +179,15 @@ export const useFuelStore = create<FuelState>((set, get) => {
     const request = ++monthRequest;
     const movesBefore = entryMoves;
     const since = kept.now();
+    // A month already on screen keeps what it shows.
+    const notRead = () => set({ status: get().loadedMonth === month ? 'ready' : 'error' });
     if (get().loadedMonth !== month) turnTo(month, request);
     const userId = await getSessionUserId();
-    if (!userId || request !== monthRequest || !isCurrent()) return;
+    if (request !== monthRequest || !isCurrent()) return;
+    if (!userId) {
+      if (get().status === 'loading') notRead();
+      return;
+    }
     const { loadedMonth, logs: shown } = get();
     // A reload of the month on screen reads its foods alongside its logs.
     const expectedFoodIds = loadedMonth === month ? shown.map((log) => log.food_id) : undefined;
@@ -179,11 +195,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
     const read = await readMonth(userId, month, expectedFoodIds);
     if (request !== monthRequest || !isCurrent()) return;
     if (movesBefore !== entryMoves) return loadMonth(month);
-    if (!read) {
-      // a month already on screen keeps what it shows
-      set({ status: get().loadedMonth === month ? 'ready' : 'error' });
-      return;
-    }
+    if (!read) return notRead();
     const logs = read.logs.filter((log) => !deletedEntries.has(log.id));
     const { todayKey } = get();
     monthFromCopy = false;
@@ -224,6 +236,27 @@ export const useFuelStore = create<FuelState>((set, get) => {
       if (copy) void loadMonth(monthOf(get().selected));
     }
   };
+
+  /** Saves a portion and shows it. The month is read again by changePortion, once the change is counted. */
+  const savePortion = editsCopy(async (entry: FoodLog, servings: number) => {
+    if (!Number.isFinite(servings) || servings <= 0) return false;
+    const current = captureAccountScope();
+    const userId = await getSessionUserId();
+    if (!current() || !userId || userId !== entry.user_id) return false;
+    // Only the amount changes. A concurrent food substitution or portion
+    // edit should never silently apply yesterday's draft to a new serving.
+    const { data, error } = await supabase.from('nutrition_logs')
+      .update({ servings })
+      .eq('user_id', userId).eq('id', entry.id).eq('food_id', entry.food_id)
+      .eq('date', entry.date).eq('servings', entry.servings)
+      .select('id').maybeSingle();
+    if (!current() || error || !data) return false;
+    get().invalidateTotals();
+    set({ logs: get().logs.map((item) =>
+      item.id === entry.id && item.food_id === entry.food_id ? { ...item, servings } : item) });
+    syncTodayTotals();
+    return true;
+  });
 
   return {
     selected: today(),
@@ -312,6 +345,10 @@ export const useFuelStore = create<FuelState>((set, get) => {
         FOOD_COLUMNS,
       );
       if (!error && data && get().todayKey === key && isCurrent() && request === todayRequest) {
+        // Today changed elsewhere since its month was kept: an edit on that older
+        // list would count today without the change, so the month is read first.
+        const before = kept.get(monthOf(key))?.logs.filter((log) => log.date === key);
+        if (before && !sameEntries(before, data)) kept.drop(monthOf(key));
         set({ todayTotals: sumMacros(data.filter((log) => !deletedEntries.has(log.id))), todayLoadedForUserId: userId, todayLoadedKey: key, todayCopyKey: null, totalsNeedRefresh: false });
       }
     },
@@ -328,7 +365,8 @@ export const useFuelStore = create<FuelState>((set, get) => {
         if (!result) return;
         if (!result.ok) {
           if (!result.inserted) defaultsFailed.add(key);
-          await loadMonth(monthOf(key));
+          // Only while it is still the month to show: this would bring it back over the one chosen since.
+          if (monthOf(get().selected) === monthOf(key)) await loadMonth(monthOf(key));
           return;
         }
         if (get().loadedMonth === monthOf(key)) set({ groups: mergeGroups(get().groups, result.groups) });
@@ -393,26 +431,11 @@ export const useFuelStore = create<FuelState>((set, get) => {
       return restoring;
     }),
 
-    changePortion: editsCopy(async (entry: FoodLog, servings: number) => {
-      if (!Number.isFinite(servings) || servings <= 0) return false;
-      const current = captureAccountScope();
-      const userId = await getSessionUserId();
-      if (!current() || !userId || userId !== entry.user_id) return false;
-      // Only the amount changes. A concurrent food substitution or portion
-      // edit should never silently apply yesterday's draft to a new serving.
-      const { data, error } = await supabase.from('nutrition_logs')
-        .update({ servings })
-        .eq('user_id', userId).eq('id', entry.id).eq('food_id', entry.food_id)
-        .eq('date', entry.date).eq('servings', entry.servings)
-        .select('id').maybeSingle();
-      if (!current() || error || !data) return false;
-      get().invalidateTotals();
-      set({ logs: get().logs.map((item) =>
-        item.id === entry.id && item.food_id === entry.food_id ? { ...item, servings } : item) });
-      syncTodayTotals();
-      void get().refresh().catch(() => {});
-      return true;
-    }),
+    changePortion: async (entry, servings) => {
+      const changed = await savePortion(entry, servings);
+      if (changed) void get().refresh().catch(() => {});
+      return changed;
+    },
 
     moveEntry: editsCopy(async (id: string, groupId: string | null) => {
       // a dropped connection reports a failure instead of nothing at all
@@ -450,6 +473,8 @@ export const useFuelStore = create<FuelState>((set, get) => {
         saved = await saveRepeatedEntries(userId, buildRepeatedEntries(copied, key, null), ids).catch(() => ({ ok: false as const, code: null }));
       }
       if (!saved.ok) return false;
+      // Counted before today shows, or a month kept from before the copy would show without it.
+      edits += 1;
       copyIds.delete(retryKey);
       get().select(key);
       await get().refreshAfterWrite();

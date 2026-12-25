@@ -4,6 +4,9 @@ import { getAccountScopeGeneration } from '@/lib/accountScope';
 
 // Half a year back and forth. A month of food or training is a few hundred rows.
 const KEPT_MONTHS = 6;
+// Each change made here ends what was read ahead. Reading it all again after every
+// one would cost more than the wait it saves.
+const AHEAD_EVERY_MS = 5 * 60_000;
 
 /**
  * `stamp` counts what the app itself has changed. A month is good only while
@@ -14,6 +17,7 @@ const KEPT_MONTHS = 6;
 export function createKeptMonths<T>(stamp: () => string) {
   const months = new Map<string, { at: string; value: T }>();
   const ahead = new Map<string, { at: string; read: Promise<T | null> }>();
+  const lastAhead = new Map<string, number>();
 
   /** Now, to pass to `keep` for a read that starts here. */
   const now = () => `${getAccountScopeGeneration()}:${stamp()}`;
@@ -38,16 +42,19 @@ export function createKeptMonths<T>(stamp: () => string) {
     clear: () => {
       months.clear();
       ahead.clear();
+      lastAhead.clear();
     },
-    /** Reads a month quietly before it is asked for. A failed read is only a month not kept. */
+    /** Reads a month quietly before it is asked for, once in a few minutes. A failed read is only a month not kept. */
     prepare: (month: string, read: () => Promise<T | null>) => {
       const at = now();
-      if (get(month) || ahead.get(month)?.at === at) return;
+      if (get(month) || ahead.get(month)?.at === at || Date.now() - (lastAhead.get(month) ?? -AHEAD_EVERY_MS) < AHEAD_EVERY_MS) return;
+      lastAhead.set(month, Date.now());
       const entry = {
         at,
         read: read().catch(() => null).then((value) => {
           if (ahead.get(month) === entry) ahead.delete(month);
           if (value) keep(month, value, at);
+          else lastAhead.delete(month);
           return get(month);
         }),
       };

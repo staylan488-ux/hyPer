@@ -31,6 +31,7 @@ type History = {
   resetHistory: () => void;
   loadHistoryMonth: (month?: Date) => Promise<void>;
   prepareHistoryNeighbours: (month: Date) => void;
+  markChanged: (...ids: string[]) => void;
   selectHistoryDay: (date: Date) => void;
   showWorkoutInHistory: (workoutId: string, date: Date) => void;
   followToday: (now?: Date) => boolean;
@@ -612,6 +613,36 @@ describe('months already read', () => {
     hold();
     void history.loadHistoryMonth(DEC);
     expect(state()).toMatchObject({ ids: [], loading: true });
+  });
+
+  it('waits for a run just saved on its own page, which the kept month lacks', () => {
+    hold();
+    history.markChanged('run');
+    history.selectHistoryDay(new Date(2026, 11, 20));
+    expect(state()).toMatchObject({ month: '2026-12', ids: [], loading: true });
+  });
+
+  it('reads the months beside again only after a few minutes, however many changes were made', async () => {
+    monthRead.mockClear();
+    monthRead.mockResolvedValue(rows('beside'));
+    for (let edit = 0; edit < 4; edit += 1) {
+      history.markChanged('dec');
+      history.prepareHistoryNeighbours(DEC);
+      await flush();
+    }
+    expect(monthRead.mock.calls).toEqual([[NOV]]);
+    vi.setSystemTime(new Date('2026-12-20T10:05:00'));
+    history.prepareHistoryNeighbours(DEC);
+    expect(monthRead).toHaveBeenCalledTimes(2);
+  });
+
+  it('tries the month beside again at once after a failed read', async () => {
+    monthRead.mockClear();
+    monthRead.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(rows('oct'));
+    history.prepareHistoryNeighbours(NOV);
+    await flush();
+    history.prepareHistoryNeighbours(NOV);
+    expect(monthRead).toHaveBeenCalledTimes(2);
   });
 
   it('is not kept when it was read before a change', async () => {

@@ -96,7 +96,8 @@ function note(ids: string[], gone: boolean) {
   changeSeq += 1;
   ids.forEach((id) => changes.set(id, { seq: changeSeq, gone }));
 }
-const markChanged = (...ids: string[]) => note(ids, false);
+/** Also for what another page saved (a finished run), which no month read before it has. */
+export const markChanged = (...ids: string[]) => note(ids, false);
 const markGone = (...ids: string[]) => note(ids, true);
 const changedSince = (id: string, since: number) => (changes.get(id)?.seq ?? 0) > since;
 

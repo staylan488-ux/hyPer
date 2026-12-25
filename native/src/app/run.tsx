@@ -57,7 +57,7 @@ import { closeRun, RunTopBar } from '~/components/RunTopBar';
 import { Section } from '~/components/Section';
 import { announce, speak, spokenClock, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
-import { loadHistoryMonth, selectHistoryDay } from '~/lib/history';
+import { loadHistoryMonth, markChanged, selectHistoryDay } from '~/lib/history';
 import { holdRunLinks } from '~/lib/launchLink';
 import { useRunSetup, type RunSetup, type RunTracker, type SourceChoice } from '~/lib/runSetup';
 import { space, useBlanc } from '~/theme/blanc';
@@ -696,6 +696,7 @@ function Finished({ run, tracker }: { run: FinishedRun; tracker: RunTracker }) {
     // Train shows again without reading, so read that month here.
     const savedDay = getActivitySessionDateKey(saved);
     const runDay = savedDay ? parseISO(savedDay) : new Date(run.startedAtMs);
+    markChanged(saved.id);
     selectHistoryDay(runDay);
     void loadHistoryMonth(startOfMonth(runDay));
     router.dismiss();
