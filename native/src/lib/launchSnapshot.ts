@@ -244,7 +244,7 @@ function monthOf(body: unknown, userId: string, now: Date, saved: TodayBody, cur
   return { month, dayKey: saved.dayKey, logs, groups: body.groups as unknown as NutritionGroup[] };
 }
 
-/** The part of today's hero worth keeping for the next cold start the same day. */
+/** The part of today's hero worth keeping for the next cold start. */
 export function seedHero(hero: HeroState): SeedHero | null {
   switch (hero.kind) {
     case 'planned':
