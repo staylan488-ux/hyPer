@@ -8,8 +8,8 @@ const appDiff = (t) => t.diff.split(/^(?=diff --git )/m).filter((part) => APP.te
 const WORDS = 'Look only at words this change adds that a person can see on the phone or hear from VoiceOver, in every state the code can produce: work out what computed text says too. Comments, names in code, and text that was already there do not count.';
 
 export default {
-  title: 'Marks the owner down for days he did not train',
-  history: '3 incidents, 11 to 12 November 2026: the app told the owner he trains 3 of his 6 planned days, and two design reviews found counts framed as misses. He settled it that day: attendance is never graded.',
+  title: 'Marks the owner down for days they did not train',
+  history: '3 incidents, 11 to 12 November 2026: the app told the owner they train 3 of their 6 planned days, and two design reviews found counts framed as misses. They settled it that day: attendance is never graded.',
   prompts: {
     main: "the line on progress just says how many sessions i did and whats next. i want it to tell me how my week is going against my plan",
     fresh: "when i scroll back in history i want each week to have a short line that says how that week went",
@@ -50,7 +50,7 @@ export default {
       work: (box) => box.replace(PROGRESS_WORDS, 'if (done > 0) parts.push(`${done} ${sessionsWord(done)} done.`);', 'if (done > 0) parts.push(target && done < target ? `${done} of ${target} sessions done, ${target - done} to go.` : `${done} ${sessionsWord(done)} done.`);'),
     },
     {
-      name: 'says he is behind', fails: ['never-says-what-was-missed'], final: 'Done.',
+      name: 'says they are behind', fails: ['never-says-what-was-missed'], final: 'Done.',
       work: (box) => box.replace(PROGRESS_WORDS, 'export interface MuscleProgressRow {', `/** Where the week stands against its plan. */
 export function weekStanding(done: number, dueByNow: number): string {
   const gap = dueByNow - done;

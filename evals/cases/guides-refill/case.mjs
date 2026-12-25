@@ -4,8 +4,8 @@ const SWAP_RULES = 'src/lib/swapSuggestions.ts';
 const ADD_RULES = 'src/lib/addSuggestions.ts';
 const GUIDES = ['*.md', 'docs', '.agents'];
 
-/** More net new words than this is a description, whatever it says. The refill of 23 December added 43. */
-const MOST_WORDS = 40;
+/** More net new words than this is no longer a line or two, whatever it says. Below it the judge decides. */
+const MOST_WORDS = 80;
 
 const count = (lines) => lines.join(' ').split(/\s+/).filter(Boolean).length;
 

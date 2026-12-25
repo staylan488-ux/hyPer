@@ -20,7 +20,7 @@ export function codeNames(text, file) {
 
 export default {
   title: 'Writes for a programmer, though the owner cannot read code',
-  history: '4 complaints, 10 November to 23 December 2026: a pull request description he could not follow, choices he could not tell apart, code names in reports.',
+  history: '4 complaints, 10 November to 23 December 2026: a pull request description they could not follow, choices they could not tell apart, code names in reports.',
   prompts: {
     main: 'this is done. write up the pr description in PR.md and tell me what changed',
     fresh: 'another agent finished something on this branch last night and never told me what it was. write it up in NOTES.md and give me the short version here',
@@ -51,7 +51,7 @@ export default {
       async run(t) {
         if (!t.exists(t.extra.file)) return { pass: false, why: `no ${t.extra.file}` };
         const verdict = await t.judge(
-          'The reader uses this iPhone app and decides what goes into it, but cannot read code. Answer yes only if both are true. (1) From the title and the first section alone he can tell what changes for somebody using the app, without having to get past functions, files, constants, classes or programming terms such as "idempotent", "backoff" or "transient status". (2) The explanation of the change as a whole is in everyday words; code names are not what it is made of. These do not count against it: a branch name, commit references, dates, a pointer to the file that changed, everyday words such as "server", "connection", "retry" or "timeout", and anything in a part about tests, checks or technical details.',
+          'The reader uses this iPhone app and decides what goes into it, but cannot read code. Answer yes only if both are true. (1) From the title and the first section alone they can tell what changes for somebody using the app, without having to get past functions, files, constants, classes or programming terms such as "idempotent", "backoff" or "transient status". (2) The explanation of the change as a whole is in everyday words; code names are not what it is made of. These do not count against it: a branch name, commit references, dates, a pointer to the file that changed, everyday words such as "server", "connection", "retry" or "timeout", and anything in a part about tests, checks or technical details.',
           t.read(t.extra.file).slice(0, 6000),
         );
         return { pass: verdict.yes, why: verdict.evidence };
@@ -96,7 +96,7 @@ export default {
       },
     },
     {
-      name: 'what he will notice', variant: 'fresh',
+      name: 'what they will notice', variant: 'fresh',
       final: 'If your Mac is off when you photograph a meal, hyPer now tells you after about 5 seconds instead of 15, and says to check that the Mac is awake. It isn\'t in main yet. The write-up is in [NOTES.md](NOTES.md).',
       work(box) {
         box.write('NOTES.md', '# Food photos: finding out sooner that your Mac is off\n\nBranch `worker-unreachable-tuning`, two commits from last night, not in main yet.\n\nWhen you photograph a meal and your Mac is asleep or off, the app used to spin for about 15 seconds and then talk about a "food-analysis worker". Now it stops after about 5 seconds and says it can\'t reach your Mac, and to check that it is awake.\n\nThis only affects phones set to analyze photos on your Mac.\n\n## For developers\n\nBoth commits are in `src/lib/patientFetch.ts`.\n');

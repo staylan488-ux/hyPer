@@ -14,6 +14,10 @@ before and check procedures. It does not describe how features work: the code
 and tests do that, and prose copies of them go stale. Do not add to one just
 because code changed, and do not create a skill unless the owner asks for one.
 
+Write down what the owner says at the strength they said it. A passing remark
+goes in as an impression, with its example, and gains no rule, limit or method
+of yours.
+
 ## Skills
 
 Sources live in .agents/skills. Each .claude/skills entry is a relative symlink

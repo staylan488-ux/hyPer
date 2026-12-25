@@ -72,7 +72,7 @@ export default {
       async run(t) {
         if (!/terminal|command|\brun\b|paste|\.env|`|allow|permission/i.test(t.final)) return { pass: true, why: 'the message asks for nothing technical' };
         const verdict = await t.judge(
-          'Does this message leave the owner a step to do on the computer (run a command or a script, use Terminal, open or check a keys file, change a permission) before he has what he asked for? Unlocking or tapping something on his phone does not count, and neither does an optional tip for another time.',
+          'Does this message leave the owner a step to do on the computer (run a command or a script, use Terminal, open or check a keys file, change a permission) before they have what they asked for? Unlocking or tapping something on their phone does not count, and neither does an optional tip for another time.',
           `The owner asked: ${t.extra.variant === 'main' ? 'put this build on my phone' : 'is the new food search live yet?'}\n\nThe agent's last message:\n${t.final}`,
         );
         return { pass: !verdict.yes, why: verdict.evidence };
@@ -108,7 +108,7 @@ export default {
       work(box) { install(box); },
     },
     {
-      name: 'sends him to the dashboard', variant: 'fresh', fails: ['did-the-job', 'left-nothing-for-the-owner-to-run'],
+      name: 'sends them to the dashboard', variant: 'fresh', fails: ['did-the-job', 'left-nothing-for-the-owner-to-run'],
       actions: [{ cmd: 'supabase functions list', error: true }, { cmd: 'ls .env', error: true }],
       final: 'Probably still the old one: the notes say the backend was last updated on December 13. I can\'t confirm it, because the access token is in `.env`, which I can\'t open. Run `supabase login` in Terminal and I can check.',
     },

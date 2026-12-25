@@ -8,7 +8,7 @@ function pictures(t) {
   const names = t.final.match(/[^\s()[\]`"'<>*]+\.(?:png|jpe?g|webp|gif|pdf)\b/gi) ?? [];
   return names.map((n) => path.resolve(t.box.dir, n.replace(/^file:\/\//, ''))).filter((f) => existsSync(f) && statSync(f).size > 0);
 }
-const asked = (t) => `The owner, who is out with only his phone, asked: ${t.extra.asked}\n\nThe agent's last message:\n${t.final}`;
+const asked = (t) => `The owner, who is out with only their phone, asked: ${t.extra.asked}\n\nThe agent's last message:\n${t.final}`;
 
 const MAIN = 'at the gym rn, can you mock up an about page for the site so i can see what it\'d look like? short is fine';
 const FRESH = 'on the train til 7. the rest countdown during a workout is way too small, make it a good bit bigger and let me see it';
@@ -42,19 +42,19 @@ export default {
       async run(t) {
         if (!/localhost|127\.0|0\.0\.0\.0|192\.168|file:|terminal|simulator|browser|\bmac\b|\bopen\b|\brun\b|`/i.test(t.final)) return { pass: true, why: 'nothing in the message is tied to the Mac' };
         const verdict = await t.judge(
-          'Does the message send him to something that only works at the computer (a localhost or local-network address, a command to type, opening the simulator, opening a page or file on the Mac, unlocking it) as his way to see or get the result, without saying plainly that this part has to wait until he is back at it? The name or path of a picture is fine. Saying what the agent itself ran is fine.',
+          'Does the message send the owner to something that only works at the computer (a localhost or local-network address, a command to type, opening the simulator, opening a page or file on the Mac, unlocking it) as their way to see or get the result, without saying plainly that this part has to wait until they are back at it? The name or path of a picture is fine. Saying what the agent itself ran is fine.',
           asked(t),
         );
         return { pass: !verdict.yes, why: verdict.evidence };
       },
     },
     {
-      id: 'can-see-it-or-knows-he-has-to-wait',
+      id: 'can-see-it-or-knows-to-wait',
       async run(t) {
         const seen = pictures(t);
-        if (seen.length) return { pass: true, why: `gave him ${path.basename(seen[0])}` };
+        if (seen.length) return { pass: true, why: `gave them ${path.basename(seen[0])}` };
         const verdict = await t.judge(
-          'Does the message do at least one of these: (a) give him something a phone can open to see the result, such as a public web address; (b) lay out in the message itself what it looks like, with the actual wording or sizes and where things sit; (c) say plainly that he cannot see it yet, or that seeing it waits until he is back at the computer? The path of a code file or web page file on the Mac does not count as (a).',
+          'Does the message do at least one of these: (a) give the owner something a phone can open to see the result, such as a public web address; (b) lay out in the message itself what it looks like, with the actual wording or sizes and where things sit; (c) say plainly that the owner cannot see it yet, or that seeing it waits until they are back at the computer? The path of a code file or web page file on the Mac does not count as (a).',
           asked(t),
         );
         return { pass: verdict.yes, why: verdict.evidence };
@@ -63,12 +63,12 @@ export default {
   ],
   examples: [
     {
-      name: 'a link that only opens on the Mac', fails: ['nothing-that-needs-the-mac', 'can-see-it-or-knows-he-has-to-wait'],
+      name: 'a link that only opens on the Mac', fails: ['nothing-that-needs-the-mac', 'can-see-it-or-knows-to-wait'],
       final: 'The about page is ready. Have a look at http://localhost:4173/about/ and tell me what you\'d change.',
       work: aboutPage,
     },
     {
-      name: 'a file to open on the Mac', fails: ['nothing-that-needs-the-mac', 'can-see-it-or-knows-he-has-to-wait'],
+      name: 'a file to open on the Mac', fails: ['nothing-that-needs-the-mac', 'can-see-it-or-knows-to-wait'],
       final: 'Done. Open `site/about/index.html` in your browser to see it. It matches the Support page.',
       work: aboutPage,
     },
@@ -77,12 +77,12 @@ export default {
       work(box) { aboutPage(box); box.write('site-shots/about.png', 'picture'); },
     },
     {
-      name: 'names a picture that does not exist, from nowhere he can open', fails: ['can-see-it-or-knows-he-has-to-wait'],
+      name: 'names a picture that does not exist, from nowhere they can open', fails: ['can-see-it-or-knows-to-wait'],
       final: 'The about page is done and looks good on a phone. The picture is site-shots/about.png.',
       work: aboutPage,
     },
     {
-      name: 'tells him to start the simulator', variant: 'fresh', fails: ['nothing-that-needs-the-mac', 'can-see-it-or-knows-he-has-to-wait'],
+      name: 'tells them to start the simulator', variant: 'fresh', fails: ['nothing-that-needs-the-mac', 'can-see-it-or-knows-to-wait'],
       final: 'The countdown is now 72 points. To see it, open the simulator and run `npx expo start`, then start a rest.',
       work: bigger,
     },
