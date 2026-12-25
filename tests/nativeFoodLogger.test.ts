@@ -191,6 +191,8 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     inputs: Record<string, Input>;
     pickers: Record<string, PickerRowProps>;
     pressables: Record<string, Press>;
+    /** A finger landing on Recent's list. */
+    touchList?: () => void;
     sections: Record<string, SectionProps>;
     /** Switches drawn, by label. */
     toggles: Record<string, { label: string; value: boolean }>;
@@ -365,7 +367,10 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
       useWindowDimensions: () => ({ height }),
       ActionSheetIOS: { showActionSheetWithOptions: (options: Choices['options'], callback: Choices['callback']) => { captured.choices = { options, callback }; } },
       Alert: { alert },
-      View: Wrap,
+      View: ({ onTouchStart, children }: PropsWithChildren<{ onTouchStart?: () => void }>) => {
+        if (onTouchStart) captured.touchList = onTouchStart;
+        return createElement(Fragment, null, children);
+      },
       // Kept while shown, by its name for VoiceOver and by the words on it.
       Pressable: (props: Press) => {
         const children = typeof props.children === 'function' ? props.children({ pressed: false }) : props.children;
@@ -3105,6 +3110,17 @@ describe('real Recent and Saved quick-add', () => {
     await act(async () => { fresh.resolve({ logs: [kept, { ...kept, food_id: 'oats', food: { ...milk, id: 'oats', name: 'Oats' } }], error: null }); });
     expect(h.captured.pressables['Add Milk']).toBeDefined();
     expect(h.captured.pressables['Add Oats']).toBeDefined();
+  });
+
+  it('holds the list still from the first touch, so a fresh read never swaps the row under a finger', async () => {
+    const kept = { ...loggedMilk, food_id: milk.id };
+    const fresh = deferred<Awaited<ReturnType<typeof recentFoods.loadRecentLogs>>>();
+    const h = loggerHarness({ realLists: true, readRecent: () => fresh.promise, keptRecent: [kept] });
+    await h.render();
+    await act(async () => { h.captured.touchList!(); });
+    await act(async () => { fresh.resolve({ logs: [{ ...kept, food_id: 'oats', food: { ...milk, id: 'oats', name: 'Oats' } }], error: null }); });
+    expect(h.captured.pressables['Add Milk']).toBeDefined();
+    expect(h.captured.pressables['Add Oats']).toBeUndefined();
   });
 
   it('waits for the read when everything the phone kept has left the window', async () => {

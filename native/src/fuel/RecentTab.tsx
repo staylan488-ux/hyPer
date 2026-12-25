@@ -137,7 +137,8 @@ export function RecentTab({ userId, opening, shortlist }: { userId: string; open
   // The first list shows at once; fresh data swaps it without motion; a hidden food slides away.
   const list = (
     <LayoutAnimationConfig key={version} skipEntering skipExiting>
-      <View>
+      {/* A finger on the list, to scroll or to tap +, holds it as it is: a fresh read never swaps the row under it. */}
+      <View onTouchStart={foods.length > 0 ? settle : undefined}>
         {/* The figures' column goes unlabelled, as in Fuel's lists; VoiceOver says calories on each row. */}
         {foods.length > 0 ? (
           <Label style={{ marginTop: suggested ? 7 : 14, overflow: 'hidden' }} exiting={blockExit} layout={rowLayout}>

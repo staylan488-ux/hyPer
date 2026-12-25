@@ -40,6 +40,14 @@ export function subscribeRecentCache(listener: () => void): () => void {
   };
 }
 
+const writeRevision = () => useFuelStore.getState().writeRevision;
+
+/** Keeps what a read brought, and reads once more when food was logged, changed or deleted while it ran. */
+function keepRead(userId: string, logs: RecentLog[], revision: number) {
+  keep({ userId, logs, at: Date.now() });
+  if (writeRevision() !== revision && useAuthStore.getState().user?.id === userId) refreshSoon(userId);
+}
+
 const reading = new Map<string, Promise<void>>();
 /**
  * Reads the window again unless the kept copy is younger than `maxAgeMs`; one
@@ -50,9 +58,10 @@ export function loadRecentCache(userId: string, maxAgeMs = 0): Promise<void> {
   if (kept && Date.now() - kept.at < maxAgeMs) return Promise.resolve();
   const running = reading.get(userId);
   if (running) return running;
+  const revision = writeRevision();
   const read = loadRecentLogs(userId)
     .then(({ logs }) => {
-      if (logs && useAuthStore.getState().user?.id === userId) keep({ userId, logs, at: Date.now() });
+      if (logs && useAuthStore.getState().user?.id === userId) keepRead(userId, logs, revision);
     })
     .catch(() => {})
     .finally(() => {
@@ -73,14 +82,16 @@ useAuthStore.subscribe((state) => {
 // writeRevision rather than `logs` array identity avoids refetching on month
 // switches, pull-to-refresh, or unrelated store updates.
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-useFuelStore.subscribe((state, previous) => {
-  if (!cache || !state.writeRevision || state.writeRevision === previous.writeRevision) return;
+function refreshSoon(userId: string) {
   if (refreshTimer) clearTimeout(refreshTimer);
-  const { userId } = cache;
   refreshTimer = setTimeout(() => {
     refreshTimer = null;
     void loadRecentCache(userId);
   }, 1500);
+}
+useFuelStore.subscribe((state, previous) => {
+  if (!cache || !state.writeRevision || state.writeRevision === previous.writeRevision) return;
+  refreshSoon(cache.userId);
 });
 
 /** Same entries and food snapshots: the rows and quick-add both use the food. */
@@ -116,6 +127,7 @@ export function useRecentLogs(userId: string) {
 
   useEffect(() => {
     let current = true;
+    const revision = writeRevision();
     setFailed(false);
     void loadRecentLogs(userId)
       .catch((error: unknown) => ({ logs: null, error }))
@@ -125,7 +137,7 @@ export function useRecentLogs(userId: string) {
           setFailed(true);
           return;
         }
-        keep({ userId, logs: result.logs, at: Date.now() });
+        keepRead(userId, result.logs, revision);
         if (shown.current && (settled.current || sameLogs(shown.current, result.logs))) return;
         shown.current = result.logs;
         setLogs(result.logs);
