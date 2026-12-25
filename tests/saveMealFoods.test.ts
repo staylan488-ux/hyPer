@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as zustand from 'zustand';
 
+import { invalidateAccountScope } from '@/lib/accountScope';
+import * as pendingIds from '@/lib/pendingEntryId';
 import { buildEntryPayload } from '@/lib/saveNutritionEntry';
 import { mealFoodsUnconfirmed, saveMealFoods, type MealFood } from '@/lib/saveMealFoods';
 import type { Food, NutritionGroup } from '@/types';
+import type { executeQuickAddAll as ExecuteQuickAddAll } from '../native/src/fuel/useQuickAdd';
+import { loadNativeModule } from './helpers/loadNativeModule';
 
 // An AI estimate, a photo plate or Close the gap's picks, logged together:
 // every food row in one request, then every diary entry in one. The database
@@ -222,4 +227,71 @@ it('logs nothing to either account when the account changes during the save', as
 it('says what is not known, what is kept, and that a retry is safe', () => {
   expect(mealFoodsUnconfirmed(plate(1))).toBe('Couldn’t confirm Food 0 was logged. It’s still here, and trying again won’t log it twice.');
   expect(mealFoodsUnconfirmed(plate(5))).toBe('Couldn’t confirm these 5 foods were logged. They’re all still here, and trying again won’t log any twice.');
+});
+
+describe('Log all in Close the gap, left while its answer is out', () => {
+  type Log = Row & { servings: number };
+  const picks = ['yogurt', 'eggs', 'whey'].map((id) => ({
+    key: id, food: { ...estimate(id), id, user_id: 'user-1', source: 'custom' as const }, servings: 1, source: 'manual',
+  }));
+  const fuel = zustand.create(() => ({ logs: [] as Log[], refreshAfterWrite: async () => {} }));
+  const { executeQuickAddAll } = loadNativeModule<{ executeQuickAddAll: typeof ExecuteQuickAddAll }>('fuel/useQuickAdd.ts', {
+    '@/lib/foodPersistence': {}, '@/lib/mealComposition': {}, '@/lib/saveNutritionEntry': {},
+    '@/lib/pendingEntryId': pendingIds, '@/lib/saveMealFoods': { saveMealFoods },
+    '~/lib/accessibility': { announce: () => {} }, '~/lib/foodLogger': {}, '~/lib/haptics': { haptics: {} },
+    '~/lib/fuel': { useFuelStore: fuel }, './context': {}, './quickAddStore': { quickAddStore: zustand.create(() => ({})) },
+  });
+  const logAll = () => {
+    const pending = new Map(), added = new Map();
+    return executeQuickAddAll({
+      picks,
+      storage: {
+        getPending: (key) => pending.get(key), setPending: (key, value) => pending.set(key, value), deletePending: (key) => pending.delete(key),
+        getAdded: (key) => added.get(key), setAdded: (key, value) => added.set(key, value), deleteAdded: (key) => added.delete(key),
+        setState: () => {},
+      } as Parameters<typeof ExecuteQuickAddAll>[0]['storage'],
+      resolveInitial: async () => ({ when: tonight, groups: [dinner] }),
+    });
+  };
+  /** The first save lands but its answer is lost; `meanwhile` is what happens before the second try. */
+  const whileOut = (meanwhile: () => void) => {
+    let first = true;
+    db.fault = (request) => {
+      if (request !== 'save nutrition_logs' || !first) return null;
+      first = false;
+      db.afterRequest = () => { db.afterRequest = () => {}; meanwhile(); };
+      return 'answer lost';
+    };
+  };
+  const readFuel = () => fuel.setState({ logs: structuredClone(entries()) as Log[] });
+
+  beforeEach(() => {
+    fuel.setState({ logs: [] });
+    db.tables.foods = picks.map(({ food }) => ({ ...food }) as unknown as Row);
+  });
+
+  it('leaves a food deleted, and a portion changed, as the person left them', async () => {
+    whileOut(() => {
+      readFuel();
+      db.tables.nutrition_logs = entries().filter(({ food_id }) => food_id !== 'eggs');
+      entries().find(({ food_id }) => food_id === 'whey')!.servings = 3;
+      readFuel();
+    });
+    await expect(logAll()).resolves.toBe(true);
+    expect(entries().map(({ food_id, servings }) => [food_id, servings])).toEqual([['yogurt', 1], ['whey', 3]]);
+    expect(db.requests.filter((request) => request === 'save nutrition_logs')).toHaveLength(1);
+  });
+
+  it('sends them again when Fuel has not shown them, and doubles none', async () => {
+    whileOut(() => {});
+    await expect(logAll()).resolves.toBe(true);
+    expect(entries()).toHaveLength(3);
+    expect(db.requests.filter((request) => request === 'save nutrition_logs')).toHaveLength(2);
+  });
+
+  it('is not sent again once the account has changed', async () => {
+    whileOut(() => { db.user = 'user-2'; invalidateAccountScope(); });
+    await expect(logAll()).resolves.toBe(false);
+    expect(db.requests.filter((request) => request === 'save nutrition_logs')).toHaveLength(1);
+  });
 });

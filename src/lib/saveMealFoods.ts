@@ -2,6 +2,7 @@
 // gap's picks): their food rows in one request, then their diary entries in
 // one, so five foods wait as long as one. Food rows go first, because the
 // database refuses an entry whose food it does not have.
+import { captureAccountScope } from '@/lib/accountScope';
 import { ensureFoodRow } from '@/lib/foodPersistence';
 import { buildEntryPayload, persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { runSaveWithRetry } from '@/lib/saveWorkoutSet';
@@ -21,11 +22,17 @@ export type MealFood = {
   source: string;
 };
 
+/** A diary entry as it is written, under its food's id. */
+export type MealEntry = ReturnType<typeof buildEntryPayload> & { id: string };
+
+/** Sends a write, and once more after a dropped connection; never for another account. */
+type Send = typeof runSaveWithRetry;
+
 /** A food with no row yet, by the ids ensureFoodRow reads as temporary. */
 const isNewFood = ({ food }: MealFood) =>
   (food.source === 'custom' || food.source === 'saved_meal' || food.source === 'manual_entry') && (!food.id || food.id.startsWith('photo-'));
 
-async function saveNewFoods(userId: string, foods: readonly MealFood[]): Promise<void> {
+async function saveNewFoods(userId: string, foods: readonly MealFood[], send: Send): Promise<void> {
   if (foods.length === 0) return;
   const rows = foods.map(({ id, food }) => ({
     id,
@@ -40,18 +47,18 @@ async function saveNewFoods(userId: string, foods: readonly MealFood[]): Promise
     serving_unit: food.serving_unit || 'serving',
     description: food.description || null,
   }));
-  const { error } = await runSaveWithRetry((signal) => supabase.from('foods').upsert(rows, { onConflict: 'id' }).abortSignal(signal));
+  const { error } = await send((signal) => supabase.from('foods').upsert(rows, { onConflict: 'id' }).abortSignal(signal));
   if (error) throw error;
 }
 
 /** Each food's row id, in order. A food that already has a row, or belongs to a provider, keeps to ensureFoodRow. */
-async function ensureFoodRows(userId: string, foods: readonly MealFood[]): Promise<string[]> {
+async function ensureFoodRows(userId: string, foods: readonly MealFood[], send: Send): Promise<string[]> {
   // The same food twice in one meal is looked up, or made, once.
   const known = new Map<string, Promise<string | null>>();
   for (const item of foods) if (!isNewFood(item) && !known.has(item.food.id)) known.set(item.food.id, ensureFoodRow(item.food));
   const [ids] = await Promise.all([
     Promise.all(foods.map((item) => (isNewFood(item) ? item.id : known.get(item.food.id)))),
-    saveNewFoods(userId, foods.filter(isNewFood)),
+    saveNewFoods(userId, foods.filter(isNewFood), send),
   ]);
   return ids.map((id) => {
     if (!id) throw new Error('Could not save a food.');
@@ -63,7 +70,7 @@ async function ensureFoodRows(userId: string, foods: readonly MealFood[]): Promi
  * Logs the foods to one time and meal, all of them or none. False when that
  * was not confirmed; the same foods can then be sent again, edited or not.
  */
-export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [] }: {
+export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [], watch }: {
   foods: readonly MealFood[];
   when: { date: Date; time: string; groupId: string | null };
   groups: readonly NutritionGroup[];
@@ -71,18 +78,25 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
   editingId?: string;
   /** Entry ids of earlier tries that were not confirmed: one no longer among the foods is taken out of the diary. */
   unconfirmed?: Iterable<string>;
+  /** For a save the person can leave: whether its entries have been seen saved, so changes made to them since are not written over. */
+  watch?: (entries: readonly MealEntry[]) => { seen: () => boolean; stop: () => void };
 }): Promise<boolean> {
+  const isAccountCurrent = captureAccountScope();
+  const send: Send = (request) => runSaveWithRetry((signal) => {
+    if (!isAccountCurrent()) throw new Error('The account changed during the save.');
+    return request(signal);
+  });
   try {
     if (editingId && foods.length !== 1) throw new Error('An entry is replaced by one food.');
     const userId = await getSessionUserId();
     if (!userId) throw new Error('No user found');
-    const foodIds = await ensureFoodRows(userId, foods);
+    const foodIds = await ensureFoodRows(userId, foods, send);
     if (await getSessionUserId() !== userId) throw new Error('The account changed during the save.');
 
     const kept = new Set(foods.map(({ id }) => id));
     const removed = [...unconfirmed].filter((id) => !kept.has(id));
     if (removed.length > 0) {
-      const { error } = await runSaveWithRetry((signal) => supabase.from('nutrition_logs').delete().eq('user_id', userId).in('id', removed).abortSignal(signal));
+      const { error } = await send((signal) => supabase.from('nutrition_logs').delete().eq('user_id', userId).in('id', removed).abortSignal(signal));
       if (error) throw error;
     }
 
@@ -94,8 +108,18 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
         return;
       }
       const rows = entries.map((entry, index) => ({ id: foods[index].id, user_id: userId, ...entry }));
-      const { error } = await runSaveWithRetry((signal) => supabase.from('nutrition_logs').upsert(rows, { onConflict: 'id' }).abortSignal(signal));
-      if (error) throw error;
+      const watched = watch?.(rows);
+      let tries = 0;
+      try {
+        const { error } = await send<{ error: unknown; status: number }>((signal) => {
+          tries += 1;
+          if (tries > 1 && watched?.seen()) return Promise.resolve({ error: null, status: 201 });
+          return supabase.from('nutrition_logs').upsert(rows, { onConflict: 'id' }).abortSignal(signal);
+        });
+        if (error) throw error;
+      } finally {
+        watched?.stop();
+      }
     };
     const group = groups.find((candidate) => candidate.id === when.groupId) ?? null;
     try {

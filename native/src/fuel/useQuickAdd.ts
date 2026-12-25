@@ -5,12 +5,12 @@ import { useCallback } from 'react';
 import { ensureFoodRow } from '@/lib/foodPersistence';
 import { createMealIngredient, type MealIngredient } from '@/lib/mealComposition';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
-import { saveMealFoods } from '@/lib/saveMealFoods';
+import { saveMealFoods, type MealEntry } from '@/lib/saveMealFoods';
 import { chosenFoodLogSource } from '@/lib/saveNutritionEntry';
 import type { Food } from '@/types';
 import { announce } from '~/lib/accessibility';
 import { saveFoodEntry, type When } from '~/lib/foodLogger';
-import { useFuelStore } from '~/lib/fuel';
+import { useFuelStore, type FoodLog } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 
 import { useLoggerActions, useLoggerDestination, useLoggerState } from './context';
@@ -191,6 +191,29 @@ export async function executeQuickAdd({
   return true;
 }
 
+/**
+ * Watches Fuel for foods being logged together. Close the gap can be left
+ * mid-save, and a read can show them before the save is answered: from then on
+ * the person may change or delete one, which a second try would undo. They are
+ * saved all or none, so all of them seen means the save is in.
+ */
+function watchForEntries(entries: readonly MealEntry[]) {
+  const unseen = new Map(entries.map((entry) => [entry.id, entry]));
+  const look = ({ logs }: { logs: FoodLog[] }) => {
+    if (unseen.size === 0) return;
+    for (const log of logs) {
+      const entry = unseen.get(log.id);
+      if (entry && log.food_id === entry.food_id
+        && Number(log.servings) === entry.servings
+        && log.date === entry.date
+        && (log.group_id ?? null) === entry.group_id
+        && log.logged_at != null && Date.parse(log.logged_at) === Date.parse(entry.logged_at)) unseen.delete(log.id);
+    }
+  };
+  look(useFuelStore.getState());
+  return { seen: () => unseen.size === 0, stop: useFuelStore.subscribe(look) };
+}
+
 /** A food to log with others at once, by its quick-add key. */
 export type QuickAddPick = { key: string; food: Food; servings: number; source: string };
 
@@ -241,6 +264,7 @@ export async function executeQuickAddAll({
       foods: together.map(({ pick, attempt }) => ({ id: attempt.pending.take(), food: pick.food, servings: pick.servings, source: pick.source })),
       when,
       groups: together[0].attempt.groups,
+      watch: watchForEntries,
     });
     for (const { pick, attempt } of together) {
       attempt.inFlight = false;
