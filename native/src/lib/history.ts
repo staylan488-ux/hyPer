@@ -284,21 +284,45 @@ async function refreshWorkout(workoutId: string, syncCompletion: boolean) {
   if (completionError) throw completionError;
 }
 
+/** The edited workout as the server now has it. */
+type Shown = (workout: HistoryWorkout) => HistoryWorkout;
+
+/** Finished for good: an edit never un-finishes a workout, so it has nothing to sync. */
+function isFinished(workoutId: string): boolean {
+  const workout = useHistoryStore.getState().workouts.find((item) => item.id === workoutId);
+  return Boolean(workout?.completed && Number.isFinite(Date.parse(workout.completed_at ?? '')));
+}
+
 /**
  * Runs an edit to a past workout. Never rejects: false means it did not save.
  * The workout is reloaded either way, so the screen shows what the server
  * holds even after a partial failure. This week's volume follows the edit.
+ *
+ * An edit that returns what it saved shows at once, and on a finished workout
+ * answers then too, with the reload behind it. The next edit still waits for
+ * that reload.
  */
-export function editPastWorkout(workoutId: string, mutate: () => Promise<void>): Promise<boolean> {
+export function editPastWorkout(workoutId: string, mutate: () => Promise<Shown | void>): Promise<boolean> {
   const isCurrent = captureAccountScope();
-  return enqueue(workoutId, async () => {
-    if (!isCurrent()) return false;
-    const saved = await runWorkoutEdit(mutate, async (syncCompletion) => {
-      if (isCurrent()) await refreshWorkout(workoutId, syncCompletion);
+  return new Promise((resolve) => {
+    const edit = enqueue(workoutId, async () => {
+      if (!isCurrent()) return false;
+      const saved = await runWorkoutEdit(async () => {
+        const shown = await mutate();
+        if (!shown || !isCurrent()) return;
+        markChanged(workoutId);
+        useHistoryStore.setState((state) => ({
+          workouts: state.workouts.map((item) => (item.id === workoutId ? withoutRemoving(shown(item)) : item)),
+        }));
+        if (isFinished(workoutId)) resolve(true);
+      }, async (syncCompletion) => {
+        if (isCurrent()) await refreshWorkout(workoutId, syncCompletion && !isFinished(workoutId));
+      });
+      if (!isCurrent()) return false;
+      void useAppStore.getState().calculateWeeklyVolume();
+      return saved;
     });
-    if (!isCurrent()) return false;
-    void useAppStore.getState().calculateWeeklyVolume();
-    return saved;
+    void edit.then(resolve, () => resolve(false));
   });
 }
 
@@ -362,6 +386,8 @@ export async function removePastMovement(workoutId: string, exerciseId: string):
     if (!isCurrent()) return;
     removed = true;
     notifyRemoved();
+    // It is off the screen already.
+    return (workout) => workout;
   });
   if (!isCurrent()) return false;
   // If sets were deleted on the server before a follow-up plan save failed, the reload confirms the movement is gone.
@@ -396,11 +422,7 @@ export function savePastNote(workoutId: string, exerciseId: string, text: string
     else delete notes[exerciseId];
     const serialized = serializeWorkoutNotes(notes, parsed.legacyNote);
     await useAppStore.getState().updateWorkoutNotes(workoutId, serialized);
-    // Shown at once, even when the reload after it fails.
-    markChanged(workoutId);
-    useHistoryStore.setState((state) => ({
-      workouts: state.workouts.map((entry) => (entry.id === workoutId ? { ...entry, notes: serialized } : entry)),
-    }));
+    return (entry) => ({ ...entry, notes: serialized });
   });
 }
 

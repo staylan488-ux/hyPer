@@ -13,6 +13,7 @@ const reads = vi.hoisted(() => ({
   moveEntry: vi.fn(),
   deleteGroup: vi.fn(),
   saveRepeated: vi.fn(),
+  moveDay: vi.fn(),
 }));
 vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => reads.user }));
 vi.mock('@/lib/nutritionLogQueries', () => ({ fetchNutritionLogsWithFoods: reads.food }));
@@ -22,6 +23,7 @@ vi.mock('@/lib/nutritionDay', async (original) => ({
   deleteNutritionEntry: reads.deleteEntry,
   restoreNutritionEntry: reads.restoreEntry,
   moveEntryToGroup: reads.moveEntry,
+  moveEntryToPreviousDay: reads.moveDay,
   deleteNutritionGroup: reads.deleteGroup,
 }));
 vi.mock('@/lib/repeatEntries', async (original) => ({
@@ -58,6 +60,7 @@ import {
   todayTotalsShown,
   useFuelStore,
 } from '../native/src/lib/fuel';
+import { invalidateAccountScope } from '@/lib/accountScope';
 import type { NutritionGroup } from '@/types';
 
 const DAY = '2026-11-04';
@@ -98,6 +101,7 @@ beforeEach(() => {
   reads.moveEntry.mockReset().mockResolvedValue({ group_id: 't-lunch', sort_order: 1, meal_type: 'lunch' });
   reads.deleteGroup.mockReset().mockResolvedValue(true);
   reads.saveRepeated.mockReset().mockResolvedValue({ ok: true });
+  reads.moveDay.mockReset();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -416,6 +420,118 @@ describe('while Fuel shows the copy', () => {
     const rows = reads.saveRepeated.mock.calls[0][1] as { group_id: string | null; date: string }[];
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ group_id: 'server-lunch', date: DAY });
+  });
+});
+
+describe('a copy to today and a move to yesterday', () => {
+  const month = () => copyMonth();
+  const read = async (logs: FoodLog[], groups: NutritionGroup[]) => {
+    reads.monthGroups = { data: groups, error: null };
+    reads.food.mockResolvedValue({ data: logs, error: null });
+    await useFuelStore.getState().loadToday(DAY);
+  };
+  /** The read after a save, held until it is released. */
+  const holdRead = () => {
+    const held = deferred<{ data: FoodLog[]; error: null }>();
+    reads.food.mockReset().mockReturnValue(held.promise);
+    return held;
+  };
+  const on = (date: string) => useFuelStore.getState().logs.filter((entry) => entry.date === date);
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+  const isWaiting = async (write: Promise<boolean>) => {
+    let done = false;
+    void write.then(() => { done = true; });
+    await settle();
+    return !done;
+  };
+
+  it('shows the copied food and today’s new total once it is saved, then what the read brings', async () => {
+    await read(month().logs, month().groups);
+    const later = holdRead();
+    const [lunch] = on('2026-11-03');
+    expect(await useFuelStore.getState().copyToToday([lunch], yesterdayLunch)).toBe(true);
+
+    expect(on(DAY)).toHaveLength(3);
+    const [, , ids] = reads.saveRepeated.mock.calls[0] as [string, unknown, string[]];
+    expect(on(DAY).at(-1)).toMatchObject({ id: ids[0], user_id: USER, food_id: 'food-y', group_id: 't-lunch', food: lunch.food });
+    expect(useFuelStore.getState().todayTotals.calories).toBe(1500);
+    expect(on('2026-11-03')).toEqual([lunch]);
+
+    later.resolve({ data: month().logs.slice(0, 1), error: null });
+    await settle();
+    expect(on(DAY).map((entry) => entry.id)).toEqual(['a']);
+  });
+
+  it('shows the copy unassigned when today’s meal was deleted on another device', async () => {
+    await read(month().logs, month().groups);
+    holdRead();
+    const [lunch] = on('2026-11-03');
+    reads.saveRepeated.mockResolvedValueOnce({ ok: false, code: '23503' });
+    expect(await useFuelStore.getState().copyToToday([lunch], yesterdayLunch)).toBe(true);
+    expect(on(DAY)).toHaveLength(3);
+    expect(on(DAY).at(-1)).toMatchObject({ group_id: null });
+  });
+
+  it('waits for the read when the copy’s meal or month is not on screen', async () => {
+    await read(month().logs, month().groups);
+    const [lunch] = on('2026-11-03');
+    useFuelStore.setState({ loadedMonth: '2026-10', logs: [], groups: [], selected: '2026-10-31' });
+    reads.dayGroups = { data: [todayLunch], error: null };
+    const later = holdRead();
+    const copy = useFuelStore.getState().copyToToday([lunch], yesterdayLunch);
+    expect(await isWaiting(copy)).toBe(true);
+    later.resolve({ data: month().logs, error: null });
+    expect(await copy).toBe(true);
+  });
+
+  it('shows nothing in the next account when it is signed out during the save', async () => {
+    await read(month().logs, month().groups);
+    const [lunch] = on('2026-11-03');
+    reads.saveRepeated.mockImplementation(async () => { invalidateAccountScope(); return { ok: true }; });
+    reads.food.mockClear();
+    await useFuelStore.getState().copyToToday([lunch], yesterdayLunch);
+    expect(on(DAY)).toHaveLength(2);
+    expect(reads.food).not.toHaveBeenCalled();
+  });
+
+  it('moves the food to yesterday on screen once it is saved', async () => {
+    await read(month().logs, month().groups);
+    holdRead();
+    reads.moveDay.mockResolvedValue({ date: '2026-11-03', logged_at: '2026-11-03T12:30:00' });
+    expect(await useFuelStore.getState().moveEntryToYesterday('b')).toBe(true);
+    expect(on(DAY).map((entry) => entry.id)).toEqual(['a']);
+    expect(on('2026-11-03').find((entry) => entry.id === 'b')).toMatchObject({ logged_at: '2026-11-03T12:30:00', servings: 1 });
+    expect(useFuelStore.getState().todayTotals.calories).toBe(500);
+  });
+
+  it('keeps a portion changed while the move was saving', async () => {
+    await read(month().logs, month().groups);
+    holdRead();
+    reads.moveDay.mockImplementation(async () => {
+      useFuelStore.setState((state) => ({ logs: state.logs.map((entry) => (entry.id === 'b' ? { ...entry, servings: 3 } : entry)) }));
+      return { date: '2026-11-03', logged_at: null };
+    });
+    await useFuelStore.getState().moveEntryToYesterday('b');
+    expect(on('2026-11-03').find((entry) => entry.id === 'b')).toMatchObject({ servings: 3 });
+  });
+
+  it('waits for the read to move a food whose meal is not on screen', async () => {
+    await read(month().logs, [yesterdayLunch]);
+    const later = holdRead();
+    reads.moveDay.mockResolvedValue({ date: '2026-11-03', logged_at: null });
+    const move = useFuelStore.getState().moveEntryToYesterday('a');
+    expect(await isWaiting(move)).toBe(true);
+    later.resolve({ data: [], error: null });
+    expect(await move).toBe(true);
+  });
+
+  it('leaves the food where it is when the move does not save', async () => {
+    await read(month().logs, month().groups);
+    reads.food.mockClear();
+    reads.moveDay.mockResolvedValue(null);
+    expect(await useFuelStore.getState().moveEntryToYesterday('b')).toBe(false);
+    expect(on(DAY).map((entry) => entry.id)).toEqual(['a', 'b']);
+    expect(reads.food).not.toHaveBeenCalled();
   });
 });
 
