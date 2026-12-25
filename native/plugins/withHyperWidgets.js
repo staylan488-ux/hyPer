@@ -320,3 +320,5 @@ const withWidgetTarget = (config) =>
 
 module.exports = (config) => withAppFiles(withWidgetTarget(withWidgetFiles(withLiveActivities(config))));
 module.exports.addMissingWidgetFiles = addMissingWidgetFiles;
+// For scripts/sim-app.mjs: an edit to one of these needs a new prebuild.
+module.exports.copiedFiles = [...new Set([...SHARED_FILES, ...APP_FILES])];

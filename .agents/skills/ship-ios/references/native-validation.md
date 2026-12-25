@@ -4,6 +4,8 @@
 committed. The [blanc-native checks](../../blanc-native/SKILL.md#checks) cover
 simulator runs, launch arguments and phone builds.
 
+- For the simulator, `native/scripts/sim-app.mjs <udid>` does the next two steps
+  itself, and only when they are needed.
 - Prebuild again with `--clean` after changing app.json, app.config.js, a config
   plugin, the widget target's files or a native module's files, and when
   switching between the test app and the released app (`HYPER_APP=release`).
