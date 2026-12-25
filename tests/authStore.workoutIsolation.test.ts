@@ -98,12 +98,13 @@ it('saves sets while a preference lookup triggered by session refresh is still p
   let save: Promise<void> | undefined;
   try {
     await vi.waitFor(() => expect(userLookupPending).toBe(true));
-    save = useAppStore.getState().logSet('set-1', 185, 8, 8.5);
-    await vi.waitFor(() => {
-      expect(useAppStore.getState().currentWorkout?.sets[0]).toMatchObject({
-        weight: 185, reps: 8, rpe: 8.5, completed: true,
-      });
-    }, { timeout: 1_000, interval: 10 });
+    // The set shows as logged at once, so wait for the save itself.
+    let saved = false;
+    save = useAppStore.getState().logSet('set-1', 185, 8, 8.5).then(() => { saved = true; });
+    await vi.waitFor(() => expect(saved).toBe(true), { timeout: 1_000, interval: 10 });
+    expect(useAppStore.getState().currentWorkout?.sets[0]).toMatchObject({
+      weight: 185, reps: 8, rpe: 8.5, completed: true,
+    });
     // The save completed without releasing or timing out the unrelated lookup.
     expect(userLookupPending).toBe(true);
     const patches = backend.fetch.mock.calls.filter(([url, init]) =>

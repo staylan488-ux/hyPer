@@ -1,7 +1,7 @@
 import { router, Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { differenceInCalendarWeeks, parseISO } from 'date-fns';
-import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { Alert, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { Pressable as KeyPress } from 'react-native-gesture-handler';
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller';
@@ -11,10 +11,12 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
+import { captureAccountScope } from '@/lib/accountScope';
 import { heldMovement, moveMovementBlock, movementBlocks } from '@/lib/movementOrder';
 import { quickStartLine, visibleTemplateItems } from '@/lib/programSummary';
 import { previousSetTarget, type PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import { isBarbellMovement, offersWarmup } from '@/lib/warmupPlates';
+import { hasPendingSetSaves } from '@/lib/workoutFinish';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import { BlancText } from '~/components/BlancText';
@@ -46,7 +48,7 @@ import { restSecondsFor, startRest, stopRest, useRestStore } from '~/lib/rest';
 import { liveSessionModel, useFocusStore, usePreviousHistory, usePreviousNotes, usePreviousStarts, usePreviousTargets, useSessionModel, useStartSession, type SessionModel } from '~/lib/session';
 import { afterLoggedSet } from '~/lib/sessionModel';
 import { chooseRpe, effortChip, isBodyweight, parseNumber, setNumbers, useEffortScaleStore } from '~/lib/setEntry';
-import { suggestedDraft, type SetDraft } from '~/lib/setDraft';
+import { suggestedDraft, unsavedDraft, type SetDraft } from '~/lib/setDraft';
 import { FIRST_TIME, firstTimeHint, isLastSet, sessionTargets, setTargetFor, targetFigures, targetLabel, targetLine, targetMoment, type SessionTargets } from '~/lib/setTargets';
 import { useFinishedToday, useTodayPlan } from '~/lib/today';
 import { useWeekFitLookup } from '~/lib/weekFit';
@@ -60,6 +62,7 @@ import { NextDay, PlanLinks, StartDay } from '~/components/StartDay';
 import { TrainMasthead, TrainingHeader } from '~/components/TrainingChrome';
 import { EffortChoices, FinishStage, WORKING_HEIGHT, WorkingSet, WorkoutStage } from '~/components/WorkoutStage';
 import { WorkoutNumbers, type SetField } from '~/components/WorkoutNumbers';
+import { SetSaveNotice } from '~/components/SetSaveNotice';
 import { SkipAction } from '~/components/SkipAction';
 import { WorkoutDay } from '~/components/WorkoutDay';
 import { RestBreak, toggleRest, type SetMoment } from '~/components/RestBreak';
@@ -70,7 +73,7 @@ type Movement = SessionModel['movements'][number];
 type Draft = SetDraft;
 type SetDrafts = Record<string, Draft | undefined>;
 const draftKey = (set: Current['set']) => `${set.exercise_id}:${set.id}`;
-/** The last saved set, when it reached its target or, with no target, beat last time. */
+/** The last logged set, when it reached its target or, with no target, beat last time. */
 type Beat = SetMoment & { key: number; movement: string; setNumber: number; mark: 'up' | 'check'; fresh: boolean };
 /** Imperative controls exposed by CurrentSetCard so KeyBar and Magic Tap never couple keystrokes to LiveWorkout. */
 type SetCardHandle = {
@@ -89,8 +92,10 @@ function addMovement() {
   router.push({ pathname: '/swap', params: { mode: 'add' } });
 }
 
-/** How long "Target hit" or "Beat last time" holds in the card after the set saves. */
+/** How long "Target hit" or "Beat last time" holds in the card after the set is logged. */
 const BEAT_MOMENT_MS = 4000;
+/** The card is on the next set at once, so the second touch of a double tap must not log that one too. */
+const DOUBLE_TAP_MS = 600;
 /** How long Undo stays after a skip, as in the program editor. */
 const UNDO_MS = 5000;
 /** With VoiceOver, which takes a few swipes to reach the bar at the foot. */
@@ -235,7 +240,6 @@ function LiveWorkout({ session }: { session: SessionModel }) {
 
   const [editing, setEditing] = useState<'weight' | 'reps' | null>(null);
   const [list, setList] = useState(false);
-  const [logging, setLogging] = useState(false);
   const timer = useRestStore((state) => adaptive && state.session?.workoutId === session.workoutId && state.session.status !== 'completed' ? state.session : null);
   const lastRest = useLeaving(({ page }) => (page?.session.workoutId === session.workoutId ? page.rest : null));
   const rest = timer ?? lastRest;
@@ -256,7 +260,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
       scroll.current?.scrollTo({ y: Math.max(folded, scrollOffset.get() + overlap), animated: true });
     });
   }, [scrollOffset]);
-  // The last saved set, when it reached its target or, with no target, beat
+  // The last logged set, when it reached its target or, with no target, beat
   // last time. Its line borrows the figures' empty caption for a moment,
   // and stays on "All sets logged".
   const [beat, setBeat] = useState<Beat | null>(null);
@@ -421,6 +425,41 @@ function LiveWorkout({ session }: { session: SessionModel }) {
     [workoutId, dayName, barTitle, closing, c.ink, flexible, finish, finishOnCard],
   );
 
+  // Sets that were logged and are not on the server: still saving after a
+  // couple of seconds, or failed. A failed one is unlogged again, so it comes
+  // back up with its numbers and Retry; one the person has already moved on
+  // from is named in a notice instead.
+  const unsaved = useAppStore((state) => state.unsavedSets);
+  const loggedUnsaved = session.movements.flatMap((movement) => movement.sets.flatMap((set, index) => {
+    const failed = unsaved[set.id]?.failed;
+    // A failed one that reads as logged reached the server after all.
+    return failed === undefined || failed === set.completed ? [] : [{ movement, set, failed, name: `${movement.name}, set ${index + 1}` }];
+  }));
+  const onCard = !list && !(adaptive && rest) ? current : null;
+  const notSaved = loggedUnsaved.filter(({ set, failed }) => failed && set.id !== onCard?.set.id);
+  const slow = loggedUnsaved.filter(({ failed }) => !failed).at(-1);
+  useAnnounce(slow ? `Still saving ${slow.name}` : null);
+  const logSet = useAppStore((state) => state.logSet);
+  const retrySaves = () => notSaved.forEach(({ set, name }) => {
+    const key = draftKey(set);
+    const bodyweight = isBodyweight(set.exercise);
+    const draft = drafts.getState()[key] ?? unsavedDraft(unsaved[set.id]!, bodyweight);
+    const { weight, reps } = setNumbers(draft.weight, draft.reps, bodyweight);
+    // Its numbers were changed since and are not complete: finish them on its card.
+    if (weight === null || reps === null) return chooseMovement(set.exercise_id);
+    void succeeds(() => logSet(set.id, weight, Math.round(reps), draft.rpe ?? undefined)).then((saved) => {
+      if (saved) {
+        drafts.setState({ [key]: undefined });
+        haptics.success();
+      } else haptics.error();
+      announce(saved ? `${name} saved` : `${name} not saved. Your numbers are kept; try again.`);
+    });
+  });
+  const saveNotice = (
+    // On the set page, the last set's own line says it is still saving.
+    <SetSaveNotice saving={slow && !(adaptive && onCard) ? slow.name : null} failed={notSaved.map(({ name }) => name)} retry={retrySaves} />
+  );
+
   const editor = current ? (
     <CurrentSetCard
       ref={setCardRef}
@@ -439,7 +478,6 @@ function LiveWorkout({ session }: { session: SessionModel }) {
       onEditingChange={setEditing}
       onSkip={skip}
       editing={editing}
-      onLogging={setLogging}
     />
   ) : null;
   const movements = !adaptive && session.movements.length > 0 ? (
@@ -475,29 +513,33 @@ function LiveWorkout({ session }: { session: SessionModel }) {
     };
     // The figures the set up now opens with, for the rest before it and the day's list.
     const opening = (rest || list) && current
-      ? drafts.getState()[draftKey(current.set)] ?? suggestedDraft(current, previous, targets, isBodyweight(current.set.exercise))
+      ? drafts.getState()[draftKey(current.set)] ?? suggestedDraft(current, previous, targets, isBodyweight(current.set.exercise), unsaved[current.set.id])
       : null;
     const next = opening ? formatSet(parseNumber(opening.weight), parseNumber(opening.reps)) : '';
     const savedMoment = beat ? <BeatLine key={beat.key} text={beat.text} mark={beat.mark} /> : null;
     return (
       <>
         <Stack.Screen options={{ title: dayName, headerShown: false }} />
-        <View style={{ flex: 1 }} pointerEvents={closing || logging ? 'none' : 'auto'} accessibilityElementsHidden={closing}>
+        <View style={{ flex: 1 }} pointerEvents={closing ? 'none' : 'auto'} accessibilityElementsHidden={closing}>
           <WorkoutStage
             session={session}
             list={list}
             resting={!!rest}
             header={
-              <TrainingHeader
-                session={session}
-                list={list}
-                rest={rest}
-                showList={showList}
-                back={() => setList(false)}
-                finish={finishOnCard && !list && !rest ? undefined : finish}
-                rename={() => renameWorkout(workoutId, dayName)}
-              />
+              <>
+                <TrainingHeader
+                  session={session}
+                  list={list}
+                  rest={rest}
+                  showList={showList}
+                  back={() => setList(false)}
+                  finish={finishOnCard && !list && !rest ? undefined : finish}
+                  rename={() => renameWorkout(workoutId, dayName)}
+                />
+                {saveNotice}
+              </>
             }
+            unsaved={unsaved}
             showList={showList}
             editing={editing}
             magic={magicLog}
@@ -577,6 +619,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
           )}
           <LiveClock startedAt={session.startedAt} variant="secondary" />
         </View>
+        {saveNotice}
 
         {editor ?? (session.movements.length === 0 ? (
           // A flexible session starts empty and is built as it goes.
@@ -625,7 +668,6 @@ function LiveWorkout({ session }: { session: SessionModel }) {
  */
 function CurrentSetCard({
   editing,
-  onLogging,
   ref,
   session,
   current,
@@ -644,7 +686,6 @@ function CurrentSetCard({
 }: {
   ref?: Ref<SetCardHandle>;
   editing: SetField | null;
-  onLogging: (saving: boolean) => void;
   session: SessionModel;
   current: Current;
   previous: PreviousWorkoutSetMap;
@@ -656,7 +697,7 @@ function CurrentSetCard({
   headerRef: Ref<ComponentRef<typeof View>>;
   headerStyle: ComponentProps<typeof Animated.View>['style'];
   onMeasureHeader: () => void;
-  onBeat: (beat: Beat | null) => void;
+  onBeat: Dispatch<SetStateAction<Beat | null>>;
   onEditingChange: (next: 'weight' | 'reps' | null | ((field: 'weight' | 'reps' | null) => 'weight' | 'reps' | null)) => void;
   onSkip: (movement: Movement) => void;
 }) {
@@ -666,6 +707,7 @@ function CurrentSetCard({
   const effortScale = useEffortScaleStore((state) => state.scale);
   const logSet = useAppStore((state) => state.logSet);
   const focus = useFocusStore((state) => state.focus);
+  const hold = useFocusStore((state) => state.hold);
 
   // An untouched set follows targets as they load. Once edited, only its
   // own values win, including when coming back from a different movement.
@@ -674,18 +716,28 @@ function CurrentSetCard({
   const edited = useStore(drafts, (state) => state[key]);
   const exercise = current.movement.sets.find((set) => set.exercise)?.exercise ?? current.set.exercise ?? null;
   const bodyweight = isBodyweight(exercise);
-  const draft = edited ?? suggestedDraft(current, previous, targets, bodyweight);
-  const setDraft = (change: (entry: Draft) => Draft) =>
+  // Logged, and the save failed: the card offers Retry with the same numbers.
+  const unsaved = useAppStore((state) => state.unsavedSets[current.set.id]);
+  const failed = unsaved?.failed === true;
+  const draft = edited ?? suggestedDraft(current, previous, targets, bodyweight, unsaved);
+  // Once touched, this set stays up while an earlier one is still saving:
+  // were that save to fail, the numbers would change under the finger.
+  const holdWhileSaving = () => {
+    if (hasPendingSetSaves(session.workoutId)) hold(current.set.id);
+  };
+  const setDraft = (change: (entry: Draft) => Draft) => {
+    holdWhileSaving();
     drafts.setState((state) => ({ [key]: change(state[key] ?? draft) }));
-  const [saving, setSaving] = useState(false);
+  };
+  const startEditing = (field: SetField) => {
+    holdWhileSaving();
+    onEditingChange(field);
+  };
+  const loggedAt = useRef(0);
   const beforeTyping = useRef<{ key: string; original?: Draft } | null>(null);
   useEffect(() => {
     if (!editing) beforeTyping.current = null;
   }, [editing]);
-  // The set whose save failed: its card says so and offers Retry. Another
-  // movement's card never does, so Retry can't log numbers for the wrong set.
-  const [failedSetId, setFailedSetId] = useState<string | null>(null);
-  const failed = failedSetId !== null && failedSetId === current.set.id;
   const weightField = useRef<TextField>(null);
   const repsField = useRef<TextField>(null);
   // The movement's equipment, and the bar it is loaded on, for warm-ups and plates.
@@ -782,68 +834,92 @@ function CurrentSetCard({
   useAnnounce(failed ? null : blocked);
 
   const log = async () => {
-    if (weight === null || reps === null || saving || blocked) return;
+    const tap = new Date();
+    const tappedAt = tap.getTime();
+    if (weight === null || reps === null || blocked || tappedAt - loggedAt.current < DOUBLE_TAP_MS) return;
+    loggedAt.current = tappedAt;
     Keyboard.dismiss();
     onEditingChange(null);
-    setSaving(true);
-    if (adaptive) onLogging(true);
-    setFailedSetId(null);
-    onBeat(null);
     const logged = current.set;
     const loggedReps = Math.round(reps);
     const loggedTarget = setTargetFor(logged, current.movement.sets, targets);
-    const priorRest = useRestStore.getState().session;
+    const isCurrentAccount = captureAccountScope();
+    // Kept until the set is saved, to come back with Retry if it isn't.
+    drafts.setState({ [key]: draft });
+    // The set shows as logged and the card moves on now; the save runs behind it.
+    const saving = logSet(logged.id, weight, loggedReps, draft.rpe ?? undefined);
     // One line for VoiceOver per log: focus stays on Log set while the card
     // changes under it, so nothing else says the set saved.
     const spoken = [`Set ${current.setNumber} of ${current.movement.sets.length} logged`];
-    const saved = await succeeds(async () => {
-      await logSet(logged.id, weight, loggedReps, draft.rpe ?? undefined);
-      if (drafts.getState()[key]) drafts.setState({ [key]: undefined });
-      // Reaching the set's target gets a firmer haptic and a quiet line; a
-      // missed target says nothing. A set with no target compares with last time.
-      const after = afterLoggedSet(session, logged, useAppStore.getState().currentWorkout?.sets ?? []);
-      // The receipt already gives the result during a rest. Don't repeat
-      // it beneath a different movement if that rest is ended right away.
-      const result = {
-        id: logged.id, weight, reps: loggedReps, key: Date.now(),
-        movement: current.movement.name, setNumber: current.setNumber,
-        fresh: !adaptive || !after.rest,
-      };
-      const moment = loggedTarget ? targetMoment({ weight, reps: loggedReps }, loggedTarget) : null;
-      const gain = loggedTarget ? null : gainOnLastTime({ ...logged, weight, reps: loggedReps }, previous, current.movement.sets);
-      if (moment) {
-        haptics.beat();
-        onBeat({ ...result, text: moment, mark: moment === 'Target hit' ? 'check' : 'up' });
-        spoken.push(moment.toLowerCase().replace(' · ', ', '));
-      } else if (gain) {
-        haptics.beat();
-        onBeat({ ...result, text: `Beat last time · ${gain}`, mark: 'up' });
-        spoken.push(`beat last time, ${gain}`);
-      } else {
-        haptics.success();
-      }
-      // What comes next: a superset's partner for the same round, else more of
-      // this movement, else the next in turn. A superset rests after B only.
-      const chosen = useFocusStore.getState().exerciseId;
-      if (after.nextExerciseId && (!chosen || chosen === logged.exercise_id)) focus(after.nextExerciseId);
+    const after = afterLoggedSet(session, logged, useAppStore.getState().currentWorkout?.sets ?? []);
+    // The receipt already gives the result during a rest. Don't repeat
+    // it beneath a different movement if that rest is ended right away.
+    const result = {
+      id: logged.id, weight, reps: loggedReps, key: tappedAt,
+      movement: current.movement.name, setNumber: current.setNumber,
+      fresh: !adaptive || !after.rest,
+    };
+    // Reaching the set's target gets a firmer haptic and a quiet line; a
+    // missed target says nothing. A set with no target compares with last time.
+    const moment = loggedTarget ? targetMoment({ weight, reps: loggedReps }, loggedTarget) : null;
+    const gain = loggedTarget ? null : gainOnLastTime({ ...logged, weight, reps: loggedReps }, previous, current.movement.sets);
+    if (moment) {
+      haptics.beat();
+      onBeat({ ...result, text: moment, mark: moment === 'Target hit' ? 'check' : 'up' });
+      spoken.push(moment.toLowerCase().replace(' · ', ', '));
+    } else if (gain) {
+      haptics.beat();
+      onBeat({ ...result, text: `Beat last time · ${gain}`, mark: 'up' });
+      spoken.push(`beat last time, ${gain}`);
+    } else {
+      haptics.success();
+      onBeat(null);
+    }
+    // What comes next: a superset's partner for the same round, else more of
+    // this movement, else the next in turn. A superset rests after B only.
+    const chosen = useFocusStore.getState().exerciseId;
+    if (after.nextExerciseId && (!chosen || chosen === logged.exercise_id)) focus(after.nextExerciseId);
+    const movedOnTo = useFocusStore.getState();
+
+    const saved = await succeeds(() => saving);
+    // Signed out, or the workout finished, discarded or replaced meanwhile.
+    if (!isCurrentAccount() || useAppStore.getState().currentWorkout?.id !== session.workoutId) return;
+    if (!saved) {
+      loggedAt.current = 0;
+      haptics.error();
+      onBeat((latest) => (latest?.id === logged.id ? null : latest));
+      // A correction made while it was saving has the numbers to keep.
+      const kept = useAppStore.getState().unsavedSets[logged.id];
+      if (kept && (kept.weight !== weight || kept.reps !== loggedReps || kept.rpe !== draft.rpe)) drafts.setState({ [key]: undefined });
+      // Nothing touched since: back to this set, with its numbers and Retry.
+      if (useFocusStore.getState() === movedOnTo) focus(logged.exercise_id);
+      announce(`Set ${current.setNumber} not saved. Your numbers are kept; try again.`);
+      return;
+    }
+    if (drafts.getState()[key]) drafts.setState({ [key]: undefined });
+    // The rest is this set's, counted from its tap, unless something came
+    // after it: another set, or a rest the person started.
+    const rest = useRestStore.getState().session;
+    const overtaken = useAppStore.getState().currentWorkout?.sets.some((set) => set.id !== logged.id && set.completed && Date.parse(set.completed_at ?? '') > tappedAt)
+      || (rest !== null && Date.parse(rest.startedAt) > tappedAt);
+    if (!overtaken) {
       if (after.rest) {
-        startRest(current.movement.exerciseId, adaptive ? logged.id : undefined);
+        // A slow save can land while the next set is being typed. The rest takes
+        // the page, and those numbers wait in their fields.
+        if (adaptive) {
+          Keyboard.dismiss();
+          onEditingChange(null);
+        }
+        startRest(current.movement.exerciseId, adaptive ? logged.id : undefined, tap);
         spoken.push(`rest ${spokenClock(restSecondsFor(current.movement.exerciseId))}`);
-      } else if (priorRest?.workoutId === session.workoutId && useRestStore.getState().session?.startedAt === priorRest.startedAt) {
+      } else if (rest?.workoutId === session.workoutId) {
         // The previous round's countdown no longer applies between A
-        // and B, or after the last planned set. Keep a newer manual rest.
+        // and B, or after the last planned set.
         stopRest();
       }
-      if (!liveSessionModel()?.current) spoken.push('all sets logged');
-      announce(spoken.join(', '));
-    });
-    if (!saved) {
-      haptics.error();
-      setFailedSetId(logged.id);
-      announce('Not saved. Your numbers are kept; try again.');
     }
-    setSaving(false);
-    if (adaptive) onLogging(false);
+    if (!liveSessionModel()?.current) spoken.push('all sets logged');
+    announce(spoken.join(', '));
   };
 
   const bump = (field: 'weight' | 'reps', delta: number) => {
@@ -866,7 +942,6 @@ function CurrentSetCard({
     bump,
     focusReps: () => repsField.current?.focus(),
     magicLog: () => {
-      if (saving) return announce('Saving the set');
       if (blocked) return announce(blocked);
       if (!ready) return announce(weight === null ? (reps === null ? 'Enter the weight and reps first' : 'Enter the weight first') : 'Enter the reps first');
       haptics.tap();
@@ -878,7 +953,7 @@ function CurrentSetCard({
     const startTyping = (field: SetField) => {
       setRatingFor(null);
       if (beforeTyping.current?.key !== key) beforeTyping.current = { key, original: edited };
-      onEditingChange(field);
+      startEditing(field);
     };
     const open = () => {
       Keyboard.dismiss();
@@ -900,7 +975,6 @@ function CurrentSetCard({
             bodyweight={bodyweight}
             step={targets.get(current.movement.exerciseId)?.step ?? 5}
             editing={editing}
-            disabled={saving}
             onFocus={startTyping}
             onBlur={(field) => onEditingChange((active) => active === field ? null : active)}
             weight={{
@@ -952,7 +1026,6 @@ function CurrentSetCard({
             {failed && !issue ? 'Not saved. Your numbers are kept. Try again.' : blocked}
           </BlancText>
         ) : null}
-        saving={saving}
         failed={failed}
         ready={ready && !blocked}
         log={() => void log()}
@@ -1065,7 +1138,7 @@ function CurrentSetCard({
                 accessibilityLabel={bodyweight ? 'Added weight in pounds, optional' : 'Weight in pounds'}
                 onNext={() => repsField.current?.focus()}
                 onChange={(text) => setDraft((existing) => ({ ...existing, weight: text }))}
-                onFocus={() => onEditingChange('weight')}
+                onFocus={() => startEditing('weight')}
                 onBlur={() => onEditingChange((field) => (field === 'weight' ? null : field))}
               />
             }
@@ -1080,7 +1153,7 @@ function CurrentSetCard({
                 spokenCaption={repsCaption?.spoken}
                 accessibilityLabel="Reps"
                 onChange={(text) => setDraft((existing) => ({ ...existing, reps: text }))}
-                onFocus={() => onEditingChange('reps')}
+                onFocus={() => startEditing('reps')}
                 onBlur={() => onEditingChange((field) => (field === 'reps' ? null : field))}
               />
             }
@@ -1144,7 +1217,6 @@ function CurrentSetCard({
             tone="effort"
             size="large"
             fill
-            busy={saving}
             disabled={!ready || Boolean(blocked)}
             onPress={() => void log()}
             style={{ marginTop: compact ? 10 : 16 }}

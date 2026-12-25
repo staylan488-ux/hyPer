@@ -6,17 +6,36 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create, createStore, useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
+import * as accountScope from '@/lib/accountScope';
 import * as movementOrder from '@/lib/movementOrder';
 import * as programSummary from '@/lib/programSummary';
+import * as restPreferences from '@/lib/restPreferences';
+import * as restTimer from '@/lib/restTimer';
 import * as setAutofill from '@/lib/setAutofill';
 import * as warmupPlates from '@/lib/warmupPlates';
-import type { WorkoutSet } from '@/types';
+import * as workoutFinish from '@/lib/workoutFinish';
+import { useAppStore as realAppStore } from '@/stores/appStore';
+import type { Workout, WorkoutSet } from '@/types';
 import * as decimalText from '@/lib/decimalText';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
+import * as sessionModel from '../native/src/lib/sessionModel';
 import * as nativeSetTargets from '../native/src/lib/setTargets';
 import type { MovementHistoryMap } from '@/lib/setTargets';
+
+vi.mock('@/lib/supabase', () => ({ supabase: {} }));
+/** Set writes on their way to the server, oldest first, for a test to answer. */
+const writes = vi.hoisted(() => [] as { id: string; values: Record<string, unknown>; at: string; save: () => void; fail: () => void }[]);
+vi.mock('@/lib/saveWorkoutSet', () => ({
+  saveWorkoutSet: (target: { id: string; completed_at: string }, values: Record<string, unknown>) => new Promise((resolve, reject) => {
+    writes.push({
+      id: target.id, values, at: target.completed_at,
+      save: () => resolve({ ...target, ...values, completed: true }),
+      fail: () => reject(new Error('offline')),
+    });
+  }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -164,10 +183,28 @@ const { Row } = loadNativeModule<{ Row: (props: Props) => ReactNode }>('componen
 // The page a workout was finished from, until its finished block is over it.
 const useLeaving = create<{ page: { session: unknown; rest: null } | null }>(() => ({ page: null }));
 
+// The store keeps a set whose save failed, with its numbers; the card reads it from there.
+const useAppStore = create(() => ({
+  currentWorkout: { id: 'w1', sets: [] },
+  unsavedSets: {} as Record<string, unknown>,
+  logSet: async (id: string, weight: number, reps: number, rpe?: number) => {
+    const settle = (failed: boolean) => useAppStore.setState({
+      unsavedSets: failed ? { [id]: { weight, reps, rpe: rpe ?? null, completed: true, completed_at: '2026-11-06T00:30:00.000Z', failed } } : {},
+    });
+    try {
+      await logSet(id, weight, reps, rpe);
+      settle(false);
+    } catch (error) {
+      settle(true);
+      throw error;
+    }
+  },
+}));
+
 let root: Root;
 let host: HTMLDivElement;
 
-async function open(options: { compile?: boolean; adaptive?: boolean; restAfterLog?: boolean } = {}) {
+async function open(options: { compile?: boolean; adaptive?: boolean; restAfterLog?: boolean; imports?: Record<string, unknown> } = {}) {
   session = liveSession(total);
   const { default: TrainScreen } = loadNativeModule<{ default: () => ReactNode }>(
     'app/(tabs)/train/index.tsx',
@@ -189,11 +226,11 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
         ),
       },
       '~/components/WorkoutStage': {
-        WorkoutStage: ({ children, editing, cancel }: Props) => createElement('div', null,
-          children, editing ? createElement('button', { onClick: cancel as () => void }, 'Cancel') : null),
-        WorkingSet: ({ numbers, cue, extras, message, failed, log, ready, saving }: Props) => createElement('div', null,
+        WorkoutStage: ({ children, editing, cancel, header }: Props) => createElement('div', null,
+          header as ReactNode, children, editing ? createElement('button', { onClick: cancel as () => void }, 'Cancel') : null),
+        WorkingSet: ({ numbers, cue, extras, message, failed, log, ready }: Props) => createElement('div', null,
           numbers as ReactNode, cue as ReactNode, extras as ReactNode, message as ReactNode,
-          createElement('button', { disabled: !ready || !!saving, onClick: log as () => void }, failed ? 'Retry' : 'Log set')),
+          createElement('button', { disabled: !ready, onClick: log as () => void }, failed ? 'Retry' : 'Log set')),
         EffortChoices: ({ choose }: { choose: (value: number) => void }) => createElement('button', { onClick: () => choose(8) }, '2 left'),
       },
       'expo-router': { router: { push }, Stack: { Screen } },
@@ -228,12 +265,15 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
         scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
         scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
       },
+      '@/lib/accountScope': { captureAccountScope: () => () => true },
+      '@/lib/workoutFinish': { hasPendingSetSaves: () => false },
+      '~/components/SetSaveNotice': { SetSaveNotice: Empty },
       '@/lib/movementOrder': movementOrder,
       '@/lib/programSummary': programSummary,
       '@/lib/setAutofill': setAutofill,
       '@/lib/warmupPlates': warmupPlates,
       '@/lib/workoutSessions': { TRAINING_WEEK: { weekStartsOn: 1 } },
-      '@/stores/appStore': { useAppStore: create(() => ({ logSet, currentWorkout: null })) },
+      '@/stores/appStore': { useAppStore },
       '~/components/BlancText': { BlancText: Text },
       '~/components/Capsule': { Capsule: ({ title, onPress }: Props) => createElement('button', { onClick: onPress as () => void }, title as string) },
       '~/components/Chip': {
@@ -284,7 +324,7 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       },
       '~/lib/session': {
         liveSessionModel: () => session,
-        useFocusStore: create(() => ({ exerciseId: null, focus: vi.fn() })),
+        useFocusStore: create(() => ({ exerciseId: null, focus: vi.fn(), hold: vi.fn() })),
         usePreviousNotes: () => notes,
         usePreviousHistory: () => history,
         usePreviousStarts: () => starts,
@@ -302,6 +342,7 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       '~/lib/earlyAccess': { useEarlyAccess: () => false },
       '~/platform/devLaunch': { devScrollTrace: { enabled: false } },
       '~/theme/blanc': { space: { gutter: 16, inset: 16, section: 26 }, type: { field: {} }, useBlanc: () => ({}) },
+      ...options.imports,
     },
     options,
   );
@@ -333,6 +374,7 @@ beforeEach(() => {
   stopRest.mockClear();
   startRest.mockClear();
   logSet.mockReset();
+  useAppStore.setState({ unsavedSets: {} });
   setSkipped.mockClear();
   pairing = {};
   note = null;
@@ -724,7 +766,7 @@ describe('adaptive set logging', () => {
     expect(field('Reps').textContent).toBe('9');
     await act(async () => control('Retry').click());
     expect(logSet).toHaveBeenCalledTimes(2);
-    expect(startRest).toHaveBeenCalledExactlyOnceWith('row', 's3');
+    expect(startRest).toHaveBeenCalledExactlyOnceWith('row', 's3', expect.any(Date));
   });
 
   it('skips what is left of the movement from the set page, saying how much goes and what stays', async () => {
@@ -748,6 +790,236 @@ describe('adaptive set logging', () => {
     await act(async () => control('Skip movement').click());
     expect(setSkipped).toHaveBeenCalledOnce();
     expect(stopRest).not.toHaveBeenCalled();
+  });
+});
+
+// The app's own store, session and rest under the card, with each save answered by the test.
+describe('logging a set before its save has landed', () => {
+  type Rest = {
+    useRestStore: { getState: () => { session: restTimer.RestTimerSession | null } };
+    startRest: (exerciseId: string | null) => void;
+    stopRest: () => void;
+  };
+  type Session = { liveSessionModel: () => sessionModel.SessionModel | null } & Record<string, unknown>;
+  const TAP = new Date('2026-12-24T18:00:00.000Z');
+  let rest: Rest;
+  let live: Session;
+
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === label)!;
+  const press = (label: string) => act(async () => button(label).click());
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const answer = (index: number, how: 'save' | 'fail') => act(async () => writes[index][how]());
+  const up = () => live.liveSessionModel()?.current?.set.id;
+  const field = (label: string) => host.querySelector<HTMLElement>(`[data-field="${label}"]`)?.textContent;
+  const resting = () => rest.useRestStore.getState().session;
+  const row = (id: string) => realAppStore.getState().currentWorkout!.sets.find((entry) => entry.id === id)!;
+
+  async function start(adaptive = true) {
+    const auth = { useAuthStore: create(() => ({ user: { id: 'me' } })) };
+    live = loadNativeModule<Session>('lib/session.ts', {
+      'react-native': { Alert: { alert: vi.fn() } }, zustand: { create }, '@/lib/appVisibility': {}, '@/lib/exerciseLibrary': {},
+      '@/lib/firstTimeTargets': {}, '@/lib/movementHistory': {}, '@/lib/previousSetTargets': {},
+      '@/stores/appStore': { useAppStore: realAppStore }, '@/stores/authStore': auth, './accountData': {}, './adaptive': { adaptive },
+      './haptics': {}, './lineup': {}, './sessionModel': sessionModel,
+    });
+    rest = loadNativeModule<Rest>('lib/rest.ts', {
+      'react-native': {}, zustand: { create }, '@/lib/exerciseLibrary': { peekExerciseLibrary: () => [] },
+      '@/lib/restPreferences': restPreferences, '@/lib/restTimer': restTimer, '@/lib/restTimerWorkoutGuard': {},
+      '@/stores/appStore': { useAppStore: realAppStore }, '@/stores/authStore': auth,
+      '~/platform/liveActivity': {}, '~/platform/restNotifications': {}, '../../modules/hyper-activity': {},
+      './session': live, './haptics': {}, './accessibility': silentAccessibility, './adaptive': { adaptive }, './restControls': {},
+    });
+    const { SetSaveNotice } = loadNativeModule<{ SetSaveNotice: (props: Props) => ReactNode }>('components/SetSaveNotice.tsx', {
+      'react-native': { View: Box }, 'react-native-reanimated': { default: { View: Box }, FadeIn: { duration: () => ({}) } },
+      './BlancText': { BlancText: Text },
+      './DailyPage': { TextAction: ({ label, spoken, onPress }: Props) => createElement('button', { 'aria-label': spoken as string, onClick: onPress as () => void }, label as string) },
+    });
+    const redraw = await open({
+      adaptive,
+      imports: {
+        '@/lib/accountScope': accountScope,
+        '@/lib/workoutFinish': workoutFinish,
+        '@/stores/appStore': { useAppStore: realAppStore },
+        '~/components/SetSaveNotice': { SetSaveNotice },
+        '~/components/RestBreak': { RestBreak: () => 'Resting', toggleRest: vi.fn() },
+        '~/components/TrainingChrome': { TrainingHeader: Empty },
+        '~/lib/rest': rest,
+        '~/lib/session': { ...live, usePreviousNotes: () => notes, usePreviousHistory: () => history, usePreviousStarts: () => starts, usePreviousTargets: () => previous },
+        '~/lib/sessionModel': sessionModel,
+      },
+    });
+    return redraw;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: TAP });
+    localStorage.clear();
+    writes.length = 0;
+    const press1 = { ...set('p1', 1, false), exercise_id: 'press', exercise: { id: 'press', name: 'Overhead Press', equipment: 'Barbell' } } as unknown as WorkoutSet;
+    realAppStore.setState({
+      unsavedSets: {},
+      currentWorkout: {
+        id: 'w1', user_id: 'me', split_day_id: 'day', date: '2026-12-24', notes: null, completed: false, created_at: TAP.toISOString(),
+        sets: [set('s1', 1, false), set('s2', 2, false), set('s3', 3, false), press1].map((entry) => ({ ...entry, completed_at: null })),
+      } as unknown as Workout,
+    });
+  });
+  afterEach(async () => {
+    act(() => root.unmount());
+    // Nothing a test left on its way may land in the next one.
+    writes.forEach((write) => write.fail());
+    await vi.advanceTimersByTimeAsync(0);
+    realAppStore.setState({ currentWorkout: null });
+    vi.useRealTimers();
+  });
+
+  it('is on the next set at the tap, and rests only once the save lands, counted from the tap', async () => {
+    await start();
+    await press('Log set');
+    expect(row('s1')).toMatchObject({ weight: 80, reps: 8, completed: true });
+    expect(up()).toBe('s2');
+    await wait(1_500);
+    expect(resting()).toBeNull();
+    await answer(0, 'save');
+    expect(resting()).toMatchObject({ startedAt: TAP.toISOString(), exerciseId: 'row', loggedSetId: 's1' });
+    expect(host.textContent).toContain('Resting');
+  });
+
+  it('comes back to a set that did not save, with its numbers and Retry, and starts no rest', async () => {
+    await start();
+    await type('Weight in pounds', '82.5');
+    await press('Log set');
+    expect(field('Weight in pounds')).toBe('82.5');
+    await wait(1_000);
+    await answer(0, 'fail');
+    expect(up()).toBe('s1');
+    expect(row('s1')).toMatchObject({ weight: null, reps: null, completed: false, completed_at: null });
+    expect([field('Weight in pounds'), field('Reps')]).toEqual(['82.5', '8']);
+    expect(resting()).toBeNull();
+    await wait(30_000);
+    await press('Retry');
+    expect(up()).toBe('s2');
+    await answer(1, 'save');
+    // Done when it was first logged, and the rest runs from the Retry that saved it.
+    expect(writes.map(({ at }) => at)).toEqual([TAP.toISOString(), TAP.toISOString()]);
+    expect(resting()?.startedAt).toBe(new Date(TAP.getTime() + 31_000).toISOString());
+  });
+
+  it('comes back from the next movement too, when nothing there was touched', async () => {
+    const { currentWorkout } = realAppStore.getState();
+    realAppStore.setState({ currentWorkout: { ...currentWorkout!, sets: currentWorkout!.sets.map((entry) => (/s[12]/.test(entry.id) ? { ...entry, weight: 80, reps: 8, completed: true, completed_at: '2026-12-24T17:50:00.000Z' } : entry)) } });
+    await start();
+    await press('Log set');
+    expect(up()).toBe('p1');
+    await answer(0, 'fail');
+    expect(up()).toBe('s3');
+    expect(button('Retry')).toBeTruthy();
+  });
+
+  it('marks the last set on the set page as saving until it lands', async () => {
+    const { WorkoutStage } = loadNativeModule<{ WorkoutStage: (props: Props) => ReactNode }>('components/WorkoutStage.tsx', {
+      'expo-router': { router: { push } }, 'expo-symbols': { SymbolView: ({ name }: Props) => createElement('i', null, name as string) },
+      'react-native': { Keyboard: { addListener: () => ({ remove: () => undefined }) }, Pressable, View: Box },
+      'react-native-reanimated': {
+        default: { View: Box }, useAnimatedStyle: () => ({}), makeMutable: () => ({}),
+        FadeIn: { delay: () => ({ duration: () => ({}) }) }, FadeOut: { duration: () => ({}) },
+      },
+      '~/lib/accessibility': silentAccessibility, '~/lib/haptics': {}, '~/lib/pourModel': {}, '~/lib/sessionModel': sessionModel,
+      '~/lib/workoutBar': {}, '~/lib/setEntry': setEntry, '~/theme/blanc': { useBlanc: () => ({}) }, './BlancText': { BlancText: Text },
+      './DailyPage': { usePageHeight: () => 700, Rule: Empty, row: {}, between: {}, pageInset: {} }, '~/lib/format': format,
+      './TabScroll': { tabBarCover: () => 83, TabScroll: Box }, './Tally': { Tally: Empty }, './useKeyboardFrame': { useKeyboardFrame: () => ({}) }, './WorkoutGlass': {},
+    });
+    await start();
+    await press('Log set');
+    const page = document.createElement('div');
+    const pageRoot = createRoot(page);
+    const draw = () => act(async () => pageRoot.render(createElement(WorkoutStage, {
+      session: live.liveSessionModel(), unsaved: realAppStore.getState().unsavedSets, list: false, resting: false, editing: null,
+    })));
+    const last = () => page.querySelector('[aria-label^="Edit last set"]')!;
+    await draw();
+    expect(last().getAttribute('aria-label')).toBe('Edit last set, Barbell Row, 80 lb × 8');
+    await wait(2_100);
+    await draw();
+    expect(last().getAttribute('aria-label')).toBe('Edit last set, Barbell Row, 80 lb × 8, still saving');
+    expect(last().textContent).toContain('Saving');
+    expect(last().textContent).not.toContain('checkmark');
+    await answer(0, 'save');
+    await draw();
+    expect(last().textContent).not.toContain('Saving');
+    act(() => pageRoot.unmount());
+  });
+
+  it('keeps the set being filled in when an earlier one fails, and saves that one from its notice', async () => {
+    await start();
+    await press('Log set');
+    await type('Weight in pounds', '95');
+    await answer(0, 'fail');
+    expect(up()).toBe('s2');
+    expect(field('Weight in pounds')).toBe('95');
+    expect(host.textContent).toContain('Barbell Row, set 1 not saved');
+    expect(button('Retry').getAttribute('aria-label')).toBe('Retry Barbell Row, set 1');
+    await press('Retry');
+    expect(writes[1]).toMatchObject({ id: 's1', values: { weight: 80, reps: 8 }, at: TAP.toISOString() });
+    await answer(1, 'save');
+    expect(host.textContent).not.toContain('not saved');
+    expect(up()).toBe('s2');
+    expect(field('Weight in pounds')).toBe('95');
+    // They have been lifting since: this is not a new rest.
+    expect(resting()).toBeNull();
+  });
+
+  it('starts no rest for a set already followed by another, then rests from the later one', async () => {
+    await start();
+    await press('Log set');
+    await wait(5_000);
+    await press('Log set');
+    expect(up()).toBe('s3');
+    await answer(0, 'save');
+    expect(resting()).toBeNull();
+    await answer(1, 'save');
+    expect(resting()).toMatchObject({ startedAt: new Date(TAP.getTime() + 5_000).toISOString(), loggedSetId: 's2' });
+  });
+
+  it('leaves a rest the person started while the set was saving', async () => {
+    await start();
+    await press('Log set');
+    await wait(3_000);
+    await act(async () => rest.startRest('row'));
+    const theirs = resting();
+    await answer(0, 'save');
+    expect(resting()).toBe(theirs);
+  });
+
+  it('logs one set for a double tap', async () => {
+    await start();
+    await act(async () => { button('Log set').click(); button('Log set').click(); });
+    await wait(150);
+    await press('Log set');
+    expect(writes.map(({ id }) => id)).toEqual(['s1']);
+    await wait(600);
+    await press('Log set');
+    expect(writes.map(({ id }) => id)).toEqual(['s1', 's2']);
+  });
+
+  it('starts no rest once the workout has been closed or replaced', async () => {
+    await start();
+    await press('Log set');
+    await act(async () => realAppStore.setState({ currentWorkout: { ...realAppStore.getState().currentWorkout!, id: 'w2' } }));
+    await answer(0, 'save');
+    expect(resting()).toBeNull();
+  });
+
+  it.each([true, false])('names a set that is still saving after two seconds, wherever its own line is not up (new layout %s)', async (adaptive) => {
+    await start(adaptive);
+    await press('Log set');
+    if (adaptive) await act(async () => rest.startRest('row'));
+    await wait(1_900);
+    expect(host.textContent).not.toContain('Saving');
+    await wait(200);
+    expect(host.textContent).toContain('Saving Barbell Row, set 1');
+    await answer(0, 'save');
+    expect(host.textContent).not.toContain('Saving');
   });
 });
 

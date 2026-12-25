@@ -162,6 +162,7 @@ function MovementDetail({
   const bestBefore = usePriorRecordsStore((state) => (state.workoutId === workoutId ? state.records[movement.exerciseId]?.estMax : undefined));
   // Logged sets that beat the same set last time carry an up mark.
   const previous = usePreviousTargets(workoutId);
+  const unsaved = useAppStore((state) => state.unsavedSets);
   const hasUnfinished = inWorkout && movement.sets.some((set) => !set.completed);
   // One set with an RPE keeps the column on every row, so the numbers line up.
   const rpeColumn = movement.sets.some((set) => set.completed && set.rpe);
@@ -263,6 +264,7 @@ function MovementDetail({
                     number={index + 1}
                     gain={gainOnLastTime(set, previous, movement.sets)}
                     rpeColumn={rpeColumn}
+                    saving={unsaved[set.id]?.failed === false}
                     disabled={editing !== null}
                     onPress={() => setEditing(set.id)}
                   />
@@ -500,7 +502,8 @@ function SetEditor({ set, number, onClose }: { set: WorkoutSet; number: number; 
   // Closing the sheet with a correction typed asks first; Save or Cancel closes the editor.
   const dirty =
     weight !== originalWeight || reps !== (set.reps === null ? '' : String(set.reps)) || rpe !== set.rpe;
-  useLeaveGuard(dirty, { title: 'Discard this correction?' }, { busy: saving });
+  // While it saves, the workout already shows the new numbers, so nothing reads as changed.
+  useLeaveGuard(dirty || saving, { title: 'Discard this correction?' }, { busy: saving });
 
   const save = async () => {
     if (!ready || saving) return;

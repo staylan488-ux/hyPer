@@ -100,6 +100,8 @@ export type SessionSources = {
   plan?: WorkoutDayPlan | null;
   /** Skips still saving, by exercise id (true skipped, false brought back); they win over the plan. */
   skips?: Readonly<Record<string, boolean>>;
+  /** The set the person is already working on, by id: it stays up while it is unlogged. */
+  held?: string | null;
 };
 
 /** Whether a workout is in progress: exactly when buildSessionModel gives a model. */
@@ -120,10 +122,11 @@ export function sessionModelCache() {
     splits: readonly Split[] | undefined;
     plan: WorkoutDayPlan | null | undefined;
     skips: Readonly<Record<string, boolean>> | undefined;
+    held: string | null | undefined;
     focused: string | null;
     model: SessionModel | null;
   } | null = null;
-  return (workout: Workout | null, { split, splits, plan, skips }: SessionSources, focused: string | null): SessionModel | null => {
+  return (workout: Workout | null, { split, splits, plan, skips, held }: SessionSources, focused: string | null): SessionModel | null => {
     if (
       last &&
       last.workout === workout &&
@@ -131,24 +134,25 @@ export function sessionModelCache() {
       last.splits === splits &&
       last.plan === plan &&
       last.skips === skips &&
+      last.held === held &&
       last.focused === focused
     ) {
       return last.model;
     }
-    const model = buildSessionModel(workout, { split, splits, plan, skips }, focused);
-    last = { workout, split, splits, plan, skips, focused, model };
+    const model = buildSessionModel(workout, { split, splits, plan, skips, held }, focused);
+    last = { workout, split, splits, plan, skips, held, focused, model };
     return model;
   };
 }
 
 /**
  * Groups the workout's sets into movements in session order, and picks the set
- * the next log applies to: the first unlogged set of the focused movement, or
- * else the next one in turn, with superset rounds alternating A1, B1, A2, B2.
+ * the next log applies to: the set already being worked on, the first unlogged
+ * set of the focused movement, or else the next one in turn, with superset rounds alternating A1, B1, A2, B2.
  */
 export function buildSessionModel(
   workout: Workout | null,
-  { split, splits = [], plan = null, skips = {} }: SessionSources,
+  { split, splits = [], plan = null, skips = {}, held = null }: SessionSources,
   focusedExerciseId: string | null,
   now = Date.now(),
 ): SessionModel | null {
@@ -222,7 +226,7 @@ export function buildSessionModel(
   const sets = movements.flatMap((movement) => (movement.skipped ? [] : movement.sets));
   const counted = allSets.filter((set) => set.completed || !skipped.has(set.exercise_id));
   const focused = movements.find((movement) => movement.exerciseId === focusedExerciseId && !movement.skipped);
-  const nextSet = focused?.sets.find((set) => !set.completed) ?? nextWorkoutSet(sets, active, undefined, undefined, pairings) ?? null;
+  const nextSet = sets.find((set) => set.id === held && !set.completed) ?? focused?.sets.find((set) => !set.completed) ?? nextWorkoutSet(sets, active, undefined, undefined, pairings) ?? null;
   const chosen = nextSet ? movements.find((movement) => movement.exerciseId === nextSet.exercise_id) ?? null : null;
 
   return {

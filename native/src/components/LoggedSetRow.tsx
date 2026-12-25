@@ -23,6 +23,8 @@ type LoggedSetRowProps = {
   onPress: () => void;
   /** What a hold offers (Edit, Delete set), as on a Row. */
   menu?: MenuAction[];
+  /** Shown as logged while its save, slower than usual, is still on its way. */
+  saving?: boolean;
   /** Another set is being corrected: dimmed and inert for now. */
   disabled?: boolean;
 };
@@ -32,7 +34,7 @@ type LoggedSetRowProps = {
  * right-hand column of its own. The press highlight and hold menu say it can
  * be corrected, so it carries no pencil. Put it inside a SwipeRow for Delete.
  */
-export function LoggedSetRow({ number, set, gain, rpeColumn, onPress, menu, disabled }: LoggedSetRowProps) {
+export function LoggedSetRow({ number, set, gain, rpeColumn, saving, onPress, menu, disabled }: LoggedSetRowProps) {
   const c = useBlanc();
   // At the accessibility text sizes the numbers wrap under "Set 2" instead of crowding it.
   const large = useLargeText();
@@ -41,8 +43,9 @@ export function LoggedSetRow({ number, set, gain, rpeColumn, onPress, menu, disa
   // completion flag is the same source of truth as History's tally.
   const logged = set.completed && set.weight !== null && set.reps !== null;
   const effort = logged && set.rpe ? effortLabel(set.rpe, scale) : null;
-  const numbers = logged ? formatSet(set.weight, set.reps) : 'Not logged';
-  const label = `Set ${number}, ${numbers}${logged && set.rpe ? `, ${effortSpoken(set.rpe, scale)}` : ''}${gain ? `, beat last time, ${gain}` : ''}. Edit`;
+  const figures = logged ? formatSet(set.weight, set.reps) : 'Not logged';
+  const numbers = saving ? `Saving · ${figures}` : figures;
+  const label = `Set ${number}, ${figures}${saving ? ', still saving' : ''}${logged && set.rpe ? `, ${effortSpoken(set.rpe, scale)}` : ''}${gain ? `, beat last time, ${gain}` : ''}. Edit`;
   if (large) {
     return (
       <Row

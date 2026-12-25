@@ -15,7 +15,12 @@ export function trackWorkoutSetSave<T>(workoutId: string, save: Promise<T>): Pro
   return save;
 }
 
-/** A movement swap counts unfinished sets only after in-flight saves settle. */
+/** Whether any set of this workout is shown as logged before its save has landed. */
+export function hasPendingSetSaves(workoutId: string): boolean {
+  return pending.has(workoutId);
+}
+
+/** A movement swap or removal counts unfinished sets only after in-flight saves settle. */
 export async function waitForWorkoutSetSaves(workoutId: string): Promise<boolean> {
   while (pending.get(workoutId)?.size) {
     if ((await Promise.all(pending.get(workoutId)!)).some((saved) => !saved)) return false;

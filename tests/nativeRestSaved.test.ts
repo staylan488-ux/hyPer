@@ -25,8 +25,9 @@ type Rest = {
   adjustRest: (seconds: number) => void;
   pauseRest: () => void;
   restSecondsFor: (exerciseId: string | null) => number;
+  restLeft: (session: timer.RestTimerSession | null, now: number) => number | null;
   setRestLength: (exerciseId: string | null, seconds: number) => void;
-  startRest: (exerciseId: string | null) => void;
+  startRest: (exerciseId: string | null, loggedSetId?: string, from?: Date) => void;
 };
 
 const announce = vi.fn();
@@ -106,6 +107,13 @@ describe('the saved length and the rest under way', () => {
     expect(session()).toBe(before);
     expect(rest.restSecondsFor('row')).toBe(180);
     expect(rest.restSecondsFor('lat')).toBe(60);
+  });
+
+  it('counts the rest after a slow save from the tap, and starts none that is already over', () => {
+    rest.startRest('lat', 'set-1', new Date(Date.now() - 20_000));
+    expect(rest.restLeft(session(), Date.now())).toBe(40);
+    rest.startRest('lat', 'set-2', new Date(Date.now() - 60_000));
+    expect(session()).toBeNull();
   });
 
   it('leaves another movement\'s rest alone in the previous layout too', () => {
@@ -316,7 +324,7 @@ describe('the movement\'s page', () => {
       'expo-router': { router: {}, useLocalSearchParams: () => ({ id: movement.exerciseId }), useNavigation: () => ({}) }, 'date-fns': {},
       'react-native': { Alert: { alert }, StyleSheet: { create: (styles: unknown) => styles }, TextInput: Empty, View: Wrap },
       'react-native-keyboard-controller': { KeyboardAwareScrollView: Wrap }, 'react-native-reanimated': reanimated,
-      '@/stores/appStore': {}, '~/components/BlancText': { BlancText: Text }, '~/components/Capsule': {}, '~/components/Chip': {},
+      '@/stores/appStore': { useAppStore: create(() => ({ unsavedSets: {} })) }, '~/components/BlancText': { BlancText: Text }, '~/components/Capsule': {}, '~/components/Chip': {},
       '~/components/Disclosure': { Disclosure: Empty }, '~/components/FigureInput': {}, '~/components/Form': { FieldArea: Wrap, FormNote: Text },
       '~/components/GlassButton': { GlassButton: Empty }, '~/components/Label': { Label: Wrap }, '~/components/LoggedSetRow': {},
       '~/components/RestLength': loadLength(), '~/components/RollingText': { RollingText: Text }, '~/components/Row': { Row, Hairline: Empty },

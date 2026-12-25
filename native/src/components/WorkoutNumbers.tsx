@@ -30,7 +30,6 @@ type NumberProps = {
   onBlur: () => void;
   onNext?: () => void;
   dim: boolean;
-  disabled: boolean;
 };
 
 /**
@@ -38,7 +37,7 @@ type NumberProps = {
  * The text field takes keystrokes and hardware Return. The full figure and
  * its unit share one target, so a horizontal adjustment never opens the pad.
  */
-function WorkoutNumber({ ref, value, size, unit, caption, label, step, field, onChange, onFocus, onBlur, onNext, dim, disabled }: NumberProps) {
+function WorkoutNumber({ ref, value, size, unit, caption, label, step, field, onChange, onFocus, onBlur, onNext, dim }: NumberProps) {
   const c = useBlanc();
   const reader = useScreenReader();
   const large = useLargeText();
@@ -49,7 +48,7 @@ function WorkoutNumber({ ref, value, size, unit, caption, label, step, field, on
   const gesture = useRef({ start: '', shown: '' });
   const [dragging, setDragging] = useState(false);
   const scrub = Gesture.Pan()
-    .enabled(!reader && !entry.focused && !dim && !disabled)
+    .enabled(!reader && !entry.focused && !dim)
     .maxPointers(1)
     .activeOffsetX([-SCRUB_START, SCRUB_START])
     .failOffsetY([-9, 9])
@@ -86,7 +85,6 @@ function WorkoutNumber({ ref, value, size, unit, caption, label, step, field, on
       <View style={{ alignItems: 'center', minWidth: 52 }}>
         <Pressable
           accessible={false}
-          disabled={disabled}
           onPress={() => {
             if (!input.current?.isFocused()) haptics.tap();
             input.current?.focus();
@@ -116,11 +114,10 @@ function WorkoutNumber({ ref, value, size, unit, caption, label, step, field, on
             onAccessibilityAction={({ nativeEvent }) => {
               const delta = nativeEvent.actionName === 'increment' ? 1 : nativeEvent.actionName === 'decrement' ? -1 : 0;
               const next = scrubNumber(value, delta, step);
-              if (disabled || next === value) return;
+              if (next === value) return;
               haptics.select();
               onChange(next);
             }}
-            editable={!disabled}
             pointerEvents={reader ? 'auto' : 'none'}
             value={value}
             onChangeText={onChange}
@@ -150,7 +147,7 @@ function WorkoutNumber({ ref, value, size, unit, caption, label, step, field, on
   );
 }
 
-export function WorkoutNumbers({ weight, reps, bodyweight, step, editing, onFocus, onBlur, disabled }: {
+export function WorkoutNumbers({ weight, reps, bodyweight, step, editing, onFocus, onBlur }: {
   weight: Pick<NumberProps, 'ref' | 'value' | 'caption' | 'onChange' | 'onNext'>;
   reps: Pick<NumberProps, 'ref' | 'value' | 'caption' | 'onChange'>;
   bodyweight: boolean;
@@ -158,7 +155,6 @@ export function WorkoutNumbers({ weight, reps, bodyweight, step, editing, onFocu
   editing: SetField | null;
   onFocus: (field: SetField) => void;
   onBlur: (field: SetField) => void;
-  disabled: boolean;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const large = useLargeText();
@@ -181,7 +177,6 @@ export function WorkoutNumbers({ weight, reps, bodyweight, step, editing, onFocu
           onFocus={() => onFocus('weight')}
           onBlur={() => onBlur('weight')}
           dim={editing === 'reps'}
-          disabled={disabled}
         />
         {!large ? <BlancText variant="figure" size={22} tone="graphite" accessibilityElementsHidden>×</BlancText> : null}
         <WorkoutNumber
@@ -194,7 +189,6 @@ export function WorkoutNumbers({ weight, reps, bodyweight, step, editing, onFocu
           onFocus={() => onFocus('reps')}
           onBlur={() => onBlur('reps')}
           dim={editing === 'weight'}
-          disabled={disabled}
         />
       </View>
       {large && captions ? <BlancText variant="secondary" tone="graphite">{speak(captions)}</BlancText> : null}

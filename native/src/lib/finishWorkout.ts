@@ -182,10 +182,13 @@ export function useFinishWorkout(session: SessionModel | null) {
     const state = useAppStore.getState();
     const label = state.currentWorkoutDayPlan?.day_label.trim() ?? '';
     const replaces = current.flexible && label !== '' && state.flexTemplates.some((template) => template.label === label);
-    const empty = current.doneCount === 0;
+    // Logged, but the save failed: finishing now leaves it out.
+    const failed = current.movements.flatMap(({ sets }) => sets).filter((set) => !set.completed && state.unsavedSets[set.id]?.failed).length;
+    const notSaved = failed > 0 && `${failed} ${failed === 1 ? 'set is' : 'sets are'} not saved and would be left out.`;
+    const empty = current.doneCount === 0 && !failed;
     const counted = empty
       ? 'No sets logged. Finish to save this workout to History, or discard it along with any notes.'
-      : [`${current.doneCount} of ${current.sets.length} sets logged.`, skipped].filter(Boolean).join(' ');
+      : [`${current.doneCount} of ${current.sets.length} sets logged.`, notSaved, skipped].filter(Boolean).join(' ');
     Alert.alert('Finish workout?', replaces ? `${counted} Saving as a quick start replaces your “${current.dayName}” quick start.` : counted, [
       ...(current.flexible && current.movements.length > 0
         ? [{ text: 'Finish and save as quick start', onPress: () => void close('template') }]

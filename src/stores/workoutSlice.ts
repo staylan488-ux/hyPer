@@ -63,6 +63,43 @@ import type { AppState, HydrationPart } from '@/stores/appStore';
 // state, and the next screen mount reads again.
 let workoutMutationSeq = 0;
 
+/** How long a set may save before it says so: closing the app then would lose it. */
+export const SET_SAVE_SLOW_MS = 2_000;
+
+/**
+ * A logged set the server is not known to have. Either its save is slow (the
+ * set still shows as logged), or it failed (the set is unlogged again, and
+ * these are the numbers and the time to try again with).
+ */
+export type UnsavedSet = SetLog & { failed: boolean };
+
+// Sets shown as logged while their save is on its way, by set id. `saved` is
+// the row as the server last confirmed it, `shown` what the app shows in its
+// place. One set is written once at a time, so its latest tap lands last.
+type SetSave = {
+  saved: SetLog;
+  shown: SetLog;
+  turn: number;
+  writing: Promise<unknown>;
+  latest: Promise<void>;
+  slow?: ReturnType<typeof setTimeout>;
+};
+const setSaves = new Map<string, SetSave>();
+
+const setLogOf = ({ weight, reps, rpe, completed, completed_at }: SetLog): SetLog => ({ weight, reps, rpe, completed, completed_at });
+
+/** Rows read while a set is saving may predate it: what was logged stays shown. */
+function keepPendingSets(workout: Workout): Workout {
+  if (setSaves.size === 0) return workout;
+  return { ...workout, sets: workout.sets.map((row) => ({ ...row, ...setSaves.get(row.id)?.shown })) };
+}
+
+/** A live workout as read from the server, with its day plan. */
+function readLiveWorkout(row: unknown) {
+  const read = extractEmbeddedDayPlan(row);
+  return { ...read, workout: keepPendingSets(read.workout) };
+}
+
 const currentWorkoutFlight = createKeyedSingleFlight<void>();
 const workoutDayPlanFlight = createKeyedSingleFlight<void>();
 // Every Start route shares one attempt for this account. A rejected attempt
@@ -80,6 +117,7 @@ export function getWorkoutWriteSeq() {
 
 export function resetWorkoutSlice() {
   workoutMutationSeq += 1;
+  setSaves.clear();
 }
 
 function writesWorkout<Args extends unknown[], Result>(action: (...args: Args) => Promise<Result>) {
@@ -158,6 +196,8 @@ async function liveSessionPlan(
 export interface WorkoutSlice {
   currentWorkout: Workout | null;
   currentWorkoutDayPlan: WorkoutDayPlan | null;
+  /** Logged sets whose save is slow or failed, by set id. */
+  unsavedSets: Record<string, UnsavedSet | undefined>;
   weeklyVolume: MuscleVolume[];
   /** Monday 'yyyy-MM-dd' week key the last successful `weeklyVolume` read belongs to. */
   weeklyVolumeWeekKey: string | null;
@@ -181,6 +221,10 @@ export interface WorkoutSlice {
   switchBackWorkoutExercise: (exerciseId: string) => Promise<void>;
   addWorkoutSet: (exerciseId: string) => Promise<void>;
   removeLastUncompletedSet: (exerciseId: string) => Promise<void>;
+  /**
+   * Shows the set as logged at once and saves behind it. Resolves once the set
+   * is saved; rejects when it is not, with the last saved numbers put back.
+   */
   logSet: (setId: string, weight: number, reps: number, rpe?: number) => Promise<void>;
   updateSet: (setId: string, updates: Partial<WorkoutSet>) => Promise<void>;
   completeWorkout: () => Promise<void>;
@@ -241,6 +285,7 @@ export interface WorkoutSlice {
 export const initialWorkoutData = {
   currentWorkout: null as Workout | null,
   currentWorkoutDayPlan: null as WorkoutDayPlan | null,
+  unsavedSets: {} as Record<string, UnsavedSet | undefined>,
   weeklyVolume: [] as MuscleVolume[],
   weeklyVolumeWeekKey: null as string | null,
   historyRevision: 0,
@@ -339,7 +384,7 @@ export function createWorkoutSlice(
       if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
 
       if (existing && canResumeWorkout(existing as Workout)) {
-        const { workout: resumedWorkout, plan: resumedPlan } = extractEmbeddedDayPlan(existing);
+        const { workout: resumedWorkout, plan: resumedPlan } = readLiveWorkout(existing);
         if (!isAbandonedSplitStart(resumedWorkout)) {
           set({ currentWorkout: resumedWorkout, currentWorkoutDayPlan: resumedPlan, workoutLoadedForUserId: userId });
           return resumedWorkout;
@@ -439,7 +484,7 @@ export function createWorkoutSlice(
       if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
 
       if (existing && canResumeWorkout(existing as Workout)) {
-        const { workout: resumedWorkout, hasEmbeddedPlan, plan: embeddedPlan } = extractEmbeddedDayPlan(existing);
+        const { workout: resumedWorkout, hasEmbeddedPlan, plan: embeddedPlan } = readLiveWorkout(existing);
         if (resumedWorkout.split_day_id !== null) {
           return null;
         }
@@ -565,7 +610,7 @@ export function createWorkoutSlice(
         if (workoutMutationSeq !== readSeq) return;
 
         if (workout && canResumeWorkout(workout as Workout)) {
-          const { workout: nextWorkout, hasEmbeddedPlan, plan: embeddedPlan } = extractEmbeddedDayPlan(workout);
+          const { workout: nextWorkout, hasEmbeddedPlan, plan: embeddedPlan } = readLiveWorkout(workout);
           if (!nextWorkout.split_day_id) {
             let resolvedPlan = embeddedPlan;
             let planError: unknown = null;
@@ -887,8 +932,13 @@ export function createWorkoutSlice(
 
     removeSessionExercise: writesWorkout(async (exerciseId) => {
       const isAccountCurrent = captureAccountScope();
-      const { currentWorkout, currentWorkoutDayPlan } = await liveSessionPlan(get);
-      if (!currentWorkout || !currentWorkoutDayPlan) return;
+      const { currentWorkout: open } = await liveSessionPlan(get);
+      if (!open) return;
+      // A set shown as logged stays behind. Were its save to fail after that,
+      // it would be left unlogged in a movement that is no longer listed.
+      if (!await waitForWorkoutSetSaves(open.id)) throw new Error('The set could not save. Retry it before removing the exercise.');
+      const { currentWorkout, currentWorkoutDayPlan } = get();
+      if (!isAccountCurrent() || currentWorkout?.id !== open.id || currentWorkoutDayPlan?.workout_id !== open.id) return;
 
       await removeExerciseForWorkout(currentWorkout.id, exerciseId, {
         mode: 'session',
@@ -954,23 +1004,53 @@ export function createWorkoutSlice(
       const target = currentWorkout.sets.find((s) => s.id === setId);
       if (!target) throw new Error('This set is no longer in the workout.');
 
-      const updatedSet = await saveWorkoutSet(target, { weight, reps, rpe: rpe ?? null });
-      const latestWorkout = get().currentWorkout;
-      // A slow response must never write into a different workout opened meanwhile.
-      if (!isAccountCurrent() || !latestWorkout || latestWorkout.id !== currentWorkout.id) return;
+      const values = { weight, reps, rpe: rpe ?? null };
+      const unsaved = get().unsavedSets[setId];
+      // When the set was done: neither a correction nor a later Retry moves it.
+      const doneAt = target.completed ? target.completed_at : unsaved?.completed_at;
+      const shown: SetLog = { ...values, completed: true, completed_at: doneAt ?? new Date().toISOString() };
+      const show = (log: SetLog, notSaved?: UnsavedSet) => {
+        const latest = get().currentWorkout;
+        // A slow response must never write into a different workout opened meanwhile.
+        if (!isAccountCurrent() || latest?.id !== currentWorkout.id) return;
+        set({
+          currentWorkout: { ...latest, sets: latest.sets.map((row) => (row.id === setId ? { ...row, ...log } : row)) },
+          unsavedSets: { ...get().unsavedSets, [setId]: notSaved },
+        });
+      };
 
-      const updatedSets = latestWorkout.sets.map((s) => (s.id === target.id
-        ? {
-            ...s,
-            weight: updatedSet.weight,
-            reps: updatedSet.reps,
-            rpe: updatedSet.rpe,
-            completed: updatedSet.completed,
-            completed_at: updatedSet.completed_at,
-          }
-        : s));
+      const save: SetSave = setSaves.get(setId)
+        ?? { saved: setLogOf(target), shown, turn: 0, writing: Promise.resolve(), latest: Promise.resolve() };
+      setSaves.set(setId, save);
+      save.slow ??= setTimeout(() => show(save.shown, { ...save.shown, failed: false }), SET_SAVE_SLOW_MS);
+      save.shown = shown;
+      const turn = (save.turn += 1);
+      show(shown, unsaved && !unsaved.failed ? { ...shown, failed: false } : undefined);
+      const settle = (failed: boolean) => {
+        clearTimeout(save.slow);
+        if (setSaves.get(setId) === save) setSaves.delete(setId);
+        // A failed correction leaves the set logged as it was, and its editor open to try again.
+        show(save.saved, failed && !save.saved.completed ? { ...shown, failed: true } : undefined);
+      };
 
-      set({ currentWorkout: { ...latestWorkout, sets: updatedSets } });
+      const latest = (async (): Promise<void> => {
+        await save.writing;
+        // A newer tap on this set decides how both end.
+        if (turn !== save.turn) return save.latest;
+        try {
+          if (!isAccountCurrent()) throw new Error('The signed-in account changed.');
+          const write = saveWorkoutSet({ ...target, ...shown }, values);
+          save.writing = write.catch(() => undefined);
+          save.saved = setLogOf(await write);
+        } catch (error) {
+          if (turn !== save.turn) return save.latest;
+          settle(true);
+          throw error;
+        }
+        if (turn === save.turn) settle(false);
+      })();
+      save.latest = latest;
+      return latest;
     })),
 
     updateSet: writesHistory(async (setId, updates) => {
@@ -1128,7 +1208,7 @@ export function createWorkoutSlice(
 
       const updated = data as Workout;
       const showLive = (row: Workout) => set((state) => ({
-        currentWorkout: state.currentWorkout?.id === row.id ? row : state.currentWorkout,
+        currentWorkout: state.currentWorkout?.id === row.id ? keepPendingSets(row) : state.currentWorkout,
       }));
       showLive(updated);
       // Unanswered, the hide may still have landed. The activity is shown again
@@ -1196,7 +1276,7 @@ export function createWorkoutSlice(
 
       const updated = data as Workout;
       set((state) => ({
-        currentWorkout: state.currentWorkout?.id === updated.id ? updated : state.currentWorkout,
+        currentWorkout: state.currentWorkout?.id === updated.id ? keepPendingSets(updated) : state.currentWorkout,
       }));
       return updated;
     }),

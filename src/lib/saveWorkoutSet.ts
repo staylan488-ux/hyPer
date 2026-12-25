@@ -5,6 +5,9 @@ import type { WorkoutSet } from '@/types';
 
 export const SET_SAVE_TIMEOUT_MS = 8_000;
 const MAX_ATTEMPTS = 2;
+// A phone with no signal refuses at once. Trying again in the same instant
+// would spend both attempts before a short gap could close.
+export const SET_SAVE_RETRY_PAUSE_MS = 1_000;
 const RETRYABLE_STATUSES = new Set([0, 408, 429, 500, 502, 503, 504]);
 
 class SetSaveTimeoutError extends Error {
@@ -12,6 +15,8 @@ class SetSaveTimeoutError extends Error {
     super('The set save timed out.');
   }
 }
+
+const retryPause = () => new Promise<void>((resolve) => { setTimeout(resolve, SET_SAVE_RETRY_PAUSE_MS); });
 
 // Bound the whole operation, including the SDK's wait before fetch starts.
 // Aborting fetch alone cannot release a caller waiting on that earlier work.
@@ -55,12 +60,16 @@ export async function runSaveWithRetry<R extends { error: unknown; status: numbe
         void recoverAuthSession(supabase.auth);
       }
       if (attempt < MAX_ATTEMPTS && (error instanceof SetSaveTimeoutError || error instanceof TypeError)) {
+        if (error instanceof TypeError) await retryPause();
         continue;
       }
       throw error;
     }
 
-    if (result.error && attempt < MAX_ATTEMPTS && RETRYABLE_STATUSES.has(result.status)) continue;
+    if (result.error && attempt < MAX_ATTEMPTS && RETRYABLE_STATUSES.has(result.status)) {
+      await retryPause();
+      continue;
+    }
     return result;
   }
 }
