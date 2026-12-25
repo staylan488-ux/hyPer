@@ -8,6 +8,7 @@ import type { PlanSchedule } from '@/lib/planSchedule';
 import { NEXT_SESSION_DAYS, nextSessionLabel, type HeroState } from '@/lib/todayModel';
 import { todayKey } from '@/lib/todayRefresh';
 import { trainingWeekRange } from '@/lib/weeklyVolume';
+import type { RecentLog } from '@/lib/recentFoods';
 import { canResumeWorkout } from '@/lib/workoutSessions';
 import type { FlexDayTemplate, MacroTarget, MuscleVolume, NutritionGroup, Split, WorkoutMode } from '@/types';
 
@@ -15,13 +16,17 @@ import type { FoodLog } from './fuel';
 
 /** Bump when a kept shape changes in a way a screen reads (blanc-native skill). Each new build also drops the copy. */
 export const LAUNCH_SNAPSHOT_VERSION = 2;
-export const PARTS = ['program', 'templates', 'volume', 'target', 'profile', 'today', 'month', 'training'] as const;
+/** Read as the app opens. */
+export const LAUNCH_PARTS = ['program', 'templates', 'volume', 'target', 'profile', 'today', 'month', 'training'] as const;
+/** Recent's logs are read only when Log food first opens. */
+export const PARTS = [...LAUNCH_PARTS, 'recent'] as const;
 export type Part = (typeof PARTS)[number];
 export const partKey = (part: Part) => `hyper-launch:${part}`;
 /** The longest saved envelope per part, in characters; a bigger one is removed instead of saved. */
 export const PART_LIMIT: Record<Part, number> = {
   program: 1_000_000,
   month: 1_000_000,
+  recent: 1_000_000,
   templates: 200_000,
   volume: 200_000,
   target: 20_000,
@@ -150,6 +155,16 @@ function ownedValueOf<T>(body: unknown, userId: string, shaped: (value: Row) => 
   if (body.value === null) return { value: null };
   if (!isObject(body.value) || body.value.user_id !== userId || !shaped(body.value)) return null;
   return { value: body.value as unknown as T };
+}
+
+/** Recent's logs, or null when there is nothing to show from them. */
+export function recentOf(body: unknown): RecentLog[] | null {
+  if (!isObject(body) || !Array.isArray(body.logs) || body.logs.length === 0) return null;
+  const shaped = body.logs.every((log) => isObject(log) && typeof log.food_id === 'string' && finite(log.servings)
+    && typeof log.date === 'string' && DAY_KEY.test(log.date)
+    && (log.food === null || (isObject(log.food) && typeof log.food.id === 'string' && typeof log.food.name === 'string'
+      && typeof log.food.serving_unit === 'string' && finite(log.food.serving_size) && isTotals(log.food))));
+  return shaped ? (body.logs as RecentLog[]) : null;
 }
 
 function isSeedHero(value: unknown): value is SeedHero {

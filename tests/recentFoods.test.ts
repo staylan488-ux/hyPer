@@ -10,6 +10,7 @@ import {
   rankRecentFoods,
   recentFoodKey,
   RECENT_WINDOW_DAYS,
+  stillInWindow,
   usualAmountInput,
   type RecentLog,
 } from '@/lib/recentFoods';
@@ -58,6 +59,14 @@ describe('Recent foods', () => {
       log(oats, '2026-10-26'),
     ];
     expect(names(logs)).toEqual(['Shake', 'Oats', 'Pizza']);
+  });
+
+  it('drops the days that left the window since the logs were read, as a fresh read would', () => {
+    const oats = food('Oats');
+    const logs = [log(oats, '2026-10-02'), log(oats, '2026-10-03'), log(oats, '2026-10-29')];
+    expect(stillInWindow(logs, new Date(2026, 9, 29, 23, 59))).toEqual(logs);
+    expect(stillInWindow(logs, new Date(2026, 9, 30, 0, 1))).toEqual(logs.slice(1));
+    expect(stillInWindow(logs, new Date(2026, 11, 1))).toEqual([]);
   });
 
   it('counts days, not entries, and lets this week outrank an old habit', () => {

@@ -1,7 +1,8 @@
 // The phone's copy of the last program, quick starts, week, targets and
 // today's food, so a cold start opens onto them while the account load reads
 // them again. Each part is its own key in expo-sqlite's localStorage
-// (synchronous, so the first frame can use it). A part is saved only from this
+// (synchronous, so the first frame can use it); Recent's logs beside them are
+// read when Log food first opens. A part is saved only from this
 // launch's own reads or the person's own edits, never from the copy itself,
 // and no store's loaded marker is ever set from it. The live workout is never
 // kept: only whether one was live. Nothing secret; sign-out, another account or
@@ -9,17 +10,20 @@
 // Rules: launchSnapshot.ts.
 import { create } from 'zustand';
 
+import type { RecentLog } from '@/lib/recentFoods';
 import { initialAppData, useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
 import { isFuelMonthFromCopy, isFuelMonthFromPhone, restoreFuelCopy, useFuelStore } from './fuel';
 import {
+  LAUNCH_PARTS,
   LAUNCH_SNAPSHOT_VERSION,
   PARTS,
   PART_LIMIT,
   partKey,
   planLaunchRestore,
   readEnvelope,
+  recentOf,
   serializeEnvelope,
   stableWeek,
   type Envelope,
@@ -58,6 +62,7 @@ let restoring = false;
 let fromCopy: { flexTemplates?: unknown; weeklyVolume?: unknown } = {};
 let volumeWeek: string | null = null;
 let todaySeed: TodaySeed | null = null;
+let recentLogs: { userId: string; logs: RecentLog[] } | null = null;
 const dirty = new Set<Part>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 const written = new Map<Part, string>();
@@ -83,7 +88,7 @@ export function installLaunchCache(options: LaunchCacheOptions) {
 
 function readAll(): Partial<Record<Part, Envelope>> {
   const copies: Partial<Record<Part, Envelope>> = {};
-  for (const part of PARTS) {
+  for (const part of LAUNCH_PARTS) {
     try {
       const { envelope, remove } = readEnvelope(storage?.getItem(partKey(part)) ?? null, part, { ...stampBase, now: clock() });
       if (envelope) copies[part] = envelope;
@@ -297,6 +302,8 @@ function freshBody(part: Part, userId: string): unknown {
       return dayFresh && f.loadedMonth === f.todayKey.slice(0, 7) && !isFuelMonthFromCopy() && own(f.logs) && own(f.groups)
         ? { month: f.loadedMonth, dayKey: f.todayKey, logs: f.logs, groups: f.groups }
         : undefined;
+    case 'recent':
+      return recentLogs?.userId === userId ? { logs: recentLogs.logs } : undefined;
     case 'training': {
       if (a.workoutLoadedForUserId !== userId) return undefined;
       const w = a.currentWorkout;
@@ -344,6 +351,27 @@ export function noteTodayPlan(seed: TodaySeed) {
   save('training');
 }
 
+/** Recent's logs as this launch read them, kept for the first open after the next cold start. */
+export function noteRecentLogs(userId: string, logs: RecentLog[]) {
+  if (!installed) return;
+  recentLogs = { userId, logs };
+  mark('recent');
+}
+
+/** Recent's logs as this phone last read them, for this account only. Null when there are none to show. */
+export function readKeptRecentLogs(userId: string): RecentLog[] | null {
+  if (!installed) return null;
+  try {
+    const key = partKey('recent');
+    const { envelope, remove } = readEnvelope(storage?.getItem(key) ?? null, 'recent', { ...stampBase, now: clock() });
+    if (envelope?.stamp.userId === userId) return recentOf(envelope.body);
+    if (envelope || remove) storage?.removeItem(key);
+  } catch {
+    // an unreadable copy is a first read
+  }
+  return null;
+}
+
 /** Saves what is waiting now (the app is leaving the screen). */
 export function flushLaunchCache() {
   if (!timer) return;
@@ -361,6 +389,7 @@ export function clearLaunchCache() {
   fromCopy = {};
   volumeWeek = null;
   todaySeed = null;
+  recentLogs = null;
   for (const part of PARTS) {
     try {
       storage?.removeItem(partKey(part));

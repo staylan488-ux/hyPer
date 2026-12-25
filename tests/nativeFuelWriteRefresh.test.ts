@@ -63,6 +63,56 @@ describe('reconciling nutrition writes', () => {
     expect(real.useFuelStore.getState().writeRevision).toBe(0);
   });
 
+  it('hands each read of the recent foods to the phone, and never offers the phone’s copy to picks or reminders', async () => {
+    const real = nativeFuelStore('user-1');
+    const noteRecentLogs = vi.fn();
+    const recent = loadNativeModule<{ loadRecentCache: (userId: string) => Promise<void>; readRecentCache: (userId: string) => unknown }>('fuel/recent.ts', {
+      '@/lib/recentFoods': { loadRecentLogs: async () => ({ logs: [log], error: null }), pruneHiddenRecentFoods: (x: unknown) => x },
+      '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'user-1' } })) },
+      '~/lib/fuel': { useFuelStore: real.useFuelStore },
+      '~/lib/launchCache': { noteRecentLogs, readKeptRecentLogs: () => [log] },
+    });
+    expect(recent.readRecentCache('user-1')).toBeNull();
+    await recent.loadRecentCache('user-1');
+    expect(noteRecentLogs).toHaveBeenCalledExactlyOnceWith('user-1', [log]);
+    expect(recent.readRecentCache('user-1')).toMatchObject({ logs: [log] });
+  });
+
+  it('reads the recent foods again when food was saved while they were first being read', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const real = nativeFuelStore('user-1');
+    const auth = create(() => ({ user: { id: 'user-1' } as { id: string } | null }));
+    const finish: Array<() => void> = [];
+    const loadRecentLogs = vi.fn(() => new Promise((resolve) => { finish.push(() => resolve({ logs: [log], error: null })); }));
+    const recent = loadNativeModule<{ loadRecentCache: (userId: string) => Promise<void> }>('fuel/recent.ts', {
+      '@/lib/recentFoods': { loadRecentLogs, pruneHiddenRecentFoods: (x: unknown) => x },
+      '@/stores/authStore': { useAuthStore: auth },
+      '~/lib/fuel': { useFuelStore: real.useFuelStore },
+      '~/lib/launchCache': { noteRecentLogs: () => {}, readKeptRecentLogs: () => null },
+    });
+    const first = recent.loadRecentCache('user-1');
+    real.useFuelStore.getState().invalidateTotals(); // saved before the answer: the answer may lack it
+    finish[0]();
+    await first;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(loadRecentLogs).toHaveBeenCalledTimes(2);
+    // Nothing was saved during the second read: it is the last.
+    finish[1]();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loadRecentLogs).toHaveBeenCalledTimes(2);
+
+    // Signed out before the answer: nothing more is read for that account.
+    const last = recent.loadRecentCache('user-1');
+    real.useFuelStore.getState().invalidateTotals();
+    await vi.advanceTimersByTimeAsync(1500);
+    auth.setState({ user: null });
+    finish[2]();
+    await last;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loadRecentLogs).toHaveBeenCalledTimes(3);
+  });
+
   it('refreshes the recent-foods cache on nutrition writeRevision bumps only, never on pure reads or resets', async () => {
     vi.useRealTimers();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -75,6 +125,7 @@ describe('reconciling nutrition writes', () => {
       '@/lib/recentFoods': { loadRecentLogs, pruneHiddenRecentFoods: (x: unknown) => x },
       '@/stores/authStore': { useAuthStore: auth },
       '~/lib/fuel': { useFuelStore: real.useFuelStore },
+      '~/lib/launchCache': { noteRecentLogs: () => {}, readKeptRecentLogs: () => null },
     });
 
     // Seed the recent cache once.
