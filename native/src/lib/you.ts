@@ -234,7 +234,8 @@ export function weighInTime(day: string, today: string, now = new Date()): Date 
 
 /**
  * Records a typed weigh-in, now or on an earlier day, and shows it in the
- * history already read; then reloads the history, without holding the caller.
+ * history already read; then reloads the history, holding the caller only when
+ * none was read yet.
  * Returns an error message or null. With every weigh-in on show
  * (the weigh-ins list), or a read of them all still on its way (You's first
  * load), it reads them all again, so one dated before the recent window is
@@ -274,8 +275,12 @@ export async function logWeighIn(kilograms: number, measuredAt: Date = new Date(
   const reload = loadWeights({ all: allWanted });
   // Only celebrate a genuinely new weigh-in, once it is on show; same-minute corrections stay quiet.
   const celebrate = () => useWeightStore.setState((state) => ({ loggedRevision: state.loggedRevision + 1 }));
-  if (entry && !wasCorrection) celebrate();
-  else if (!wasCorrection) void reload.then(() => { if (isCurrent() && !useWeightStore.getState().failed) celebrate(); });
+  if (entry) {
+    if (!wasCorrection) celebrate();
+    return null;
+  }
+  await reload;
+  if (isCurrent() && !wasCorrection && !useWeightStore.getState().failed) celebrate();
   return null;
 }
 

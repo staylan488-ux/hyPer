@@ -1391,10 +1391,14 @@ describe('A weigh-in just saved', () => {
     const reload = deferred<unknown[]>();
     harness.getBodyWeightHistorySince.mockReturnValueOnce(reload.promise);
     harness.imports['@/lib/healthWeights'].recordManualBodyWeight.mockResolvedValueOnce(today);
-    // The sheet is let go all the same.
-    expect(await you.logWeighIn(82)).toBeNull();
+    // The sheet stays up until the weigh-in is there to be seen.
+    let closed = false;
+    const logging = you.logWeighIn(82).then((failure) => { closed = true; return failure; });
+    await act(async () => {});
+    expect(closed).toBe(false);
     expect(you.useWeightStore.getState()).toMatchObject({ history: [], all: null, loading: true, loggedRevision: 0 });
     await act(async () => { reload.resolve([today, older[0]]); });
+    expect(await logging).toBeNull();
     expect(ids(you.useWeightStore.getState().history)).toEqual(['today', 'monday']);
     expect(you.useWeightStore.getState().loggedRevision).toBe(1);
 

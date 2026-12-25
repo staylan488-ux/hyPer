@@ -74,6 +74,8 @@ type FuelState = {
   refreshAfterWrite: () => Promise<void>;
   /** Shows an entry whose save (or, with `edited`, whose edit) the server has confirmed, until the month is read again. */
   showSaved: (entry: FoodLog, edited?: boolean) => void;
+  /** Takes entries the server has removed off the screen, until the month is read again. */
+  hideRemoved: (ids: readonly string[]) => void;
   /** The account load: today's totals; Fuel left on the old today moves on. */
   loadToday: (key?: string) => Promise<void>;
   /** Creates a day's missing Breakfast, Lunch and Dinner (a failed day is not retried this session). */
@@ -248,6 +250,11 @@ export const useFuelStore = create<FuelState>((set, get) => {
           : inMonth ? logs.map((log) => (log.id === entry.id ? row : log))
           : logs.filter((log) => log.id !== entry.id),
       });
+      syncTodayTotals();
+    },
+
+    hideRemoved: (ids) => {
+      set({ logs: get().logs.filter((log) => !ids.includes(log.id)) });
       syncTodayTotals();
     },
 

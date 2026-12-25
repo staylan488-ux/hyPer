@@ -204,6 +204,19 @@ describe('a food just saved', () => {
     expect(fuel().todayTotals.calories).toBe(0);
   });
 
+  it('is not put back as it was saved when it was changed before the answer came', async () => {
+    // The save lands; Fuel shows it, and it is moved to last month; only then does the save hear back.
+    db.afterSave = async () => {
+      await fuel().refresh();
+      const [{ id }] = onDay();
+      await log(oats, { editingId: id, when: at('2026-10-30', '09:00') });
+      holdReads();
+    };
+    await log(oats);
+    expect(onDay()).toEqual([]);
+    expect(fuel().todayTotals.calories).toBe(0);
+  });
+
   it('is not taken away by a read that left before the save', async () => {
     holdReads();
     const older = fuel().refresh();
@@ -434,6 +447,29 @@ describe('A meal of several foods just saved', () => {
     expect(fuel().todayTotals.calories).toBeCloseTo(100 + 2 * 101 + 3 * 102);
     db.held = null;
     await settlesUnchanged();
+  });
+
+  it('takes the foods it replaces off the screen, when an earlier try had saved them after all', async () => {
+    await expect(save()).resolves.toBe(true);
+    const before = fuel().todayTotals.calories;
+    holdReads();
+    // The same plate again, now logged as one meal.
+    const whole = { id: 'whole', food: { ...oats, id: '', name: 'Rice, Beans and Salsa', calories: 608 }, servings: 1, source: 'manual' };
+    await expect(saveMealFoods({
+      foods: [whole], unconfirmed: plate().map(({ id }) => id), when: at(DAY, '12:15', `${DAY}-lunch`), groups: fuel().groups, onSaved: showSavedEntries,
+    })).resolves.toBe(true);
+    expect(onDay().map(({ food }) => food!.name)).toEqual(['Rice, Beans and Salsa']);
+    expect(before).toBeCloseTo(608);
+    expect(fuel().todayTotals.calories).toBeCloseTo(608);
+    db.held = null;
+    await settlesUnchanged();
+  });
+
+  it('leaves them as they are when Fuel had already shown them', async () => {
+    const onSaved = vi.fn();
+    const watch = () => ({ seen: () => true, stop: () => {} });
+    await expect(saveMealFoods({ foods: plate(), when: at(DAY, '12:15', `${DAY}-lunch`), groups: fuel().groups, onSaved, watch })).resolves.toBe(true);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it('shows none of them when the save failed', async () => {

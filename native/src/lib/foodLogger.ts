@@ -102,12 +102,14 @@ export async function saveFoodEntry(input: {
     group: target,
   }));
   const writeId = entryWriteId(Boolean(input.editingId), input.retryId, input.pending);
+  let seen = false;
   const save = async (payload: NutritionEntryPayload) => {
     if (input.editingId || !writeId) return persistNutritionEntry(payload, input.editingId, writeId);
     const watch = watchForEntry(writeId, payload);
     try {
       await persistNutritionEntry(payload, undefined, writeId, undefined, watch.seen);
     } finally {
+      seen = watch.seen();
       watch.stop();
     }
   };
@@ -124,17 +126,20 @@ export async function saveFoodEntry(input: {
   // even if a later item fails before the sheet's completion refresh.
   useFuelStore.getState().invalidateTotals();
   const savedId = input.editingId ?? writeId;
-  // Not on another account's day, if that changed meanwhile.
-  if (input.food && savedId && userId && userId === useAuthStore.getState().user?.id) {
+  // Not on another account's day, if that changed meanwhile; nor one seen
+  // already, which may have been changed since.
+  if (input.food && !seen && savedId && userId && userId === useAuthStore.getState().user?.id) {
     useFuelStore.getState().showSaved(savedEntry(userId, savedId, payload, input.food), Boolean(input.editingId));
   }
   if (!input.retryId) input.pending.clear();
 }
 
 /** Shows entries just confirmed, and drops month reads that left before them. */
-export function showSavedEntries(entries: ReturnType<typeof savedEntry>[], edited: boolean) {
+export function showSavedEntries(entries: ReturnType<typeof savedEntry>[], edited: boolean, removed: readonly string[]) {
   const fuel = useFuelStore.getState();
   fuel.invalidateTotals();
+  // A photo meal sent again as other foods: the ones it replaces were on the server, and may be on screen.
+  if (removed.length > 0) fuel.hideRemoved(removed);
   for (const entry of entries) fuel.showSaved(entry, edited);
 }
 
