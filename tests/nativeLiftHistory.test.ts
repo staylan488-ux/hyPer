@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create, type StoreApi } from 'zustand';
 
+import { signalReturns } from './helpers/signalReturns';
 import * as accountScope from '@/lib/accountScope';
 import * as exerciseSearch from '@/lib/exerciseSearch';
 import * as historyMonth from '@/lib/historyMonth';
@@ -15,7 +16,6 @@ import { PREVIEW_USER_ID, previewTables } from '@/preview/previewData';
 import { resetAppData, useAppStore } from '@/stores/appStore';
 import type { WorkoutDayPlan } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
-import { signalReturns } from './helpers/signalReturns';
 
 vi.mock('@/lib/supabase', async () => {
   const { createMockClient } = await import('@/preview/mockSupabase');

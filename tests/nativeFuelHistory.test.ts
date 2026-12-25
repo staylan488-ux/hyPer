@@ -52,6 +52,9 @@ type SectionListProps<T, S extends { data: T[] }> = {
   refreshControl?: ReactNode;
 };
 
+/** Whether the spinner of a pull has shown on the page last opened. */
+let pulled = false;
+
 function MockSectionList<T, S extends { data: T[] }>({
   sections,
   keyExtractor,
@@ -88,7 +91,7 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
   const fuel = { select: vi.fn() };
   const back = vi.fn();
   let triggerRefresh: (() => void) | undefined;
-  let pulled = false;
+  pulled = false;
   const Box = ({ children }: PropsWithChildren) => createElement('div', null, children);
   const Screen = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/history.tsx', {
     'date-fns': dates,
@@ -148,7 +151,7 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
     await act(async () => { triggerRefresh!(); });
     await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
   };
-  return { container, headings, rows, press, pullRefresh, pulled: () => pulled, fetchWeeklyNutrition, fuel, back };
+  return { container, headings, rows, press, pullRefresh, fetchWeeklyNutrition, fuel, back };
 }
 
 describe("Fuel's history", () => {
@@ -238,7 +241,7 @@ describe("Fuel's history", () => {
     history.fetchWeeklyNutrition.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     await signalReturns();
     expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 82);
-    expect(history.pulled()).toBe(false);
+    expect(pulled).toBe(false);
     await act(async () => answer({ weeklyNutrition: daysBefore(82, (ago) => (ago <= 3 ? 2600 : 0)), loading: false, error: null }));
     expect(history.container.textContent).not.toContain('Couldn’t load');
     expect(history.rows().length).toBeGreaterThan(0);

@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { localDateKey } from '@/lib/dates';
 import { fetchChunkedNutritionLogsWithFoods } from '@/lib/nutritionIntake';
 import { logMacro } from '@/lib/nutritionMacros';
 import { parseISO, subDays } from 'date-fns';
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 
 export interface DailyNutrition {
   date: string;

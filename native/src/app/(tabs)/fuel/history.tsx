@@ -3,8 +3,8 @@ import { router, Stack } from 'expo-router';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, RefreshControl, SectionList, View } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
-
 import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
+
 import { averageLoggedDays, fetchWeeklyNutrition, type DailyNutrition } from '@/hooks/useWeeklyNutrition';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';

@@ -122,6 +122,16 @@ describe('Fuel month sheet', () => {
     expect(sheet.hasEntries('Monday, October 12')).toBe(true);
   });
 
+  it('drops the failure on the way back to the month Fuel has loaded', async () => {
+    const sheet = await openMonthSheet([Promise.resolve({ data: null, error: new Error('offline') })]);
+    await sheet.press('Previous month');
+    expect(sheet.container.textContent).toContain(FAILED);
+    await sheet.press('Next month');
+    expect(sheet.container.textContent).toContain('November 2026');
+    expect(sheet.container.textContent).not.toContain(FAILED);
+    expect(sheet.hasEntries('Monday, November 2')).toBe(true);
+  });
+
   it('tries again by itself once the signal is back', async () => {
     const sheet = await openMonthSheet([
       Promise.resolve({ data: null, error: new Error('offline') }),
@@ -132,16 +142,6 @@ describe('Fuel month sheet', () => {
     await signalReturns();
     expect(sheet.container.textContent).not.toContain(FAILED);
     expect(sheet.hasEntries('Monday, October 12')).toBe(true);
-  });
-
-  it('drops the failure on the way back to the month Fuel has loaded', async () => {
-    const sheet = await openMonthSheet([Promise.resolve({ data: null, error: new Error('offline') })]);
-    await sheet.press('Previous month');
-    expect(sheet.container.textContent).toContain(FAILED);
-    await sheet.press('Next month');
-    expect(sheet.container.textContent).toContain('November 2026');
-    expect(sheet.container.textContent).not.toContain(FAILED);
-    expect(sheet.hasEntries('Monday, November 2')).toBe(true);
   });
 
   it('treats a read that throws as not loaded', async () => {
