@@ -230,12 +230,12 @@ const ACCESS_OPTIONS = [
   },
   {
     field: 'weight', title: 'Body weight',
-    message: 'Choose how many readings to share and whether this agent can add weigh-ins.',
+    message: 'Choose how many readings to share and whether this agent can add weigh-ins. Full history with Food on also shares your height, sex, birth year and body fat.',
     choices: [['off', 'Off'], ['recent', 'Last 7 readings'], ['recent_log', 'Last 7 and log'], ['read', 'Full history'], ['edit', 'Full history and log']],
   },
   {
     field: 'workouts', title: 'Workouts',
-    message: 'Completed lifting sets only. Editors can correct weight, reps and effort.',
+    message: 'Programs, completed lifting sets, runs and other activities, with notes and heart rate. Editors can only correct a set’s weight, reps and effort.',
     choices: [['off', 'Off'], ['read', 'Read only'], ['edit', 'Read and edit']],
   },
 ] as const;

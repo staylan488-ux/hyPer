@@ -8,6 +8,13 @@ import { resolve } from 'node:path';
 
 const { PGlite } = createRequire(resolve(process.argv[2] ?? '.', 'package.json'))('@electric-sql/pglite');
 const db = new PGlite();
+const schema = readFileSync('supabase/schema.sql', 'utf8');
+/** A table as schema.sql defines it, without its links to other tables. */
+const table = (name) => {
+  const found = schema.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${name} \\([\\s\\S]*?\\n\\);`));
+  if (!found) throw new Error(`schema.sql has no ${name}`);
+  return found[0].replace(/ REFERENCES \w+\(\w+\)( ON DELETE (CASCADE|SET NULL))?( DEFERRABLE INITIALLY DEFERRED)?/g, '');
+};
 try {
   await db.exec(`
 create role anon;
@@ -18,14 +25,13 @@ create table auth.sessions (id uuid,user_id uuid,oauth_client_id uuid);
 create function auth.jwt() returns jsonb language sql stable as $$select current_setting('request.jwt.claims',true)::jsonb$$;
 create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
 grant usage on schema auth to authenticated;
-create table public.nutrition_profiles(user_id uuid,unit_system text,goal text,adaptive_enabled boolean);
 create table public.profiles(id uuid primary key, timezone text);
 create function public.is_approved_user() returns boolean language sql stable as $$select true$$;
-create table public.splits(id uuid primary key,user_id uuid);
-create table public.split_days(id uuid primary key,split_id uuid,day_name text);
+create function public.uuid_generate_v4() returns uuid language sql as $$select gen_random_uuid()$$;
+${['nutrition_profiles', 'splits', 'split_days', 'split_exercises', 'workouts', 'program_preferences', 'activity_sessions', 'volume_landmarks']
+    .map(table).join('\n')}
 create table public.workout_day_plans(workout_id uuid,day_label text);
-create table public.workouts(id uuid primary key,user_id uuid,date date,completed boolean,split_day_id uuid);
-create table public.exercises(id uuid primary key,user_id uuid,name text,muscle_group text);
+create table public.exercises(id uuid primary key,user_id uuid,name text,muscle_group text,muscle_group_secondary text);
 create table public.sets(id uuid primary key,workout_id uuid,exercise_id uuid,completed boolean,weight numeric(10,2),reps int,rpe numeric(3,1),set_number int,completed_at timestamptz);
 create table public.foods(id uuid primary key,user_id uuid,name text,external_source text,source text,calories numeric,protein numeric,carbs numeric,fat numeric);
 create table public.nutrition_logs(id uuid primary key,user_id uuid,date date,food_id uuid,servings numeric);
@@ -33,14 +39,10 @@ create table public.body_weight_measurements(id uuid default gen_random_uuid() p
 create table public.agent_actions(id uuid default gen_random_uuid() primary key,user_id uuid,client_id text,created_at timestamptz default now(),tool_name text check(tool_name <> ''),summary text,undo_payload jsonb,undone_at timestamptz);
 ${
     [
-      'split_exercises',
       'exercise_rest_preferences',
       'flex_day_templates',
       'plan_schedules',
-      'program_preferences',
-      'activity_sessions',
       'activity_segments',
-      'volume_landmarks',
       'whoop_connections',
       'macro_target_changes',
       'nutrition_import_batches',
@@ -63,6 +65,9 @@ insert into auth.sessions values ('30000000-0000-4000-8000-000000000001','100000
   console.log('migration passed');
   await db.exec(readFileSync('tests/sql/agentAccess.sql', 'utf8'));
   console.log('permissions and data assertions passed');
+  await db.exec(readFileSync('supabase/migrations/20261225120000_agent_programs_activities_profile.sql', 'utf8'));
+  await db.exec(readFileSync('tests/sql/agentDetails.sql', 'utf8'));
+  console.log('programs, activities and profile assertions passed');
 } catch (e) {
   console.error(e.message, e.hint, e.position, e.where);
   process.exitCode = 1;

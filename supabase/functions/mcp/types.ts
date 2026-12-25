@@ -29,6 +29,44 @@ export interface NutritionDay {
   incomplete: boolean;
 }
 
+/** What a lifting workout holds beside its sets. */
+export interface WorkoutDetailRow {
+  workout_id: string;
+  completed_at: string | null;
+  strain: number | null;
+  avg_hr: number | null;
+  max_hr: number | null;
+  energy_kcal: number | null;
+  /** As the app stores it: see _shared/workoutNotes.ts. */
+  notes: string | null;
+}
+
+export interface PlannedExerciseRow {
+  exercise_id: string;
+  exercise: string;
+  muscle_group: string;
+  secondary_muscle_group: string | null;
+  target_sets: number;
+  target_reps_min: number;
+  target_reps_max: number;
+  superset_group_id: string | null;
+  /** As the app stores it: see _shared/setRangeNotes.ts. */
+  notes: string | null;
+}
+
+export interface ProgramsRow {
+  workout_mode: 'split' | 'flexible';
+  programs: Array<{ id: string; name: string; active: boolean; days_per_week: number }>;
+  program: {
+    id: string;
+    name: string;
+    description: string | null;
+    active: boolean;
+    days_per_week: number;
+    days: Array<{ id: string; name: string; exercises: PlannedExerciseRow[] }>;
+  } | null;
+}
+
 export interface FoodRow {
   id: string;
   user_id: string | null;
@@ -301,6 +339,13 @@ export interface McpRepository {
   getNutritionDays(start: string, end: string): Promise<NutritionDay[]>;
   getWorkoutSets(start: string, end: string, offset: number): Promise<Record<string, unknown>[]>;
   editWorkoutSet(workoutId: string, setId: string, version: string, patch: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+  // These answer null when this connection may not read the area: it was approved
+  // before the area was shared, or its access has just changed.
+  getWorkoutDetails(workoutIds: string[]): Promise<WorkoutDetailRow[] | null>;
+  getPrograms(programId: string | null): Promise<ProgramsRow | null>;
+  getActivities(start: string, end: string, offset: number): Promise<Record<string, unknown>[] | null>;
+  getSetLimits(): Promise<Record<string, unknown>[] | null>;
+  getFullNutritionProfile(): Promise<{ profile: Record<string, unknown> | null } | null>;
   getWeightHistory(start: string | null, end: string | null, timezone: string, offset: number): Promise<WeightReading[]>;
   insertBodyWeight(row: NewBodyWeightInsert): Promise<BodyWeightRow>;
   /** Records an undoable audit entry in public.agent_actions. Optional for partial test fakes. */

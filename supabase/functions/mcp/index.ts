@@ -302,6 +302,36 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data;
     },
 
+    async getWorkoutDetails(workoutIds) {
+      const { data, error } = await client.rpc('agent_workout_details', { p_workouts: workoutIds });
+      if (error) throw error;
+      return data;
+    },
+
+    async getPrograms(programId) {
+      const { data, error } = await client.rpc('agent_programs', { p_program: programId });
+      if (error) throw error;
+      return data;
+    },
+
+    async getActivities(start, end, offset) {
+      const { data, error } = await client.rpc('agent_activities', { p_start: start, p_end: end, p_offset: offset });
+      if (error) throw error;
+      return data;
+    },
+
+    async getSetLimits() {
+      const { data, error } = await client.rpc('agent_set_limits');
+      if (error) throw error;
+      return data;
+    },
+
+    async getFullNutritionProfile() {
+      const { data, error } = await client.rpc('agent_nutrition_profile');
+      if (error) throw error;
+      return data;
+    },
+
     async editWorkoutSet(workoutId, setId, version, patch) {
       const { data, error } = await client.rpc('agent_edit_set', {
         p_workout: workoutId, p_set: setId, p_version: version, p_patch: patch,

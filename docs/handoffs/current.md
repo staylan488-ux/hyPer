@@ -37,3 +37,19 @@ working on it.
 - Never measured: the glass background's battery cost over a day.
 - Never checked on a phone: VoiceOver across the app, and Alex's features
   (WHOOP connect, a real GPS run with its sound cues and lock-screen card).
+
+## Moving the Coach bot to the MCP server
+
+The owner's Coach bot reads through `coach-data`, which is not in the repo. The
+MCP server's `get_programs`, `get_activity_history`, `get_weekly_set_limits`,
+`get_nutrition_profile` and the `workouts` list in `get_workout_history` cover
+what only it had. Not released. In this order, each step with the owner's yes:
+
+1. Publish `site/`, with the policy's date set to that day.
+2. Apply `20261225120000_agent_programs_activities_profile.sql`. The moment it
+   runs divides connections: earlier ones keep what they were approved for.
+3. Deploy `mcp`. Before step 2 its workout history would fail.
+4. Connect Coach with Food read, full weight history and Workouts read, and
+   compare its answers with `coach-data`. The columns of the `coach` views were
+   never checked against these tools.
+5. Then retire `coach-data`, and separately the `coach_reader` role and views.

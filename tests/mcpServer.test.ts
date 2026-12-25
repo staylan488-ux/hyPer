@@ -18,6 +18,8 @@ import {
   normalizeNutritionGroupOrder,
   nutritionGroupTitle,
 } from '@/lib/nutritionGroups';
+import { serializeSetRangeNotes } from '@/lib/setRangeNotes';
+import { serializeWorkoutNotes } from '@/lib/workoutNotes';
 import type { Food, NutritionGroup } from '@/types';
 import { NOT_APPROVED, approvalRefusal } from '../supabase/functions/_shared/approval';
 import {
@@ -218,6 +220,11 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
       async getNutritionDays() { return []; },
       async getWorkoutSets() { return []; },
       async editWorkoutSet() { return null; },
+      async getWorkoutDetails() { return null; },
+      async getPrograms() { return null; },
+      async getActivities() { return null; },
+      async getSetLimits() { return null; },
+      async getFullNutritionProfile() { return null; },
       async getWeightHistory(start, end, timezone, offset) {
         return db.weights
           .filter((w) => {
@@ -514,7 +521,11 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
       'delete_food_log',
       'log_body_weight',
       'get_nutrition_summary', 'get_weight_history', 'get_workout_history', 'update_workout_set',
+      'get_programs', 'get_activity_history', 'get_weekly_set_limits', 'get_nutrition_profile',
     ]);
+    for (const tool of tools.slice(-4)) {
+      expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    }
 
     const byName = new Map(tools.map((t) => [t.name, t]));
     expect(byName.get('get_day_summary')?.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
@@ -2653,19 +2664,23 @@ describe('MCP grant permissions and history', () => {
     let access: AgentAccess = { nutrition: 'read', weight: 'off', workouts: 'off' };
     const getAccess = vi.fn(async () => access);
     const { handler, db } = makeHarness({}, { getAccess });
-    expect(await tools(handler)).toEqual(['get_day_summary', 'search_foods', 'get_nutrition_summary']);
+    expect(await tools(handler)).toEqual(['get_day_summary', 'search_foods', 'get_nutrition_summary', 'get_nutrition_profile']);
     expect(getAccess).toHaveBeenCalledWith('valid-token', 'test');
     const summary = await callTool(handler, 'get_day_summary', { timezone: 'Europe/Paris' });
     expect(summary.rpc.result?.structuredContent?.timezone).toBe('Europe/Paris');
     expect(summary.rpc.result?.structuredContent).not.toHaveProperty('recent_weigh_ins');
     expect(db.timezones.size).toBe(0);
     const forbidden = ['create_food', 'log_food', 'delete_food_log', 'update_food', 'update_food_log',
-      'log_body_weight', 'get_weight_history', 'get_workout_history', 'update_workout_set'];
+      'log_body_weight', 'get_weight_history', 'get_workout_history', 'update_workout_set',
+      'get_programs', 'get_activity_history', 'get_weekly_set_limits'];
     const batch = await handler(mcpPost(forbidden.map((name, id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } }))));
     expect((await batch.json()).map((item: { error: { code: number } }) => item.error.code)).toEqual(forbidden.map(() => -32003));
     access = { nutrition: 'off', weight: 'recent', workouts: 'read' };
-    expect(await tools(handler)).toEqual(['get_weight_history', 'get_workout_history']);
+    expect(await tools(handler)).toEqual([
+      'get_weight_history', 'get_workout_history', 'get_programs', 'get_activity_history', 'get_weekly_set_limits',
+    ]);
     expect((await callTool(handler, 'get_day_summary')).rpc.error?.code).toBe(-32003);
+    expect((await callTool(handler, 'get_nutrition_profile')).rpc.error?.code).toBe(-32003);
     expect((await callTool(handler, 'get_weight_history', range)).rpc.result?.isError).toBe(true);
     expect((await callTool(handler, 'get_weight_history')).rpc.result?.structuredContent?.weigh_ins).toEqual([]);
     expect((await callTool(handler, 'update_workout_set')).rpc.error?.code).toBe(-32003);
@@ -2741,5 +2756,102 @@ describe('MCP grant permissions and history', () => {
     expect(edit).toHaveBeenCalledWith(ids.workout_id, ids.set_id, ids.version, patch);
     const stale = await callTool(handler, 'update_workout_set', { ...ids, ...patch });
     expect(stale.rpc.result?.isError).toBe(true);
+  });
+
+  it('tells an assistant connected before these were shared how to get them, and leaves its workout history as it was', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    repo.getWorkoutSets = async () => [{ workout_id: makeUuid(1), set_id: makeUuid(2) }];
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    for (const [name, args] of [['get_programs', {}], ['get_activity_history', range], ['get_weekly_set_limits', {}], ['get_nutrition_profile', {}]] as const) {
+      const { result } = (await callTool(handler, name, args)).rpc;
+      expect(result?.isError, name).toBe(true);
+      expect(result?.content[0].text, name).toContain('You → Connections');
+    }
+    const history = (await callTool(handler, 'get_workout_history', range)).rpc.result?.structuredContent;
+    expect(history?.sets).toHaveLength(1);
+    expect(history).not.toHaveProperty('workouts');
+  });
+
+  it('reads one program in full, with set ranges and notes as the app shows them', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    const planned = {
+      exercise_id: makeUuid(5), exercise: 'Bench press', muscle_group: 'chest', secondary_muscle_group: 'triceps',
+      target_sets: 3, target_reps_min: 8, target_reps_max: 12, superset_group_id: null,
+    };
+    const programs = [{ id: makeUuid(1), name: 'Upper lower', active: true, days_per_week: 4 }];
+    const program = {
+      ...programs[0], description: null,
+      days: [{ id: makeUuid(2), name: 'Upper', exercises: [
+        { ...planned, notes: serializeSetRangeNotes('Pause at the chest', 2, 3, 4) }, { ...planned, notes: null },
+      ] }],
+    };
+    const read = vi.fn<McpRepository['getPrograms']>().mockResolvedValueOnce({ workout_mode: 'split', programs, program })
+      .mockResolvedValue({ workout_mode: 'flexible', programs, program: null });
+    repo.getPrograms = read;
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    const plan = (await callTool(handler, 'get_programs')).rpc.result?.structuredContent;
+    expect(read).toHaveBeenLastCalledWith(null);
+    expect(plan).toMatchObject({ workout_mode: 'split', programs, program: { name: 'Upper lower', days: [{ name: 'Upper', exercises: [
+      { exercise: 'Bench press', target_sets: 3, target_sets_min: 2, target_sets_max: 4, target_reps_min: 8, notes: 'Pause at the chest' },
+      { target_sets: 3, target_sets_min: 3, target_sets_max: 3, notes: null },
+    ] }] } });
+
+    const flexible = (await callTool(handler, 'get_programs')).rpc.result;
+    expect(flexible?.content[0].text).toContain('Flexible mode');
+    expect(flexible?.structuredContent).toMatchObject({ programs, program: null });
+    expect((await callTool(handler, 'get_programs', { program_id: makeUuid(9) })).rpc.result?.isError).toBe(true);
+    expect(read).toHaveBeenLastCalledWith(makeUuid(9));
+    expect((await callTool(handler, 'get_programs', { program_id: 'mine' })).rpc.result?.isError).toBe(true);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('pages activities and refuses a range the database would answer with nothing', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    const read = vi.fn(async () => Array.from({ length: 101 }, (_, id) => ({ id, activity_type: 'run', distance_m: 5000 })));
+    repo.getActivities = read;
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    const page = (await callTool(handler, 'get_activity_history', { ...range, offset: 100 })).rpc.result?.structuredContent;
+    expect(read).toHaveBeenCalledWith(range.start_date, range.end_date, 100);
+    expect(page?.activities).toHaveLength(100);
+    expect(page?.next_offset).toBe(200);
+    for (const invalid of [{}, { start_date: '2025-01-01', end_date: '2026-11-30' }, { ...range, offset: -1 }]) {
+      expect((await callTool(handler, 'get_activity_history', invalid)).rpc.result?.isError).toBe(true);
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds each workout on the page once, with its notes in plain text', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    const [first, second, bench] = [makeUuid(1), makeUuid(2), makeUuid(3)];
+    repo.getWorkoutSets = async () => [first, first, second].map((workout_id) => ({ workout_id, exercise_id: bench }));
+    const measured = { completed_at: '2026-11-02T18:00:00Z', strain: 11.2, avg_hr: 128, max_hr: 160, energy_kcal: 400 };
+    const read = vi.fn(async () => [
+      { workout_id: first, ...measured, notes: serializeWorkoutNotes({ [bench]: 'Pause at the chest' }, 'Slept badly') },
+      { workout_id: second, ...measured, strain: null, notes: null },
+    ]);
+    repo.getWorkoutDetails = read;
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    const history = (await callTool(handler, 'get_workout_history', range)).rpc.result?.structuredContent;
+    expect(read).toHaveBeenCalledExactlyOnceWith([first, second]);
+    expect(history?.workouts).toEqual([
+      { workout_id: first, ...measured, note: 'Slept badly', movement_notes: { [bench]: 'Pause at the chest' } },
+      { workout_id: second, ...measured, strain: null, note: null, movement_notes: {} },
+    ]);
+  });
+
+  it('tells nothing saved apart from nothing shared', async () => {
+    const repo = createMemoryDb().repositoryFor(USER_ID);
+    repo.getSetLimits = async () => [];
+    repo.getFullNutritionProfile = async () => ({ profile: null });
+    repo.getActivities = async () => [];
+    const { handler } = makeHarness({}, { repositoryFor: () => repo });
+    expect((await callTool(handler, 'get_weekly_set_limits')).rpc.result?.structuredContent).toEqual({ limits: [] });
+    expect((await callTool(handler, 'get_nutrition_profile')).rpc.result?.structuredContent).toEqual({ profile: null });
+    expect((await callTool(handler, 'get_activity_history', range)).rpc.result?.structuredContent).toMatchObject({ activities: [], next_offset: null });
+    // No sets, so there is no workout to ask about.
+    const details = vi.fn(async () => []);
+    repo.getWorkoutDetails = details;
+    expect((await callTool(handler, 'get_workout_history', range)).rpc.result?.structuredContent).toMatchObject({ sets: [], workouts: [] });
+    expect(details).not.toHaveBeenCalled();
   });
 });
