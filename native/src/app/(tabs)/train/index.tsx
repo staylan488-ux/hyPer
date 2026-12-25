@@ -46,7 +46,7 @@ import { formatLoad, formatRepRange, formatSet, formatTarget } from '~/lib/forma
 import { haptics } from '~/lib/haptics';
 import { rowLayout } from '~/lib/motion';
 import { confirmRemoveMovement, errorMessage, renameSession, reorderMovements, setSkipped } from '~/lib/movement';
-import { restSecondsFor, startRest, stopRest, useRestStore } from '~/lib/rest';
+import { restLeft, restSecondsFor, startRest, stopRest, useRestStore } from '~/lib/rest';
 import { liveSessionModel, useFocusStore, usePreviousHistory, usePreviousNotes, usePreviousStarts, usePreviousTargets, useSessionModel, useStartSession, type SessionModel } from '~/lib/session';
 import { afterLoggedSet } from '~/lib/sessionModel';
 import { chooseRpe, effortChip, isBodyweight, parseNumber, setNumbers, useEffortScaleStore } from '~/lib/setEntry';
@@ -518,18 +518,28 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   // With the signal back they go up by themselves, as they were logged. One
   // whose numbers were changed since waits for its own Retry.
   useRetryWhenBack(!closing && loggedUnsaved.some(({ failed }) => failed), () => {
-    // The set that is up may be about to be tapped: its page is held for it.
-    if (setCardRef.current?.resend()) setSettling(true);
     notSaved.forEach(({ set, name }) => {
       const key = draftKey(set);
       const { weight, reps, rpe } = unsaved[set.id]!;
       if (weight === null || reps === null || !isAsLogged(drafts.getState()[key], unsaved[set.id]!, isBodyweight(set.exercise))) return;
-      void succeeds(() => logSet(set.id, weight, reps, rpe ?? undefined)).then((saved) => {
-        if (!saved) return;
+      // Up, but behind a rest or the list: what follows it comes up instead, as after a tap.
+      const wasUp = liveSessionModel()?.current?.set.id === set.id;
+      const save = logSet(set.id, weight, reps, rpe ?? undefined);
+      const next = wasUp ? afterLoggedSet(session, set, useAppStore.getState().currentWorkout?.sets ?? []).nextExerciseId : null;
+      if (next) focus(next);
+      const movedOnTo = useFocusStore.getState();
+      void succeeds(() => save).then((saved) => {
+        if (!saved) {
+          if (next && useFocusStore.getState() === movedOnTo) focus(set.exercise_id);
+          return;
+        }
         drafts.setState({ [key]: undefined });
         announce(`${name} saved`);
       });
     });
+    // Last, since a superset's B waits for its A. The set that is up may be
+    // about to be tapped, so its page is held for it.
+    if (setCardRef.current?.resend()) setSettling(true);
   });
   const saveNotice = (
     // On the set page, the last set's own line says it is still saving.
@@ -927,10 +937,13 @@ function CurrentSetCard({
   const log = async (done?: Date) => {
     const tap = new Date();
     const tappedAt = tap.getTime();
-    if (weight === null || reps === null || saving || blocked || tappedAt - loggedAt.current < DOUBLE_TAP_MS) return;
+    if (weight === null || reps === null || saving || (blocked && !done) || tappedAt - loggedAt.current < DOUBLE_TAP_MS) return;
     loggedAt.current = tappedAt;
-    Keyboard.dismiss();
-    onEditingChange(null);
+    // By itself it is never being typed, and the keyboard may be another screen's.
+    if (!done) {
+      Keyboard.dismiss();
+      onEditingChange(null);
+    }
     // By itself it saves quietly: nobody touched anything.
     const feel = (touch: 'beat' | 'success' | 'error') => { if (!done) haptics[touch](); };
     const logged = current.set;
@@ -948,7 +961,7 @@ function CurrentSetCard({
     // with Retry if it can't save.
     const stays = adaptive && (after.rest || done !== undefined);
     drafts.setState({ [key]: stays ? draft : undefined });
-    if (stays) onHold({ session, current, targets });
+    if (stays) onHold({ session, current: { ...current, blocked: null }, targets });
     // The receipt already gives the result during a rest. Don't repeat
     // it beneath a different movement if that rest is ended right away.
     const result = {
@@ -996,14 +1009,15 @@ function CurrentSetCard({
     // Retry keeps the time it was done, so it never repeats a rest since taken.
     if (!isOvertaken(logged.id)) {
       if (after.rest) {
+        startRest(current.movement.exerciseId, adaptive ? logged.id : undefined, done ?? tap);
+        const left = done ? restLeft(useRestStore.getState().session, new Date().getTime()) : restSecondsFor(current.movement.exerciseId);
         // A slow save can land while the next set is being typed. The rest takes
         // the page, and those numbers wait in their fields.
-        if (adaptive) {
+        if (adaptive && (!done || (left !== null && beforeTyping.current))) {
           Keyboard.dismiss();
           onEditingChange(null);
         }
-        startRest(current.movement.exerciseId, adaptive ? logged.id : undefined, done ?? tap);
-        spoken.push(`rest ${spokenClock(restSecondsFor(current.movement.exerciseId))}`);
+        if (left !== null) spoken.push(`rest ${spokenClock(left)}`);
       } else if (useRestStore.getState().session?.workoutId === session.workoutId) {
         // The previous round's countdown no longer applies between A
         // and B, or after the last planned set.
@@ -1042,7 +1056,9 @@ function CurrentSetCard({
     },
     resend: () => {
       // Being typed or rated, or changed since: it waits for its own Retry.
-      if (!failed || saving || editing || ratingFor === key || !ready || blocked || !isAsLogged(edited, unsaved, bodyweight)) return false;
+      if (!failed || saving || editing || ratingFor === key || !ready || !isAsLogged(edited, unsaved, bodyweight)) return false;
+      // A superset's turn, as it is now: its partner may have just been sent.
+      if (issue || liveSessionModel()?.current?.blocked) return false;
       void log(new Date(unsaved.completed_at ?? Date.now()));
       return true;
     },

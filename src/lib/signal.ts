@@ -19,7 +19,7 @@ export const CHECK_AFTER_UNANSWERED_MS = 15_000;
  * probably failed again: each time the next wait is twice as long, up to `most`.
  */
 export const REFUSED_AGAIN = { within: 60_000, most: 60_000 };
-/** The same where requests ran out of time: a link too slow for what is asked again, all of it each time. */
+/** The same where loading ran out of time: a link too slow for all that is loaded again each time. */
 export const TIMED_OUT_AGAIN = { within: 120_000, most: 300_000 };
 
 /** `reads`: something failed to load meanwhile, not only to save. */
@@ -85,7 +85,7 @@ export function noAnswer({ failedRead = false, timedOut = false } = {}): void {
   if (!check) return;
   if (lostAt === null) {
     lostAt = Date.now();
-    const { within, most } = timedOut ? TIMED_OUT_AGAIN : REFUSED_AGAIN;
+    const { within, most } = failedRead && timedOut ? TIMED_OUT_AGAIN : REFUSED_AGAIN;
     wait = lostAt - backAt < within ? Math.min(wait * 2, most) : CHECK_AFTER_MS;
     checkLater();
   }

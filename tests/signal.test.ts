@@ -140,6 +140,16 @@ describe('noticing the signal is back', () => {
     expect(back).toHaveBeenCalledTimes(before + 2);
   });
 
+  it('never waits that long for saves alone, which are little to send again', async () => {
+    signal = true;
+    back.mockImplementation(() => { setTimeout(() => noAnswer({ timedOut: true }), 8_000); });
+    noAnswer({ timedOut: true });
+    await wait(1_800_000);
+    const before = back.mock.calls.length;
+    await wait(REFUSED_AGAIN.most + 8_000);
+    expect(back).toHaveBeenCalledTimes(before + 1);
+  });
+
   it('leaves a link too slow for what it asks again more and more alone', async () => {
     signal = true;
     // Everything asked for again runs out of time.

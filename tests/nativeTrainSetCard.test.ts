@@ -108,6 +108,8 @@ const push = vi.fn();
 const stopRest = vi.fn();
 const startRest = vi.fn();
 const logSet = vi.fn();
+const dismissKeyboard = vi.fn();
+const announce = vi.fn();
 const setSkipped = vi.fn(async (..._skip: unknown[]) => { void _skip; return true; });
 
 /** Barbell Row, set 3 of 3 (or of `total`): two logged at 80 × 8, the third filled in from them. */
@@ -243,7 +245,7 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       'date-fns': dates,
       'react-native': {
         Alert: { alert: vi.fn(), prompt: vi.fn() },
-        Keyboard: { dismiss: vi.fn() },
+        Keyboard: { dismiss: dismissKeyboard },
         Pressable,
         RefreshControl: Empty,
         ScrollView: Box,
@@ -803,6 +805,7 @@ describe('logging a set before its save has landed', () => {
     useRestStore: { getState: () => { session: restTimer.RestTimerSession | null } };
     startRest: (exerciseId: string | null) => void;
     stopRest: () => void;
+    restSecondsFor: (exerciseId: string) => number;
   };
   type Session = { liveSessionModel: () => sessionModel.SessionModel | null } & Record<string, unknown>;
   const TAP = new Date('2026-12-24T18:00:00.000Z');
@@ -848,6 +851,7 @@ describe('logging a set before its save has landed', () => {
         '@/lib/accountScope': accountScope,
         '@/lib/workoutFinish': workoutFinish,
         '@/stores/appStore': { useAppStore: realAppStore },
+        '~/lib/accessibility': { ...silentAccessibility, announce },
         '~/components/SetSaveNotice': { SetSaveNotice },
         '~/components/RestBreak': { RestBreak: () => 'Resting', toggleRest: vi.fn() },
         '~/components/TrainingChrome': { TrainingHeader: Empty },
@@ -1299,6 +1303,129 @@ describe('logging a set before its save has landed', () => {
       expect(host.textContent).not.toContain('not saved');
       expect(resting()).toBeNull();
       expect(page()).toEqual(['Set 3 of 3', '97.5']);
+    });
+
+    it('leaves the one that is up there when those left behind fail again', async () => {
+      await start();
+      await press('Log set');
+      await wait(HOLD);
+      await type('Weight in pounds', '95');
+      noAnswer();
+      await answer(0, 'fail');
+      await signalReturns();
+      expect(writes).toHaveLength(2);
+      await answer(1, 'fail');
+      expect(page()).toEqual(['Set 2 of 3', '95']);
+      expect(host.textContent).toContain('not saved');
+    });
+
+    it('leaves the keyboard of another screen alone, and says how much of the rest is left', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await wait(20_000);
+      dismissKeyboard.mockClear();
+      announce.mockClear();
+      await signalReturns();
+      await answer(1, 'save');
+      expect(resting()).not.toBeNull();
+      expect(dismissKeyboard).not.toHaveBeenCalled();
+      const seconds = restTimer.getRestTimerRemainingSeconds(resting()!, new Date());
+      expect(seconds).toBeLessThan(rest.restSecondsFor('row') - 20);
+      expect(announce).toHaveBeenCalledExactlyOnceWith(`Set 1 of 3 saved, rest ${silentAccessibility.spokenClock(seconds)}`);
+    });
+
+    it.each([
+      ['takes the page from the next set for what is left of its rest', 1_000, true],
+      ['leaves the next set being typed when its rest would be over', 600_000, false],
+    ])('a slow one %s', async (_name, gone, rests) => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await wait(gone);
+      await signalReturns();
+      await wait(HOLD + 600);
+      expect(page()[0]).toBe('Set 2 of 3');
+      act(() => host.querySelector<HTMLElement>('[data-field="Weight in pounds"]')!.click());
+      await type('Weight in pounds', '95');
+      dismissKeyboard.mockClear();
+      announce.mockClear();
+      await answer(1, 'save');
+      expect(Boolean(resting())).toBe(rests);
+      expect(dismissKeyboard).toHaveBeenCalledTimes(rests ? 1 : 0);
+      if (rests) return;
+      expect(button('Cancel')).toBeTruthy();
+      expect(page()).toEqual(['Set 2 of 3', '95']);
+      expect(announce).toHaveBeenCalledExactlyOnceWith('Set 1 of 3 saved');
+    });
+
+    describe('in a superset', () => {
+      const focus = (id: string) => act(async () => (live as unknown as { useFocusStore: { getState: () => { focus: (id: string) => void } } }).useFocusStore.getState().focus(id));
+      const movement = () => live.liveSessionModel()?.current;
+      beforeEach(() => {
+        const { currentWorkout } = realAppStore.getState();
+        const [first] = currentWorkout!.sets.filter(({ exercise_id }) => exercise_id === 'press');
+        realAppStore.setState({
+          currentWorkout: { ...currentWorkout!, sets: [...currentWorkout!.sets.filter(({ id }) => id !== 's3'), { ...first, id: 'p2', set_number: 2 }] },
+          currentWorkoutDayPlan: { workout_id: 'w1', items: ['row', 'press'].map((exercise_id, order) => ({
+            exercise_id, exercise_name: exercise_id, order, target_sets: 2, target_reps_min: 8, target_reps_max: 12, notes: null, hidden: false, superset_group_id: 'pair',
+          })) } as unknown as ReturnType<typeof realAppStore.getState>['currentWorkoutDayPlan'],
+        });
+      });
+      afterEach(() => realAppStore.setState({ currentWorkoutDayPlan: null }));
+      /** A1 and B1 logged one after the other, and both failed. */
+      const bothFail = async () => {
+        await start();
+        await press('Log set');
+        await wait(HOLD);
+        expect(up()).toBe('p1');
+        await type('Weight in pounds', '60');
+        await type('Reps', '12');
+        await press('Log set');
+        noAnswer();
+        await answer(0, 'fail');
+        await answer(1, 'fail');
+      };
+
+      it.each([['B', 'press', 'p1'], ['A', 'row', 's1']])('saves both sets of a round with %s up, and rests before the next', async (_role, exercise, set) => {
+        await bothFail();
+        await focus(exercise);
+        expect(up()).toBe(set);
+        await signalReturns();
+        expect(writes.slice(2).map(({ id }) => id).sort()).toEqual(['p1', 's1']);
+        await answer(2, 'save');
+        await answer(3, 'save');
+        expect([row('s1').completed, row('p1').completed]).toEqual([true, true]);
+        await act(async () => rest.stopRest());
+        await wait(600);
+        expect(movement()).toMatchObject({ set: { id: 's2' }, blocked: null });
+        expect(button('Log set').disabled).toBe(false);
+      });
+
+      it('goes on to B when A was saved behind a rest, and back if it was not', async () => {
+        await start();
+        await press('Log set');
+        await failed(0);
+        await act(async () => rest.startRest('row'));
+        await signalReturns();
+        expect(movement()).toMatchObject({ set: { id: 'p1' }, blocked: null });
+        await answer(1, 'fail');
+        expect(movement()).toMatchObject({ set: { id: 's1' } });
+        noAnswer();
+        await wait(4_000);
+        await answer(2, 'save');
+        expect(movement()).toMatchObject({ set: { id: 'p1' }, blocked: null });
+      });
+
+      it('leaves B waiting while A waits for its own Retry', async () => {
+        await bothFail();
+        await focus('row');
+        await type('Weight in pounds', '90');
+        await focus('press');
+        await signalReturns();
+        expect(writes).toHaveLength(2);
+        expect(host.textContent).toContain('Not saved');
+      });
     });
 
     it('leaves one whose numbers were changed before another movement was chosen', async () => {
