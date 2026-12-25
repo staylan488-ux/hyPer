@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
+import { getAppUser } from '../_shared/http.ts';
 import { createTrialHandler } from './gateway.ts';
 import { createStorageLedger } from './storageLedger.ts';
 import { createDatabaseLedger } from './databaseLedger.ts';
@@ -53,8 +54,7 @@ Deno.serve(async (request: Request) => {
           legacyCutoverDate,
         }),
         async authenticate(token) {
-          const { data, error } = await authClient.auth.getUser(token);
-          return error ? null : data.user?.id ?? null;
+          return (await getAppUser(authClient.auth, token))?.id ?? null;
         },
         async access(userId) {
           const { data, error } = await authClient.rpc('ai_access', { p_user_id: userId });

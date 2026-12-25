@@ -13,6 +13,8 @@ decided, what is left.
   from `20261108220000` to `20261213000000` is recorded as applied. Older
   history still differs from the repo; see the
   [migration notes](../../.agents/skills/supabase-deploy/references/migrations.md).
+- On 2026-12-25 every function except `mcp` was redeployed, so that they refuse a
+  connected assistant's sign-in. `mcp` is still the 2026-12-13 one.
 - Not confirmed: that Delete account works end to end in production
   ([ledger notes](../food-analysis-ledger.md)).
 - The retired web app's last build stays online until the Vercel project

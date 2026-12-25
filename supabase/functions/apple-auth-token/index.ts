@@ -1,9 +1,9 @@
 // Exchanges a native iOS Sign in with Apple authorization code for an Apple
 // refresh token so delete-account can revoke it later (Guideline 5.1.1(v)).
 // Deployed with verify_jwt = false (see config.toml): the bearer token is
-// checked in-code with getUser, as in delete-account and analyze-food-trial.
+// checked in-code with getAppUser, as in delete-account and analyze-food-trial.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
-import { jsonResponse } from '../_shared/http.ts';
+import { getAppUser, jsonResponse } from '../_shared/http.ts';
 import { appleConfigFrom, exchangeAppleAuthorizationCode } from '../_shared/apple.ts';
 import { createAppleAuthTokenHandler } from './handler.ts';
 
@@ -22,10 +22,10 @@ Deno.serve(async (request: Request) => {
 
   const handler = createAppleAuthTokenHandler({
     async authenticate(token) {
-      const { data, error } = await service.auth.getUser(token);
-      if (error || !data.user?.id) return null;
-      const hasAppleIdentity = Boolean(data.user.identities?.some((identity) => identity.provider === 'apple'));
-      return { userId: data.user.id, hasAppleIdentity };
+      const user = await getAppUser(service.auth, token);
+      if (!user?.id) return null;
+      const hasAppleIdentity = Boolean(user.identities?.some((identity) => identity.provider === 'apple'));
+      return { userId: user.id, hasAppleIdentity };
     },
     configuredClientId: apple?.clientId ?? null,
     async exchangeCode(authorizationCode) {

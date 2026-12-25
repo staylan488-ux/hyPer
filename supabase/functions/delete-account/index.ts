@@ -1,9 +1,10 @@
 // Deletes the signed-in account (App Store guideline 5.1.1(v)). Deployed with
 // verify_jwt = false (see config.toml): the bearer token is checked in-code
-// with getUser, which works with Supabase's current signing keys, as in
-// analyze-food-trial. The service role never reaches the app.
+// with getAppUser, which works with Supabase's current signing keys and refuses
+// a connected assistant's token, as in analyze-food-trial. The service role
+// never reaches the app.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
-import { jsonResponse } from '../_shared/http.ts';
+import { getAppUser, jsonResponse } from '../_shared/http.ts';
 import { WHOOP_API_BASE, WHOOP_FETCH_TIMEOUT_MS } from '../_shared/whoop.ts';
 import { appleConfigFrom, revokeAppleRefreshToken } from '../_shared/apple.ts';
 import { createDeleteAccountHandler, removeFilesUnder } from './handler.ts';
@@ -28,8 +29,7 @@ Deno.serve(async (request: Request) => {
 
   const handler = createDeleteAccountHandler({
     async authenticate(token) {
-      const { data, error } = await service.auth.getUser(token);
-      return error ? null : data.user?.id ?? null;
+      return (await getAppUser(service.auth, token))?.id ?? null;
     },
     async whoopAccess(userId) {
       const { data, error } = await service.from('whoop_tokens').select('access_token').eq('user_id', userId).maybeSingle();
