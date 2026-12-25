@@ -1,6 +1,6 @@
 import { lacksSignIn } from '@/lib/missingSignIn';
 import { passOnMark, twoLanes } from '@/lib/twoLanes';
-import { answered, noAnswer } from '@/lib/signal';
+import { answered, noAnswer, noSignal } from '@/lib/signal';
 
 // Default deadline for Supabase database and auth requests. Without one a
 // half-dead connection can leave a load or save waiting for minutes; with it
@@ -17,6 +17,10 @@ export const LONG_REQUEST_TIMEOUT_MS = 120_000;
 // Cancelled sooner than this, a request says nothing about the signal: its
 // screen closed, or something newer replaced it.
 const GAVE_UP_AFTER_MS = 4_000;
+
+// With no signal, how long a refused read takes to fail: long enough to see
+// that a tap or a pull did something.
+export const NO_SIGNAL_PAUSE_MS = 300;
 
 const LONG_RPC_PATHS = new Set(['/rest/v1/rpc/save_split_snapshot']);
 
@@ -55,14 +59,19 @@ function pathOf(input: RequestInfo | URL): string {
   }
 }
 
-// postgrest-js sends a refused read again, up to three times, and numbers each.
+const asRequest = (input: RequestInfo | URL) => (typeof Request !== 'undefined' && input instanceof Request ? input : undefined);
+
+function isRead(input: RequestInfo | URL, init: RequestInit | undefined): boolean {
+  return pathOf(input).startsWith('/rest/v1/') && /^(get|head)$/i.test(init?.method ?? asRequest(input)?.method ?? 'GET');
+}
+
+// postgrest-js sends a refused read again after 1, 2 and 4 seconds, and numbers each.
 const LAST_RETRY = 3;
 
 /** Whether a read that just ended without an answer is not sent again: refused for the last time, or given up on. */
 function isFailedRead(input: RequestInfo | URL, init: RequestInit | undefined, gaveUp: boolean): boolean {
-  const request = typeof Request !== 'undefined' && input instanceof Request ? input : undefined;
-  if (!pathOf(input).startsWith('/rest/v1/') || !/^(get|head)$/i.test(init?.method ?? request?.method ?? 'GET')) return false;
-  return gaveUp || Number(new Headers(init?.headers ?? request?.headers).get('X-Retry-Count')) >= LAST_RETRY;
+  if (!isRead(input, init)) return false;
+  return gaveUp || Number(new Headers(init?.headers ?? asRequest(input)?.headers).get('X-Retry-Count')) >= LAST_RETRY;
 }
 
 /**
@@ -90,7 +99,31 @@ function sender(spare: typeof fetch | undefined): (path: string) => typeof fetch
  */
 export function createTimedFetch(spare?: typeof fetch): typeof fetch {
   const sendFor = sender(spare);
-  return (input, init) => sendWithDeadline(sendFor(pathOf(input)), input, init);
+  return async (input, init) => {
+    try {
+      return await sendWithDeadline(sendFor(pathOf(input)), input, init);
+    } catch (error) {
+      throw isRead(input, init) && await stillNoSignal() ? failedForGood() : error;
+    }
+  };
+}
+
+/** Whether there is no signal, asked as a read is refused and again a moment later. */
+async function stillNoSignal(): Promise<boolean> {
+  if (!noSignal()) return false;
+  await new Promise((resolve) => setTimeout(resolve, NO_SIGNAL_PAUSE_MS));
+  return noSignal();
+}
+
+/**
+ * A refused read's error, with no signal. The client would send it again for 7
+ * seconds, only to be refused each time, while a screen or a button waits to
+ * say what is already known; it leaves an AbortError at that. What failed loads
+ * by itself once the signal is back.
+ */
+function failedForGood(): Error {
+  noAnswer({ failedRead: true });
+  return new DOMException('Network request failed', 'AbortError');
 }
 
 export const timedFetch: typeof fetch = createTimedFetch();

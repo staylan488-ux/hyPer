@@ -9,6 +9,7 @@ import type { MovementSetRow } from '@/lib/movementHistory';
 import type { MovementHistoryMap } from '@/lib/setTargets';
 import type { SessionModel } from '../native/src/lib/sessionModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 
 // The live workout's lookup, for a movement the recent read has nothing on:
 // one wider read tells "trained long ago" from "never trained", and only the
@@ -49,6 +50,7 @@ type Lookup = {
   useUpcomingTraining: (id: string, session: SessionModel) => Upcoming;
   useStartSession: () => { start: (id: string) => Promise<boolean> };
   usePreviousTargetsLookup: (session: SessionModel | null) => void;
+  usePreviousNotes: (session: SessionModel | null) => Record<string, unknown>;
   usePreviousTargetsStore: { getState: () => { history: MovementHistoryMap; older: MovementHistoryMap; starts: Record<string, unknown> }; setState: (next: object) => void };
   previousStartsFor: (workoutId: string) => Record<string, unknown>;
   previousHistoryFor: (workoutId: string) => MovementHistoryMap;
@@ -67,6 +69,7 @@ const items = [{ exercise_id: 'row' }];
 const resetLineup = vi.fn();
 const startingItems = vi.fn(() => items);
 const fetchPreviousTraining = vi.fn();
+const fetchPreviousMovementNotes = vi.fn();
 const fetchMovementSets = vi.fn<(ids: string[]) => Promise<MovementSetRow[] | null>>();
 
 function Probe() {
@@ -92,7 +95,7 @@ describe('the lookup for a movement with no recent history', () => {
       '@/lib/exerciseLibrary': { getExerciseLibrary: async () => library, peekExerciseLibrary: () => library },
       '@/lib/firstTimeTargets': firstTime,
       '@/lib/movementHistory': { fetchMovementSets },
-      '@/lib/previousSetTargets': { fetchPreviousTraining, fetchPreviousMovementNotes: vi.fn() },
+      '@/lib/previousSetTargets': { fetchPreviousTraining, fetchPreviousMovementNotes },
       '@/stores/appStore': { useAppStore: app },
       '@/stores/authStore': { useAuthStore: auth },
       './accountData': { useWorkoutsRevision: revision },
@@ -194,6 +197,28 @@ describe('the lookup for a movement with no recent history', () => {
     await render();
     expect(fetchMovementSets).toHaveBeenCalledTimes(tried + 1);
     expect(lookup.previousStartsFor('live')).toEqual({ front: null });
+  });
+
+  it('reads last time’s numbers and notes again once the signal is back, without waiting for the next set', async () => {
+    let notes: Record<string, unknown> = {};
+    const Live = () => {
+      lookup.usePreviousTargetsLookup(live);
+      notes = lookup.usePreviousNotes(live);
+      return null;
+    };
+    fetchPreviousTraining.mockResolvedValue(null);
+    fetchPreviousMovementNotes.mockReset().mockResolvedValue(null);
+    await act(async () => { root.render(createElement(Live)); });
+    expect(lookup.previousHistoryFor('live')).toEqual({});
+    fetchPreviousTraining.mockResolvedValue({ targets: {}, history: { front: [{ workoutId: 'w1', date: '2026-11-10', sets: [] }] } });
+    fetchPreviousMovementNotes.mockResolvedValue({ front: 'Belt on' });
+    await signalReturns({ reads: true });
+    expect(lookup.previousHistoryFor('live').front).toHaveLength(1);
+    expect(notes).toEqual({ front: 'Belt on' });
+    // What has been read is not read again.
+    const reads = fetchPreviousTraining.mock.calls.length;
+    await signalReturns({ reads: true });
+    expect(fetchPreviousTraining).toHaveBeenCalledTimes(reads);
   });
 
   it('reads only the movement added mid-workout, and keeps what it already found', async () => {

@@ -8,6 +8,7 @@ import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope'
 import type { fetchPriorRecords, MovementRecords } from '@/lib/movementHistory';
 import type { SessionModel } from '../native/src/lib/sessionModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const empty: MovementRecords = { estMax: null, heaviest: null, mostReps: null };
@@ -88,6 +89,26 @@ describe('prior records for a live workout', () => {
       expect(read.mock.calls).toEqual([[['press', 'row'], 'w', 'owner'], [['curl'], 'w', 'owner']]);
       await act(async () => resolve({ row: empty, press: empty }));
       expect(await finishing).toEqual({ row: empty, press: empty, curl: empty });
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('reads what failed again once the signal is back, without waiting for the next set', async () => {
+    const root = createRoot(document.createElement('div'));
+    const Probe = () => {
+      records.usePriorRecordsLookup({ workoutId: 'w', movements: [{ exerciseId: 'row' }], doneCount: 2 } as SessionModel);
+      return null;
+    };
+    try {
+      read.mockResolvedValue(null);
+      await act(async () => root.render(createElement(Probe)));
+      expect(records.priorRecordsFor('w')).toEqual({});
+      read.mockClear().mockResolvedValue({ row: empty });
+      await signalReturns({ reads: true });
+      expect(records.priorRecordsFor('w')).toEqual({ row: empty });
+      await signalReturns({ reads: true });
+      expect(read).toHaveBeenCalledTimes(1);
     } finally {
       act(() => root.unmount());
     }

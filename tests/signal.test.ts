@@ -9,7 +9,7 @@ vi.mock('@/lib/appVisibility', () => ({
   },
 }));
 
-import { answered, CHECK_AFTER_MS, CHECK_AFTER_UNANSWERED_MS, noAnswer, onSignalBack, REFUSED_AGAIN, TIMED_OUT_AGAIN, watchSignal } from '@/lib/signal';
+import { answered, CHECK_AFTER_MS, CHECK_AFTER_UNANSWERED_MS, NO_SIGNAL_FOR_MS, noAnswer, noSignal, onSignalBack, REFUSED_AGAIN, TIMED_OUT_AGAIN, watchSignal } from '@/lib/signal';
 
 // Nothing tells the app that the signal is back, so src/lib/signal asks.
 
@@ -189,5 +189,56 @@ describe('whether something failed to load meanwhile', () => {
     await wait(60_000);
     expect(back).toHaveBeenCalledTimes(2);
     expect(lost()).toBe(false);
+  });
+});
+
+describe('whether there is no signal', () => {
+  it('is so from the first check the phone refuses until one is answered', async () => {
+    expect(noSignal()).toBe(false);
+    noAnswer();
+    await wait(CHECK_AFTER_MS - 1);
+    expect(noSignal()).toBe(false);
+    await wait(1);
+    for (let at = 0; at < 60_000; at += 100) {
+      expect(noSignal()).toBe(true);
+      await wait(100);
+    }
+    signal = true;
+    await wait(CHECK_AFTER_MS);
+    expect(noSignal()).toBe(false);
+  });
+
+  it('is already not so for whatever runs as the signal comes back', async () => {
+    noAnswer();
+    await wait(CHECK_AFTER_MS);
+    const during: boolean[] = [];
+    back.mockImplementation(() => during.push(noSignal()));
+    signal = true;
+    await wait(CHECK_AFTER_MS);
+    expect(during).toEqual([false]);
+  });
+
+  it('is not so where the network takes the check and never answers, though it was refused before', async () => {
+    noAnswer();
+    await wait(CHECK_AFTER_MS);
+    expect(noSignal()).toBe(true);
+    check.mockImplementation(async () => false);
+    await wait(CHECK_AFTER_MS);
+    expect(noSignal()).toBe(false);
+  });
+
+  it('is unknown some time after the last check: back in the app, or on a signal that comes and goes', async () => {
+    noAnswer();
+    await wait(CHECK_AFTER_MS);
+    app.visible = false;
+    await wait(NO_SIGNAL_FOR_MS);
+    expect(noSignal()).toBe(false);
+  });
+
+  it('is unknown once it is off', async () => {
+    noAnswer();
+    await wait(CHECK_AFTER_MS);
+    stop();
+    expect(noSignal()).toBe(false);
   });
 });

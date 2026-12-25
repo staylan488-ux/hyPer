@@ -20,6 +20,7 @@ import * as bodyGlass from '../native/src/lib/bodyGlass';
 import { formatMinutes } from '../native/src/lib/format';
 import * as orbDays from '../native/src/lib/orbDays';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { nativeGestures } from './helpers/nativeGestures';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
@@ -810,6 +811,12 @@ describe("Progress's muscles, done of planned", () => {
     expect(shown()).toContain('6 sets a week in the program, solid');
     expect(shown()).not.toContain('lately');
     expect(shown()).not.toContain('couldn’t');
+    // It joins the open row once the signal is back.
+    readUsualWeek.mockClear().mockResolvedValue({ weekStarts: ['2026-11-02', '2026-10-26'], sets: new Map([['chest', 3.5]]) });
+    await signalReturns();
+    expect(shown()).toContain('About 3.5 sets a week lately');
+    await signalReturns();
+    expect(readUsualWeek).toHaveBeenCalledTimes(1);
   });
 
   it('with no plan, counts what was done', async () => {

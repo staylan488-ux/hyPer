@@ -12,7 +12,9 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 // What the stores could not load without a signal is asked for again once it is back.
 
 const listeners = new Set<(lost: { reads: boolean }) => void>();
-const auth = create<{ user: { id: string } | null }>(() => ({ user: { id: 'user-1' } }));
+const auth = create<{ user: { id: string } | null; profile: object | null; earlyAccess: boolean; fetchProfile: () => Promise<void> }>(() => ({
+  user: { id: 'user-1' }, profile: {}, earlyAccess: false, fetchProfile: () => again.profile(),
+}));
 const fuel = create(() => ({ status: 'ready', refresh: vi.fn(async () => {}) }));
 const history = create(() => ({ failed: false }));
 const checkIn = create(() => ({ failed: false }));
@@ -25,7 +27,9 @@ const again = {
   account: vi.fn(async () => {}), relearn: vi.fn(), plan: vi.fn(), quickStarts: vi.fn(async () => {}), edits: vi.fn(async () => true),
   month: vi.fn(async () => {}), week: vi.fn(async () => {}), weights: vi.fn(async () => {}), meals: vi.fn(async () => {}),
   targets: vi.fn(async () => true), grants: vi.fn(async () => {}), actions: vi.fn(async () => {}),
+  profile: vi.fn(async () => {}), whoop: vi.fn(async () => {}),
 };
+const app = create<{ whoopConnection: object | null }>(() => ({ whoopConnection: null, fetchFlexTemplates: again.quickStarts, fetchWhoopConnection: again.whoop }));
 const asked = () => Object.entries(again).filter(([, call]) => call.mock.calls.length > 0).map(([name]) => name).sort();
 const back = async (reads: boolean) => {
   for (const listener of listeners) listener({ reads });
@@ -35,7 +39,8 @@ const back = async (reads: boolean) => {
 let root: Root;
 beforeEach(async () => {
   vi.clearAllMocks();
-  auth.setState({ user: { id: 'user-1' } });
+  auth.setState({ user: { id: 'user-1' }, profile: {}, earlyAccess: false });
+  app.setState({ whoopConnection: null });
   fuel.setState({ status: 'ready' });
   for (const store of [history, checkIn, meals, grants, actions]) store.setState({ failed: false });
   weights.setState({ failed: false, allFailed: false });
@@ -43,7 +48,7 @@ beforeEach(async () => {
   const { useReloadWhenBack } = loadNativeModule<{ useReloadWhenBack: () => void }>('lib/backOnline.ts', {
     '@/lib/signal': { onSignalBack: (listener: (lost: { reads: boolean }) => void) => { listeners.add(listener); return () => listeners.delete(listener); } },
     '@/lib/todayRefresh': { todayKey },
-    '@/stores/appStore': { useAppStore: create(() => ({ fetchFlexTemplates: again.quickStarts })) },
+    '@/stores/appStore': { useAppStore: app },
     '@/stores/authStore': { useAuthStore: auth },
     './accountData': { relearnTargets: again.relearn, reloadAccount: again.account },
     './fuel': { useFuelStore: fuel },
@@ -70,6 +75,19 @@ describe('the signal is back', () => {
     await back(true);
     expect(asked()).toEqual(['account', 'edits', 'plan', 'quickStarts', 'relearn']);
     expect(fuel.getState().refresh).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    ['profile', () => auth.setState({ profile: null })],
+    ['whoop', () => auth.setState({ earlyAccess: true })],
+    ['whoop', () => app.setState({ whoopConnection: {} })],
+  ])('asks for the %s with it, which goes missing without a word', async (name, missing) => {
+    missing();
+    await back(true);
+    expect(asked()).toEqual(['account', 'edits', 'plan', name, 'quickStarts', 'relearn'].sort());
+    vi.clearAllMocks();
+    await back(false);
+    expect(asked()).toEqual(['edits']);
   });
 
   it('only sends held target changes when nothing had failed to load', async () => {

@@ -283,7 +283,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     getState: () => mealsState,
     setState: (update: (state: typeof mealsState) => Partial<typeof mealsState>) => Object.assign(mealsState, update(mealsState)),
   };
-  const loadSaved = vi.fn(async () => ({ meals: savedFoods }));
+  const loadSaved = vi.fn(async (): Promise<{ meals: Food[]; error?: unknown }> => ({ meals: savedFoods }));
   const loadYou = vi.fn(async () => { mealsState.meals = savedFoods; });
   type Replaced = { id: string | null; retireFailed: boolean };
   const replaceSimple = vi.fn(async (_userId: string, id: string, values: Pick<Food, 'name' | 'calories' | 'protein' | 'carbs' | 'fat'>): Promise<Replaced> => {
@@ -1337,6 +1337,18 @@ describe('native food logger transitions', () => {
     await h.click('Save changes');
     expect(h.saveMeal).toHaveBeenCalledWith(expect.anything(), 'user-a', expect.objectContaining({ editSavedMealId: recipe.id, editEntryId: undefined }));
     expect(h.back).toHaveBeenCalledOnce();
+  });
+
+  it('has the saved meals once the signal is back, when they could not load without one', async () => {
+    const h = loggerHarness({});
+    h.loadSaved.mockResolvedValueOnce({ meals: [], error: new Error('offline') });
+    await h.render();
+    const reads = h.loadSaved.mock.calls.length;
+    h.loadSaved.mockResolvedValue({ meals: [recipe] });
+    await signalReturns();
+    expect(h.captured.context!.savedMeals).toEqual([recipe]);
+    await signalReturns();
+    expect(h.loadSaved).toHaveBeenCalledTimes(reads + 1);
   });
 
   it('edits a simple saved food separately and returns to the untouched entry draft', async () => {

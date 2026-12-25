@@ -8,6 +8,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { Alert, Keyboard, Pressable, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { KeyboardAwareScrollView, KeyboardStickyView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { toLocalTimeInput } from '@/lib/foodLoggerUtils';
 import { getFoodAnalysisMode } from '@/lib/foodTrial';
 import { getCompatibleMeasurementUnits } from '@/lib/foodUnits';
@@ -367,6 +368,7 @@ function useSavedMealsCache(userId: string) {
   const [savedMeals, setSavedMealsState] = useState<Food[] | null>(initialSavedMeals);
   const savedMealsRef = useRef<Food[] | null>(initialSavedMeals);
   const savedMealsRead = useRef(0);
+  const [failed, setFailed] = useState(false);
 
   const reloadSavedMeals = useCallback(async () => {
     const request = ++savedMealsRead.current;
@@ -374,6 +376,7 @@ function useSavedMealsCache(userId: string) {
     if (!id || request !== savedMealsRead.current) return;
     const { meals, error } = await loadSavedMeals(id);
     if (request !== savedMealsRead.current) return;
+    setFailed(Boolean(error));
     if (error) {
       if (savedMealsRef.current === null) {
         savedMealsRef.current = [];
@@ -395,6 +398,7 @@ function useSavedMealsCache(userId: string) {
       void reloadSavedMeals();
     }, [reloadSavedMeals]),
   );
+  useRetryWhenBack(failed, reloadSavedMeals);
 
   return { savedMeals, savedMealsRef, reloadSavedMeals };
 }

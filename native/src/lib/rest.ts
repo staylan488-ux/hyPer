@@ -14,6 +14,7 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 
+import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import {
   DEFAULT_REST_SECONDS,
@@ -349,6 +350,7 @@ export function useRestFinish() {
 /** Mounted once (tab layout): the person's rest lengths, cached first, then merged with the server's. */
 export function useRestPreferences() {
   const userId = useAuthStore((state) => state.user?.id ?? null);
+  const returns = useSignalReturns();
   useEffect(() => {
     if (!userId) {
       useRestStore.setState({ prefs: {}, chosen: null });
@@ -362,5 +364,5 @@ export function useRestPreferences() {
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, returns]);
 }

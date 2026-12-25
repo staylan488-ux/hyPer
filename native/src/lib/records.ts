@@ -5,7 +5,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 
-import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
+import { useRetryWhenBack, useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { captureAccountScope, getAccountScopeGeneration } from '@/lib/accountScope';
 import { searchExercises } from '@/lib/exerciseSearch';
 import {
@@ -90,14 +90,16 @@ export async function ensurePriorRecords(workoutId: string, exerciseIds: string[
 
 /**
  * Mounted once (tab layout): reads the live movements' records while a
- * workout is live. A failed read tries again on the next logged set.
+ * workout is live. A failed read tries again on the next logged set, or once
+ * the signal is back.
  */
 export function usePriorRecordsLookup(session: SessionModel | null) {
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const [failed, setFailed] = useState(false);
   const exerciseKey = session ? session.movements.map((movement) => movement.exerciseId).sort().join(',') : '';
   const workoutId = session?.workoutId ?? null;
-  const retry = failed ? (session?.doneCount ?? 0) : -1;
+  const returns = useSignalReturns();
+  const retry = failed ? `${session?.doneCount ?? 0}:${returns}` : '';
 
   useEffect(() => {
     if (!userId || !workoutId || !exerciseKey) return;

@@ -6,12 +6,16 @@
 // this asks for something small until one comes: every couple of seconds while
 // iOS refuses it on the phone itself, as it does with no signal, which costs
 // next to nothing, and less often where the network takes it and never answers.
+// The same checks tell a request that was just refused whether there is any
+// point in sending it again (noSignal).
 import { isAppVisible, onAppVisible } from '@/lib/appVisibility';
 
 /** How long after a lost request, and after each check without an answer, the next check goes out. */
 export const CHECK_AFTER_MS = 2_000;
 /** A check refused within this long never left the phone. */
 export const REFUSED_WITHIN_MS = 1_000;
+/** A refused check speaks for this long: until the next, with checks as close together as they get. */
+export const NO_SIGNAL_FOR_MS = CHECK_AFTER_MS + REFUSED_WITHIN_MS;
 /** The longest wait between checks that do leave it. */
 export const CHECK_AFTER_UNANSWERED_MS = 15_000;
 /**
@@ -29,6 +33,7 @@ let check: (() => Promise<boolean>) | null = null;
 let lostAt: number | null = null;
 let lostReads = false;
 let backAt = -Infinity;
+let refusedAt = -Infinity;
 let wait = CHECK_AFTER_MS;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let checking = false;
@@ -40,6 +45,7 @@ function back() {
   lostAt = null;
   lostReads = false;
   backAt = Date.now();
+  refusedAt = -Infinity;
   for (const listener of [...listeners]) listener({ reads });
 }
 
@@ -56,6 +62,7 @@ async function ask() {
   checking = false;
   if (lostAt === null) return;
   if (outcome === 'back') return back();
+  refusedAt = outcome === 'refused' ? Date.now() : -Infinity;
   if (outcome === 'unanswered') wait = Math.max(wait, Math.min(wait * 2, CHECK_AFTER_UNANSWERED_MS));
   checkLater();
 }
@@ -76,6 +83,7 @@ export function watchSignal(answers: () => Promise<boolean>): () => void {
     lostAt = null;
     lostReads = false;
     backAt = -Infinity;
+    refusedAt = -Infinity;
     wait = CHECK_AFTER_MS;
   };
 }
@@ -95,6 +103,15 @@ export function noAnswer({ failedRead = false, timedOut = false } = {}): void {
 /** The server answered a request: no need to wait for the next check. */
 export function answered(): void {
   if (lostAt !== null && Date.now() - lostAt >= wait) void ask();
+}
+
+/**
+ * Whether the phone has no signal: it refused a check itself, moments ago.
+ * Not so for the first seconds, on a signal that comes and goes, or back in
+ * the app after a while: there, a request refused once may well go through.
+ */
+export function noSignal(): boolean {
+  return Date.now() - refusedAt < NO_SIGNAL_FOR_MS;
 }
 
 /** Runs each time the server can be reached again after a request got no answer. */
