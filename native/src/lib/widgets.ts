@@ -14,7 +14,7 @@ import * as WidgetData from '../../modules/hyper-widget-data';
 import { useAccountDay } from './accountData';
 import { useFuelStore } from './fuel';
 import { useTodayPlan } from './today';
-import { buildWidgetSnapshot, widgetPlan, widgetPlanFromToday, type WidgetPlanDay, type WidgetSnapshot } from './widgetPlan';
+import { buildWidgetSnapshot, widgetDaysAhead, widgetPlanFromToday, type WidgetPlanDay, type WidgetSnapshot } from './widgetPlan';
 
 // What was last handed to the widgets, so an unchanged snapshot is not rewritten.
 let written: string | null = null;
@@ -45,10 +45,10 @@ export function useWidgetSnapshot() {
     && state.todayLoadedKey === fuelDay
     && fuelDay === dayKey);
 
-  // A plan shown from the phone's copy never reaches the widgets.
-  const days = useMemo(
-    () => (plan.seeded ? null : widgetPlan({
-      hero: plan.hero,
+  // A plan shown from the phone's copy never reaches the widgets. The hero is
+  // left out: it changes with every logged set, and these days don't.
+  const ahead = useMemo(
+    () => (plan.seeded ? null : widgetDaysAhead({
       dayKey,
       workoutMode,
       activeSplit,
@@ -57,7 +57,7 @@ export function useWidgetSnapshot() {
       adaptiveSchedulingEnabled: plan.adaptiveSchedulingEnabled,
       aheadKnown: plan.aheadKnown,
     })),
-    [plan.seeded, plan.hero, dayKey, workoutMode, activeSplit, plan.schedule, plan.scheduleWorkouts, plan.adaptiveSchedulingEnabled, plan.aheadKnown],
+    [plan.seeded, dayKey, workoutMode, activeSplit, plan.schedule, plan.scheduleWorkouts, plan.adaptiveSchedulingEnabled, plan.aheadKnown],
   );
 
   const json = useMemo(() => {
@@ -68,10 +68,11 @@ export function useWidgetSnapshot() {
     // days after it are reused. A hero from the phone's copy is not known:
     // the plan last written stands as it was.
     const last = userId && writtenPlan?.userId === userId && writtenPlan.plan[0]?.day === dayKey ? writtenPlan.plan : null;
+    const days = ahead && widgetPlanFromToday(hero, dayKey, ahead);
     const plan = days ?? (last && (seeded ? last : (widgetPlanFromToday(hero, dayKey, last.slice(1)) ?? last)));
     if (!plan) return null;
     return JSON.stringify(buildWidgetSnapshot({ fuelDay, target, totals, goal, plan }));
-  }, [loading, loaded, targetsLoaded, fuelLoaded, days, hero, seeded, userId, dayKey, fuelDay, target, totals, goal]);
+  }, [loading, loaded, targetsLoaded, fuelLoaded, ahead, hero, seeded, userId, dayKey, fuelDay, target, totals, goal]);
 
   useEffect(() => {
     if (!json || json === written || !userId) return;

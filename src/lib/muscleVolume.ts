@@ -13,7 +13,7 @@
  */
 import { addDays, format, parseISO, startOfWeek, subWeeks } from 'date-fns';
 
-import { plannedDayForDate, type PlanSchedule, type ScheduleWorkout } from '@/lib/planSchedule';
+import { createScheduleResolver, plannedDayForDate, type PlanSchedule, type ScheduleWorkout } from '@/lib/planSchedule';
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { MUSCLE_GROUP_LABELS, type MuscleGroup, type SplitDay, type WorkoutMode } from '@/types';
@@ -310,10 +310,9 @@ export function plannedWeekDays(input: Omit<WeekProgressInput, 'workoutMode' | '
   const history = [...input.scheduleWorkouts];
 
   if (input.schedule?.mode === 'fixed' && input.schedule.weekdays.length > 0) {
-    const schedule = input.schedule;
-    return Array.from({ length: 7 }, (_, offset) => (
-      plannedDayForDate(addDays(weekStart, offset), days, schedule, 0, history, input.adaptiveSchedulingEnabled)
-    )).filter((day): day is SplitDay => day !== null);
+    const plannedOn = createScheduleResolver(days, input.schedule, 0, history, input.adaptiveSchedulingEnabled);
+    return Array.from({ length: 7 }, (_, offset) => plannedOn(addDays(weekStart, offset)))
+      .filter((day): day is SplitDay => day !== null);
   }
 
   const target = Math.max(1, Math.round(input.daysPerWeek || days.length));
