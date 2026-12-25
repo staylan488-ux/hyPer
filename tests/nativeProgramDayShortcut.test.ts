@@ -17,6 +17,7 @@ import type { StoredSplitDraft } from '@/lib/splitDraftStorage';
 import type { Split } from '@/types';
 import * as programTargets from '../native/src/lib/programTargets';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -55,6 +56,7 @@ const splitEdit = create(() => ({
 let root: Root;
 let host: HTMLDivElement;
 let capsules: string[] = [];
+const getExerciseLibrary = vi.fn(async (): Promise<object[]> => []);
 
 function load() {
   const programLib = loadNativeModule<Record<string, unknown>>('lib/program.ts', {
@@ -84,7 +86,7 @@ function load() {
     'expo-symbols': { SymbolView: Empty },
     'react-native': { Alert: { alert: noop }, Keyboard: { dismiss: noop }, ScrollView: Wrap, TextInput: Empty, View: Wrap },
     'react-native-reanimated': { default: { View: Wrap } },
-    '@/lib/exerciseLibrary': { getExerciseLibrary: async () => [], peekExerciseLibrary: () => [] },
+    '@/lib/exerciseLibrary': { getExerciseLibrary, peekExerciseLibrary: () => null },
     '@/lib/muscleProgress': muscleProgress,
     '@/lib/muscleVolume': muscleVolume,
     '@/lib/volumeSuggestions': volumeSuggestions,
@@ -144,4 +146,12 @@ describe('opening a program day from the program view', () => {
     expect(routerPush).not.toHaveBeenCalled();
     expect(capsules).toEqual(expect.arrayContaining(['Discard them', 'Restore']));
   });
+});
+
+it('reads the library for its suggestions again once the signal is back', async () => {
+  getExerciseLibrary.mockClear().mockRejectedValueOnce(new Error('offline'));
+  await open();
+  expect(getExerciseLibrary).toHaveBeenCalledTimes(1);
+  await signalReturns({ reads: true });
+  expect(getExerciseLibrary).toHaveBeenCalledTimes(2);
 });

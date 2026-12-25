@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { loadPlanSchedule } from '@/lib/planSchedule';
 import { estimatedMax, type NewRecord } from '@/lib/movementHistory';
 import { supabase } from '@/lib/supabase';
@@ -36,6 +37,7 @@ const RECORD_KIND: Record<NewRecord['kind'], string> = { max: 'Est. max', heavie
 function useWeekCount(): number | null {
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const [count, setCount] = useState<number | null>(null);
+  const returns = useSignalReturns();
   useEffect(() => {
     if (!userId) return;
     const weekStart = format(startOfWeek(new Date(), { weekStartsOn: 1 }), 'yyyy-MM-dd');
@@ -48,7 +50,7 @@ function useWeekCount(): number | null {
       .then(({ data, error }) => {
         if (!error) setCount(data?.length ?? 0);
       });
-  }, [userId]);
+  }, [userId, returns]);
   return count;
 }
 

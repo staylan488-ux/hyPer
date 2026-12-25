@@ -18,7 +18,8 @@ export type PendingQuickAdd = { pending: PendingEntryId; when: When; groups: Nut
 /** A confirmed quick add: the entry it wrote, for its tick to take back out, and whether that removal is running. */
 export type AddedQuickAdd = { id: string; name: string; removing: boolean };
 
-export type QuickAddDestination = { when: When; groups: NutritionGroup[] };
+/** `unread`: the day's meals could not be read, so nothing is sent and the next try asks for them again. */
+export type QuickAddDestination = { when: When; groups: NutritionGroup[]; unread?: boolean };
 
 /** Destination prefix for a quick add's day and meal (`YYYY-M-D:groupId|`). */
 export function quickAddDestinationPrefix(when: When): string {
@@ -109,6 +110,13 @@ export function setQuickAddState(key: string, next: QuickAddState | null, expect
     const hasError = next === 'error' ? true : current.hasError ? Object.values(states).some((value) => value === 'error') : false;
     return { ...current, states, hasError };
   });
+}
+
+/** The day's meals are known now: a + that failed for want of them sent nothing, so there is nothing to confirm. */
+export function dropUnsentQuickAdds(): void {
+  for (const [key, state] of Object.entries(useQuickAddStore.getState().states)) {
+    if (state === 'error' && !pendingQuickAdds.has(key)) setQuickAddState(key, null);
+  }
 }
 
 export function startQuickAddResolving(foodKey: string, expectedSessionId?: number): boolean {

@@ -5,6 +5,7 @@ import { ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { create } from 'zustand';
 
+import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { onAppVisible } from '@/lib/appVisibility';
 import { fuelTargets } from '@/lib/fuelSummary';
 import type { GapPick, GapPlan } from '@/lib/gapPicks';
@@ -14,7 +15,6 @@ import { sumMacros, type MacroTotals } from '@/lib/nutritionMacros';
 import { recentFoodKey } from '@/lib/recentFoods';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
-import type { NutritionGroup } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { GlassButton } from '~/components/GlassButton';
@@ -88,9 +88,10 @@ function useGapPlan({ userId, day, active, totals, target, goal, dayLogs }: GapI
   const settings = useFuelReminderStore((state) => state.settings);
   const evening = useEvening(gapEveningStart(settings));
   const kept = useSyncExternalStore(subscribeRecentCache, () => readRecentCache(userId));
+  const returns = useSignalReturns();
   useEffect(() => {
     if (active && evening) void loadRecentCache(userId, LOGS_MAX_AGE_MS);
-  }, [active, evening, userId]);
+  }, [active, evening, userId, returns]);
   // Read again on each visit: a food hidden in Log food's Recent stays out here too.
   const [hidden, setHidden] = useState(() => readHidden(userId));
   useFocusEffect(
@@ -268,10 +269,12 @@ function GapSheetForDay({ userId, day }: { userId: string; day: string }) {
   const resolveInitial = useCallback(async () => {
     const now = new Date();
     // Into the meal that fits the time (Dinner in the evening), as Log food would put it.
-    const groups = await loadDayGroups(day).catch(() => [] as NutritionGroup[]);
+    const read = await loadDayGroups(day).catch(() => null);
+    const groups = read ?? [];
     return {
       when: { date: now, time: format(now, 'HH:mm'), groupId: suggestedGroup(groups, now)?.id ?? null },
       groups,
+      unread: !read,
     };
   }, [day]);
 

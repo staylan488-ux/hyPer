@@ -9,7 +9,7 @@ vi.mock('@/lib/appVisibility', () => ({
   },
 }));
 
-import { answered, CHECK_AFTER_MS, CHECK_AFTER_UNANSWERED_MS, NO_SIGNAL_FOR_MS, noAnswer, noSignal, onSignalBack, REFUSED_AGAIN, TIMED_OUT_AGAIN, watchSignal } from '@/lib/signal';
+import { answered, CHECK_AFTER_MS, CHECK_AFTER_UNANSWERED_MS, gaveUpAtOnce, LOOK_FOR_MS, NO_SIGNAL_FOR_MS, noAnswer, noSignal, onSignalBack, REFUSED_AGAIN, TIMED_OUT_AGAIN, watchSignal } from '@/lib/signal';
 
 // Nothing tells the app that the signal is back, so src/lib/signal asks.
 
@@ -235,10 +235,104 @@ describe('whether there is no signal', () => {
     expect(noSignal()).toBe(false);
   });
 
+  it('is not so just after the server answered: a signal that comes and goes', async () => {
+    noAnswer();
+    await wait(CHECK_AFTER_MS);
+    answered();
+    await wait(0);
+    expect(noSignal()).toBe(false);
+    await wait(NO_SIGNAL_FOR_MS);
+    expect(noSignal()).toBe(true);
+  });
+
   it('is unknown once it is off', async () => {
     noAnswer();
     await wait(CHECK_AFTER_MS);
     stop();
     expect(noSignal()).toBe(false);
+  });
+});
+
+describe('once a load was given up on at once', () => {
+  /** A signal that went again as soon as it was back, time after time: by now the checks are a minute apart, and one was just refused. */
+  async function patchy() {
+    for (let time = 0; time < 6; time += 1) {
+      signal = false;
+      noAnswer();
+      signal = true;
+      const before = back.mock.calls.length;
+      while (back.mock.calls.length === before) await wait(500);
+    }
+    signal = false;
+    noAnswer();
+    await wait(REFUSED_AGAIN.most);
+    expect(noSignal()).toBe(true);
+    back.mockClear();
+    check.mockClear();
+  }
+
+  it('looks for the signal every couple of seconds, however far apart the checks had got', async () => {
+    await patchy();
+    gaveUpAtOnce();
+    await wait(CHECK_AFTER_MS / 2);
+    signal = true;
+    await wait(CHECK_AFTER_MS / 2);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: true });
+  });
+
+  it('looks for as long as the load would have been sent again, then leaves it as before', async () => {
+    await patchy();
+    gaveUpAtOnce();
+    await wait(LOOK_FOR_MS + CHECK_AFTER_MS);
+    expect(check).toHaveBeenCalledTimes(4);
+    // The next goes out when it would have anyway, a minute after the one refused before the load.
+    await wait(REFUSED_AGAIN.most - LOOK_FOR_MS - CHECK_AFTER_MS - 1);
+    expect(check).toHaveBeenCalledTimes(4);
+    await wait(1);
+    expect(check).toHaveBeenCalledTimes(5);
+    await wait(REFUSED_AGAIN.most - 1);
+    expect(check).toHaveBeenCalledTimes(5);
+    await wait(1);
+    expect(check).toHaveBeenCalledTimes(6);
+  });
+
+  it('keeps that time when several loads were given up on', async () => {
+    await patchy();
+    gaveUpAtOnce();
+    await wait(5_000);
+    gaveUpAtOnce();
+    await wait(LOOK_FOR_MS + CHECK_AFTER_MS);
+    check.mockClear();
+    await wait(REFUSED_AGAIN.most - 5_000 - LOOK_FOR_MS - CHECK_AFTER_MS - 1);
+    expect(check).not.toHaveBeenCalled();
+    await wait(1);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it('looks again after a check that was out meanwhile', async () => {
+    await patchy();
+    let refuse!: (error: Error) => void;
+    check.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    await wait(REFUSED_AGAIN.most);
+    gaveUpAtOnce();
+    refuse(new TypeError('Network request failed'));
+    signal = true;
+    await wait(CHECK_AFTER_MS);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: true });
+  });
+
+  it('stops looking where the network takes the check and never answers', async () => {
+    await patchy();
+    gaveUpAtOnce();
+    check.mockImplementation(async () => false);
+    await wait(REFUSED_AGAIN.most);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so all the same when the signal is already back', async () => {
+    gaveUpAtOnce();
+    signal = true;
+    await wait(CHECK_AFTER_MS);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: true });
   });
 });

@@ -165,7 +165,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   /** What the phone kept of Recent from the launch before. */
   keptRecent?: recentFoods.RecentLog[] | null;
   /** Runs a custom loadDayGroups promise (e.g. deferred) for the sheet's day. */
-  readDayGroups?: (key: string) => Promise<NutritionGroup[]>;
+  readDayGroups?: (key: string) => Promise<NutritionGroup[] | null>;
   realClock?: boolean;
   /** The real WhenBlock instead of an empty stand-in. */
   realWhen?: boolean;
@@ -3712,6 +3712,60 @@ describe('auto-slotting by time of day, quick-add group readiness, and late-nigh
     // Tick stays on Lunch once the sheet updates to Lunch, and tapping it takes the entry back out.
     expect(h.text()).toContain('Adds to Lunch');
     expect(h.captured.pressables['Milk added. Take it out']).toBeDefined();
+  });
+
+  describe('when the day’s meals can’t be read', () => {
+    const lunchtime: NutritionGroup[] = (['breakfast', 'lunch', 'dinner'] as const).map((label, sort_order) => (
+      { id: `2026-11-28:${label}`, user_id: 'user-a', date: '2026-11-28', kind: 'meal', label, sort_order }
+    ));
+    const intoLunch = { date: '2026-11-28', group_id: '2026-11-28:lunch', meal_type: 'lunch' };
+    /** Log food at lunchtime, opened with no signal. */
+    async function openOffline() {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-28T12:30:00'));
+      const readDayGroups = vi.fn<() => Promise<NutritionGroup[] | null>>(async () => null);
+      const h = loggerHarness({ realClock: true, realLists: true, readDayGroups });
+      await h.render();
+      return { h, readDayGroups };
+    }
+
+    it('reads them again once the signal is back, and picks the meal', async () => {
+      const { h, readDayGroups } = await openOffline();
+      expect(h.text()).not.toContain('Adds to Lunch');
+      readDayGroups.mockImplementation(async () => lunchtime);
+      await signalReturns();
+      await h.flush();
+      expect(h.text()).toContain('Adds to Lunch');
+      await h.press('Add Milk');
+      expect(readDayGroups).toHaveBeenCalledTimes(2);
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining(intoLunch)]);
+      await signalReturns();
+      expect(readDayGroups).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads them before a + logs, and logs nothing without them', async () => {
+      const { h, readDayGroups } = await openOffline();
+      await h.press('Add Milk');
+      await h.flush();
+      expect(readDayGroups).toHaveBeenCalledTimes(2);
+      expect(h.persistEntry).not.toHaveBeenCalled();
+      expect(h.text()).toContain("Couldn't confirm. Tap + to try again.");
+      readDayGroups.mockImplementation(async () => lunchtime);
+      await h.press('Add Milk');
+      await h.flush();
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining(intoLunch)]);
+      expect(h.text()).toContain('Adds to Lunch');
+      // Nothing was sent the first time: nothing is left to confirm.
+      expect(h.captured.guard!.on).toBe(false);
+    });
+
+    it('logs where the person says, without them', async () => {
+      const { h } = await openOffline();
+      const sheet = h.captured.context as unknown as { when: object; setWhen: (when: object) => void };
+      await act(async () => { sheet.setWhen({ ...sheet.when, groupId: null }); });
+      await h.press('Add Milk');
+      expect(h.persistEntry.mock.calls.map(([entry]) => entry)).toEqual([expect.objectContaining({ group_id: null })]);
+    });
   });
 
   it('keeps search indexing out of the opening transition and cancels idle work on unmount', async () => {

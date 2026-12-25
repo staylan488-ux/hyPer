@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import { onAppVisible } from '@/lib/appVisibility';
+import { onSignalBack } from '@/lib/signal';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { shouldAttemptWhoopAutoSync } from '@/lib/whoopForegroundSync';
@@ -45,9 +46,13 @@ export function useWhoopForegroundSync(userId: string | undefined, enabled?: boo
     };
     void reconcile();
     const stopWatching = onAppVisible(() => void reconcile());
+    const stopListening = onSignalBack(({ reads }) => {
+      if (reads) void reconcile();
+    });
     return () => {
       cancelled = true;
       stopWatching();
+      stopListening();
     };
   }, [active, fetchWhoopConnection, syncWhoop, userId]);
 }

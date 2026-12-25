@@ -131,6 +131,7 @@ const usualWeek = [
   ate(yogurt, '2026-11-01'), ate(yogurt, '2026-11-03'),
 ];
 let visible: (() => void) | null = null;
+let signalBack: ((lost: { reads: boolean }) => void) | null = null;
 
 type Mod = {
   useFuelReminder: () => void;
@@ -173,6 +174,12 @@ function loadReminder(fuelStore: unknown = fuel): Mod {
       onAppVisible: (listener: () => void) => {
         visible = listener;
         return () => { visible = null; };
+      },
+    },
+    '@/lib/signal': {
+      onSignalBack: (listener: (lost: { reads: boolean }) => void) => {
+        signalBack = listener;
+        return () => { signalBack = null; };
       },
     },
     '@/stores/appStore': { useAppStore: app },
@@ -796,6 +803,16 @@ describe('close-the-gap picks in the reminder', () => {
     keepRecent(usualWeek);
     await settle();
     expect(ios.pending.get(id(DAY))?.content.body).toBe('Protein shake, Peanut butter toast and Greek yogurt would cover it.');
+  });
+
+  it('reads Recent’s logs again once the signal is back, when something could not load', async () => {
+    await render();
+    await settle();
+    recent.loadRecentCache.mockClear();
+    signalBack?.({ reads: false });
+    expect(recent.loadRecentCache).not.toHaveBeenCalled();
+    signalBack?.({ reads: true });
+    expect(recent.loadRecentCache).toHaveBeenCalledExactlyOnceWith('user-1', 600_000);
   });
 
   it('leaves out foods hidden from Recent, and one-offs', async () => {

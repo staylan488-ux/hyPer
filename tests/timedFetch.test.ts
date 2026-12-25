@@ -453,7 +453,7 @@ describe('with no signal', () => {
     phone.mockClear();
   }
 
-  it('says a load failed after a moment, sent once, and loads it again once the signal is back', async () => {
+  it('says a load failed after a moment, sent once more, and loads it again once the signal is back', async () => {
     await goneFor(10_000);
     const load = ask();
     await wait(NO_SIGNAL_PAUSE_MS - 1);
@@ -461,7 +461,7 @@ describe('with no signal', () => {
     await wait(1);
     expect(load.value).toEqual(failed);
     await wait(60_000);
-    expect(phone).toHaveBeenCalledTimes(1);
+    expect(phone).toHaveBeenCalledTimes(2);
     signal = true;
     await wait(2_000);
     expect(back).toHaveBeenCalledExactlyOnceWith({ reads: true });
@@ -473,7 +473,8 @@ describe('with no signal', () => {
     expect(load.done).toBe(false);
     await wait(1);
     expect(load.value).toEqual(failed);
-    expect(phone).toHaveBeenCalledTimes(3);
+    // At once, after 1 and 2 seconds more, and once more after the moment.
+    expect(phone).toHaveBeenCalledTimes(4);
   });
 
   it('loads on a later try when the signal was gone for a moment only', async () => {
@@ -484,15 +485,41 @@ describe('with no signal', () => {
     expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
   });
 
-  it('sends a load again that was refused just as the signal came back', async () => {
-    await goneFor(3_900);
+  it.each([
+    ['before any check has noticed', 10_000],
+    ['and a check has just noticed', 3_900],
+  ])('loads when the signal comes back within the moment, %s', async (_when, gone) => {
+    await goneFor(gone);
     const load = ask();
     await wait(50);
     signal = true;
-    await wait(NO_SIGNAL_PAUSE_MS + 1_000);
+    await wait(NO_SIGNAL_PAUSE_MS);
     expect(phone).toHaveBeenCalledTimes(2);
     expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
-    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: false });
+  });
+
+  it('keeps trying a load refused right after the server answered', async () => {
+    await goneFor(10_000);
+    signal = true;
+    await timedFetch(`${BASE}/rest/v1/sets`, { method: 'DELETE' });
+    signal = false;
+    const load = ask();
+    await wait(1_500);
+    expect(load.done).toBe(false);
+    signal = true;
+    await wait(1_500);
+    expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
+  });
+
+  it('does not send a load its screen has left once more', async () => {
+    await goneFor(10_000);
+    const left = new AbortController();
+    const load = settled(timedFetch(`${BASE}/rest/v1/splits`, { signal: left.signal }));
+    await wait(50);
+    left.abort();
+    await wait(NO_SIGNAL_PAUSE_MS);
+    expect(load.done).toBe(true);
+    expect(phone).toHaveBeenCalledTimes(1);
   });
 
   it('leaves saves, the sign-in and other servers as they are', async () => {

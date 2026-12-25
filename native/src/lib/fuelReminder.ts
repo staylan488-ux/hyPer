@@ -9,6 +9,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 
 import { onAppVisible } from '@/lib/appVisibility';
+import { onSignalBack } from '@/lib/signal';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -347,6 +348,9 @@ function followAccount(userId: string) {
   // Recent's logs landed or changed: the picks named may change.
   const stopRecent = subscribeRecentCache(syncIfEnabled);
   const stopVisible = onAppVisible(() => handOverAgain(userId));
+  const stopSignal = onSignalBack(({ reads }) => {
+    if (reads) readPicksLogs(userId);
+  });
   handOverAgain(userId);
   return () => {
     stopFuel();
@@ -354,6 +358,7 @@ function followAccount(userId: string) {
     stopSelf();
     stopRecent();
     stopVisible();
+    stopSignal();
     // The tabs unmount only on sign-out: nothing of this account stays pending or shown.
     signOutOf(userId);
   };

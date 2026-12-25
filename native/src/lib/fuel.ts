@@ -468,8 +468,10 @@ export const useFuelStore = create<FuelState>((set, get) => {
       // directly, not from the month, while Fuel shows another month or the
       // phone's copy of this one).
       const targetGroups = await loadDayGroups(key);
+      // Copied without knowing them, a meal would land in Unassigned.
+      if (!targetGroups && group) return false;
       const sourceGroups = group ? sortNutritionGroups(get().groups.filter((candidate) => candidate.date === group.date)) : [];
-      const target = matchingGroup(group, sourceGroups, targetGroups);
+      const target = matchingGroup(group, sourceGroups, targetGroups ?? []);
       const retryKey = `${key}:${target?.id ?? ''}:${copied.map((log) => log.id).join(',')}`;
       const ids = copyIds.get(retryKey) ?? copied.map(() => crypto.randomUUID());
       copyIds.set(retryKey, ids);
@@ -578,18 +580,22 @@ async function readDayGroups(userId: string, key: string): Promise<NutritionGrou
 /**
  * A day's meal groups for the Log food sheet and Copy to today, with the day's
  * Breakfast, Lunch and Dinner made if missing: from the loaded month, else
- * read directly (Log food from Today while Fuel shows another month).
+ * read directly (Log food from Today while Fuel shows another month). When they
+ * can't be read, the phone's copy of them, or null without one: that is not a
+ * day without meals.
  */
-export async function loadDayGroups(key: string): Promise<NutritionGroup[]> {
+export async function loadDayGroups(key: string): Promise<NutritionGroup[] | null> {
   const store = useFuelStore.getState();
   if (store.loadedMonth === monthOf(key) && !monthFromCopy) {
     await store.ensureDayGroups(key);
     return groupsForDay(key);
   }
   const userId = await getSessionUserId();
-  if (!userId) return [];
-  const groups = await readDayGroups(userId, key);
-  if (!groups) return [];
+  const groups = userId ? await readDayGroups(userId, key) : null;
+  if (!userId || !groups) {
+    const kept = groupsForDay(key);
+    return kept.length > 0 ? kept : null;
+  }
   const made = await ensureDefaultGroups(userId, key, groups).catch(() => null);
   if (made?.ok) return sortNutritionGroups(made.groups);
   // made by another save meanwhile (one Breakfast a day), or made but not put in order

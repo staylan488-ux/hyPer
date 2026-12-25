@@ -179,7 +179,8 @@ Settled; do not reopen or "improve" them without being asked.
   client's seconds of trying again, so every load needs a way back: a page that
   says it could not load passes its Retry to
   [useRetryWhenBack](../../../src/hooks/useRetryWhenBack.ts), and one that fails
-  without a word runs again on `useSignalReturns`.
+  without a word runs again on `useSignalReturns`. Never take a failed load for
+  an empty answer: a food logged on one went into no meal.
 - A screen with unsaved edits uses `useLeaveGuard`
   ([leaveGuard](../../../native/src/lib/leaveGuard.ts)). Never re-dispatch the
   held action straight from `usePreventRemove`'s callback; the guard is still

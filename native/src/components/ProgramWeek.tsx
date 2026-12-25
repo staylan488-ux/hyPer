@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import { doneOfPlanned, movementsLine, programVolumeLine } from '@/lib/muscleProgress';
 import { addMovementSets, lowMainMuscles, muscleLabel, programVolume, volumeRows, VOLUME_AIM } from '@/lib/muscleVolume';
@@ -62,12 +63,13 @@ export function ProgramWeek({ program, width, head, foot, active, wordsHeight, m
   const large = useLargeText();
   const [picked, setPicked] = useState<string | null>(null);
   const [library, setLibrary] = useState<Exercise[]>(() => peekExerciseLibrary() ?? []);
+  const returns = useSignalReturns();
   useEffect(() => {
     let live = true;
     // Only a fix that adds a movement needs it: raising one the program has does not.
     getExerciseLibrary().then((rows) => { if (live) setLibrary(rows); }, () => {});
     return () => { live = false; };
-  }, []);
+  }, [returns]);
 
   const { sets, shares } = useWeekGlass(program);
   const rows = useMemo(() => volumeRows(sets), [sets]);

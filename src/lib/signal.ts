@@ -16,6 +16,11 @@ export const CHECK_AFTER_MS = 2_000;
 export const REFUSED_WITHIN_MS = 1_000;
 /** A refused check speaks for this long: until the next, with checks as close together as they get. */
 export const NO_SIGNAL_FOR_MS = CHECK_AFTER_MS + REFUSED_WITHIN_MS;
+/**
+ * A read given up on at once has the checks this close together again, for as
+ * long as the client would have gone on sending it.
+ */
+export const LOOK_FOR_MS = 7_000;
 /** The longest wait between checks that do leave it. */
 export const CHECK_AFTER_UNANSWERED_MS = 15_000;
 /**
@@ -34,7 +39,11 @@ let lostAt: number | null = null;
 let lostReads = false;
 let backAt = -Infinity;
 let refusedAt = -Infinity;
+let answeredAt = -Infinity;
+let lookUntil = -Infinity;
+let resumeAt = -Infinity;
 let wait = CHECK_AFTER_MS;
+let nextAt = -Infinity;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let checking = false;
 const listeners = new Set<Back>();
@@ -46,6 +55,8 @@ function back() {
   lostReads = false;
   backAt = Date.now();
   refusedAt = -Infinity;
+  lookUntil = -Infinity;
+  resumeAt = -Infinity;
   for (const listener of [...listeners]) listener({ reads });
 }
 
@@ -63,13 +74,22 @@ async function ask() {
   if (lostAt === null) return;
   if (outcome === 'back') return back();
   refusedAt = outcome === 'refused' ? Date.now() : -Infinity;
-  if (outcome === 'unanswered') wait = Math.max(wait, Math.min(wait * 2, CHECK_AFTER_UNANSWERED_MS));
+  if (outcome === 'unanswered') {
+    wait = Math.max(wait, Math.min(wait * 2, CHECK_AFTER_UNANSWERED_MS));
+    lookUntil = -Infinity;
+    resumeAt = -Infinity;
+  }
   checkLater();
 }
 
 function checkLater() {
   clearTimeout(timer);
-  timer = setTimeout(() => void ask(), wait);
+  const now = Date.now();
+  // Looking changes nothing about when the checks further apart go out.
+  const apart = resumeAt > now ? Math.max(resumeAt - now, CHECK_AFTER_MS) : wait;
+  const pause = now < lookUntil ? CHECK_AFTER_MS : apart;
+  nextAt = now + pause;
+  timer = setTimeout(() => void ask(), pause);
 }
 
 /** Turns it on, with a small request that says whether requests work again. Returns what turns it off. */
@@ -84,6 +104,9 @@ export function watchSignal(answers: () => Promise<boolean>): () => void {
     lostReads = false;
     backAt = -Infinity;
     refusedAt = -Infinity;
+    answeredAt = -Infinity;
+    lookUntil = -Infinity;
+    resumeAt = -Infinity;
     wait = CHECK_AFTER_MS;
   };
 }
@@ -100,18 +123,35 @@ export function noAnswer({ failedRead = false, timedOut = false } = {}): void {
   lostReads ||= failedRead;
 }
 
+/**
+ * A read was given up on at once, with no signal. Sent again it would have
+ * loaded had the signal come back within seconds, so the checks look for that
+ * instead, however far apart they had got.
+ */
+export function gaveUpAtOnce(): void {
+  noAnswer({ failedRead: true });
+  if (lostAt === null) return;
+  const now = Date.now();
+  if (resumeAt <= now) resumeAt = nextAt > now ? nextAt : now + wait;
+  lookUntil = now + LOOK_FOR_MS;
+  if (!checking && nextAt - now > CHECK_AFTER_MS) checkLater();
+}
+
 /** The server answered a request: no need to wait for the next check. */
 export function answered(): void {
+  answeredAt = Date.now();
   if (lostAt !== null && Date.now() - lostAt >= wait) void ask();
 }
 
 /**
  * Whether the phone has no signal: it refused a check itself, moments ago.
- * Not so for the first seconds, on a signal that comes and goes, or back in
- * the app after a while: there, a request refused once may well go through.
+ * Not so for the first seconds, on a signal that comes and goes (the server
+ * answered just as recently), or back in the app after a while: there, a
+ * request refused once may well go through.
  */
 export function noSignal(): boolean {
-  return Date.now() - refusedAt < NO_SIGNAL_FOR_MS;
+  const since = Date.now() - NO_SIGNAL_FOR_MS;
+  return refusedAt > since && answeredAt <= since;
 }
 
 /** Runs each time the server can be reached again after a request got no answer. */

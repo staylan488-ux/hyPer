@@ -79,6 +79,13 @@ function tryAddIngredient(addIngredients: (ingredients: MealIngredient[]) => voi
   }
 }
 
+function unconfirmed(storage: QuickAddStorage, key: string, food: Food, release: (() => void) | null): void {
+  haptics.error();
+  storage.setState(key, 'error');
+  release?.();
+  announce(`Couldn't confirm ${food.name}`);
+}
+
 /**
  * Executes a single retry-safe quick add: deduplicates concurrent taps, reuses
  * the original retry id and destination after an unconfirmed write, and updates
@@ -104,8 +111,7 @@ export async function executeQuickAdd({
   let releaseResolve: (() => void) | null = null;
 
   if (resolve.mode === 'byDestination') {
-    let targetWhen: When;
-    let targetGroups: QuickAddDestination['groups'];
+    let target: QuickAddDestination;
     const destination = resolve.resolve();
     if ('then' in destination) {
       if (storage.startResolving && !storage.startResolving(foodKey)) return false;
@@ -116,13 +122,11 @@ export async function executeQuickAdd({
         releaseResolve?.();
         return false;
       }
-      targetWhen = resolved.when;
-      targetGroups = resolved.groups;
+      target = resolved;
     } else {
-      targetWhen = destination.when;
-      targetGroups = destination.groups;
+      target = destination;
     }
-    key = resolve.keyFor(targetWhen, foodKey);
+    key = resolve.keyFor(target.when, foodKey);
     const kept = storage.getPending(key);
     // One write at a time for a food and meal, read now rather than as drawn,
     // so a second tap before the redraw can't start another; a confirmed one
@@ -135,9 +139,13 @@ export async function executeQuickAdd({
       releaseResolve?.();
       return true;
     }
+    if (target.unread) {
+      unconfirmed(storage, key, food, releaseResolve);
+      return false;
+    }
     // A retry after an unconfirmed save writes that same entry: its id (the
     // write upserts on it, so it can't log twice), its time and its meal.
-    attempt = kept ?? { pending: createPendingEntryId(), when: targetWhen, groups: targetGroups, inFlight: false };
+    attempt = kept ?? { pending: createPendingEntryId(), when: target.when, groups: target.groups, inFlight: false };
     attempt.inFlight = true;
     storage.setPending(key, attempt);
     storage.setState(key, 'saving');
@@ -155,6 +163,11 @@ export async function executeQuickAdd({
       attempt = { pending: createPendingEntryId(), when: { date: new Date(), time: '00:00', groupId: null }, groups: [], inFlight: true };
       storage.setPending(key, attempt);
       const initial = await resolve.resolveInitial();
+      if (initial.unread) {
+        storage.deletePending(key);
+        unconfirmed(storage, key, food, null);
+        return false;
+      }
       attempt.when = initial.when;
       attempt.groups = initial.groups;
     }
@@ -173,10 +186,7 @@ export async function executeQuickAdd({
   });
   attempt.inFlight = false;
   if (!saved) {
-    haptics.error();
-    storage.setState(key, 'error');
-    release?.();
-    announce(`Couldn't confirm ${food.name}`);
+    unconfirmed(storage, key, food, release);
     return false;
   }
   storage.deletePending(key);
@@ -232,7 +242,8 @@ export async function executeQuickAddAll({
   resolveInitial: () => Promise<QuickAddDestination>;
 }): Promise<boolean> {
   let confirmed = true;
-  const attempts: { pick: QuickAddPick; attempt: PendingQuickAdd }[] = [];
+  let attempts: { pick: QuickAddPick; attempt: PendingQuickAdd }[] = [];
+  const failed: string[] = [];
   const first: PendingQuickAdd[] = [];
   for (const pick of picks) {
     if (storage.getAdded(pick.key)) continue;
@@ -251,14 +262,23 @@ export async function executeQuickAddAll({
     attempts.push({ pick, attempt });
   }
   if (first.length > 0) {
-    const initial = await resolveInitial();
-    for (const attempt of first) Object.assign(attempt, initial);
+    const { when, groups, unread } = await resolveInitial();
+    for (const attempt of first) Object.assign(attempt, { when, groups });
+    if (unread) {
+      const unsent = attempts.filter(({ attempt }) => first.includes(attempt));
+      attempts = attempts.filter(({ attempt }) => !first.includes(attempt));
+      for (const { pick } of unsent) {
+        storage.deletePending(pick.key);
+        storage.setState(pick.key, 'error');
+        failed.push(pick.food.name);
+      }
+    }
   }
 
   // A retry keeps the time and meal it was first sent with, so only foods first sent together save together.
   const saves = new Map<When, typeof attempts>();
   for (const entry of attempts) saves.set(entry.attempt.when, [...(saves.get(entry.attempt.when) ?? []), entry]);
-  const failed: string[] = [];
+  let logged = false;
   for (const [when, together] of saves) {
     const saved = await saveMealFoods({
       foods: together.map(({ pick, attempt }) => ({ id: attempt.pending.take(), food: pick.food, servings: pick.servings, source: pick.source })),
@@ -270,6 +290,7 @@ export async function executeQuickAddAll({
     for (const { pick, attempt } of together) {
       attempt.inFlight = false;
       if (saved) {
+        logged = true;
         storage.deletePending(pick.key);
         storage.setAdded(pick.key, { id: attempt.pending.take(), name: pick.food.name, removing: false });
         storage.setState(pick.key, 'done');
@@ -280,7 +301,7 @@ export async function executeQuickAddAll({
     }
   }
   if (failed.length > 0) announce(`Couldn't confirm ${failed.length === 1 ? failed[0] : `${failed.length} foods`}`);
-  if (failed.length < attempts.length) void useFuelStore.getState().refreshAfterWrite();
+  if (logged) void useFuelStore.getState().refreshAfterWrite();
   return confirmed && failed.length === 0;
 }
 

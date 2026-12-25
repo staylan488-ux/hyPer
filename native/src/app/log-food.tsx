@@ -64,6 +64,7 @@ import {
   beginLoggerSession,
   beginReadClaim,
   beginSaveClaim,
+  dropUnsentQuickAdds,
   endLoggerSession,
   getLoggerClaims,
   hasQuickAddError,
@@ -221,6 +222,8 @@ function useLoggerDestinationState({
   const whenRef = useRef<When>(initialWhenValue);
   const dayGroupsSettled = useRef(false);
   const dayGroupsPromise = useRef<Promise<QuickAddDestination> | null>(null);
+  const readGroups = useRef<(() => Promise<QuickAddDestination>) | null>(null);
+  const [groupsFailed, setGroupsFailed] = useState(false);
   const addingGroup = useRef(false);
 
   const setWhen = useCallback(
@@ -268,14 +271,27 @@ function useLoggerDestinationState({
       return { when: nextWhen, groups: groupsRef.current };
     };
 
-    const load = loadDayGroups(selectedKey)
-      .catch(() => groupsRef.current)
-      .then((loaded): QuickAddDestination => {
-        if (!current) return { when: whenRef.current, groups: groupsRef.current };
-        dayGroupsSettled.current = true;
-        return applyLoaded(loaded, false);
-      });
-    dayGroupsPromise.current = load;
+    // Meals that can't be read are not a day without any: the next + reads them
+    // again before it logs, and so does the signal's return.
+    const read = () => {
+      const reading = loadDayGroups(selectedKey)
+        .catch(() => null)
+        .then((loaded): QuickAddDestination => {
+          if (!current) return { when: whenRef.current, groups: groupsRef.current };
+          dayGroupsSettled.current = loaded !== null;
+          setGroupsFailed(!loaded);
+          if (!loaded) {
+            dayGroupsPromise.current = null;
+            return { when: whenRef.current, groups: groupsRef.current, unread: !groupTouched.current };
+          }
+          dropUnsentQuickAdds();
+          return applyLoaded(loaded, false);
+        });
+      dayGroupsPromise.current = reading;
+      return reading;
+    };
+    readGroups.current = read;
+    void read();
 
     const unsubscribe =
       typeof useFuelStore.subscribe === 'function'
@@ -291,16 +307,17 @@ function useLoggerDestinationState({
       unsubscribe?.();
     };
   }, [selectedKey, snapAt]);
+  useRetryWhenBack(groupsFailed, () => dayGroupsPromise.current ?? readGroups.current?.());
 
   const getDestination = useCallback((): QuickAddDestination => ({ when: whenRef.current, groups: groupsRef.current }), []);
 
   const resolveQuickAddDestination = useCallback((): QuickAddDestination | Promise<QuickAddDestination> => {
     const currentWhen = whenRef.current;
     const currentGroups = groupsRef.current;
-    if (groupTouched.current || !usesDayGroups(currentWhen, selectedKey) || dayGroupsSettled.current || !dayGroupsPromise.current) {
+    if (groupTouched.current || !usesDayGroups(currentWhen, selectedKey) || dayGroupsSettled.current) {
       return { when: currentWhen, groups: currentGroups };
     }
-    return dayGroupsPromise.current;
+    return dayGroupsPromise.current ?? readGroups.current?.() ?? { when: currentWhen, groups: currentGroups };
   }, [selectedKey]);
 
   const resetWhenForSnap = useCallback(

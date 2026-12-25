@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/authStore';
 
 import { relearnTargets, reloadAccount } from './accountData';
 import { useFuelStore } from './fuel';
-import { loadHistoryMonth, useHistoryStore } from './history';
+import { loadHistoryBests, loadHistoryMonth, useHistoryStore } from './history';
 import { saveTargetEdits } from './targetEdits';
 import { refreshTodayPlan } from './today';
 import { loadWeekCheckIn, useWeekCheckInStore } from './weekCheckIn';
@@ -24,7 +24,9 @@ async function askAgain({ reads }: { reads: boolean }) {
   const { user, profile, fetchProfile, earlyAccess } = useAuthStore.getState();
   if (!user) return;
   void saveTargetEdits();
-  if (useHistoryStore.getState().failed) void loadHistoryMonth();
+  const history = useHistoryStore.getState();
+  if (history.failed) void loadHistoryMonth();
+  if (history.bestsFailed) void loadHistoryBests(history.workouts);
   const weights = useWeightStore.getState();
   if (weights.failed || weights.allFailed) void loadWeights({ all: true });
   if (useYouMealsStore.getState().failed) void loadYouMeals();
@@ -37,7 +39,8 @@ async function askAgain({ reads }: { reads: boolean }) {
   if (!profile) void fetchProfile();
   const { fetchFlexTemplates, fetchWhoopConnection, whoopConnection } = useAppStore.getState();
   void fetchFlexTemplates({ force: true });
-  if (earlyAccess || whoopConnection) void fetchWhoopConnection();
+  // Early access syncs as well (useWhoopForegroundSync), from its own read.
+  if (whoopConnection && !earlyAccess) void fetchWhoopConnection();
   await reloadAccount();
   relearnTargets();
   // The month Fuel shows, when it is not the one today is in.

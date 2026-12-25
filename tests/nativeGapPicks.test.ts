@@ -18,6 +18,7 @@ import * as format from '../native/src/lib/format';
 import type * as GapSheetAsk from '../native/src/lib/gapSheetAsk';
 import { mealForTime } from '../native/src/lib/meals';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 
 // Close the gap on Fuel (the owner's pick, 2026-11-17): one row under the
 // day's figures, today, in the evening, when today is well short (the
@@ -49,6 +50,8 @@ const usualWeek = [
   ate(yogurt, '2026-11-05'), ate(yogurt, '2026-11-07'),
 ];
 const dinner: NutritionGroup = { id: 'g-dinner', user_id: 'user-1', date: TODAY, kind: 'meal', label: 'dinner', sort_order: 2 };
+/** Today's meals, or null while they can't be read. */
+let dayMeals: NutritionGroup[] | null = [dinner];
 const totals = (calories: number, protein: number) => ({ calories, protein, carbs: 0, fat: 0 });
 /** A day's food so far, as one entry with those totals. */
 const eaten = (calories: number, protein: number, date = TODAY) => (calories > 0 || protein > 0 ? [{ id: 'eaten', date, servings: 1, food: usual('lunch', 'Lunch', calories, protein) }] : []);
@@ -66,8 +69,9 @@ const back = vi.fn();
 const offerReview = vi.fn();
 const refreshAfterWrite = vi.fn(async () => {});
 const deleteEntry = vi.fn(async (id: string) => Boolean(id));
-const saveQuickAdd = vi.fn(async (food: Food, entry: { pending: { take: () => string } }) => Boolean(food) && Boolean(entry));
+const saveQuickAdd = vi.fn(async (food: Food, entry: { pending: { take: () => string }; when: { groupId: string | null } }) => Boolean(food) && Boolean(entry));
 const saveTogether = vi.fn<typeof saveMealFoods>(async () => true);
+const loadRecentCache = vi.fn(async () => {});
 const hidden: Record<string, number> = {};
 const hideRecentFood = vi.fn((userId: string, key: string) => {
   hidden[key] = Date.now();
@@ -174,7 +178,7 @@ const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
   '~/lib/closeGap': closeGap,
   '~/lib/format': format,
   '~/lib/fuel': {
-    loadDayGroups: async () => [dinner],
+    loadDayGroups: async () => dayMeals,
     suggestedGroup: (groups: NutritionGroup[], at: Date) => {
       const meal = mealForTime(at);
       return meal ? groups.find((group) => group.label === meal) ?? null : null;
@@ -207,7 +211,7 @@ const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
   },
   './recent': {
     hideRecentFood,
-    loadRecentCache: async () => {},
+    loadRecentCache,
     readHidden: () => ({ ...hidden }),
     // The same object until the logs change, as the real cache keeps it.
     readRecentCache: (userId: string) => {
@@ -247,6 +251,9 @@ const against = () => [...(host?.querySelectorAll('span') ?? [])].map((node) => 
 /** The plan's line: its lengths after what was eaten, by colour. */
 const line = () => [...(host?.querySelectorAll('[data-tone="ink"], [data-tone="mark"]') ?? [])].slice(1).map((node) => node.getAttribute('data-tone'));
 
+/** The foods one save of the sheet's button logged together. */
+const saved = (call: number) => saveTogether.mock.calls[call][0].foods.map(({ food }) => food.name);
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(`${TODAY}T19:30:00`));
@@ -258,6 +265,7 @@ beforeEach(() => {
   fuelRow.props = undefined;
   button.props = undefined;
   kept = usualWeek;
+  dayMeals = [dinner];
   settings.setState({ settings: { enabled: false, minutes: 20 * 60 } });
   auth.setState({ user: { id: 'user-1' } });
   app.setState({ macroTarget: target, nutritionProfile: { goal: 'bulk' } });
@@ -279,6 +287,13 @@ describe('Fuel’s Close the gap row', () => {
     expect(fuelRow.props).toMatchObject({ title: 'Close the gap', detail: '3 of your usuals reach 2,850 kcal', chevron: true });
     await act(async () => { fuelRow.props!.onPress!(); });
     expect(push).toHaveBeenCalledWith('/close-gap');
+  });
+
+  it('reads the usual foods again once the signal is back', async () => {
+    await showRow();
+    loadRecentCache.mockClear();
+    await signalReturns({ reads: true });
+    expect(loadRecentCache).toHaveBeenCalledTimes(1);
   });
 
   it('not before 6 PM, unless the reminder is set earlier', async () => {
@@ -421,6 +436,36 @@ describe('logging a pick', () => {
     await act(async () => { rows['Protein shake'].onAdd!(); });
     expect(rows['Protein shake'].state).toBe('done');
     expect(ids[0]).toBe(ids[1]);
+  });
+
+  it('logs nothing while the day’s meals can’t be read, and into Dinner once they can', async () => {
+    dayMeals = null;
+    await openSheet();
+    await act(async () => { rows['Protein shake'].onAdd!(); });
+    expect(rows['Protein shake'].state).toBe('error');
+    await act(async () => { button.props!.onPress(); });
+    expect(Object.values(rows).map(({ state }) => state)).toEqual(['error', 'error', 'error']);
+    expect([saveQuickAdd, saveTogether, refreshAfterWrite, back].flatMap((call) => call.mock.calls)).toEqual([]);
+    dayMeals = [dinner];
+    await act(async () => { rows['Protein shake'].onAdd!(); });
+    expect(rows['Protein shake'].state).toBe('done');
+    expect(saveQuickAdd.mock.calls[0][1].when.groupId).toBe(dinner.id);
+    await act(async () => { button.props!.onPress(); });
+    expect(saved(0)).toEqual(['Peanut butter toast', 'Greek yogurt']);
+    expect(saveTogether.mock.calls[0][0].when.groupId).toBe(dinner.id);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a pick tried before all the same when the others’ meals can’t be read', async () => {
+    saveQuickAdd.mockResolvedValueOnce(false);
+    await openSheet();
+    await act(async () => { rows['Protein shake'].onAdd!(); });
+    dayMeals = null;
+    await act(async () => { button.props!.onPress(); });
+    expect(saved(0)).toEqual(['Protein shake']);
+    expect(Object.fromEntries(Object.entries(rows).map(([name, { state }]) => [name, state]))).toEqual({ 'Protein shake': 'done', 'Peanut butter toast': 'error', 'Greek yogurt': 'error' });
+    expect(refreshAfterWrite).toHaveBeenCalledTimes(1);
+    expect(back).not.toHaveBeenCalled();
   });
 
   it('holds still once touched, then lets go as the sheet is left', async () => {
@@ -605,7 +650,6 @@ describe('logging a pick', () => {
 });
 
 describe('the sheet’s one button', () => {
-  const saved = (call: number) => saveTogether.mock.calls[call][0].foods.map(({ food }) => food.name);
   const savedIds = (call: number) => saveTogether.mock.calls[call][0].foods.map(({ id }) => id);
 
   it('logs every pick in one save, in order, into the meal that fits the time, and closes the sheet', async () => {

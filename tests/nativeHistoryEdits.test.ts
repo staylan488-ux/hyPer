@@ -26,6 +26,7 @@ type History = {
     loaded: boolean;
     failed: boolean;
     bests: Record<string, Best[]>;
+    bestsFailed: boolean;
     joined: Record<string, string>;
   }>>;
   resetHistory: () => void;
@@ -772,6 +773,11 @@ describe('the month\'s bests', () => {
     setsRead.mockRejectedValueOnce(new Error('offline'));
     await history.loadHistoryBests([row]);
     expect(bests()).toEqual({});
+    // Said so, to be read again with the signal back.
+    expect(history.useHistoryStore.getState().bestsFailed).toBe(true);
+    await history.loadHistoryBests([row]);
+    expect(bests().w1).toEqual([best]);
+    expect(history.useHistoryStore.getState().bestsFailed).toBe(false);
   });
 
   it('leave with the account, even when they were still being read', async () => {
