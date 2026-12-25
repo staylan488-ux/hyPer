@@ -9,6 +9,8 @@ import { supabase } from '@/lib/supabase';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
 
 export type AgentActionToolName =
+  | 'create_program'
+  | 'update_program'
   | 'update_workout_set'
   | 'log_food'
   | 'update_food_log'
@@ -20,6 +22,7 @@ export type AgentActionToolName =
 export type AgentMealName = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
 export type AgentUndoPayload =
+  | { kind: 'create_program' | 'update_program'; program_id: string }
   | { kind: 'update_workout_set'; workout_id: string; set_id: string }
   | {
       kind: 'log_food';
@@ -122,6 +125,8 @@ export const MAX_RECENT_AGENT_ACTIONS = 20;
 
 const TABLE = 'agent_actions';
 const VALID_TOOLS = new Set<AgentActionToolName>([
+  'create_program',
+  'update_program',
   'update_workout_set',
   'log_food',
   'update_food_log',
@@ -147,6 +152,11 @@ function asFiniteNumber(value: unknown): number | null {
 
 function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
   if (!isRecord(raw) || typeof raw.kind !== 'string') return null;
+
+  // The database keeps the program as it was, and checks that nothing changed since.
+  if (raw.kind === 'create_program' || raw.kind === 'update_program') {
+    return typeof raw.program_id === 'string' && raw.program_id ? { kind: raw.kind, program_id: raw.program_id } : null;
+  }
 
   // The database keeps and validates the two snapshots for a set correction.
   if (raw.kind === 'update_workout_set') {
@@ -390,8 +400,19 @@ export async function undoAgentAction(
   userId: string,
   action: AgentAction,
   now: Date = new Date(),
-): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'meals' | 'workout' }> {
+): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'meals' | 'workout' | 'program' }> {
   const payload = action.undo_payload;
+  if (payload.kind === 'create_program' || payload.kind === 'update_program') {
+    if (action.undone_at) return { undoneAt: action.undone_at, affected: 'program' };
+    const { data, error } = await supabase.rpc('undo_agent_program', { p_action: action.id });
+    if (error) throw error;
+    if (!data) {
+      throw new Error(payload.kind === 'create_program'
+        ? 'This program has been used or changed since, so it was kept. You can delete it in Train.'
+        : 'This program has been used or changed since, so it was left as it is. If your assistant made a newer change, undo that one first.');
+    }
+    return { undoneAt: data as string, affected: 'program' };
+  }
   if (payload.kind === 'update_workout_set') {
     if (action.undone_at) return { undoneAt: action.undone_at, affected: 'workout' };
     const { data, error } = await supabase.rpc('undo_agent_set', { p_action: action.id });

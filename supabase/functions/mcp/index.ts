@@ -314,6 +314,21 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data;
     },
 
+    async searchExercises(query, muscle, offset) {
+      const { data, error } = await client.rpc('agent_exercises', { p_query: query, p_muscle: muscle, p_offset: offset });
+      if (error) throw error;
+      return data;
+    },
+
+    async saveProgram(base, draft) {
+      const { data, error } = await client.rpc('agent_save_program', {
+        p_program: base?.id ?? null, p_version: base?.version ?? null,
+        p_name: draft.name, p_description: draft.description, p_days: draft.days,
+      });
+      if (error) throw error;
+      return data;
+    },
+
     async getActivities(start, end, offset) {
       const { data, error } = await client.rpc('agent_activities', { p_start: start, p_end: end, p_offset: offset });
       if (error) throw error;
@@ -443,7 +458,7 @@ Deno.serve(async (request: Request) => {
       return approvalRefusal(service, userId, 'hyPer MCP is temporarily unavailable.');
     },
     async getAccess(token, clientId) {
-      const { data, error } = await getUserClient(token).rpc('agent_access').eq('client_id', clientId).maybeSingle<AgentAccess>();
+      const { data, error } = await getUserClient(token).rpc('agent_grants').eq('client_id', clientId).maybeSingle<AgentAccess>();
       if (error) throw error;
       return data;
     },

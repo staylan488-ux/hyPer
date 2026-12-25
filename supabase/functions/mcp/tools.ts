@@ -1,6 +1,7 @@
 // hyPer MCP tools: nutrition summaries and profile, food search, saved-food and
 // composed-meal creation and editing, food logging/editing/deleting, body-weight
-// logging, and reading programs, workouts, activities and weekly set limits.
+// logging, reading workouts, activities and weekly set limits, and reading and
+// changing programs (programs.ts).
 // Pure TypeScript with strict input validation and zero Deno or network globals.
 
 import {
@@ -11,8 +12,9 @@ import {
   type FatSecretFoodPayload,
   type HydratedFatSecretServing,
 } from '../_shared/fatsecret.ts';
-import { parseSetRangeNotes } from '../_shared/setRangeNotes.ts';
 import { parseWorkoutNotes } from '../_shared/workoutNotes.ts';
+import { ToolValidationError, asRecord, parseNonEmptyString, parseUuidArg } from './input.ts';
+import { PROGRAM_CHANGES, changeProgram, formatProgram, newProgram } from './programs.ts';
 import type {
   AgentActionRow,
   AgentActionToolName,
@@ -34,6 +36,7 @@ import type {
   NutritionLogPatch,
   NutritionLogRow,
   NutritionProfileRow,
+  ProgramDraft,
   WeightUnit,
 } from './types.ts';
 
@@ -64,7 +67,6 @@ const VALID_FOOD_SOURCES = [
   'photo',
 ] as const;
 const NON_EDITABLE_FOOD_SOURCES = new Set(['usda', 'fatsecret', 'open_food_facts']);
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/i;
 const MAX_LOG_ITEMS = 25;
@@ -131,13 +133,6 @@ async function recordAgentAction(
   }
 }
 
-class ToolValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ToolValidationError';
-  }
-}
-
 /* ── Numeric, date & food helpers ──────────────────────────────────────── */
 
 function roundTo(value: number, decimals: number): number {
@@ -151,14 +146,6 @@ export function lbToKg(pounds: number): number {
 
 export function kgToLb(kilograms: number): number {
   return roundTo(kilograms / KG_PER_LB, 2);
-}
-
-function asRecord(value: unknown, label = 'arguments'): Record<string, unknown> {
-  if (value === undefined || value === null) return {};
-  if (typeof value !== 'object' || Array.isArray(value)) {
-    throw new ToolValidationError(`${label} must be a JSON object.`);
-  }
-  return value as Record<string, unknown>;
 }
 
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
@@ -292,13 +279,6 @@ function parseIsoTimestampArg(value: unknown, field: string): string {
   return parseIsoTimestampArgDetailed(value, field).iso;
 }
 
-function parseUuidArg(value: unknown, field: string): string {
-  if (typeof value !== 'string' || !UUID_PATTERN.test(value.trim())) {
-    throw new ToolValidationError(`${field} must be a valid UUID.`);
-  }
-  return value.trim();
-}
-
 function parseMealArg(value: unknown, field = 'meal'): MealName {
   if (typeof value !== 'string' || !(MEAL_NAMES as readonly string[]).includes(value)) {
     throw new ToolValidationError(`${field} must be one of: breakfast, lunch, dinner, snack.`);
@@ -324,20 +304,6 @@ function parseNonNegativeNumber(value: unknown, field: string, max: number): num
     throw new ToolValidationError(`${field} must be at most ${max}.`);
   }
   return value;
-}
-
-function parseNonEmptyString(value: unknown, field: string, maxLength: number): string {
-  if (typeof value !== 'string') {
-    throw new ToolValidationError(`${field} must be a string.`);
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new ToolValidationError(`${field} must not be empty.`);
-  }
-  if (trimmed.length > maxLength) {
-    throw new ToolValidationError(`${field} must be at most ${maxLength} characters.`);
-  }
-  return trimmed;
 }
 
 function num(value: number | string | null | undefined, fallback = 0): number {
@@ -1333,6 +1299,34 @@ const rangeFields = {
   end_date: { type: 'string', format: 'date', description: 'Last calendar day, inclusive (YYYY-MM-DD).' },
 };
 const offsetField = { type: 'integer', minimum: 0, description: 'Use next_offset from the preceding page.' };
+const setsField = (what: string) => ({ type: 'integer', minimum: 1, maximum: 10, description: what });
+const repsField = { type: 'integer', minimum: 1, maximum: 100 };
+const positionField = { type: 'integer', minimum: 1, description: 'Place in the list, counted from 1. The end if left out.' };
+const plannedFields = {
+  exercise_id: { type: 'string', format: 'uuid', description: 'The movement, from search_exercises or get_programs.' },
+  target_sets: setsField('3 for a new exercise if left out.'),
+  target_sets_min: setsField('Only for a range of sets, such as 2 to 4.'),
+  target_sets_max: setsField('Only for a range of sets.'),
+  target_reps_min: { ...repsField, description: '8 for a new exercise if left out.' },
+  target_reps_max: { ...repsField, description: '12 for a new exercise if left out.' },
+  notes: { type: ['string', 'null'], maxLength: 2000, description: 'The note shown with the exercise. Null clears it.' },
+};
+const newExerciseFields = {
+  ...plannedFields,
+  superset_with_previous: {
+    type: 'boolean', description: 'Pairs it with the exercise before it. A superset is two exercises with the same sets; leave the sets out.',
+  },
+};
+const newExercisesField = {
+  type: 'array', maxItems: 30, description: 'In order. Each movement once a day.',
+  items: { type: 'object', required: ['exercise_id'], additionalProperties: false, properties: newExerciseFields },
+};
+const programNameField = { type: 'string', minLength: 1, maxLength: 120 };
+const descriptionField = { type: ['string', 'null'], maxLength: 2000 };
+const MUSCLE_GROUPS = [
+  'chest', 'back', 'shoulders', 'side_delts', 'rear_delts', 'front_delts', 'biceps', 'triceps', 'quads', 'hamstrings',
+  'glutes', 'calves', 'core', 'traps', 'adductors', 'lower_back',
+];
 const historyHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
@@ -1747,13 +1741,83 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'get_programs',
     title: 'Training programs',
-    description: 'Every saved program by name, and one in full: its days in order, with each planned exercise, sets, rep range, notes and superset group. Shows the active program unless program_id names another. In flexible mode no program is active. This is the plan, not what was done.',
+    description: 'Every saved program by name, and one in full: its days in order, with each planned exercise, sets, rep range, notes and superset group. planned_id is an exercise’s place in the program, exercise_id the movement. Shows the active program unless program_id names another. In flexible mode no program is active. This is the plan, not what was done.',
     inputSchema: {
       type: 'object',
       properties: { program_id: { type: 'string', format: 'uuid', description: 'An id from programs. Omit for the active program.' } },
       additionalProperties: false,
     },
     annotations: historyHints,
+  },
+  {
+    name: 'search_exercises',
+    title: 'Find exercises for a program',
+    description: 'Movements a program can use: hyPer’s library and the user’s own, by name, 50 a page. Follow next_offset until null. Only these can be planned; the user can add a missing one in hyPer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', maxLength: 120, description: 'Words in the name, such as incline press. All of them have to match.' },
+        muscle_group: { type: 'string', enum: MUSCLE_GROUPS },
+        offset: offsetField,
+      },
+      additionalProperties: false,
+    },
+    annotations: historyHints,
+  },
+  {
+    name: 'create_program',
+    title: 'Create a program',
+    description: 'Save a new training program at the user’s request. It is not made active: the user does that in hyPer. Find each movement with search_exercises first.',
+    inputSchema: {
+      type: 'object', required: ['name', 'days'], additionalProperties: false,
+      properties: {
+        name: programNameField,
+        description: descriptionField,
+        days: {
+          type: 'array', minItems: 1, maxItems: 14, description: 'Training days in order. Rest days are not planned.',
+          items: {
+            type: 'object', required: ['name'], additionalProperties: false,
+            properties: { name: { ...programNameField, description: 'Such as Upper.' }, exercises: newExercisesField },
+          },
+        },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'update_program',
+    title: 'Change a program',
+    description: 'Change a saved program at the user’s request, and nothing they did not ask for. Read it with get_programs first and pass its version. changes run in order and are saved together or not at all: '
+      + 'add_day (name, exercises, position), rename_day (day_id, name), move_day (day_id, position), remove_day (day_id), '
+      + 'add_exercise (day_id, exercise_id, targets, notes, position, superset_with_previous), update_exercise (planned_id, then only what changes; exercise_id swaps the movement), '
+      + 'move_exercise (planned_id, day_id for another day, position), remove_exercise (planned_id), pair_superset (planned_id, with_planned_id, which moves next to it and takes its sets), unpair_superset (planned_id). '
+      + 'A superset moves together and shares its sets. Removing a day takes its name off past workouts done on it. Cannot delete a program or make one active. Returns the program with its new version, which the next change needs.',
+    inputSchema: {
+      type: 'object', required: ['program_id', 'version'], additionalProperties: false,
+      properties: {
+        program_id: { type: 'string', format: 'uuid' },
+        version: { type: 'string', pattern: '^[a-f0-9]{32}$', description: 'From get_programs or the last change.' },
+        name: programNameField,
+        description: descriptionField,
+        changes: {
+          type: 'array', maxItems: 50,
+          items: {
+            type: 'object', required: ['action'], additionalProperties: false,
+            properties: {
+              action: { type: 'string', enum: Object.keys(PROGRAM_CHANGES) },
+              day_id: { type: 'string', format: 'uuid' },
+              planned_id: { type: 'string', format: 'uuid', description: 'The exercise’s planned_id in the program, not its exercise_id.' },
+              with_planned_id: { type: 'string', format: 'uuid' },
+              name: programNameField,
+              position: positionField,
+              ...newExerciseFields,
+              exercises: newExercisesField,
+            },
+          },
+        },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   },
   {
     name: 'get_activity_history',
@@ -1802,6 +1866,9 @@ export function toolAllowed(name: string, access: AgentAccess): boolean {
     case 'get_weekly_set_limits':
     case 'get_workout_history': return access.workouts === 'read' || access.workouts === 'edit';
     case 'update_workout_set': return access.workouts === 'edit';
+    case 'search_exercises':
+    case 'create_program':
+    case 'update_program': return access.programs === 'edit';
     default: return false;
   }
 }
@@ -1891,21 +1958,64 @@ async function runPrograms(raw: unknown, ctx: ToolContext) {
   const programId = program_id === undefined ? null : parseUuidArg(program_id, 'program_id');
   const { workout_mode, programs, program } = shared(await ctx.repo.getPrograms(programId));
   if (programId && !program) throw new ToolValidationError('No program has that id. Use one from programs.');
-  const days = program?.days.map((day) => ({
-    ...day,
-    exercises: day.exercises.map(({ target_sets, notes, ...exercise }) => {
-      const range = parseSetRangeNotes(notes, target_sets);
-      return {
-        ...exercise, target_sets: range.targetSets, target_sets_min: range.minSets, target_sets_max: range.maxSets,
-        notes: range.baseNotes,
-      };
-    }),
-  }));
   const summary = program ? `${program.name}: ${program.days.length} days.`
     : workout_mode === 'flexible' ? 'Flexible mode: no program is active.' : 'No program is active.';
   return okResult(`${summary} ${programs.length} saved.`, {
-    workout_mode, programs, program: program && { ...program, days },
+    workout_mode, programs, program: program && formatProgram(program),
   });
+}
+
+async function runSearchExercises(raw: unknown, ctx: ToolContext) {
+  const args = asRecord(raw);
+  const query = args.query === undefined ? null : parseNonEmptyString(args.query, 'query', MAX_SEARCH_QUERY_LEN);
+  if (args.muscle_group !== undefined && !MUSCLE_GROUPS.includes(args.muscle_group as string)) {
+    throw new ToolValidationError(`muscle_group must be one of: ${MUSCLE_GROUPS.join(', ')}.`);
+  }
+  const offset = pageOffset(args.offset);
+  const rows = shared(await ctx.repo.searchExercises(query, (args.muscle_group as string | undefined) ?? null, offset));
+  return okResult(rows.length ? `${Math.min(rows.length, 50)} exercises on this page.` : 'No exercise matches. Try fewer words.', {
+    exercises: rows.slice(0, 50), next_offset: rows.length > 50 ? offset + 50 : null,
+  });
+}
+
+const PROGRAM_REFUSALS = {
+  missing: 'No program has that id. Use one from get_programs.',
+  stale: 'This program changed after it was read, perhaps in hyPer. Read it again with get_programs and start from what it says now.',
+  full: 'The user already has 50 programs. They can delete one in hyPer first.',
+  in_use: 'A workout that is not finished uses a day this would remove. Try again when it is done.',
+};
+
+async function saveProgram(ctx: ToolContext, base: { id: string; version: string } | null, draft: ProgramDraft) {
+  const saved = await ctx.repo.saveProgram(base, draft);
+  if (saved.error === 'exercise') {
+    throw new ToolValidationError(`These cannot be planned: ${saved.exercise_ids.join(', ')}. Use an exercise_id from search_exercises.`);
+  }
+  if (saved.error) throw new ToolValidationError(PROGRAM_REFUSALS[saved.error]);
+  return saved;
+}
+
+async function runCreateProgram(raw: unknown, ctx: ToolContext) {
+  const { program } = await saveProgram(ctx, null, newProgram(asRecord(raw), ctx.generateId));
+  return okResult(`${program.name} saved. It is not active yet: the user can make it active in hyPer, or undo it under You → Connections.`, {
+    program: formatProgram(program),
+  });
+}
+
+async function runUpdateProgram(raw: unknown, ctx: ToolContext) {
+  const { program_id, version, ...args } = asRecord(raw);
+  const programId = parseUuidArg(program_id, 'program_id');
+  if (typeof version !== 'string' || !/^[a-f0-9]{32}$/.test(version)) {
+    throw new ToolValidationError('Provide the program version from get_programs.');
+  }
+  if (!Object.keys(args).length) throw new ToolValidationError('Supply a name, a description or changes.');
+  const { program } = shared(await ctx.repo.getPrograms(programId));
+  if (!program) throw new ToolValidationError(PROGRAM_REFUSALS.missing);
+  if (program.version !== version) throw new ToolValidationError(PROGRAM_REFUSALS.stale);
+  const saved = await saveProgram(ctx, program, changeProgram(program, args, ctx.generateId));
+  const lost = saved.workouts_without_day;
+  return okResult(saved.changed
+    ? `${saved.program.name} changed.${lost ? ` ${lost} past workouts no longer show the name of a removed day.` : ''} The user can undo this in hyPer under You → Connections.`
+    : 'The program already matches.', { changed: saved.changed, program: formatProgram(saved.program) });
 }
 
 async function runActivityHistory(raw: unknown, ctx: ToolContext) {
@@ -3154,6 +3264,9 @@ const TOOL_HANDLERS: Record<string, (rawArgs: unknown, ctx: ToolContext) => Prom
   get_weight_history: runWeightHistory,
   get_workout_history: runWorkoutHistory,
   get_programs: runPrograms,
+  search_exercises: runSearchExercises,
+  create_program: runCreateProgram,
+  update_program: runUpdateProgram,
   get_activity_history: runActivityHistory,
   get_weekly_set_limits: runWeeklySetLimits,
   get_nutrition_profile: runNutritionProfile,

@@ -16,6 +16,8 @@ export interface AgentAccess {
   nutrition: AgentLevel;
   weight: AgentLevel | 'recent' | 'recent_log';
   workouts: AgentLevel;
+  /** Null for a connection from before programs were shared at all. */
+  programs: 'off' | 'edit' | null;
 }
 
 export type WeightReading = Pick<BodyWeightRow, 'id' | 'measured_at' | 'kilograms' | 'source' | 'source_name'>;
@@ -42,9 +44,11 @@ export interface WorkoutDetailRow {
 }
 
 export interface PlannedExerciseRow {
+  /** This place in the program; exercise_id is the movement. */
+  planned_id: string;
   exercise_id: string;
-  exercise: string;
-  muscle_group: string;
+  exercise: string | null;
+  muscle_group: string | null;
   secondary_muscle_group: string | null;
   target_sets: number;
   target_reps_min: number;
@@ -57,14 +61,52 @@ export interface PlannedExerciseRow {
 export interface ProgramsRow {
   workout_mode: 'split' | 'flexible';
   programs: Array<{ id: string; name: string; active: boolean; days_per_week: number }>;
-  program: {
-    id: string;
-    name: string;
-    description: string | null;
-    active: boolean;
-    days_per_week: number;
-    days: Array<{ id: string; name: string; exercises: PlannedExerciseRow[] }>;
-  } | null;
+  program: ProgramRow | null;
+}
+
+export interface ProgramRow {
+  id: string;
+  /** Changes with anything in the program. A save has to name the one it was based on. */
+  version: string;
+  name: string;
+  description: string | null;
+  active: boolean;
+  days_per_week: number;
+  days: Array<{ id: string; name: string; exercises: PlannedExerciseRow[] }>;
+}
+
+/** A program to save, whole. Rows with a null id are new; a saved row left out is removed. */
+export interface ProgramDraft {
+  name: string;
+  description: string | null;
+  days: ProgramDayDraft[];
+}
+export interface ProgramDayDraft {
+  id: string | null;
+  name: string;
+  exercises: ProgramExerciseDraft[];
+}
+export interface ProgramExerciseDraft {
+  id: string | null;
+  exercise_id: string;
+  target_sets: number;
+  target_reps_min: number;
+  target_reps_max: number;
+  notes: string | null;
+  superset_group_id: string | null;
+}
+
+export type SavedProgram =
+  | { error: 'missing' | 'stale' | 'full' | 'in_use' }
+  | { error: 'exercise'; exercise_ids: string[] }
+  | { error?: undefined; changed: boolean; program: ProgramRow; workouts_without_day?: number };
+
+export interface ExerciseRow {
+  exercise_id: string;
+  name: string;
+  muscle_group: string;
+  secondary_muscle_group: string | null;
+  equipment: string | null;
 }
 
 export interface FoodRow {
@@ -338,11 +380,14 @@ export interface McpRepository {
   deleteNutritionLog(userId: string, logId: string): Promise<boolean>;
   getNutritionDays(start: string, end: string): Promise<NutritionDay[]>;
   getWorkoutSets(start: string, end: string, offset: number): Promise<Record<string, unknown>[]>;
+  /** Saves a new program (no base), or the next state of the one read at base.version. */
+  saveProgram(base: Pick<ProgramRow, 'id' | 'version'> | null, draft: ProgramDraft): Promise<SavedProgram>;
   editWorkoutSet(workoutId: string, setId: string, version: string, patch: Record<string, unknown>): Promise<Record<string, unknown> | null>;
   // These answer null when this connection may not read the area: it was approved
   // before the area was shared, or its access has just changed.
   getWorkoutDetails(workoutIds: string[]): Promise<WorkoutDetailRow[] | null>;
   getPrograms(programId: string | null): Promise<ProgramsRow | null>;
+  searchExercises(query: string | null, muscle: string | null, offset: number): Promise<ExerciseRow[] | null>;
   getActivities(start: string, end: string, offset: number): Promise<Record<string, unknown>[] | null>;
   getSetLimits(): Promise<Record<string, unknown>[] | null>;
   getFullNutritionProfile(): Promise<{ profile: Record<string, unknown> | null } | null>;

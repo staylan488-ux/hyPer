@@ -238,6 +238,11 @@ const ACCESS_OPTIONS = [
     message: 'Programs, completed lifting sets, runs and other activities, with notes and heart rate. Editors can only correct a set’s weight, reps and effort.',
     choices: [['off', 'Off'], ['read', 'Read only'], ['edit', 'Read and edit']],
   },
+  {
+    field: 'programs', title: 'Program changes',
+    message: 'Can create programs, and change the days, exercises, sets, reps, supersets and notes in any of them. Can’t delete a program or make one active. Undo its changes under Recent activity.',
+    choices: [['off', 'Off'], ['edit', 'Create and edit']],
+  },
 ] as const;
 
 function AgentPermissions({ grant, disconnect }: { grant: AgentGrant; disconnect: () => void }) {
@@ -246,6 +251,10 @@ function AgentPermissions({ grant, disconnect }: { grant: AgentGrant; disconnect
   if (!access) return null;
   const choose = (option: typeof ACCESS_OPTIONS[number]) => {
     const { choices, field, title, message } = option;
+    if (access[field] === null) {
+      Alert.alert('Connect it again first', `${grant.name} was connected before hyPer shared programs. Disconnect it, then connect it again to choose this.`);
+      return;
+    }
     presentChoices({
       title: `${grant.name} · ${title}`,
       message,
@@ -255,7 +264,10 @@ function AgentPermissions({ grant, disconnect }: { grant: AgentGrant; disconnect
       const choice = choices[index];
       if (!choice || choice[0] === access[field]) return;
       setSaving(field);
-      const ok = await saveAgentAccess(grant, { ...access, [field]: choice[0] });
+      const next = { ...access, [field]: choice[0] };
+      // Programs are part of Workouts, so changing them goes off with it.
+      if (next.workouts === 'off' && next.programs) next.programs = 'off';
+      const ok = await saveAgentAccess(grant, next);
       setSaving(null);
       if (ok) {
         haptics.success();
@@ -268,12 +280,12 @@ function AgentPermissions({ grant, disconnect }: { grant: AgentGrant; disconnect
   };
   return (
     <Animated.View entering={rowEnter} exiting={rowExit}>
-      {ACCESS_OPTIONS.map((option) => (
+      {ACCESS_OPTIONS.filter(({ field }) => field !== 'programs' || access.workouts !== 'off').map((option) => (
         <View key={option.field}>
           <Hairline />
           <Row
             title={option.title}
-            value={saving === option.field ? 'Saving…' : option.choices.find(([key]) => key === access[option.field])?.[1]}
+            value={saving === option.field ? 'Saving…' : option.choices.find(([key]) => key === (access[option.field] ?? 'off'))?.[1]}
             onPress={() => choose(option)}
             disabled={saving !== null}
           />

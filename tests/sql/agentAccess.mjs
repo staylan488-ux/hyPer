@@ -28,10 +28,10 @@ grant usage on schema auth to authenticated;
 create table public.profiles(id uuid primary key, timezone text);
 create function public.is_approved_user() returns boolean language sql stable as $$select true$$;
 create function public.uuid_generate_v4() returns uuid language sql as $$select gen_random_uuid()$$;
-${['nutrition_profiles', 'splits', 'split_days', 'split_exercises', 'workouts', 'program_preferences', 'activity_sessions', 'volume_landmarks']
+${['nutrition_profiles', 'splits', 'split_days', 'split_exercises', 'workouts', 'program_preferences', 'activity_sessions', 'volume_landmarks', 'plan_schedules']
     .map(table).join('\n')}
 create table public.workout_day_plans(workout_id uuid,day_label text);
-create table public.exercises(id uuid primary key,user_id uuid,name text,muscle_group text,muscle_group_secondary text);
+create table public.exercises(id uuid primary key,user_id uuid,name text,muscle_group text,muscle_group_secondary text,equipment text,retired_at timestamptz);
 create table public.sets(id uuid primary key,workout_id uuid,exercise_id uuid,completed boolean,weight numeric(10,2),reps int,rpe numeric(3,1),set_number int,completed_at timestamptz);
 create table public.foods(id uuid primary key,user_id uuid,name text,external_source text,source text,calories numeric,protein numeric,carbs numeric,fat numeric);
 create table public.nutrition_logs(id uuid primary key,user_id uuid,date date,food_id uuid,servings numeric);
@@ -41,7 +41,6 @@ ${
     [
       'exercise_rest_preferences',
       'flex_day_templates',
-      'plan_schedules',
       'activity_segments',
       'whoop_connections',
       'macro_target_changes',
@@ -68,6 +67,12 @@ insert into auth.sessions values ('30000000-0000-4000-8000-000000000001','100000
   await db.exec(readFileSync('supabase/migrations/20261225120000_agent_programs_activities_profile.sql', 'utf8'));
   await db.exec(readFileSync('tests/sql/agentDetails.sql', 'utf8'));
   console.log('programs, activities and profile assertions passed');
+  await db.exec(`alter table split_days add foreign key (split_id) references splits on delete cascade;
+alter table split_exercises add foreign key (split_day_id) references split_days on delete cascade;
+alter table workouts add foreign key (split_day_id) references split_days on delete set null;`);
+  await db.exec(readFileSync('supabase/migrations/20261226120000_agent_program_changes.sql', 'utf8'));
+  await db.exec(readFileSync('tests/sql/agentPrograms.sql', 'utf8'));
+  console.log('program change assertions passed');
 } catch (e) {
   console.error(e.message, e.hint, e.position, e.where);
   process.exitCode = 1;

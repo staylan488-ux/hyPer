@@ -29,7 +29,7 @@ export {
 
 export const MCP_SERVER_INFO = {
   name: 'hyPer',
-  version: '1.3.0',
+  version: '1.4.0',
 } as const;
 
 export const SUPPORTED_PROTOCOL_VERSIONS = [
@@ -48,7 +48,7 @@ export const MCP_CORS_HEADERS = {
 } as const;
 
 const SERVER_INSTRUCTIONS =
-  'hyPer tracks nutrition, body weight and strength training. Only use the tools granted by the user. Search saved foods before logging. Use get_nutrition_summary for date ranges. Use get_programs for what is planned, get_workout_history for the sets that were done and get_activity_history for runs and other activities. Use get_workout_history to find a completed set before correcting it. Never infer a correction from a target. Permissions can be changed in hyPer under You → Connections.';
+  'hyPer tracks nutrition, body weight and strength training. Only use the tools granted by the user. Search saved foods before logging. Use get_nutrition_summary for date ranges. Use get_programs for what is planned, get_workout_history for the sets that were done and get_activity_history for runs and other activities. Use get_workout_history to find a completed set before correcting it. Never infer a correction from a target. Read a program with get_programs before changing it, and change only what the user asked for. Permissions can be changed in hyPer under You → Connections.';
 
 const MAX_BODY_BYTES = 1_048_576;
 const MAX_BATCH_SIZE = 20;

@@ -29,7 +29,7 @@ working on it.
   undo itself, and a launch offline with an expired token waits about 25 s.
 - Needs a schema change: Recent shows old numbers after a saved meal is
   replaced; a program edited from the launch copy before the program read lands
-  can overwrite a change made on another install.
+  can overwrite a change made on another install, or by an assistant.
 - Needs a one-time data repair: products edited or deleted before #175 may
   still answer scans with their old numbers.
 - Unconfirmed: a Fuel reminder may be planned twice after travelling east
@@ -43,13 +43,20 @@ working on it.
 The owner's Coach bot reads through `coach-data`, which is not in the repo. The
 MCP server's `get_programs`, `get_activity_history`, `get_weekly_set_limits`,
 `get_nutrition_profile` and the `workouts` list in `get_workout_history` cover
-what only it had. Not released. In this order, each step with the owner's yes:
+what only it had. `create_program` and `update_program` let it change programs
+as well, behind a choice of its own (Program changes) that is off for every
+connection until its owner turns it on. Not released. In this order, each step
+with the owner's yes:
 
 1. Publish `site/`, with the policy's date set to that day.
 2. Apply `20261225120000_agent_programs_activities_profile.sql`. The moment it
    runs divides connections: earlier ones keep what they were approved for.
-3. Deploy `mcp`. Before step 2 its workout history would fail.
-4. Connect Coach with Food read, full weight history and Workouts read, and
+3. Apply `20261226120000_agent_program_changes.sql`. Until then, choosing
+   Program changes on the consent page ends in "Couldn't confirm access".
+4. Release an app build with Program changes in Connections. Older builds work,
+   but show neither that choice nor an assistant's program changes to undo.
+5. Deploy `mcp`. Before step 3 every request to it would fail.
+6. Connect Coach with Food read, full weight history and Workouts read, and
    compare its answers with `coach-data`. The columns of the `coach` views were
    never checked against these tools.
-5. Then retire `coach-data`, and separately the `coach_reader` role and views.
+7. Then retire `coach-data`, and separately the `coach_reader` role and views.

@@ -70,7 +70,7 @@ import {
   type NutritionProfileRow,
 } from '../supabase/functions/mcp/handler';
 
-const allAccess = async (): Promise<AgentAccess> => ({ nutrition: 'edit', weight: 'edit', workouts: 'edit' });
+const allAccess = async (): Promise<AgentAccess> => ({ nutrition: 'edit', weight: 'edit', workouts: 'edit', programs: 'edit' });
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
 const RESOURCE_URL = 'https://project.supabase.co/functions/v1/mcp';
@@ -222,6 +222,8 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
       async editWorkoutSet() { return null; },
       async getWorkoutDetails() { return null; },
       async getPrograms() { return null; },
+      async searchExercises() { return null; },
+      async saveProgram() { return { error: 'missing' }; },
       async getActivities() { return null; },
       async getSetLimits() { return null; },
       async getFullNutritionProfile() { return null; },
@@ -521,9 +523,10 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
       'delete_food_log',
       'log_body_weight',
       'get_nutrition_summary', 'get_weight_history', 'get_workout_history', 'update_workout_set',
-      'get_programs', 'get_activity_history', 'get_weekly_set_limits', 'get_nutrition_profile',
+      'get_programs', 'search_exercises', 'create_program', 'update_program',
+      'get_activity_history', 'get_weekly_set_limits', 'get_nutrition_profile',
     ]);
-    for (const tool of tools.slice(-4)) {
+    for (const tool of tools.filter(({ name }) => ['get_programs', 'search_exercises', 'get_activity_history', 'get_weekly_set_limits', 'get_nutrition_profile'].includes(name))) {
       expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     }
 
@@ -536,6 +539,8 @@ describe('MCP JSON-RPC 2.0 protocol lifecycle', () => {
     expect(byName.get('update_food_log')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(byName.get('delete_food_log')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
     expect(byName.get('log_body_weight')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+    expect(byName.get('create_program')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+    expect(byName.get('update_program')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   });
 
   it('returns standard JSON-RPC errors for invalid JSON, bad envelopes, unknown methods, and unknown tools', async () => {
@@ -2283,7 +2288,7 @@ describe('shared FatSecret live resolver helpers', () => {
 
 describe('MCP Edge Function module boundaries & security wiring', () => {
   it('keeps handler/tools/types and _shared/fatsecret free of Deno globals and esm.sh imports', () => {
-    for (const rel of ['mcp/handler.ts', 'mcp/tools.ts', 'mcp/types.ts', '_shared/fatsecret.ts']) {
+    for (const rel of ['mcp/handler.ts', 'mcp/tools.ts', 'mcp/input.ts', 'mcp/programs.ts', 'mcp/types.ts', '_shared/fatsecret.ts']) {
       const source = readFileSync(new URL(`../supabase/functions/${rel}`, import.meta.url), 'utf8');
       expect(source).not.toMatch(/\bDeno\./);
       expect(source).not.toContain('https://esm.sh/');
@@ -2326,7 +2331,7 @@ describe('MCP P1 batching & PostgREST embed optimizations', () => {
       authIssuer: AUTH_ISSUER,
       authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
       checkApproval: async () => null,
-      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' }),
+      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off', programs: 'off' }),
       repositoryFor: () => ({ ...baseRepo, ...spies }),
       now: () => FIXED_NOW,
       generateId: nextId,
@@ -2431,7 +2436,7 @@ describe('MCP P1 batching & PostgREST embed optimizations', () => {
       authIssuer: AUTH_ISSUER,
       authenticate: async () => ({ userId: USER_ID, clientId: 'test' }),
       checkApproval: async () => null,
-      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' }),
+      getAccess: async () => ({ nutrition: 'edit', weight: 'recent_log', workouts: 'off', programs: 'off' }),
       repositoryFor: () => ({ ...baseRepo, ...spies }),
       now: () => FIXED_NOW,
       generateId: nextId,
@@ -2661,7 +2666,7 @@ describe('MCP grant permissions and history', () => {
   };
 
   it('checks the grant on every request, including cached calls and batches, without hidden weight reads or timezone writes', async () => {
-    let access: AgentAccess = { nutrition: 'read', weight: 'off', workouts: 'off' };
+    let access: AgentAccess = { nutrition: 'read', weight: 'off', workouts: 'off', programs: 'off' };
     const getAccess = vi.fn(async () => access);
     const { handler, db } = makeHarness({}, { getAccess });
     expect(await tools(handler)).toEqual(['get_day_summary', 'search_foods', 'get_nutrition_summary', 'get_nutrition_profile']);
@@ -2672,10 +2677,18 @@ describe('MCP grant permissions and history', () => {
     expect(db.timezones.size).toBe(0);
     const forbidden = ['create_food', 'log_food', 'delete_food_log', 'update_food', 'update_food_log',
       'log_body_weight', 'get_weight_history', 'get_workout_history', 'update_workout_set',
-      'get_programs', 'get_activity_history', 'get_weekly_set_limits'];
+      'get_programs', 'get_activity_history', 'get_weekly_set_limits', 'search_exercises', 'create_program', 'update_program'];
     const batch = await handler(mcpPost(forbidden.map((name, id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } }))));
     expect((await batch.json()).map((item: { error: { code: number } }) => item.error.code)).toEqual(forbidden.map(() => -32003));
-    access = { nutrition: 'off', weight: 'recent', workouts: 'read' };
+    // Editing logged sets never brings program changes with it, nor does a connection from before they existed.
+    for (const programs of ['off', null] as const) {
+      access = { nutrition: 'edit', weight: 'edit', workouts: 'edit', programs };
+      expect((await tools(handler)).filter((name: string) => /exercises|_program$/.test(name))).toEqual([]);
+      for (const name of ['search_exercises', 'create_program', 'update_program']) {
+        expect((await callTool(handler, name)).rpc.error?.code, name).toBe(-32003);
+      }
+    }
+    access = { nutrition: 'off', weight: 'recent', workouts: 'read', programs: 'off' };
     expect(await tools(handler)).toEqual([
       'get_weight_history', 'get_workout_history', 'get_programs', 'get_activity_history', 'get_weekly_set_limits',
     ]);
@@ -2775,12 +2788,12 @@ describe('MCP grant permissions and history', () => {
   it('reads one program in full, with set ranges and notes as the app shows them', async () => {
     const repo = createMemoryDb().repositoryFor(USER_ID);
     const planned = {
-      exercise_id: makeUuid(5), exercise: 'Bench press', muscle_group: 'chest', secondary_muscle_group: 'triceps',
+      planned_id: makeUuid(4), exercise_id: makeUuid(5), exercise: 'Bench press', muscle_group: 'chest', secondary_muscle_group: 'triceps',
       target_sets: 3, target_reps_min: 8, target_reps_max: 12, superset_group_id: null,
     };
     const programs = [{ id: makeUuid(1), name: 'Upper lower', active: true, days_per_week: 4 }];
     const program = {
-      ...programs[0], description: null,
+      ...programs[0], version: 'a'.repeat(32), description: null,
       days: [{ id: makeUuid(2), name: 'Upper', exercises: [
         { ...planned, notes: serializeSetRangeNotes('Pause at the chest', 2, 3, 4) }, { ...planned, notes: null },
       ] }],
@@ -2791,7 +2804,7 @@ describe('MCP grant permissions and history', () => {
     const { handler } = makeHarness({}, { repositoryFor: () => repo });
     const plan = (await callTool(handler, 'get_programs')).rpc.result?.structuredContent;
     expect(read).toHaveBeenLastCalledWith(null);
-    expect(plan).toMatchObject({ workout_mode: 'split', programs, program: { name: 'Upper lower', days: [{ name: 'Upper', exercises: [
+    expect(plan).toMatchObject({ workout_mode: 'split', programs, program: { version: 'a'.repeat(32), name: 'Upper lower', days: [{ name: 'Upper', exercises: [
       { exercise: 'Bench press', target_sets: 3, target_sets_min: 2, target_sets_max: 4, target_reps_min: 8, notes: 'Pause at the chest' },
       { target_sets: 3, target_sets_min: 3, target_sets_max: 3, notes: null },
     ] }] } });

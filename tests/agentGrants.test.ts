@@ -170,10 +170,33 @@ describe('listAgentGrants and revokeAgentGrant', () => {
 it('saves permissions on the same preview grant and drops access on disconnect', async () => {
   const mock = createMockClient() as unknown as Parameters<typeof listAgentGrants>[0];
   const [grant] = await listAgentGrants(mock);
-  expect(grant.access).toEqual({ nutrition: 'edit', weight: 'recent_log', workouts: 'off' });
-  const next = { nutrition: 'off', weight: 'recent', workouts: 'read' } as const;
+  expect(grant.access).toEqual({ nutrition: 'edit', weight: 'recent_log', workouts: 'off', programs: 'off' });
+  const next = { nutrition: 'off', weight: 'recent', workouts: 'read', programs: 'edit' } as const;
   await setAgentAccess('preview', grant, next, mock);
   expect((await listAgentGrants(mock))[0].access).toEqual(next);
   await revokeAgentGrant(grant.clientId, mock);
   await expect(setAgentAccess('preview', grant, next, mock)).rejects.toBeDefined();
+});
+
+it('leaves program changes out of a save they cannot be part of: an earlier connection, or a database without them', async () => {
+  const saved = { client_id: 'c', granted_at: '2026-12-25T10:00:00Z', nutrition: 'read', weight: 'off', workouts: 'read' };
+  const access = { nutrition: 'read', weight: 'off', workouts: 'read', programs: null };
+  for (const answers of [
+    { agent_grants: { data: [{ ...saved, programs: null }], error: null } },
+    { agent_grants: { data: null, error: { code: 'PGRST202' } }, agent_access: { data: [saved], error: null } },
+  ] as Record<string, unknown>[]) {
+    const rpc = vi.fn<(name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>>(
+      async (name) => (answers[name] ?? { data: null, error: null }) as { data: unknown; error: unknown },
+    );
+    const client = { rpc, auth: { oauth: { listGrants: async () => ({ data: [{ client: { id: 'c', name: 'Claude' } }], error: null }) } } };
+    const [grant] = await listAgentGrants(client);
+    expect(grant.access).toEqual(access);
+    await setAgentAccess('user', grant, grant.access!, client);
+    expect(rpc.mock.lastCall).toEqual(['set_agent_access', expect.not.objectContaining({ p_programs: expect.anything() })]);
+    await setAgentAccess('user', grant, { ...grant.access!, programs: 'off' }, client);
+    expect(rpc.mock.lastCall?.[1]).toMatchObject({ p_programs: 'off' });
+  }
+  // Any other failure leaves the settings unread rather than guessed.
+  const offline = { rpc: async () => ({ data: null, error: { code: '500' } }), auth: { oauth: { listGrants: async () => ({ data: [{ client: { id: 'c' } }], error: null }) } } };
+  expect((await listAgentGrants(offline))[0].access).toBeUndefined();
 });

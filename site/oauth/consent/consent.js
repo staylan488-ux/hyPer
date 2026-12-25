@@ -96,7 +96,9 @@ const access = {
   nutrition: el('access-nutrition'),
   weight: el('access-weight'),
   workouts: el('access-workouts'),
+  programs: el('access-programs'),
 };
+const programsRow = el('programs-row');
 const switchButton = el('switch-account');
 const allowButton = el('allow');
 const cancelButton = el('cancel');
@@ -213,6 +215,12 @@ function showSignIn(message) {
   setError(signinError, message);
 }
 
+/** Programs are part of Workouts: with that off there is nothing to change, and nothing stays chosen unseen. */
+function syncPrograms() {
+  programsRow.hidden = access.workouts.value === 'off';
+  if (programsRow.hidden) access.programs.value = 'off';
+}
+
 function showConsent(details) {
   setBusy(null);
   const name = formatClientName(details.client?.name);
@@ -222,6 +230,7 @@ function showConsent(details) {
   for (const field of Object.values(access)) {
     field.selectedIndex = Array.from(field.options).findIndex((option) => option.defaultSelected);
   }
+  syncPrograms();
   const title = name ? `Connect ${name}` : 'Connect an app';
   consentTitle.textContent = title;
   consentLead.textContent = name ? `Choose what ${name} can do` : 'Choose access';
@@ -513,10 +522,13 @@ async function decide(action) {
       const clientId = state.request.client.id;
       const grant = await withTimeout(state.client.rpc('agent_access').eq('client_id', clientId).single());
       if (grant.error || !grant.data) throw new Error('Grant unavailable');
-      const result = await withTimeout(state.client.rpc('set_agent_access', {
+      const save = (more) => withTimeout(state.client.rpc('set_agent_access', {
         p_user_id: state.request.user.id, p_client_id: clientId, p_granted_at: grant.data.granted_at,
-        p_nutrition: choices.nutrition, p_weight: choices.weight, p_workouts: choices.workouts,
+        p_nutrition: choices.nutrition, p_weight: choices.weight, p_workouts: choices.workouts, ...more,
       }));
+      let result = await save({ p_programs: choices.programs });
+      // A database that does not know program changes yet allows none.
+      if (result.error?.code === 'PGRST202' && choices.programs === 'off') result = await save({});
       if (result.error) throw result.error;
     } catch {
       showProblem('Couldn’t confirm access', 'Open You → Connections in hyPer to check this assistant’s access, then connect again.', null);
@@ -705,6 +717,7 @@ for (const field of [emailField, passwordField]) {
     });
   }
 }
+access.workouts.addEventListener('change', syncPrograms);
 allowButton.addEventListener('click', () => void decide('approve'));
 cancelButton.addEventListener('click', () => void decide('deny'));
 switchButton.addEventListener('click', () => void switchAccount());
