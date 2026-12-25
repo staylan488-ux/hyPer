@@ -5,6 +5,7 @@ import { useCallback } from 'react';
 import { ensureFoodRow } from '@/lib/foodPersistence';
 import { createMealIngredient, type MealIngredient } from '@/lib/mealComposition';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
+import { saveMealFoods } from '@/lib/saveMealFoods';
 import { chosenFoodLogSource } from '@/lib/saveNutritionEntry';
 import type { Food } from '@/types';
 import { announce } from '~/lib/accessibility';
@@ -88,7 +89,6 @@ export async function executeQuickAdd({
   food,
   servings = 1,
   source,
-  quiet = false,
   storage,
   resolve,
 }: {
@@ -96,7 +96,6 @@ export async function executeQuickAdd({
   food: Food;
   servings?: number;
   source?: string;
-  quiet?: boolean;
   storage: QuickAddStorage;
   resolve: QuickAddResolve;
 }): Promise<boolean> {
@@ -174,7 +173,7 @@ export async function executeQuickAdd({
   });
   attempt.inFlight = false;
   if (!saved) {
-    if (!quiet) haptics.error();
+    haptics.error();
     storage.setState(key, 'error');
     release?.();
     announce(`Couldn't confirm ${food.name}`);
@@ -182,14 +181,82 @@ export async function executeQuickAdd({
   }
   storage.deletePending(key);
   storage.setAdded(key, { id: entryId, name: food.name, removing: false });
-  if (!quiet) haptics.success();
+  haptics.success();
   storage.setState(key, 'done');
   release?.();
   // The row says so too, but VoiceOver stays on the + it pressed.
-  if (!quiet) announce(`${food.name} added`);
+  announce(`${food.name} added`);
   // Fuel, Today and the widgets show it at once, whether or not the sheet stays open.
   void useFuelStore.getState().refreshAfterWrite();
   return true;
+}
+
+/** A food to log with others at once, by its quick-add key. */
+export type QuickAddPick = { key: string; food: Food; servings: number; source: string };
+
+/**
+ * Quick adds several foods in one save (Close the gap's one button): they are
+ * ticked together, or all keep their retry. True once every one is in; the
+ * caller speaks for a success, since it closes the sheet.
+ */
+export async function executeQuickAddAll({
+  picks,
+  storage,
+  resolveInitial,
+}: {
+  picks: readonly QuickAddPick[];
+  storage: QuickAddStorage;
+  resolveInitial: () => Promise<QuickAddDestination>;
+}): Promise<boolean> {
+  let confirmed = true;
+  const attempts: { pick: QuickAddPick; attempt: PendingQuickAdd }[] = [];
+  const first: PendingQuickAdd[] = [];
+  for (const pick of picks) {
+    if (storage.getAdded(pick.key)) continue;
+    let attempt = storage.getPending(pick.key);
+    if (attempt?.inFlight) {
+      confirmed = false;
+      continue;
+    }
+    if (!attempt) {
+      attempt = { pending: createPendingEntryId(), when: { date: new Date(), time: '00:00', groupId: null }, groups: [], inFlight: true };
+      first.push(attempt);
+    }
+    attempt.inFlight = true;
+    storage.setPending(pick.key, attempt);
+    storage.setState(pick.key, 'saving');
+    attempts.push({ pick, attempt });
+  }
+  if (first.length > 0) {
+    const initial = await resolveInitial();
+    for (const attempt of first) Object.assign(attempt, initial);
+  }
+
+  // A retry keeps the time and meal it was first sent with, so only foods first sent together save together.
+  const saves = new Map<When, typeof attempts>();
+  for (const entry of attempts) saves.set(entry.attempt.when, [...(saves.get(entry.attempt.when) ?? []), entry]);
+  const failed: string[] = [];
+  for (const [when, together] of saves) {
+    const saved = await saveMealFoods({
+      foods: together.map(({ pick, attempt }) => ({ id: attempt.pending.take(), food: pick.food, servings: pick.servings, source: pick.source })),
+      when,
+      groups: together[0].attempt.groups,
+    });
+    for (const { pick, attempt } of together) {
+      attempt.inFlight = false;
+      if (saved) {
+        storage.deletePending(pick.key);
+        storage.setAdded(pick.key, { id: attempt.pending.take(), name: pick.food.name, removing: false });
+        storage.setState(pick.key, 'done');
+      } else {
+        failed.push(pick.food.name);
+        storage.setState(pick.key, 'error');
+      }
+    }
+  }
+  if (failed.length > 0) announce(`Couldn't confirm ${failed.length === 1 ? failed[0] : `${failed.length} foods`}`);
+  if (failed.length < attempts.length) void useFuelStore.getState().refreshAfterWrite();
+  return confirmed && failed.length === 0;
 }
 
 /** Takes back what a quick add logged (a mis-tapped +), and the + comes back. */
@@ -236,17 +303,24 @@ export function useQuickAddMachine({
   onBeforeAdd?: () => void;
 }) {
   const add = useCallback(
-    async (foodKey: string, food: Food, options: { servings?: number; source?: string; quiet?: boolean } = {}): Promise<boolean> => {
+    async (foodKey: string, food: Food, options: { servings?: number; source?: string } = {}): Promise<boolean> => {
       onBeforeAdd?.();
       return executeQuickAdd({
         foodKey,
         food,
         servings: options.servings,
         source: options.source,
-        quiet: options.quiet,
         storage: getStorage(),
         resolve: { mode: 'byKey', resolveInitial },
       });
+    },
+    [getStorage, resolveInitial, onBeforeAdd],
+  );
+
+  const addAll = useCallback(
+    async (picks: readonly QuickAddPick[]): Promise<boolean> => {
+      onBeforeAdd?.();
+      return executeQuickAddAll({ picks, storage: getStorage(), resolveInitial });
     },
     [getStorage, resolveInitial, onBeforeAdd],
   );
@@ -260,7 +334,7 @@ export function useQuickAddMachine({
     [getStorage],
   );
 
-  return { add, takeOut };
+  return { add, addAll, takeOut };
 }
 
 /**

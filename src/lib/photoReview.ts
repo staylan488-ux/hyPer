@@ -1,6 +1,7 @@
 // Reviewing and logging a worker photo analysis.
 import { combineIntoOneMeal } from '@/lib/combineMeal';
 import type { PhotoAnalysisItem, PhotoAnalysisProvider } from '@/lib/photoAnalysis';
+import type { MealFood } from '@/lib/saveMealFoods';
 import { searchUsdaFoodsSecure } from '@/lib/usdaClient';
 import type { Food } from '@/types';
 
@@ -14,6 +15,7 @@ export const MIN_ANALYSIS_JPEG_QUALITY = 0.6;
 export const COMBINE_MEAL_KEY = 'hyper.nutrition.combine-meal';
 
 export interface PhotoReviewItem {
+  /** Kept while the item is reviewed: the id it is logged under, so a retry can't log it twice. */
   id: string;
   name: string;
   searchQuery: string;
@@ -27,7 +29,6 @@ export interface PhotoReviewItem {
   notes: string;
   groundedFood: Food | null;
   groundingCandidates: Food[];
-  persistedFoodId?: string;
 }
 
 /** The context line sent with the photos. */
@@ -49,9 +50,8 @@ export function buildPhotoHint(input: { plateDiameter: string; ingredients: stri
 export async function groundPhotoItems(
   items: PhotoAnalysisItem[],
   search: (query: string) => Promise<Food[]> = searchUsdaFoodsSecure,
-  stamp = Date.now(),
 ): Promise<PhotoReviewItem[]> {
-  return Promise.all(items.map(async (item, index): Promise<PhotoReviewItem> => {
+  return Promise.all(items.map(async (item): Promise<PhotoReviewItem> => {
     let matches: Food[] = [];
     try {
       matches = await search(item.search_query);
@@ -59,7 +59,7 @@ export async function groundPhotoItems(
       // the model's estimate stays editable and loggable
     }
     return {
-      id: `photo-${stamp}-${index}`,
+      id: crypto.randomUUID(),
       name: item.name,
       searchQuery: item.search_query,
       amountGrams: item.estimated_grams,
@@ -118,7 +118,7 @@ export function photoItemFood(item: PhotoReviewItem): { food: Food; servings: nu
   const totals = photoItemTotals(item);
   return {
     food: {
-      id: item.persistedFoodId || `photo-${item.id}`,
+      id: `photo-${item.id}`,
       user_id: null,
       name: item.name.trim(),
       ...totals,
@@ -140,23 +140,18 @@ export function photoLogsOneEntry(items: readonly PhotoReviewItem[], combine: bo
 }
 
 /**
- * Logs a reviewed plate: one combined entry (several items with "Log as one
- * meal" on), or one entry per item. Each logged item leaves the review through
- * `onItemLogged`; on a failure part-way the error says to retry the rest.
- * `replacing` (an edited entry) takes one entry only, or every item would
- * overwrite that same entry.
+ * The foods a reviewed plate logs as: one combined meal (several items with
+ * "Log as one meal" on, under `mealId`), or each item on its own. `replacing`
+ * (an edited entry) takes one food only.
  */
-export async function logPhotoItems(input: {
+export function photoMealFoods(input: {
   items: PhotoReviewItem[];
   combine: boolean;
+  mealId: string;
   summary: string;
   provider: PhotoAnalysisProvider;
   replacing?: boolean;
-  ensureFood: (food: Food) => Promise<string | null>;
-  saveEntry: (foodId: string, servings: number, source: string) => Promise<boolean>;
-  onFoodPersisted?: (itemId: string, foodId: string) => void;
-  onItemLogged?: (itemId: string) => void;
-}): Promise<void> {
+}): MealFood[] {
   if (input.replacing && !photoLogsOneEntry(input.items, input.combine)) throw new Error(KEEP_ONE_FOOD);
   const source = input.provider === 'anthropic' ? 'photo_anthropic' : 'photo_openai';
 
@@ -166,8 +161,8 @@ export async function logPhotoItems(input: {
       input.summary,
     );
     if (!meal) throw new Error('Could not combine the meal.');
-    const foodId = await input.ensureFood({
-      id: `photo-meal-${Date.now()}`,
+    const food: Food = {
+      id: `photo-${input.mealId}`,
       user_id: null,
       name: meal.name,
       calories: meal.calories,
@@ -179,27 +174,8 @@ export async function logPhotoItems(input: {
       source: 'custom',
       fdc_id: null,
       description: meal.description,
-    });
-    if (!foodId) throw new Error('Could not save the meal.');
-    if (!await input.saveEntry(foodId, 1, source)) throw new Error('Could not log the meal.');
-    return;
+    };
+    return [{ id: input.mealId, food, servings: 1, source }];
   }
-
-  let logged = 0;
-  try {
-    for (const item of input.items) {
-      const { food, servings } = photoItemFood(item);
-      const foodId = await input.ensureFood(food);
-      if (!foodId) throw new Error(`Could not save ${item.name}.`);
-      input.onFoodPersisted?.(item.id, foodId);
-      if (!await input.saveEntry(foodId, servings, source)) throw new Error(`Could not log ${item.name}.`);
-      logged += 1;
-      input.onItemLogged?.(item.id);
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not save the photo items.';
-    throw new Error(logged > 0
-      ? `${message} ${logged} already logged item${logged === 1 ? ' was' : 's were'} removed from this review. Retry only the remaining items.`
-      : message);
-  }
+  return input.items.map((item) => ({ id: item.id, ...photoItemFood(item), source }));
 }
