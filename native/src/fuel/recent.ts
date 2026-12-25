@@ -6,6 +6,7 @@
 // list with: picks and reminders wait for this launch's own read.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import {
   loadRecentLogs,
   pruneHiddenRecentFoods,
@@ -152,6 +153,7 @@ export function useRecentLogs(userId: string) {
     settled.current = true;
   }, []);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  useRetryWhenBack(failed, retry);
   return { logs, failed, version, settle, retry };
 }
 

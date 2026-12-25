@@ -9,6 +9,7 @@ import { averageLoggedDays } from '@/hooks/useWeeklyNutrition';
 import * as fuelHistory from '../native/src/lib/fuelHistory';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { signalReturns } from './helpers/signalReturns';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,6 +52,9 @@ type SectionListProps<T, S extends { data: T[] }> = {
   refreshControl?: ReactNode;
 };
 
+/** Whether the spinner of a pull has shown on the page last opened. */
+let pulled = false;
+
 function MockSectionList<T, S extends { data: T[] }>({
   sections,
   keyExtractor,
@@ -88,6 +92,7 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
   const fuel = { select: vi.fn() };
   const back = vi.fn();
   let triggerRefresh: (() => void) | undefined;
+  pulled = false;
   const Box = ({ children }: PropsWithChildren) => createElement('div', null, children);
   const Screen = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/history.tsx', {
     'date-fns': dates,
@@ -95,8 +100,9 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
     'react-native': {
       ActivityIndicator: () => createElement('progress'),
       Platform: { OS: 'ios' },
-      RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => {
+      RefreshControl: ({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) => {
         triggerRefresh = onRefresh;
+        pulled ||= refreshing;
         return null;
       },
       SectionList: MockSectionList,
@@ -250,5 +256,34 @@ describe("Fuel's history", () => {
     await act(async () => { root?.unmount(); root = undefined; });
     const failed = await openHistory([null]);
     expect(failed.container.textContent).toContain('Couldn’t load your history. Pull down to try again.');
+  });
+
+  it('leaves earlier weeks that are on their way when the signal is back', async () => {
+    const first: Read = { weeklyNutrition: daysBefore(82, (ago) => (ago <= 3 ? 2600 : 0)), loading: false, error: null };
+    const history = await openHistory([first, null], '2025-01-01');
+    await history.press('Show earlier weeks');
+    expect(history.container.textContent).toContain('Couldn’t refresh');
+    const shown = history.rows().length;
+    let answer!: (read: Read) => void;
+    history.fetchWeeklyNutrition.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await history.press('Show earlier weeks');
+    await signalReturns();
+    expect(history.fetchWeeklyNutrition).toHaveBeenCalledTimes(3);
+    await act(async () => answer({ weeklyNutrition: daysEnding('2026-08-23', 84, () => 2000), loading: false, error: null }));
+    expect(history.rows().length).toBeGreaterThan(shown);
+    expect(history.container.textContent).not.toContain('Couldn’t');
+  });
+
+  it('loads by itself once the signal is back, without the spinner of a pull', async () => {
+    const history = await openHistory([null]);
+    expect(history.rows()).toEqual([]);
+    let answer!: (read: Read) => void;
+    history.fetchWeeklyNutrition.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await signalReturns();
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 82);
+    expect(pulled).toBe(false);
+    await act(async () => answer({ weeklyNutrition: daysBefore(82, (ago) => (ago <= 3 ? 2600 : 0)), loading: false, error: null }));
+    expect(history.container.textContent).not.toContain('Couldn’t load');
+    expect(history.rows().length).toBeGreaterThan(0);
   });
 });

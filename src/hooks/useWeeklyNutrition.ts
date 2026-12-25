@@ -5,6 +5,7 @@ import { localDateKey } from '@/lib/dates';
 import { fetchChunkedNutritionLogsWithFoods } from '@/lib/nutritionIntake';
 import { logMacro } from '@/lib/nutritionMacros';
 import { parseISO, subDays } from 'date-fns';
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 
 export interface DailyNutrition {
   date: string;
@@ -82,6 +83,8 @@ export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionD
     setData((prev) => (prev.refreshing ? prev : { ...prev, refreshing: true }));
     return applyResult(requestId);
   }, [applyResult]);
+
+  useRetryWhenBack(data.error !== null, refetch);
 
   return { ...data, refetch };
 }

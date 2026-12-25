@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create, type StoreApi } from 'zustand';
 
+import { signalReturns } from './helpers/signalReturns';
 import * as accountScope from '@/lib/accountScope';
 import * as exerciseSearch from '@/lib/exerciseSearch';
 import * as historyMonth from '@/lib/historyMonth';
@@ -460,6 +461,18 @@ describe('removing a movement from one past workout', () => {
     expect(page.history?.sessions).toEqual([]);
     expect(browser.lifts.map((entry) => entry.exerciseId)).toEqual(['row']);
     expect(previewTables.workouts.some((row) => row.id === 'first')).toBe(true);
+  });
+
+  it('loads both views by themselves once the signal is back, without the spinner of a pull', async () => {
+    readAll.mockResolvedValueOnce(null);
+    readOne.mockResolvedValueOnce(null);
+    await mount();
+    expect(browser).toMatchObject({ failed: true, loaded: false });
+    expect(page).toMatchObject({ failed: true, history: null });
+    await signalReturns();
+    expect(browser).toMatchObject({ failed: false, loaded: true, refreshing: false });
+    expect(page).toMatchObject({ failed: false, refreshing: false });
+    expect(page.history?.sessions.length).toBeGreaterThan(0);
   });
 
   it('returns false on a failed delete without hiding the saved sets', async () => {

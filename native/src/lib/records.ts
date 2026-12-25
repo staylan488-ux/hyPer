@@ -5,6 +5,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { captureAccountScope, getAccountScopeGeneration } from '@/lib/accountScope';
 import { searchExercises } from '@/lib/exerciseSearch';
 import {
@@ -238,6 +239,7 @@ export function useLiftsSummary(on = true): LiftsSummaryState {
   // reads again too: live workout writes raise the movement cache's version.
   useFocusEffect(useCallback(() => { if (on) void loadLifts(account, revision); }, [account, revision, on]));
   const refresh = useCallback(() => loadLifts(account, revision, true), [account, revision]);
+  useRetryWhenBack(on && failed, () => loadLifts(account, revision));
   return { lifts, loaded: rows !== null, loading: Boolean(account && !rows && !failed), failed, refreshing, refresh };
 }
 
@@ -306,5 +308,6 @@ export function useMovementHistory(exerciseId: string | undefined): MovementHist
   useFocusEffect(useCallback(() => { void read(); }, [read]));
   const refresh = useCallback(() => read(true), [read]);
   const failed = shown?.failed ?? false;
+  useRetryWhenBack(failed, () => read());
   return { history, loading: Boolean(key && !history && !failed), failed, refreshing: shown?.refreshing ?? false, refresh };
 }

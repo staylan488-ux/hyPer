@@ -33,6 +33,7 @@ import type { Food, NutritionGroup } from '@/types';
 import type { FoodLog } from '../native/src/lib/fuel';
 import type * as LaunchActions from '../native/src/lib/launchActions';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { nativeFuelStore } from './helpers/nativeFuelStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -3152,6 +3153,18 @@ describe('real Recent and Saved quick-add', () => {
     expect(h.text()).toContain('120 ml · 4 g protein · Saved');
     expect(h.text()).toContain('240 ml · 7 g protein');
     expect(h.text()).not.toContain('240 ml · 7 g protein · Saved');
+  });
+
+  it('brings the recent foods that could not load once the signal is back', async () => {
+    const readRecent = vi.fn<typeof recentFoods.loadRecentLogs>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ logs: [{ ...loggedMilk, food_id: milk.id }], error: null });
+    const h = loggerHarness({ realLists: true, readRecent });
+    await h.render();
+    expect(h.captured.pressables[`Add ${milk.name}`]).toBeUndefined();
+    await signalReturns();
+    expect(readRecent).toHaveBeenCalledTimes(2);
+    expect(h.captured.pressables[`Add ${milk.name}`]).toBeDefined();
   });
 
   it('refreshes the shown food and quick-add after its nutrition changes without a log changing', async () => {

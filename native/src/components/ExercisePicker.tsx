@@ -13,6 +13,7 @@ import {
   type SectionListRenderItemInfo,
 } from 'react-native';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { customExercise, normalizeExerciseName } from '@/lib/customExercises';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import { exerciseCategory, offeredInPicker, searchExercises } from '@/lib/exerciseSearch';
@@ -122,6 +123,12 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
       cancelled = true;
     };
   }, [attempt]);
+
+  const retry = () => {
+    setLoadFailed(false);
+    setAttempt((value) => value + 1);
+  };
+  useRetryWhenBack(loadFailed, retry);
 
   const searching = search.trim().length > 0;
   // A suggested starting muscle helps browsing. A typed name can be for
@@ -395,10 +402,7 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
             <Capsule
               title="Retry"
               variant="quiet"
-              onPress={() => {
-                setLoadFailed(false);
-                setAttempt((value) => value + 1);
-              }}
+              onPress={retry}
             />
           </View>
         ) : null}

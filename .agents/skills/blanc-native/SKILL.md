@@ -174,7 +174,9 @@ Settled; do not reopen or "improve" them without being asked.
   row's tap and long press start with `if (closeOpenSwipeRow()) return;` (Row
   does).
 - Rest starts only after a set saves; a failed save keeps the numbers and the
-  button becomes Retry.
+  button becomes Retry. Once the signal is back it goes up by itself, unless its
+  numbers were changed. A page that says it could not load passes its Retry to
+  [useRetryWhenBack](../../../src/hooks/useRetryWhenBack.ts).
 - A screen with unsaved edits uses `useLeaveGuard`
   ([leaveGuard](../../../native/src/lib/leaveGuard.ts)). Never re-dispatch the
   held action straight from `usePreventRemove`'s callback; the guard is still

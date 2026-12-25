@@ -1,5 +1,6 @@
 import { lacksSignIn } from '@/lib/missingSignIn';
 import { passOnMark, twoLanes } from '@/lib/twoLanes';
+import { answered, noAnswer } from '@/lib/signal';
 
 // Default deadline for Supabase database and auth requests. Without one a
 // half-dead connection can leave a load or save waiting for minutes; with it
@@ -12,6 +13,10 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 export const REFRESH_REQUEST_TIMEOUT_MS = 5_000;
 // save_split_snapshot writes a whole program in one call.
 export const LONG_REQUEST_TIMEOUT_MS = 120_000;
+
+// Cancelled sooner than this, a request says nothing about the signal: its
+// screen closed, or something newer replaced it.
+const GAVE_UP_AFTER_MS = 4_000;
 
 const LONG_RPC_PATHS = new Set(['/rest/v1/rpc/save_split_snapshot']);
 
@@ -48,6 +53,16 @@ function pathOf(input: RequestInfo | URL): string {
   } catch {
     return '';
   }
+}
+
+// postgrest-js sends a refused read again, up to three times, and numbers each.
+const LAST_RETRY = 3;
+
+/** Whether a read that just ended without an answer is not sent again: refused for the last time, or given up on. */
+function isFailedRead(input: RequestInfo | URL, init: RequestInit | undefined, gaveUp: boolean): boolean {
+  const request = typeof Request !== 'undefined' && input instanceof Request ? input : undefined;
+  if (!pathOf(input).startsWith('/rest/v1/') || !/^(get|head)$/i.test(init?.method ?? request?.method ?? 'GET')) return false;
+  return gaveUp || Number(new Headers(init?.headers ?? request?.headers).get('X-Retry-Count')) >= LAST_RETRY;
 }
 
 /**
@@ -111,18 +126,27 @@ async function sendWithDeadline(send: typeof fetch, input: RequestInfo | URL, in
     abort(new DOMException(`Request timed out after ${timeoutMs / 1000} s`, 'AbortError'));
   }, timeoutMs);
 
+  const sentAt = Date.now();
   try {
-    return await Promise.race([
+    const response = await Promise.race([
       (async () => {
-        const response = await send(input, { ...init, signal: controller.signal });
+        const sent = await send(input, { ...init, signal: controller.signal });
         // fetch resolves at headers. Include the entire body in the hard
         // deadline too. A late response stays in this losing branch and can
         // never reach auth-js to overwrite a newer session.
-        if (response.body) await response.clone().arrayBuffer();
-        return response;
+        if (sent.body) await sent.clone().arrayBuffer();
+        return sent;
       })(),
       aborted,
     ]);
+    answered();
+    return response;
+  } catch (error) {
+    const gaveUp = controller.signal.aborted;
+    if (!gaveUp || Date.now() - sentAt >= GAVE_UP_AFTER_MS) {
+      noAnswer({ failedRead: isFailedRead(input, init, gaveUp), timedOut: gaveUp });
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
     callerSignal?.removeEventListener('abort', forwardAbort);

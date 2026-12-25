@@ -3,6 +3,7 @@ import { router, Stack } from 'expo-router';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, RefreshControl, SectionList, View } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 
 import { averageLoggedDays, fetchWeeklyNutrition, lastNutritionDays, type DailyNutrition } from '@/hooks/useWeeklyNutrition';
 import { BlancText } from '~/components/BlancText';
@@ -178,11 +179,10 @@ export default function FuelHistoryScreen() {
     }
   };
 
-  const refresh = async () => {
+  const readAgain = async () => {
     const span = historySpan(todayKey, loadedWeeks);
     const read = (latest.current += 1);
     const firstRead = (firstLoggedRead.current += 1);
-    setRefreshing(true);
     setBusy(true);
     void readFirstLoggedDay().then((first) => {
       if (firstRead === firstLoggedRead.current) setFirstLogged(first);
@@ -199,6 +199,13 @@ export default function FuelHistoryScreen() {
       setFailed(true);
     }
   };
+
+  const refresh = () => {
+    setRefreshing(true);
+    return readAgain();
+  };
+  // Not over a read that is out already, such as earlier weeks.
+  useRetryWhenBack(failed && !busy, readAgain);
 
   const failure = days ? 'Couldn’t refresh your history. Pull down to try again.' : 'Couldn’t load your history. Pull down to try again.';
   useAnnounce(failed && !busy ? failure : null);

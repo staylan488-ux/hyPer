@@ -60,13 +60,15 @@ import { liveSessionModel } from './session';
 type RestState = {
   /** The rest in progress, as src/lib/restTimer stores it. A finished one reads as no rest. */
   session: RestTimerSession | null;
+  /** When the last rest of this launch began, kept once it is over. */
+  lastStartedAt: string | null;
   /** Rest lengths by movement, for the signed-in person. */
   prefs: RestPreferences;
   /** A length chosen with no movement up (every set done), for this launch. */
   chosen: number | null;
 };
 
-export const useRestStore = create<RestState>(() => ({ session: null, prefs: {}, chosen: null }));
+export const useRestStore = create<RestState>(() => ({ session: null, lastStartedAt: null, prefs: {}, chosen: null }));
 
 // The original deadline keeps ticking while the last skip is reversible.
 let skippedRest: RestTimerSession | null = null;
@@ -75,7 +77,7 @@ function commit(session: RestTimerSession | null) {
   skippedRest = null;
   if (session) saveRestTimerSession(session);
   else clearRestTimerSession();
-  useRestStore.setState({ session });
+  useRestStore.setState(session ? { session, lastStartedAt: session.startedAt } : { session });
 }
 
 /**

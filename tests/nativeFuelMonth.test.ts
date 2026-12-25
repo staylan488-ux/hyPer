@@ -8,6 +8,7 @@ import * as calendar from '@/lib/nutritionCalendar';
 import * as macros from '@/lib/nutritionMacros';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { signalReturns } from './helpers/signalReturns';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -166,6 +167,18 @@ describe('Fuel month sheet', () => {
     expect(sheet.container.textContent).toContain('November 2026');
     expect(sheet.container.textContent).not.toContain(FAILED);
     expect(sheet.hasEntries('Monday, November 2')).toBe(true);
+  });
+
+  it('tries again by itself once the signal is back', async () => {
+    const sheet = await openMonthSheet([
+      Promise.resolve({ data: null, error: new Error('offline') }),
+      Promise.resolve({ data: [{ date: '2026-10-12' }], error: null }),
+    ]);
+    await sheet.press('Previous month');
+    expect(sheet.container.textContent).toContain(FAILED);
+    await signalReturns();
+    expect(sheet.container.textContent).not.toContain(FAILED);
+    expect(sheet.hasEntries('Monday, October 12')).toBe(true);
   });
 
   it('treats a read that throws as not loaded', async () => {

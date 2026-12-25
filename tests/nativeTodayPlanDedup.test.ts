@@ -542,6 +542,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
         '~/lib/haptics': { haptics: { tap: noop } },
         '~/lib/healthCarryOver': { useHealthCarryOver: () => true },
         '~/lib/history': { resetHistory: noop },
+        '~/lib/backOnline': { useReloadWhenBack: noop },
         '~/lib/launch': { useLaunchActionRunner: noop },
         '~/lib/notes': { useNotesStore: dummyStore },
         '~/lib/reconnect': { useReloadOnReconnect },

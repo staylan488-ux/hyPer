@@ -12,6 +12,7 @@ import * as types from '@/types';
 import type { Exercise, MuscleGroup } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { signalReturns } from './helpers/signalReturns';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -37,6 +38,9 @@ const library: Exercise[] = [
   row('Leg Press', 'quads', 'machine', 'glutes'),
   row('Smith Machine Squat', 'quads', 'smith machine', 'glutes'),
 ];
+type LibraryRead = { getExerciseLibrary: () => Promise<Exercise[]>; peekExerciseLibrary: () => Exercise[] | null };
+const libraryRead = (): LibraryRead => ({ getExerciseLibrary: async () => library, peekExerciseLibrary: () => library });
+let readLibrary = libraryRead();
 
 type PickerProps = {
   title: string;
@@ -114,7 +118,7 @@ function loadPicker() {
         View: Wrap,
       },
       '@/lib/customExercises': customExercises,
-      '@/lib/exerciseLibrary': { getExerciseLibrary: async () => library, peekExerciseLibrary: () => library },
+      '@/lib/exerciseLibrary': readLibrary,
       '@/lib/exerciseSearch': exerciseSearch,
       '@/lib/swapSuggestions': swapSuggestions,
       '@/types': types,
@@ -167,6 +171,21 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+});
+
+describe('the movements that could not load', () => {
+  afterEach(() => { readLibrary = libraryRead(); });
+
+  it('load by themselves once the signal is back', async () => {
+    const getExerciseLibrary = vi.fn(async () => library);
+    getExerciseLibrary.mockRejectedValueOnce(new Error('offline'));
+    readLibrary = { getExerciseLibrary, peekExerciseLibrary: () => null };
+    await open();
+    expect(host.textContent).toContain("Couldn't load movements.");
+    await signalReturns();
+    expect(host.textContent).not.toContain("Couldn't load movements.");
+    expect(headers()).toContain('Closest matches');
+  });
 });
 
 describe('closest matches on a swap', () => {
