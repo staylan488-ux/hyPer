@@ -131,6 +131,13 @@ export async function saveFoodEntry(input: {
   if (!input.retryId) input.pending.clear();
 }
 
+/** Shows entries just confirmed, and drops month reads that left before them. */
+export function showSavedEntries(entries: ReturnType<typeof savedEntry>[], edited: boolean) {
+  const fuel = useFuelStore.getState();
+  fuel.invalidateTotals();
+  for (const entry of entries) fuel.showSaved(entry, edited);
+}
+
 /** The session's access token for the food worker, or a sign-in message. */
 export async function workerAccessToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();

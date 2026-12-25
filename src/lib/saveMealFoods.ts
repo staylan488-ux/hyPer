@@ -3,6 +3,7 @@
 // one, so five foods wait as long as one. Food rows go first, because the
 // database refuses an entry whose food it does not have.
 import { ensureFoodRow } from '@/lib/foodPersistence';
+import { savedEntry } from '@/lib/savedEntry';
 import { buildEntryPayload, persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { runSaveWithRetry } from '@/lib/saveWorkoutSet';
 import { getSessionUserId } from '@/lib/sessionUser';
@@ -63,7 +64,7 @@ async function ensureFoodRows(userId: string, foods: readonly MealFood[]): Promi
  * Logs the foods to one time and meal, all of them or none. False when that
  * was not confirmed; the same foods can then be sent again, edited or not.
  */
-export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [] }: {
+export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [], onSaved }: {
   foods: readonly MealFood[];
   when: { date: Date; time: string; groupId: string | null };
   groups: readonly NutritionGroup[];
@@ -71,6 +72,8 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
   editingId?: string;
   /** Entry ids of earlier tries that were not confirmed: one no longer among the foods is taken out of the diary. */
   unconfirmed?: Iterable<string>;
+  /** Told the entries once they are confirmed, to show before the diary is read again; not if the account changed. */
+  onSaved?: (entries: ReturnType<typeof savedEntry>[], edited: boolean) => void;
 }): Promise<boolean> {
   try {
     if (editingId && foods.length !== 1) throw new Error('An entry is replaced by one food.');
@@ -86,8 +89,9 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
       if (error) throw error;
     }
 
+    let entries: ReturnType<typeof buildEntryPayload>[] = [];
     const write = async (group: NutritionGroup | null) => {
-      const entries = foods.map(({ servings, source }, index) =>
+      entries = foods.map(({ servings, source }, index) =>
         buildEntryPayload({ foodId: foodIds[index], servings, source, entryDate: when.date, time: when.time, group }));
       if (editingId) {
         await persistNutritionEntry(entries[0], editingId);
@@ -104,6 +108,9 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
       // The meal was deleted on another device: the entries go Unassigned, as one food's does (saveFoodEntry).
       if (!group || (failure as { code?: string } | null)?.code !== '23503') throw failure;
       await write(null);
+    }
+    if (onSaved && await getSessionUserId() === userId) {
+      onSaved(entries.map((entry, index) => savedEntry(userId, editingId ?? foods[index].id, entry, foods[index].food)), Boolean(editingId));
     }
     return true;
   } catch (failure) {

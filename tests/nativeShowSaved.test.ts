@@ -91,7 +91,8 @@ import * as nutritionMacros from '@/lib/nutritionMacros';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
 import { useAuthStore } from '@/stores/authStore';
 import type { Food, NutritionGroup } from '@/types';
-import { saveFoodEntry } from '../native/src/lib/foodLogger';
+import { saveMealFoods } from '@/lib/saveMealFoods';
+import { saveFoodEntry, showSavedEntries } from '../native/src/lib/foodLogger';
 import { resetFuel, restoreFuelCopy, useFuelStore, type FoodLog } from '../native/src/lib/fuel';
 import * as meals from '../native/src/lib/meals';
 import { loadNativeModule } from './helpers/loadNativeModule';
@@ -419,5 +420,25 @@ describe('another account signing in', () => {
     for (const land of waiting) land();
     await ticks();
     expect(fuel()).toMatchObject({ logs: [], todayTotals: { calories: 0 } });
+  });
+});
+
+describe('A meal of several foods just saved', () => {
+  const plate = () => ['Rice', 'Beans', 'Salsa'].map((name, index) => ({ id: `new-${index}`, food: { ...oats, id: '', name, calories: 100.04 + index }, servings: index + 1, source: 'manual' }));
+  const save = () => saveMealFoods({ foods: plate(), when: at(DAY, '12:15', `${DAY}-lunch`), groups: fuel().groups, onSaved: showSavedEntries });
+
+  it('shows every food before the month is read again, and the read changes nothing', async () => {
+    holdReads();
+    await expect(save()).resolves.toBe(true);
+    expect(onDay().map(({ food }) => food!.name)).toEqual(['Rice', 'Beans', 'Salsa']);
+    expect(fuel().todayTotals.calories).toBeCloseTo(100 + 2 * 101 + 3 * 102);
+    db.held = null;
+    await settlesUnchanged();
+  });
+
+  it('shows none of them when the save failed', async () => {
+    db.savesFail = true;
+    await expect(save()).resolves.toBe(false);
+    expect(onDay()).toEqual([]);
   });
 });
