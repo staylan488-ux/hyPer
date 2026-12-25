@@ -63,6 +63,9 @@ Claude's skill entries link to the same files.
 
 - Application code (src or native/) or dependency changes: npm run test,
   npm run lint and npm run build.
+- While still editing, npm run test:changed runs only the tests a change can
+  reach. Never `vitest related`: it finds no test for most native screens and
+  passes. The full npm run test is still due once, when the work is done.
 - Changes to native/, or to shared code the app imports: also
   `cd native && npx tsc --noEmit` and the relevant simulator or device checks
   in blanc-native and ship-ios. A type-check alone does not validate native
