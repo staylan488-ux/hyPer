@@ -51,10 +51,18 @@ npm ci --no-audit --no-fund
 # Gate: a failing test, lint error or native type error stops the ship before
 # anything reaches TestFlight (set -e). eslint only, so a docs/instruction slip
 # can't block it.
-echo "==> Running tests, lint and the native type-check (ship aborts on failure)"
-npm run test
-npx eslint .
-(cd native && npx tsc --noEmit)
+# GitHub ran the same checks on this commit when it reached main; run them here
+# only when it cannot vouch for it. One test needs a Mac, so it always runs here.
+echo "==> Asking GitHub for this commit's checks"
+if bash scripts/checks-passed.sh "$(git rev-parse HEAD)"; then
+  echo "==> Running the one test that needs a Mac (ship aborts on failure)"
+  npx vitest run tests/nativeLaunchMailbox.test.ts
+else
+  echo "==> Running tests, lint and the native type-check (ship aborts on failure)"
+  npm run test
+  npx eslint .
+  (cd native && npx tsc --noEmit)
+fi
 
 # The production values the app is built with, from the repository's .env (its
 # VITE_* names are kept from the retired web app); they go into this build's

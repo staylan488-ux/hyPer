@@ -4,7 +4,9 @@ Running [scripts/ship.sh](../../../../scripts/ship.sh) performs the upload, and
 every upload needs the owner's approval. It resets an isolated clone to remote
 main, runs that clone's own copy of the script, tests, lints and type-checks,
 then prebuilds, archives, checks and uploads `native/` as `app.hyper.mobile`
-through [native/fastlane](../../../../native/fastlane/Fastfile).
+through [native/fastlane](../../../../native/fastlane/Fastfile). When GitHub's
+Checks passed for that exact commit on main, it takes that result instead of
+running the tests, lint and type check again.
 
 - It ships whatever remote main is when it runs, never uncommitted work or the
   current branch, and it does not pin a commit. If the approval was for an exact
