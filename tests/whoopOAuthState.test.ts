@@ -108,8 +108,9 @@ describe('shared Edge Function HTTP helpers', () => {
     expect(extractBearerToken(new Request('https://example.invalid', { headers: { Authorization: 'Basic abc' } }))).toBeNull();
     expect(extractBearerToken(new Request('https://example.invalid'))).toBeNull();
 
+    const appToken = `e30.${btoa(JSON.stringify({ sub: 'u-1' }))}.signature`;
     const userId = await requireRequestUser(
-      new Request('https://example.invalid', { headers: { Authorization: 'Bearer tok-1' } }),
+      new Request('https://example.invalid', { headers: { Authorization: `Bearer ${appToken}` } }),
       () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u-1' } }, error: null }) } }),
     );
     expect(userId).toBe('u-1');

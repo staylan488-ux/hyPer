@@ -8,6 +8,10 @@ an anon/publishable key alone does not substitute for user authentication.
 performs user/state validation in code. `analyze-food-trial`, `delete-account`,
 and `apple-auth-token` also disable it and verify the bearer token themselves. Preserve those distinct auth contracts.
 
+Every function except `mcp` refuses a connected assistant's token, through
+`getAppUser` or `requireRequestUser` in `_shared/http.ts`. A deployment of that
+file covers only the function being deployed, so a change to it needs all six.
+
 For a requested deployment, verify the target project and deploy only the named
 function. Use an explicit `--project-ref` resolved for that task, rather than
 relying on a stale linked project. Check required secret names in the function

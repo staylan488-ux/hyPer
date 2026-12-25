@@ -50,23 +50,53 @@ export function extractBearerToken(request: Request): string | null {
   return match ? match[1] : null;
 }
 
-interface AuthGetUserClient {
-  auth: {
-    getUser(): Promise<{ data: { user: { id: string } | null }; error: unknown }>;
-  };
+/**
+ * True for a token issued to a connected AI assistant instead of the app.
+ * Supabase puts client_id on every token from its OAuth server and on no
+ * other; the database policies tell the two apart the same way. A token whose
+ * claims cannot be read counts as an assistant's.
+ *
+ * This does not check the signature, so it only ever refuses. getUser must
+ * still accept the same token.
+ */
+export function isAssistantToken(token: string): boolean {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload)).client_id != null;
+  } catch {
+    return true;
+  }
+}
+
+interface GetUserResult<User> {
+  data: { user: User | null };
+  error: unknown;
 }
 
 /**
- * Extracts the signed-in user id from the request's Authorization header using
- * the caller's user-scoped Supabase client factory.
+ * The person whose app sent this token, or null. The functions that act with
+ * the service role skip the database's limits on assistants, so they must use
+ * this and never getUser alone, which accepts an assistant's token. Assistants
+ * go through the mcp function, which applies the access the person chose.
+ */
+export async function getAppUser<User>(
+  auth: { getUser(token: string): Promise<GetUserResult<User>> },
+  token: string,
+): Promise<User | null> {
+  if (isAssistantToken(token)) return null;
+  const { data, error } = await auth.getUser(token);
+  return error ? null : data.user;
+}
+
+/**
+ * The id of the person whose app sent this request, or null, using the
+ * caller's user-scoped Supabase client factory. Refuses connected assistants.
  */
 export async function requireRequestUser(
   request: Request,
-  createAuthedClient: (authHeader: string) => AuthGetUserClient,
+  createAuthedClient: (authHeader: string) => { auth: { getUser(token: string): Promise<GetUserResult<{ id: string }>> } },
 ): Promise<string | null> {
-  const authHeader = request.headers.get('Authorization');
-  if (!authHeader) return null;
-  const { data, error } = await createAuthedClient(authHeader).auth.getUser();
-  if (error || !data.user) return null;
-  return data.user.id;
+  const token = extractBearerToken(request);
+  if (!token) return null;
+  return (await getAppUser(createAuthedClient(`Bearer ${token}`).auth, token))?.id ?? null;
 }

@@ -10,19 +10,20 @@ verify_jwt = true
 [functions.food-lookup]
 verify_jwt = true
 
-# JWT identity is checked in-code with getUser; normal signed-in users are accepted.
+# JWT identity is checked in-code with getAppUser; normal signed-in users are
+# accepted, connected assistants are not.
 # This supports current Supabase signing keys; no unauthenticated analysis is allowed.
 [functions.analyze-food-trial]
 verify_jwt = false
 
-# Deletes the caller's own account. The JWT is checked in-code with getUser, as
+# Deletes the caller's own account. The JWT is checked in-code with getAppUser, as
 # in analyze-food-trial, so current Supabase signing keys work.
 [functions.delete-account]
 verify_jwt = false
 
 # Exchanges a native iOS Sign in with Apple authorization code for a refresh
 # token so delete-account can revoke it later (Guideline 5.1.1(v)). The JWT is
-# checked in-code with getUser, as in delete-account.
+# checked in-code with getAppUser, as in delete-account.
 [functions.apple-auth-token]
 verify_jwt = false
 
