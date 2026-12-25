@@ -73,7 +73,8 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 /** A database row can carry its numbers as text ("72.5"). */
 const asNumber = (value: unknown): unknown => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value);
 
-function validateDetails(value: Record<string, unknown> | null): DeviceFoodDetails | null {
+/** A food's name, serving and numbers when they are all there and usable, or null. */
+export function validateDetails(value: Record<string, unknown> | null): DeviceFoodDetails | null {
   if (!value || typeof value.name !== 'string' || !value.name.trim() || value.name === DEVICE_ONLY_FOOD_NAME) return null;
   if (!finite(value.calories) || !finite(value.protein) || !finite(value.carbs) || !finite(value.fat)) return null;
   if (!finite(value.serving_size) || value.serving_size <= 0 || typeof value.serving_unit !== 'string' || !value.serving_unit) return null;

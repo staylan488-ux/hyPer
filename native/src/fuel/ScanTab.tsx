@@ -75,6 +75,8 @@ export function ScanTab({ onCreateProduct, takeScanRequest }: {
   const [available, setAvailable] = useState(true);
   const [digits, setDigits] = useState('');
   const [missed, setMissed] = useState<string | null>(null);
+  // A barcode whose lookup got no answer, for Retry.
+  const [failed, setFailed] = useState<string | null>(null);
   const [cameraBlocked, setCameraBlocked] = useState(false);
   // a newer scan, or leaving Scan, drops a late result
   const [gate] = useState(createRequestGate);
@@ -97,6 +99,7 @@ export function ScanTab({ onCreateProduct, takeScanRequest }: {
       }
       if (!pressed) haptics.tap();
       setMissed(null);
+      setFailed(null);
       setCameraBlocked(false);
       setState('looking-up');
       setMessage(`Looking up ${barcode}…`);
@@ -105,12 +108,20 @@ export function ScanTab({ onCreateProduct, takeScanRequest }: {
       if (!isCurrent()) return;
       if (!outcome.ok) {
         haptics.error();
+        setFailed(barcode);
         setState('error');
         setMessage(outcome.message);
         return;
       }
       const { result } = outcome;
       if (result.status === 'stale') return;
+      if (result.status === 'failed') {
+        haptics.error();
+        setFailed(barcode);
+        setState('error');
+        setMessage(BARCODE_MESSAGES[result.reason]);
+        return;
+      }
       if (result.status === 'miss') {
         haptics.error();
         setMissed(barcode);
@@ -128,6 +139,7 @@ export function ScanTab({ onCreateProduct, takeScanRequest }: {
   );
 
   const scan = useCallback(async () => {
+    setFailed(null);
     setCameraBlocked(false);
     setState('starting');
     setMessage('Opening the camera…');
@@ -192,6 +204,12 @@ export function ScanTab({ onCreateProduct, takeScanRequest }: {
       {cameraBlocked ? (
         <View style={{ paddingHorizontal: space.inset, marginTop: 12 }}>
           <Capsule title="Open Settings" variant="quiet" onPress={() => void Linking.openSettings()} />
+        </View>
+      ) : null}
+
+      {failed ? (
+        <View style={{ paddingHorizontal: space.inset, marginTop: 12 }}>
+          <Capsule title="Retry" variant="quiet" onPress={() => void resolve(failed, undefined, true)} />
         </View>
       ) : null}
 

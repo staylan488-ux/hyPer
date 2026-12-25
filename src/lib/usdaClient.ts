@@ -113,7 +113,8 @@ const DEVICE_KEEPS = { keeps: 'device' } as const;
 // (fetchFatSecretFoodsSecure), so a food saved from its answer as IDs alone
 // could never be shown on another phone: such an answer is passed over.
 export type CompositeBarcodeLookupResult =
-  | { supported: true; found: { food: Food; provider: 'fatsecret' | 'usda' | 'open_food_facts' } | null }
+  /** `failure` says why there was no answer; without it, null means no catalog has the product. */
+  | { supported: true; found: { food: Food; provider: 'fatsecret' | 'usda' | 'open_food_facts' } | null; failure?: FoodLookupFailure }
   | { supported: false };
 
 type CompositeBarcodePayload =
@@ -136,7 +137,7 @@ export async function resolveBarcodeSecure(barcode: string): Promise<CompositeBa
       body: { action: 'resolve-barcode', barcode, ...DEVICE_KEEPS },
     });
   } catch {
-    return { supported: true, found: null };
+    return { supported: true, found: null, failure: 'offline' };
   }
 
   if (response.error) {
@@ -157,7 +158,7 @@ export async function resolveBarcodeSecure(barcode: string): Promise<CompositeBa
       if (!errPayload || errPayload.error === 'Unknown action') return { supported: false };
       return { supported: true, found: null };
     }
-    return { supported: true, found: null };
+    return { supported: true, found: null, failure: failureReason(response.error) };
   }
 
   const payload = response.data as CompositeBarcodePayload | null;
