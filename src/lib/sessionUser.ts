@@ -25,3 +25,12 @@ export async function getSessionUserId(): Promise<string | null> {
   if (!error || !isAuthRetryableFetchError(error)) return null;
   return (await userAwaitingRefresh())?.id ?? null;
 }
+
+/**
+ * What to say when auth.getSession() gave no sign-in to use. `gone` only when
+ * there is none: one that couldn't be refreshed for lack of a connection comes
+ * back with it, and signing out offline would lock the person out.
+ */
+export function noSignInMessage(error: unknown, gone: string): string {
+  return isAuthRetryableFetchError(error) ? 'Couldn’t reach hyPer. Check your connection and try again.' : gone;
+}

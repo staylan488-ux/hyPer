@@ -246,6 +246,34 @@ describe('a launch whose saved sign-in has expired', () => {
     expect(await target).toMatch(/^(TypeError: )?Network request failed/);
   });
 
+  it('keeps a training mode chosen before the refresh when the app is closed straight after', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => { kept.set(key, value); },
+      removeItem: (key: string) => { kept.delete(key); },
+    });
+    server.held = new Promise(() => {});
+    phone(sessionOf());
+    void launch();
+    await settle();
+    void useAppStore.getState().setWorkoutMode('flexible').catch(() => {});
+    await settle();
+
+    // The next launch, on a server that still has the old mode.
+    await (backend.client as SupabaseClient).auth.stopAutoRefresh();
+    useAuthStore.setState(useAuthStore.getInitialState(), true);
+    useAppStore.setState({ ...initialAppData, splits: program });
+    server.held = null;
+    phone(sessionOf());
+    void launch();
+    await settle();
+    await useAppStore.getState().fetchWorkoutMode();
+    await settle();
+    expect(useAppStore.getState().workoutMode).toBe('flexible');
+    expect(server.writes).toContainEqual({ path: '/rest/v1/program_preferences', body: { user_id: 'user-1', workout_mode: 'flexible' } });
+  });
+
   it('sends a training mode chosen offline once the sign-in is back', async () => {
     const kept = new Map<string, string>();
     vi.stubGlobal('localStorage', {

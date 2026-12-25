@@ -812,6 +812,7 @@ describe('Food analysis after the Mac worker is saved', () => {
       '@/lib/foodTrial': { getFoodTrialStatus: vi.fn() },
       '@/lib/foodTrialUsage': { foodTrialUsageLine: vi.fn() },
       '@/lib/photoAnalysis': { getPhotoWorkerSettings: () => ({ ...settings }) },
+      '@/lib/sessionUser': {},
       '@/lib/supabase': { supabase: {} },
       '~/components/Form': { ChoiceRow: () => null, FormNote: text, ToggleRow: () => null },
       '~/components/Label': { Label: Wrap },

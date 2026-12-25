@@ -6,6 +6,7 @@ import { format, isSameDay, startOfDay } from 'date-fns';
 import { toLocalTimeInput } from '@/lib/foodLoggerUtils';
 import { entryWriteId, type PendingEntryId } from '@/lib/pendingEntryId';
 import { buildEntryPayload, persistNutritionEntry, type NutritionEntryPayload } from '@/lib/saveNutritionEntry';
+import { noSignInMessage } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { savedEntry } from '@/lib/savedEntry';
 import { useAuthStore } from '@/stores/authStore';
@@ -143,11 +144,11 @@ export function showSavedEntries(entries: ReturnType<typeof savedEntry>[], edite
   for (const entry of entries) fuel.showSaved(entry, edited);
 }
 
-/** The session's access token for the food worker, or a sign-in message. */
+/** The session's access token for the food worker, or a message saying what to do about there being none. */
 export async function workerAccessToken(): Promise<string> {
-  const { data } = await supabase.auth.getSession();
+  const { data, error } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  if (!token) throw new Error('Your session expired. Please sign out and sign back in.');
+  if (!token) throw new Error(noSignInMessage(error, 'Your session expired. Please sign out and sign back in.'));
   return token;
 }
 

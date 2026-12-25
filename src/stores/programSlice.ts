@@ -1,6 +1,7 @@
 import type { StoreApi } from 'zustand';
 import { supabase } from '@/lib/supabase';
 import { getSessionUserId } from '@/lib/sessionUser';
+import { userAwaitingRefresh } from '@/lib/storedSession';
 import { captureAccountScope } from '@/lib/accountScope';
 import { createReadFlight } from '@/lib/singleFlight';
 import { parseWorkoutNotes } from '@/lib/workoutNotes';
@@ -426,8 +427,13 @@ export function createProgramSlice(
       set({ workoutMode: mode });
       writeWorkoutModeFallback(mode);
 
+      const isLatest = () => isAccountCurrent() && switchedAt === workoutModeSwitches;
+      // An expired sign-in is refreshed first, which can take long or fail: the
+      // app may be closed by then, so what is still to send is noted before it.
+      const waiting = await userAwaitingRefresh();
+      if (waiting && isLatest()) writePendingWorkoutMode(waiting.id, mode);
       const userId = await getSessionUserId();
-      if (!userId || !isAccountCurrent() || switchedAt !== workoutModeSwitches) return { ok: true };
+      if (!userId || !isLatest()) return { ok: true };
 
       // Pending before the request, so a failed save (or a closed app) is sent again.
       writePendingWorkoutMode(userId, mode);

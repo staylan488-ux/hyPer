@@ -7,7 +7,7 @@ const supabaseMock = vi.hoisted(() => ({
 vi.mock('@/lib/supabase', () => ({ supabase: supabaseMock }));
 
 import { AuthRetryableFetchError } from '@supabase/supabase-js';
-import { getSessionUserId } from '@/lib/sessionUser';
+import { getSessionUserId, noSignInMessage } from '@/lib/sessionUser';
 
 beforeEach(() => {
   supabaseMock.auth.getSession.mockReset();
@@ -57,5 +57,14 @@ describe('getSessionUserId', () => {
     supabaseMock.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
 
     await expect(getSessionUserId()).resolves.toBeNull();
+  });
+});
+
+describe('noSignInMessage', () => {
+  it('tells someone to sign in again only when their sign-in is gone, never for lack of a connection', () => {
+    const gone = 'Your session expired. Sign out and back in.';
+    expect(noSignInMessage(null, gone)).toBe(gone);
+    expect(noSignInMessage(new Error('refresh_token_not_found'), gone)).toBe(gone);
+    expect(noSignInMessage(new AuthRetryableFetchError('Failed to fetch', 0), gone)).toBe('Couldn’t reach hyPer. Check your connection and try again.');
   });
 });

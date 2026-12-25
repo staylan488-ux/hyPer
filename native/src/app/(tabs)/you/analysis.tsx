@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { getFoodTrialStatus } from '@/lib/foodTrial';
 import { foodTrialUsageLine } from '@/lib/foodTrialUsage';
 import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
+import { noSignInMessage } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { ChoiceRow, FormNote, ToggleRow } from '~/components/Form';
 import { Label } from '~/components/Label';
@@ -51,9 +52,9 @@ export default function AnalysisScreen() {
     setUsage(null);
     void (async () => {
       try {
-        const { data } = await supabase.auth.getSession();
+        const { data, error } = await supabase.auth.getSession();
         const token = data.session?.access_token;
-        if (!token) throw new Error('Sign in again to check usage.');
+        if (!token) throw new Error(noSignInMessage(error, 'Sign in again to check usage.'));
         const line = foodTrialUsageLine(await getFoodTrialStatus(token));
         if (current) {
           setUsage({ text: line });
