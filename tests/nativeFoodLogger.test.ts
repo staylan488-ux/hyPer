@@ -19,6 +19,7 @@ import * as recentFoods from '@/lib/recentFoods';
 import { usualAmountInput } from '@/lib/recentFoods';
 import * as nutritionLedger from '@/lib/nutritionLedger';
 import * as nutritionMacros from '@/lib/nutritionMacros';
+import * as mealFoods from '@/lib/saveMealFoods';
 import * as saveNutrition from '@/lib/saveNutritionEntry';
 import * as photoReview from '@/lib/photoReview';
 import * as requestGate from '@/lib/requestGate';
@@ -256,6 +257,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   const saveMeal = vi.fn(async () => {});
   const resolveDestination = vi.fn(async (groupId: string | null) => ({ groupId, mealType: groupId ? 'lunch' as const : null }));
   const saveFood = vi.fn(async () => {});
+  const saveTogether = vi.fn<typeof mealFoods.saveMealFoods>(async () => true);
   const entries = new Map<string, unknown>();
   const persistEntry = vi.fn(async (payload: unknown, _editingId?: string, retryId?: string) => {
     if (!retryId) throw new Error('Quick-add must use a retry ID');
@@ -405,6 +407,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     '@/lib/foodUnits': foodUnits,
     '@/lib/genericFoods': { prepareGenericFoods: () => {}, warmGenericFoods, searchGenericFoods: () => [] },
     '@/lib/pendingEntryId': pendingEntry,
+    '@/lib/saveMealFoods': { ...mealFoods, saveMealFoods: saveTogether },
     '@/lib/requestGate': requestGate,
     '@/lib/barcodes': barcodes,
     '@/lib/withTimeout': timeout,
@@ -799,7 +802,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   const ask = (atMs?: number) => act(async () => { launchActions.askLoggerCamera(atMs); });
   return {
     captured, imports, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
-    token, ground, alert, tap, success, error, saveMeal, resolveDestination, saveFood, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
+    token, ground, alert, tap, success, error, saveMeal, resolveDestination, saveFood, saveTogether, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
     refusePress, announce, when, addGroup, dismissKeyboard, warmGenericFoods, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
   };
 }
@@ -2747,7 +2750,7 @@ describe('native food logger amounts and replacements', () => {
     await act(async () => { h.captured.photo!.setDraft((draft) => ({ ...draft, items: plate })); });
     // each item would be written onto the same entry, so all but the last were lost
     expect(h.captured.buttons['Log 2 items'].disabled).toBe(true);
-    expect(h.saveFood).not.toHaveBeenCalled();
+    expect(h.saveTogether).not.toHaveBeenCalled();
     await h.close();
 
     localStorage.setItem(photoReview.COMBINE_MEAL_KEY, '1');
@@ -2839,27 +2842,98 @@ describe('native food logger holds the sheet while a save runs', () => {
 
   it('holds the sheet while an AI estimate logs', async () => {
     const h = loggerHarness({ realAi: true });
-    const write = deferred<void>();
-    h.saveFood.mockReturnValueOnce(write.promise);
+    const write = deferred<boolean>();
+    h.saveTogether.mockReturnValueOnce(write.promise);
     await h.render();
     await act(async () => { h.captured.ai!.setDraft((draft) => ({ ...draft, hint: 'a cup of oats', result: oatsResult, items: [oats] })); });
     await h.click('Log meal');
     expect(h.captured.guard).toMatchObject({ on: true, busy: true });
-    await act(async () => { write.resolve(); });
+    await act(async () => { write.resolve(true); });
     expect(h.back).toHaveBeenCalledOnce();
     expect(h.captured.guard!.on).toBe(false);
   });
 
+  it('logs an AI estimate’s foods in one save; one not confirmed keeps them all, and its retry is the same entries', async () => {
+    const h = loggerHarness({ realAi: true });
+    h.saveTogether.mockResolvedValueOnce(false);
+    await h.render();
+    const items = [oats, { ...oats, key: 'banana', name: 'Banana', evidence: 'label' as const }, { ...oats, key: 'coffee', name: 'Coffee' }];
+    await act(async () => { h.captured.ai!.setDraft((draft) => ({ ...draft, hint: 'breakfast', result: oatsResult, items })); });
+    await h.click('Log meal');
+    expect(h.saveTogether).toHaveBeenCalledOnce();
+    expect(h.saveTogether.mock.calls[0][0]).toMatchObject({
+      foods: [
+        { id: 'oats', servings: 1, source: 'gemini_estimate', food: { name: 'Oats', calories: 300, source: 'manual_entry' } },
+        { id: 'banana', servings: 1, source: 'gemini_label', food: { name: 'Banana' } },
+        { id: 'coffee', servings: 1, source: 'gemini_estimate', food: { name: 'Coffee' } },
+      ],
+      when: { time: '10:00' },
+    });
+    // Every food is still in the review, held as it was sent, with the way to try again.
+    expect(h.back).not.toHaveBeenCalled();
+    expect(h.captured.ai!.draft.items).toEqual(items);
+    expect(h.text()).toContain('Couldn’t confirm these 3 foods were logged. They’re all still here, and trying again won’t log any twice.');
+    expect(h.captured.buttons['Change meal'].disabled).toBe(true);
+
+    await h.click('Log meal');
+    expect(h.saveTogether.mock.calls[1][0].foods.map(({ id }) => id)).toEqual(['oats', 'banana', 'coffee']);
+    expect(h.back).toHaveBeenCalledOnce();
+    expect(h.captured.ai!.draft.items).toEqual([]);
+  });
+
+  it('puts an AI estimate’s one food in place of the entry being edited', async () => {
+    const h = loggerHarness({ realAi: true, editing: true });
+    h.saveTogether.mockResolvedValueOnce(false);
+    await h.render();
+    await h.changeFood();
+    await h.tab('ai');
+    await act(async () => { h.captured.ai!.setDraft((draft) => ({ ...draft, hint: 'a cup of oats', result: oatsResult, items: [oats] })); });
+    await h.click('Save changes');
+    expect(h.saveTogether).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ editingId: loggedMilk.id }));
+    expect(h.text()).toContain('Not logged. Try again.');
+  });
+
   it('holds the sheet while a photo plate logs', async () => {
     const h = loggerHarness({ worker: true });
-    const write = deferred<void>();
-    h.saveFood.mockReturnValueOnce(write.promise);
+    const write = deferred<boolean>();
+    h.saveTogether.mockReturnValueOnce(write.promise);
     await h.render();
     await h.tab('photo');
     await act(async () => { h.captured.photo!.setDraft((draft) => ({ ...draft, items: [photoItem] })); });
     await h.click('Log 1 item');
     expect(h.captured.guard).toMatchObject({ on: true, busy: true });
-    await act(async () => { write.resolve(); });
+    await act(async () => { write.resolve(true); });
+    expect(h.back).toHaveBeenCalledOnce();
+  });
+
+  it('keeps every photo food after a save that was not confirmed, and says what that try may have logged', async () => {
+    localStorage.setItem(photoReview.COMBINE_MEAL_KEY, '0');
+    const h = loggerHarness({ worker: true });
+    h.saveTogether.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    await h.render();
+    await h.tab('photo');
+    const plate = [photoItem, { ...photoItem, id: 'photo-oats', name: 'Oats' }];
+    await act(async () => { h.captured.photo!.setDraft((draft) => ({ ...draft, items: plate })); });
+    await h.click('Log 2 items');
+    const sent = (call: number) => {
+      const { foods, unconfirmed } = h.saveTogether.mock.calls[call][0];
+      return { foods: foods.map(({ id, food }) => [id, food.name]), unconfirmed: [...unconfirmed!] };
+    };
+    expect(h.captured.photo!.draft.items).toEqual(plate);
+    expect(h.text()).toContain('Couldn’t confirm these 2 foods were logged.');
+
+    // Logged as one meal instead: the two that may be in the diary are named, to be taken out.
+    await act(async () => { (h.captured.toggles['Log as one meal'] as unknown as { onChange: (on: boolean) => void }).onChange(true); });
+    await h.click('Log 1 meal');
+    const [[mealId, name]] = sent(1).foods;
+    expect(name).toBe('Milk and Oats');
+    expect(sent(1).unconfirmed).toEqual(expect.arrayContaining(['photo-milk', 'photo-oats']));
+
+    // One food removed, and the rest logged: the removed one and the whole plate are named too.
+    await act(async () => { h.captured.photo!.setDraft((draft) => ({ ...draft, items: [plate[1]] })); });
+    await h.click('Log 1 item');
+    expect(sent(2).foods).toEqual([['photo-oats', 'Oats']]);
+    expect(sent(2).unconfirmed.sort()).toEqual([mealId, 'photo-milk', 'photo-oats'].sort());
     expect(h.back).toHaveBeenCalledOnce();
   });
 

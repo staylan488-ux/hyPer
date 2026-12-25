@@ -14,7 +14,6 @@ import {
   foodAnalysisRunningPayload,
 } from '@/lib/foodAnalysisActivitySync';
 import { buildClarifiedMealHint, isValidTrialReview } from '@/lib/foodTrialReview';
-import { ensureFoodRow } from '@/lib/foodPersistence';
 import {
   aiLimitOf,
   analyzeFoodTrial,
@@ -28,7 +27,7 @@ import {
 import { usageResetLabel } from '@/lib/foodTrialUsage';
 import { portionUnit } from '@/lib/foodUnits';
 import { createMealIngredient } from '@/lib/mealComposition';
-import { createPendingEntryId } from '@/lib/pendingEntryId';
+import { mealFoodsUnconfirmed, saveMealFoods } from '@/lib/saveMealFoods';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldArea, FieldRow, FormNote, NumberFieldRow, ToggleRow, type TextField } from '~/components/Form';
@@ -48,7 +47,7 @@ import {
   syncFoodAnalysisActivity,
   waitForAppForeground,
 } from '~/lib/foodAnalysisActivity';
-import { saveFoodEntry, workerAccessToken } from '~/lib/foodLogger';
+import { SAVE_FAILED, workerAccessToken } from '~/lib/foodLogger';
 import { haptics } from '~/lib/haptics';
 import { figureLayout, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { isPreviewActive } from '~/platform/previewFlag';
@@ -59,7 +58,7 @@ import { useLoggerActions, useLoggerState } from './context';
 import { CAMERA_OFF, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices, type PickedPhoto } from './photoPicker';
 import { WhenBlock } from './WhenBlock';
 
-/** A food from the estimate, with a key that stays with it while foods are removed. */
+/** A food from the estimate, with a key that stays with it while foods are removed: the id it is logged under, so a retry can't log it twice. */
 export type AiItem = TrialFoodItem & { key: string };
 
 export type AiDraft = {
@@ -171,54 +170,6 @@ async function requestAiAnalysis({
   }
 }
 
-async function persistAiItems({
-  items,
-  saveAsReusable,
-  destination,
-  editingId,
-  pending,
-  entryIds,
-  foodIds,
-  onItemSaved,
-}: {
-  items: AiItem[];
-  saveAsReusable: boolean;
-  destination: { when: Parameters<typeof saveFoodEntry>[0]['when']; groups: Parameters<typeof saveFoodEntry>[0]['groups'] };
-  editingId?: string;
-  pending: ReturnType<typeof createPendingEntryId>;
-  entryIds: Map<string, string>;
-  foodIds: Map<string, string>;
-  onItemSaved: (itemKey: string) => void;
-}): Promise<string | null> {
-  try {
-    for (const item of items) {
-      const entryId = entryIds.get(item.key) ?? crypto.randomUUID();
-      entryIds.set(item.key, entryId);
-      const foodId = foodIds.get(item.key) ?? (await ensureFoodRow(trialItemFood(item, saveAsReusable)));
-      if (!foodId) return `Could not save ${item.name}. Saved foods are removed; retry the remaining foods.`;
-      foodIds.set(item.key, foodId);
-      try {
-        await saveFoodEntry({
-          foodId,
-          servings: 1,
-          source: trialLogSource(item),
-          when: destination.when,
-          groups: destination.groups,
-          editingId,
-          pending,
-          retryId: entryId,
-        });
-      } catch {
-        return `Could not log ${item.name}. Saved foods are removed; retry the remaining foods.`;
-      }
-      onItemSaved(item.key);
-    }
-    return null;
-  } catch (cause) {
-    return `${cause instanceof Error ? cause.message : 'Could not save the meal.'} Saved foods are removed; retry the remaining foods.`;
-  }
-}
-
 type AiTabProps = {
   draft: AiDraft;
   setDraft: (update: (draft: AiDraft) => AiDraft) => void;
@@ -256,10 +207,6 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   const [open, setOpen] = useState<string | null>(null);
   // Only the expanded food has nutrition inputs, in the same order as Manual.
   const macroFields = useRef<(TextField | null)[]>([]);
-  // retry-safe ids per food (by its key) until its save is confirmed
-  const entryIds = useRef(new Map<string, string>());
-  const foodIds = useRef(new Map<string, string>());
-  const [pending] = useState(createPendingEntryId);
   const { beginBusy } = actions;
   // Claims the sheet only while this tab's own lookup runs.
   useEffect(() => {
@@ -520,19 +467,11 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     setError(null);
     setDraft((current) => ({ ...current, saveStarted: true }));
     const release = actions.beginSave();
-    const failure = await persistAiItems({
-      items,
-      saveAsReusable: draft.saveAsReusable,
-      destination: actions.getDestination(),
-      editingId: editingEntry?.id,
-      pending,
-      entryIds: entryIds.current,
-      foodIds: foodIds.current,
-      onItemSaved: (key) => setDraft((current) => ({ ...current, items: current.items.filter((candidate) => candidate.key !== key) })),
-    });
-    if (failure) {
+    const foods = items.map((item) => ({ id: item.key, food: trialItemFood(item, draft.saveAsReusable), servings: 1, source: trialLogSource(item) }));
+    const saved = await saveMealFoods({ foods, ...actions.getDestination(), editingId: editingEntry?.id });
+    if (!saved) {
       haptics.error();
-      setError(failure);
+      setError(editing ? SAVE_FAILED : mealFoodsUnconfirmed(foods));
     } else {
       haptics.success();
       if (draft.saveAsReusable) void actions.reloadSavedMeals();

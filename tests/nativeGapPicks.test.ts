@@ -11,6 +11,7 @@ import * as macros from '@/lib/nutritionMacros';
 import * as pendingIds from '@/lib/pendingEntryId';
 import { recentFoodKey, type RecentLog } from '@/lib/recentFoods';
 import * as recentFoods from '@/lib/recentFoods';
+import type { saveMealFoods } from '@/lib/saveMealFoods';
 import type { Food, NutritionGroup } from '@/types';
 import * as closeGap from '../native/src/lib/closeGap';
 import * as format from '../native/src/lib/format';
@@ -66,6 +67,7 @@ const offerReview = vi.fn();
 const refreshAfterWrite = vi.fn(async () => {});
 const deleteEntry = vi.fn(async (id: string) => Boolean(id));
 const saveQuickAdd = vi.fn(async (food: Food, entry: { pending: { take: () => string } }) => Boolean(food) && Boolean(entry));
+const saveTogether = vi.fn<typeof saveMealFoods>(async () => true);
 const hidden: Record<string, number> = {};
 const hideRecentFood = vi.fn((userId: string, key: string) => {
   hidden[key] = Date.now();
@@ -103,6 +105,7 @@ const useQuickAddModule = loadNativeModule<Record<string, unknown>>('fuel/useQui
   '@/lib/foodPersistence': { ensureFoodRow: vi.fn() },
   '@/lib/mealComposition': { createMealIngredient: noop },
   '@/lib/pendingEntryId': pendingIds,
+  '@/lib/saveMealFoods': { saveMealFoods: saveTogether },
   '@/lib/saveNutritionEntry': { chosenFoodLogSource: () => 'manual' },
   '~/lib/accessibility': { announce: noop, speak: (text: string) => text, useLargeText: () => false },
   '~/lib/foodLogger': { saveFoodEntry: vi.fn() },
@@ -259,8 +262,9 @@ beforeEach(() => {
   auth.setState({ user: { id: 'user-1' } });
   app.setState({ macroTarget: target, nutritionProfile: { goal: 'bulk' } });
   fuelDay.setState({ today: TODAY, selected: TODAY, loaded: true, logs: eaten(1950, 120) });
-  for (const mock of [push, back, offerReview, refreshAfterWrite, deleteEntry, saveQuickAdd, hideRecentFood]) mock.mockClear();
+  for (const mock of [push, back, offerReview, refreshAfterWrite, deleteEntry, saveQuickAdd, saveTogether, hideRecentFood]) mock.mockClear();
   saveQuickAdd.mockImplementation(async () => true);
+  saveTogether.mockImplementation(async () => true);
   deleteEntry.mockImplementation(async () => true);
 });
 afterEach(async () => {
@@ -601,10 +605,20 @@ describe('logging a pick', () => {
 });
 
 describe('the sheet’s one button', () => {
-  it('logs every pick, in order, and closes the sheet', async () => {
+  const saved = (call: number) => saveTogether.mock.calls[call][0].foods.map(({ food }) => food.name);
+  const savedIds = (call: number) => saveTogether.mock.calls[call][0].foods.map(({ id }) => id);
+
+  it('logs every pick in one save, in order, into the meal that fits the time, and closes the sheet', async () => {
     await openSheet();
     await act(async () => { button.props!.onPress(); });
-    expect(saveQuickAdd.mock.calls.map(([food]) => food.name)).toEqual(['Protein shake', 'Peanut butter toast', 'Greek yogurt']);
+    expect(saveTogether).toHaveBeenCalledTimes(1);
+    expect(saved(0)).toEqual(['Protein shake', 'Peanut butter toast', 'Greek yogurt']);
+    expect(new Set(savedIds(0)).size).toBe(3);
+    const [{ foods, when, groups }] = saveTogether.mock.calls[0];
+    expect(foods[0]).toMatchObject({ food: shake, servings: 1, source: 'manual' });
+    expect({ when, groups }).toMatchObject({ when: { time: '19:30', groupId: 'g-dinner' }, groups: [dinner] });
+    expect(saveQuickAdd).not.toHaveBeenCalled();
+    expect(refreshAfterWrite).toHaveBeenCalledTimes(1);
     expect(back).toHaveBeenCalledTimes(1);
   });
 
@@ -613,28 +627,62 @@ describe('the sheet’s one button', () => {
     await act(async () => { rows['Peanut butter toast'].onAdd!(); });
     expect(button.props?.title).toBe('Log the other two');
     await act(async () => { button.props!.onPress(); });
-    expect(saveQuickAdd.mock.calls.map(([food]) => food.name)).toEqual(['Peanut butter toast', 'Protein shake', 'Greek yogurt']);
+    expect(saved(0)).toEqual(['Protein shake', 'Greek yogurt']);
     expect(back).toHaveBeenCalledTimes(1);
   });
 
-  it('stays open when one could not be confirmed, and its next press retries that entry alone', async () => {
-    const ids: { food: string; id: string }[] = [];
-    saveQuickAdd.mockImplementation(async (food, entry) => {
-      ids.push({ food: food.id, id: entry.pending.take() });
-      return food !== toast || ids.length > 3;
-    });
+  it('stays open with every pick to retry when the save was not confirmed, and writes the same entries again', async () => {
+    saveTogether.mockResolvedValueOnce(false);
     await openSheet();
     await act(async () => { button.props!.onPress(); });
     expect(back).not.toHaveBeenCalled();
-    expect(rows['Protein shake'].state).toBe('done');
-    expect(rows['Peanut butter toast'].state).toBe('error');
-    expect(rows['Greek yogurt'].state).toBe('done');
-    expect(button.props?.title).toBe('Log the other one');
+    expect(refreshAfterWrite).not.toHaveBeenCalled();
+    expect(Object.values(rows).map(({ state }) => state)).toEqual(['error', 'error', 'error']);
+    expect(button.props?.title).toBe('Log all three');
 
+    // Later that evening: still the time and meal they were first sent with.
+    vi.setSystemTime(new Date(`${TODAY}T20:15:00`));
     await act(async () => { button.props!.onPress(); });
-    expect(ids).toHaveLength(4);
-    expect(ids[3]).toEqual(ids[1]);
+    expect(savedIds(1)).toEqual(savedIds(0));
+    expect(saveTogether.mock.calls[1][0].when).toEqual(saveTogether.mock.calls[0][0].when);
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries one unconfirmed pick alone with its +, under the id the whole save gave it', async () => {
+    saveTogether.mockResolvedValueOnce(false);
+    const ids: string[] = [];
+    saveQuickAdd.mockImplementation(async (_food, entry) => Boolean(ids.push(entry.pending.take())));
+    await openSheet();
+    await act(async () => { button.props!.onPress(); });
+    await act(async () => { rows['Peanut butter toast'].onAdd!(); });
+    expect(ids).toEqual([savedIds(0)[1]]);
+    await act(async () => { button.props!.onPress(); });
+    expect(savedIds(1)).toEqual([savedIds(0)[0], savedIds(0)[2]]);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the time and meal a pick was first sent with, apart from the picks sent now', async () => {
+    saveQuickAdd.mockResolvedValueOnce(false);
+    await openSheet();
+    await act(async () => { rows['Peanut butter toast'].onAdd!(); });
+    vi.setSystemTime(new Date(`${TODAY}T20:15:00`));
+    await act(async () => { button.props!.onPress(); });
+    const sent = saveTogether.mock.calls.map(([{ foods, when }]) => [when.time, foods.map(({ food }) => food.name)]);
+    expect(sent).toEqual([['20:15', ['Protein shake', 'Greek yogurt']], ['19:30', ['Peanut butter toast']]]);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the picks once from two quick taps, and each tick still takes its own entry out', async () => {
+    let finish!: (saved: boolean) => void;
+    saveTogether.mockImplementation(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    await openSheet();
+    await act(async () => { button.props!.onPress(); });
+    await act(async () => { button.props!.onPress(); rows['Protein shake'].onAdd!(); });
+    expect(saveTogether).toHaveBeenCalledTimes(1);
+    expect(saveQuickAdd).not.toHaveBeenCalled();
+    await act(async () => { finish(true); });
+    await act(async () => { rows['Greek yogurt'].onTakeOut!(); });
+    expect(deleteEntry).toHaveBeenCalledExactlyOnceWith(savedIds(0)[2]);
   });
 
   it('reads Done once every pick is ticked, and closes the sheet', async () => {
