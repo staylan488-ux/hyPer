@@ -559,6 +559,33 @@ export async function fetchAllMovementSets(
   return named && current() ? rows : null;
 }
 
+// The sets last read of a few movements (a workout's, or the pages opened),
+// kept through later changes: a movement's page shows them while it reads again.
+const KEPT_MOVEMENTS = 24;
+let keptSets = { scope: 0, byMovement: new Map<string, MovementSetRow[]>() };
+
+function keepMovementSets(exerciseIds: string[], rows: MovementSetRow[]) {
+  const scope = getAccountScopeGeneration();
+  if (keptSets.scope !== scope) keptSets = { scope, byMovement: new Map() };
+  const { byMovement } = keptSets;
+  const read = rowsByExercise(rows);
+  for (const id of exerciseIds) {
+    byMovement.delete(id);
+    byMovement.set(id, read.get(id) ?? []);
+    if (byMovement.size > KEPT_MOVEMENTS) byMovement.delete(byMovement.keys().next().value!);
+  }
+}
+
+/** This account's last read of a movement's sets, however old, or null. Never the answer: read again behind it. */
+export function lastMovementSets(exerciseId: string): MovementSetRow[] | null {
+  return keptSets.scope === getAccountScopeGeneration() ? keptSets.byMovement.get(exerciseId) ?? null : null;
+}
+
+/** Drops what is kept of a movement, after its sets were taken out of a workout. */
+export function forgetMovementSets(exerciseId: string) {
+  keptSets.byMovement.delete(exerciseId);
+}
+
 /**
  * Every logged set of these movements, with its workout's day and whether it
  * finished. Null when a read fails.
@@ -567,6 +594,15 @@ export async function fetchMovementSets(
   exerciseIds: string[],
   options: FetchMovementSetsOptions = {},
 ): Promise<MovementSetRow[] | null> {
+  const scope = getAccountScopeGeneration();
+  const version = movementCacheVersion;
+  const rows = await readMovementSets(exerciseIds, options);
+  const current = scope === getAccountScopeGeneration() && version === movementCacheVersion;
+  if (rows && current && !options.beforeDate && exerciseIds.length <= MAX_LISTED_MOVEMENTS) keepMovementSets(exerciseIds, rows);
+  return rows;
+}
+
+async function readMovementSets(exerciseIds: string[], options: FetchMovementSetsOptions): Promise<MovementSetRow[] | null> {
   const uniqueIds = [...new Set(exerciseIds)];
   if (uniqueIds.length === 0) return [];
 

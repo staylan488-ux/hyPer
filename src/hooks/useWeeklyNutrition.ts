@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { captureAccountScope, getAccountScopeGeneration } from '@/lib/accountScope';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { localDateKey } from '@/lib/dates';
 import { fetchChunkedNutritionLogsWithFoods } from '@/lib/nutritionIntake';
@@ -30,14 +31,11 @@ const LOAD_ERROR = "Couldn’t load nutrition totals. Reopen Progress to try aga
  * none is given. Empty when nothing is logged in those days.
  */
 export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionData {
-  const [data, setData] = useState<Omit<WeeklyNutritionData, 'refetch'>>({
-    weeklyNutrition: [],
-    firstKey: null,
-    lastKey: null,
-    loading: true,
+  // Opened again, it shows what it last read at once and reads it again.
+  const [data, setData] = useState<Omit<WeeklyNutritionData, 'refetch'>>(() => ({
+    ...(lastNutritionDays(lastDay, days) ?? { weeklyNutrition: [], firstKey: null, lastKey: null, loading: true, error: null }),
     refreshing: false,
-    error: null,
-  });
+  }));
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -91,15 +89,41 @@ export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionD
 type DayLog = { date: string; servings: number; food_id: string };
 type DayFood = { id: string; calories: number; protein: number };
 
-export async function fetchWeeklyNutrition(lastDay?: string, days = 7) {
+type NutritionDays = Pick<WeeklyNutritionData, 'weeklyNutrition' | 'firstKey' | 'lastKey' | 'loading' | 'error'>;
+
+// The last read of each span asked for lately, for the account signed in.
+const KEPT_SPANS = 6;
+let keptSpans = { scope: 0, spans: new Map<string, NutritionDays>() };
+
+function spanOf(lastDay: string | undefined, days: number) {
+  const end = lastDay ? parseISO(lastDay) : new Date();
+  const count = Math.max(1, Math.round(days));
+  const firstKey = localDateKey(subDays(end, count - 1));
+  const lastKey = localDateKey(end);
+  return { end, count, firstKey, lastKey, key: `${firstKey}:${lastKey}` };
+}
+
+/** What fetchWeeklyNutrition last found for these days, however long ago, or null. Read again behind it. */
+export function lastNutritionDays(lastDay?: string, days = 7): NutritionDays | null {
+  return keptSpans.scope === getAccountScopeGeneration() ? keptSpans.spans.get(spanOf(lastDay, days).key) ?? null : null;
+}
+
+function keepNutritionDays(key: string, read: NutritionDays) {
+  const scope = getAccountScopeGeneration();
+  if (keptSpans.scope !== scope) keptSpans = { scope, spans: new Map() };
+  const { spans } = keptSpans;
+  spans.delete(key);
+  spans.set(key, read);
+  if (spans.size > KEPT_SPANS) spans.delete(spans.keys().next().value!);
+}
+
+export async function fetchWeeklyNutrition(lastDay?: string, days = 7): Promise<NutritionDays | null | undefined> {
+  const isCurrent = captureAccountScope();
   try {
     const userId = await getSessionUserId();
     if (!userId) return;
 
-    const end = lastDay ? parseISO(lastDay) : new Date();
-    const count = Math.max(1, Math.round(days));
-    const firstKey = localDateKey(subDays(end, count - 1));
-    const lastKey = localDateKey(end);
+    const { end, count, firstKey, lastKey, key } = spanOf(lastDay, days);
 
     // The logs in those days, each with its food, chunked in 28-day windows.
     const nutritionLogs = await fetchChunkedNutritionLogsWithFoods<DayLog, DayFood>(
@@ -128,13 +152,9 @@ export async function fetchWeeklyNutrition(lastDay?: string, days = 7) {
       ? Array.from(dailyNutritionMap.values()).sort((a, b) => a.date.localeCompare(b.date))
       : [];
 
-    return {
-      weeklyNutrition,
-      firstKey,
-      lastKey,
-      loading: false,
-      error: null,
-    };
+    const read: NutritionDays = { weeklyNutrition, firstKey, lastKey, loading: false, error: null };
+    if (isCurrent()) keepNutritionDays(key, read);
+    return read;
 
   } catch (error) {
     console.error('Error fetching weekly nutrition:', error);

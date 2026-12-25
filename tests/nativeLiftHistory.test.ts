@@ -95,6 +95,8 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  // Every test is an account of its own: no sets read before it are kept.
+  accountScope.invalidateAccountScope();
   resetAppData();
   useAppStore.setState({ calculateWeeklyVolume: volume });
   records.resetLiftsSummary();
@@ -160,6 +162,91 @@ describe('the compiled lift views', () => {
     expect(browser).toMatchObject({ loaded: true, loading: false, failed: false });
     expect(browser.lifts).toHaveLength(2);
     expect(page.history?.sessions).toHaveLength(2);
+  });
+
+  describe('a lift’s page opened again', () => {
+    function Page() {
+      page = records.useMovementHistory('bench');
+      return null;
+    }
+    const open = async () => {
+      act(() => root?.unmount());
+      root = createRoot(document.createElement('div'));
+      await act(async () => { root!.render(createElement(Page)); });
+    };
+    const ids = () => page.history?.sessions.map((entry) => entry.workoutId);
+    const hold = () => {
+      const pending = deferred<movement.MovementSetRow[] | null>();
+      readOne.mockReturnValueOnce(pending.promise as never);
+      return (rows: movement.MovementSetRow[] | null) => act(async () => pending.resolve(rows));
+    };
+
+    it('shows the last sets at once, even after sets were logged since, then what the new read finds', async () => {
+      await open();
+      const before = await movement.fetchMovementSets(['bench']);
+      expect(ids()).toEqual(['latest', 'first']);
+      movement.invalidateMovementHistoryCache();
+      const land = hold();
+      await open();
+      expect(page).toMatchObject({ loading: false, failed: false });
+      expect(ids()).toEqual(['latest', 'first']);
+      await land(before!.filter((row) => row.workout_id === 'first'));
+      expect(ids()).toEqual(['first']);
+    });
+
+    it('keeps them with no signal, and says they could not refresh', async () => {
+      await open();
+      const land = hold();
+      await open();
+      await land(null);
+      expect(page).toMatchObject({ loading: false, failed: true });
+      expect(ids()).toEqual(['latest', 'first']);
+    });
+
+    it('knows a lift from the workout under way, or from Lifts', async () => {
+      await movement.fetchPriorRecords(['bench', 'row'], 'live', PREVIEW_USER_ID);
+      hold();
+      await open();
+      expect(ids()).toEqual(['latest', 'first']);
+
+      accountScope.invalidateAccountScope();
+      expect(movement.lastMovementSets('bench')).toBeNull();
+      act(() => root!.unmount());
+      await mount();
+      expect(browser.loaded).toBe(true);
+      movement.forgetMovementSets('bench');
+      hold();
+      await open();
+      expect(ids()).toEqual(['latest', 'first']);
+    });
+
+    it('waits for a lift never read, and for another account', async () => {
+      hold();
+      await open();
+      expect(page).toMatchObject({ history: null, loading: true });
+      act(() => root!.unmount());
+      await mount();
+      expect(movement.lastMovementSets('bench')).not.toBeNull();
+      expect(records.useLiftsStore.getState().rows).not.toBeNull();
+      accountScope.invalidateAccountScope();
+      hold();
+      await open();
+      expect(page).toMatchObject({ history: null, loading: true });
+    });
+
+    it('does not bring back a session taken out of a workout', async () => {
+      await open();
+      const land = hold();
+      await open();
+      // Off the page at once, while it still shows the last read.
+      readOne.mockResolvedValue(null);
+      await act(async () => { expect(await history.removePastMovement('latest', 'bench')).toBe(true); });
+      expect(ids()).toEqual(['first']);
+      await land(null);
+      expect(ids()).toEqual(['first']);
+      await open();
+      expect(page).toMatchObject({ history: null, failed: true });
+    });
   });
 
   it('moves today out of first place at midnight without another network read', async () => {
