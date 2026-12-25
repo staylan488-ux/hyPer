@@ -596,7 +596,8 @@ describe('the consent page', () => {
       'diary, meals, targets and daily summaries',
       'log, edit or delete entries',
       'let your assistant add weigh-ins',
-      'Completed lifting sets only',
+      'programs, completed lifting sets, runs and other activities, with notes and heart rate',
+      'also shares your height, sex, birth year and body fat',
       'Change access or disconnect anytime in hyPer under You → Connections.',
       'Continue with Google',
       'Allow access',
@@ -615,7 +616,8 @@ describe('the consent page', () => {
     const names = [...tools.matchAll(/^\s{4}name: '([a-z_]+)',$/gm)].map((match) => match[1]).sort();
     // A new tool means the list of what an agent can do needs another look.
     expect(names).toEqual([
-      'create_food', 'delete_food_log', 'get_day_summary', 'get_nutrition_summary', 'get_weight_history',
+      'create_food', 'delete_food_log', 'get_activity_history', 'get_day_summary', 'get_nutrition_profile',
+      'get_nutrition_summary', 'get_programs', 'get_weekly_set_limits', 'get_weight_history',
       'get_workout_history', 'log_body_weight', 'log_food', 'search_foods', 'update_food', 'update_food_log', 'update_workout_set',
     ]);
   });

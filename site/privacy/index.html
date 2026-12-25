@@ -21,7 +21,7 @@
 
 <main>
 <h1>Privacy Policy</h1>
-<p class="meta">Last updated November 29, 2026</p>
+<p class="meta">Last updated December 25, 2026</p>
 
 <p class="lede">hyPer is an iPhone app for logging workouts and food. This policy explains what the app collects, why, who else receives it, and how to delete it.</p>
 
@@ -57,8 +57,8 @@
 <p>For each AI request we keep a record of when it was made, the estimate that came back, and what it cost, so we can enforce daily limits and control spending. These records belong to your account and are deleted with it.</p>
 
 <h3>Connected AI assistants (MCP)</h3>
-<p>When you connect an assistant at <code>mcp.thehyper.app</code>, you choose its access to food, body weight and completed strength workouts separately. It can read daily and multi-day nutrition summaries, search your foods, see your seven latest weigh-ins or your full weight history, and review completed lifting sets if you allow it. Editing access lets it save or edit meals, log food and weigh-ins, change or delete food entries, or correct the weight, reps and effort on a completed set in the categories you choose.</p>
-<p>hyPer stores your access choices and a record of changes so you can review and undo them. These records are deleted with your account. Change access or disconnect an assistant in <strong>You &rsaquo; Connections</strong>. Disconnecting prevents future access. Data already sent to an assistant remains subject to its provider’s privacy policy.</p>
+<p>When you connect an assistant at <code>mcp.thehyper.app</code>, you choose its access to food, body weight and workouts separately. With food access it can read daily and multi-day nutrition summaries, search your foods, and see your goal, planned rate of change, activity level and energy estimate. With weight access it can see your seven latest weigh-ins or your full weight history; full history together with food access also shares your sex, birth year, height and body-fat estimate. With workout access it can see your programs, weekly set limits, completed lifting workouts, and runs and other activities, including those imported from WHOOP, with their notes and heart-rate summaries. Editing access lets it save or edit meals, log food and weigh-ins, change or delete food entries, or correct the weight, reps and effort on a completed set in the categories you choose.</p>
+<p>hyPer stores your access choices and a record of changes so you can review and undo them. These records are deleted with your account. Change access or disconnect an assistant in <strong>You &rsaquo; Connections</strong>. An assistant you connected before the date at the top of this policy keeps the narrower access you approved then, without your programs, activities, workout notes, heart rate or profile details, until you disconnect it and connect it again. Disconnecting prevents future access. Data already sent to an assistant remains subject to its provider’s privacy policy.</p>
 
 <h3>Crash reports</h3>
 <p>If the app crashes, it sends a crash report so we can fix the problem. A report contains technical details: what the app was doing when it failed, the app version, your iPhone model and iOS version. Crash reports are set up not to include your name, email address, account ID, or anything you have logged.</p>
@@ -73,7 +73,7 @@
   <tbody>
     <tr><td>Supabase</td><td>Hosts our database, sign-in and server code</td><td>Everything stored in your account, listed above</td></tr>
     <tr><td>Cloudflare</td><td>Hosts <code>thehyper.app</code> and proxies <code>mcp.thehyper.app</code></td><td>Standard web request details needed to route traffic, and requests sent by an AI assistant you connect</td></tr>
-    <tr><td>AI assistants you authorize</td><td>Read or update the categories you allow</td><td>Nutrition records, weight readings and completed strength sets returned by permitted tools</td></tr>
+    <tr><td>AI assistants you authorize</td><td>Read or update the categories you allow</td><td>Nutrition records and goals, weight readings, body details, programs, completed workouts and activities returned by permitted tools</td></tr>
     <tr><td>Google (Gemini API)</td><td>Analyzes meals and suggests targets when you ask</td><td>For a food estimate: the meal photos and description you send. For target suggestions: the goal you write and your profile details (sex, age, height, weight, activity level, current goal and weight trend). For "describe amount": the food and amount you typed. Google does not receive your name, email or account ID.</td></tr>
     <tr><td>Tavily</td><td>Looks up packaged foods and restaurant dishes on the web during an AI estimate</td><td>Only search words naming the product or dish (for example a brand and product name). Never your photos or account details.</td></tr>
     <tr><td>Open Food Facts, USDA FoodData Central and FatSecret</td><td>Food databases for search and barcode lookup</td><td>The search words or barcode you look up, sent from our server, not from your phone. They do not receive anything that identifies you. Brand food details from FatSecret stay on your phone; only food IDs and aggregated meal and day totals are stored on our servers.</td></tr>

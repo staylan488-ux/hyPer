@@ -1,5 +1,6 @@
-// hyPer MCP tools: nutrition summary, food search, saved-food/composed-meal
-// creation and editing, food logging/editing/deleting, and body-weight logging.
+// hyPer MCP tools: nutrition summaries and profile, food search, saved-food and
+// composed-meal creation and editing, food logging/editing/deleting, body-weight
+// logging, and reading programs, workouts, activities and weekly set limits.
 // Pure TypeScript with strict input validation and zero Deno or network globals.
 
 import {
@@ -10,6 +11,8 @@ import {
   type FatSecretFoodPayload,
   type HydratedFatSecretServing,
 } from '../_shared/fatsecret.ts';
+import { parseSetRangeNotes } from '../_shared/setRangeNotes.ts';
+import { parseWorkoutNotes } from '../_shared/workoutNotes.ts';
 import type {
   AgentActionRow,
   AgentActionToolName,
@@ -1718,7 +1721,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'get_workout_history',
     title: 'Completed lifting sets',
-    description: 'Logged sets from completed strength workouts, including exercise, weight in pounds, reps and RPE. Up to 366 inclusive days. Pages can split a workout. Follow next_offset until null and group by workout_id.',
+    description: 'Logged sets from completed strength workouts, including exercise, weight in pounds, reps and RPE. When shared, workouts lists each workout on the page once, with its notes and any heart rate, WHOOP strain (0 to 21) and energy; movement_notes are keyed by exercise_id. Up to 366 inclusive days. Pages can split a workout. Follow next_offset until null and group by workout_id.',
     inputSchema: {
       type: 'object', required: ['start_date', 'end_date'],
       properties: { ...rangeFields, offset: offsetField }, additionalProperties: false,
@@ -1741,6 +1744,41 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   },
+  {
+    name: 'get_programs',
+    title: 'Training programs',
+    description: 'Every saved program by name, and one in full: its days in order, with each planned exercise, sets, rep range, notes and superset group. Shows the active program unless program_id names another. In flexible mode no program is active. This is the plan, not what was done.',
+    inputSchema: {
+      type: 'object',
+      properties: { program_id: { type: 'string', format: 'uuid', description: 'An id from programs. Omit for the active program.' } },
+      additionalProperties: false,
+    },
+    annotations: historyHints,
+  },
+  {
+    name: 'get_activity_history',
+    title: 'Runs and other activities',
+    description: 'Runs, sports and other activities, newest first, whether logged by hand, recorded with GPS or imported from WHOOP: times, duration in seconds, distance in metres, heart rate, WHOOP strain (0 to 21), energy in kcal and notes. Lifting workouts are in get_workout_history. Up to 366 inclusive days. Follow next_offset until null.',
+    inputSchema: {
+      type: 'object', required: ['start_date', 'end_date'],
+      properties: { ...rangeFields, offset: offsetField }, additionalProperties: false,
+    },
+    annotations: historyHints,
+  },
+  {
+    name: 'get_weekly_set_limits',
+    title: 'Weekly set limits by muscle',
+    description: 'Weekly set limits saved for each muscle group: maintenance (MV), minimum effective (MEV), target range (MAV) and maximum recoverable (MRV). General starting points kept from an earlier version of hyPer. The app no longer shows or uses them, and some accounts have none.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: historyHints,
+  },
+  {
+    name: 'get_nutrition_profile',
+    title: 'Nutrition profile',
+    description: 'What the calorie and protein targets are worked out from: goal, planned rate of weight change (percent of body weight a week, negative to lose), when the phase started, activity level, and the estimated daily energy expenditure with how sure it is. body holds sex, birth year, height in cm and body fat, and is null unless full weight history is also allowed. Current targets are in get_day_summary.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: historyHints,
+  },
 ];
 
 /* ── Tool implementations ──────────────────────────────────────────────── */
@@ -1750,6 +1788,7 @@ export function toolAllowed(name: string, access: AgentAccess): boolean {
   switch (name) {
     case 'get_day_summary':
     case 'get_nutrition_summary':
+    case 'get_nutrition_profile':
     case 'search_foods': return access.nutrition === 'read' || access.nutrition === 'edit';
     case 'create_food':
     case 'update_food':
@@ -1758,6 +1797,9 @@ export function toolAllowed(name: string, access: AgentAccess): boolean {
     case 'delete_food_log': return access.nutrition === 'edit';
     case 'get_weight_history': return ['read', 'edit', 'recent', 'recent_log'].includes(access.weight);
     case 'log_body_weight': return access.weight === 'edit' || access.weight === 'recent_log';
+    case 'get_programs':
+    case 'get_activity_history':
+    case 'get_weekly_set_limits':
     case 'get_workout_history': return access.workouts === 'read' || access.workouts === 'edit';
     case 'update_workout_set': return access.workouts === 'edit';
     default: return false;
@@ -1823,9 +1865,67 @@ async function runWorkoutHistory(raw: unknown, ctx: ToolContext) {
   const { start, end } = dateRange(args);
   const offset = pageOffset(args.offset);
   const rows = await ctx.repo.getWorkoutSets(start, end, offset);
-  return okResult(`${Math.min(rows.length, 100)} logged sets on this page. Lifting weights are in pounds.`, {
-    start_date: start, end_date: end, sets: rows.slice(0, 100), next_offset: rows.length > 100 ? offset + 100 : null,
+  const sets = rows.slice(0, 100);
+  const workoutIds = [...new Set(sets.map((set) => String(set.workout_id)))];
+  const details = workoutIds.length ? await ctx.repo.getWorkoutDetails(workoutIds) : [];
+  const workouts = details?.map(({ notes, ...workout }) => {
+    const { movementNotes, legacyNote } = parseWorkoutNotes(notes);
+    return { ...workout, note: legacyNote, movement_notes: movementNotes };
   });
+  return okResult(`${sets.length} logged sets on this page. Lifting weights are in pounds.`, {
+    start_date: start, end_date: end, sets, ...(workouts ? { workouts } : {}),
+    next_offset: rows.length > 100 ? offset + 100 : null,
+  });
+}
+
+/** The database answers null for a connection that may not read an area, never for one with nothing saved. */
+function shared<T>(answer: T | null): T {
+  if (answer === null) {
+    throw new ToolValidationError('This assistant was connected before hyPer shared this. To allow it, the user can disconnect it in hyPer under You → Connections, then connect it again.');
+  }
+  return answer;
+}
+
+async function runPrograms(raw: unknown, ctx: ToolContext) {
+  const { program_id } = asRecord(raw);
+  const programId = program_id === undefined ? null : parseUuidArg(program_id, 'program_id');
+  const { workout_mode, programs, program } = shared(await ctx.repo.getPrograms(programId));
+  if (programId && !program) throw new ToolValidationError('No program has that id. Use one from programs.');
+  const days = program?.days.map((day) => ({
+    ...day,
+    exercises: day.exercises.map(({ target_sets, notes, ...exercise }) => {
+      const range = parseSetRangeNotes(notes, target_sets);
+      return {
+        ...exercise, target_sets: range.targetSets, target_sets_min: range.minSets, target_sets_max: range.maxSets,
+        notes: range.baseNotes,
+      };
+    }),
+  }));
+  const summary = program ? `${program.name}: ${program.days.length} days.`
+    : workout_mode === 'flexible' ? 'Flexible mode: no program is active.' : 'No program is active.';
+  return okResult(`${summary} ${programs.length} saved.`, {
+    workout_mode, programs, program: program && { ...program, days },
+  });
+}
+
+async function runActivityHistory(raw: unknown, ctx: ToolContext) {
+  const args = asRecord(raw);
+  const { start, end } = dateRange(args);
+  const offset = pageOffset(args.offset);
+  const rows = shared(await ctx.repo.getActivities(start, end, offset));
+  return okResult(`${Math.min(rows.length, 100)} activities on this page, newest first.`, {
+    start_date: start, end_date: end, activities: rows.slice(0, 100), next_offset: rows.length > 100 ? offset + 100 : null,
+  });
+}
+
+async function runWeeklySetLimits(_raw: unknown, ctx: ToolContext) {
+  const limits = shared(await ctx.repo.getSetLimits());
+  return okResult(limits.length ? `Weekly set limits for ${limits.length} muscle groups.` : 'No weekly set limits are saved.', { limits });
+}
+
+async function runNutritionProfile(_raw: unknown, ctx: ToolContext) {
+  const { profile } = shared(await ctx.repo.getFullNutritionProfile());
+  return okResult(profile ? 'Nutrition profile.' : 'No nutrition profile is set up in hyPer.', { profile });
 }
 
 async function runUpdateWorkoutSet(raw: unknown, ctx: ToolContext) {
@@ -3053,6 +3153,10 @@ const TOOL_HANDLERS: Record<string, (rawArgs: unknown, ctx: ToolContext) => Prom
   get_nutrition_summary: runNutritionSummary,
   get_weight_history: runWeightHistory,
   get_workout_history: runWorkoutHistory,
+  get_programs: runPrograms,
+  get_activity_history: runActivityHistory,
+  get_weekly_set_limits: runWeeklySetLimits,
+  get_nutrition_profile: runNutritionProfile,
   update_workout_set: runUpdateWorkoutSet,
   get_day_summary: runGetDaySummary,
   search_foods: runSearchFoods,
