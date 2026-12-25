@@ -22,7 +22,7 @@ import { introPlayed } from '~/lib/brand';
 import { startCrashReporting } from '~/lib/crashReporting';
 import { followReminderTaps } from '~/lib/fuelReminder';
 import { endFoodAnalysisActivity } from '~/lib/foodAnalysisActivity';
-import { installLaunchCache } from '~/lib/launchCache';
+import { canOpenOnCopy, installLaunchCache } from '~/lib/launchCache';
 import { backendOf } from '~/lib/launchSnapshot';
 import { launchWaiting, takeNativeLaunch, useLaunchActions } from '~/lib/launch';
 import { pendingLaunchLink } from '~/lib/launchLink';
@@ -61,8 +61,9 @@ endFoodAnalysisActivity();
 // A tap on the Fuel reminder, or its Snap a meal button, becomes the same press
 // the moment it lands, at launch or later (lib/fuelReminder.ts).
 followReminderTaps();
-// Otherwise restore the saved session (Keychain) and follow auth changes.
-if (!isPreviewActive()) void useAuthStore.getState().initialize();
+// Otherwise restore the saved session (Keychain) and follow auth changes. One
+// that must be refreshed first opens the app on the phone's copy meanwhile.
+if (!isPreviewActive()) void useAuthStore.getState().initialize({ canOpenEarly: canOpenOnCopy });
 // The server's switches: food analysis on or off, and the oldest build allowed.
 followAppConfig();
 // The early features (WHOOP, the Mac worker) follow the account's answer.

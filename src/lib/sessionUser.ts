@@ -1,3 +1,6 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
+
+import { userAwaitingRefresh } from '@/lib/storedSession';
 import { supabase } from '@/lib/supabase';
 
 /**
@@ -6,15 +9,19 @@ import { supabase } from '@/lib/supabase';
  *
  * Unlike auth.getUser() this makes no request to Supabase Auth unless the
  * access token needs a refresh, which the query would trigger regardless.
- * An expired session whose refresh fails comes back null, so callers keep
- * their signed-out early return. Never substitute the auth store's user id:
- * it outlives such a session, and a query sent with the anon key would get
- * empty RLS results (clearing an active workout, for example).
+ *
+ * Null means nobody is signed in. An expired sign-in that could not be
+ * refreshed for lack of a connection still answers with its person: the
+ * request then fails as any other does offline (timedFetch refuses one without
+ * a sign-in), so a caller reports a failure instead of an empty account. Never
+ * substitute the auth store's user id: it can outlive the saved sign-in.
  *
  * Keep auth.getUser() where server-validated identity or user metadata
  * matters (account-changed checks, user_metadata or email reads).
  */
 export async function getSessionUserId(): Promise<string | null> {
-  const { data } = await supabase.auth.getSession();
-  return data.session?.user.id ?? null;
+  const { data, error } = await supabase.auth.getSession();
+  if (data.session) return data.session.user.id;
+  if (!error || !isAuthRetryableFetchError(error)) return null;
+  return (await userAwaitingRefresh())?.id ?? null;
 }

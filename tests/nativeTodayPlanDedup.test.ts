@@ -469,6 +469,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
   const resetWeekMuscles = vi.fn();
   const resetNutritionRange = vi.fn();
   const useTargetEditSync = vi.fn();
+  const useReloadOnReconnect = vi.fn();
   const keepAwakeCalls: boolean[] = [];
 
   let nativeTabsRenders = 0;
@@ -488,6 +489,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
     resetWeekMuscles.mockReset();
     resetNutritionRange.mockReset();
     useTargetEditSync.mockReset();
+    useReloadOnReconnect.mockReset();
     segmentsStore.setState({ segments: ['(tabs)', 'today'] });
     appStore.setState({ currentWorkout: null });
     authStore.setState({ user: { id: 'user-1' } });
@@ -542,6 +544,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
         '~/lib/history': { resetHistory: noop },
         '~/lib/launch': { useLaunchActionRunner: noop },
         '~/lib/notes': { useNotesStore: dummyStore },
+        '~/lib/reconnect': { useReloadOnReconnect },
         '~/lib/records': { resetLiftsSummary: noop, usePriorRecordsLookup: noop, usePriorRecordsStore: dummyStore },
         '~/lib/resumeSets': { useResumeKeptSets: noop },
         '~/lib/rest': { useRestFinish: noop, useRestLifecycle: noop, useRestPreferences: noop, useRestStore: restStore },
@@ -595,6 +598,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
     });
     expect(nativeTabsRenders).toBe(1);
     expect(lastAccessoryMounted).toBe(false);
+    expect(useReloadOnReconnect).toHaveBeenCalled();
 
     // 1. Logging food (re-renders WidgetSnapshotSync) does not touch NativeTabs.
     await act(async () => {

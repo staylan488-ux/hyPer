@@ -95,6 +95,19 @@ function readAll(): Partial<Record<Part, Envelope>> {
   return copies;
 }
 
+/**
+ * Whether the copy can fill the app for this account: its program and the
+ * day's food. Without them a launch waits for the sign-in, as one with no copy does.
+ */
+export function canOpenOnCopy(userId: string): boolean {
+  try {
+    const plan = pending && planLaunchRestore(pending, userId, clock());
+    return Boolean(plan && !plan.foreign && plan.program && plan.fuel);
+  } catch {
+    return false;
+  }
+}
+
 function onAuth(state: AuthSnapshot, prev: AuthSnapshot) {
   try {
     const next = state.user?.id ?? null;

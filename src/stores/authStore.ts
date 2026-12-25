@@ -4,6 +4,7 @@ import { getAuthRedirectTo, signInWithOAuthProvider } from '@/lib/nativeAuth';
 import { hydratePhotoWorkerSettings } from '@/lib/photoAnalysis';
 import { invalidateExerciseLibrary } from '@/lib/exerciseLibrary';
 import { fetchAccountAccess, type BetaAccess } from '@/lib/betaAccess';
+import { forgetStoredSession, userAwaitingRefresh } from '@/lib/storedSession';
 import { supabase } from '@/lib/supabase';
 import { resetAppData } from '@/stores/appStore';
 
@@ -77,7 +78,8 @@ interface AuthState {
   initialized: boolean;
   /** Offline cold start with a stored session whose access token expired:
    * the refresh token is intact, so wait for the connection instead of
-   * presenting sign-in. Ends on SIGNED_OUT or any event with a session. */
+   * presenting sign-in. With a user the app is open on the phone's copy.
+   * Ends on SIGNED_OUT or any event with a session. */
   reconnecting: boolean;
   /** Signed in by a password reset link: the app asks for a new password
    * before anything else. Ends when one is saved, the person skips it, or
@@ -108,7 +110,10 @@ interface AuthState {
   deleteAccount: () => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   fetchProfile: () => Promise<void>;
-  initialize: () => Promise<void>;
+  /** Restores the saved sign-in at launch. An expired one is refreshed over
+   * the network first; when `canOpenEarly` says the phone holds a copy of that
+   * account's screens, the app opens on it while the refresh runs. */
+  initialize: (options?: { canOpenEarly?: (userId: string) => boolean }) => Promise<void>;
 }
 
 /**
@@ -136,10 +141,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   betaAccess: 'unknown',
   earlyAccess: false,
 
-  initialize: async () => {
-    const { data: { session }, error } = await supabase.auth.getSession();
-    
-    if (session) {
+  initialize: async ({ canOpenEarly } = {}) => {
+    const restoring = supabase.auth.getSession();
+    let restored = false;
+    if (canOpenEarly) {
+      void userAwaitingRefresh().then((user) => {
+        if (!user || restored || get().user || isUnverifiedEmailUser(user) || !canOpenEarly(user.id)) return;
+        set({ user, loading: false, initialized: true, earlyAccess: storedEarlyAccess(user.id) });
+      });
+    }
+    const { data: { session }, error } = await restoring;
+    restored = true;
+
+    if (get().initialized && !get().user) {
+      // opened early, then signed out while the refresh ran: nothing to restore
+    } else if (session) {
       set({ session, user: session.user, loading: false, initialized: true, earlyAccess: storedEarlyAccess(session.user.id) });
       get().fetchProfile();
       void get().checkBetaAccess();
@@ -154,17 +170,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ loading: false, initialized: true });
     }
 
+    // The first event, INITIAL_SESSION, says what the phone holds now. After a
+    // refused refresh that is nothing, which signs out an app that opened early.
     supabase.auth.onAuthStateChange(async (event, session) => {
       // while reconnecting, the INITIAL_SESSION that follows the failed
       // restore carries no session; it is not a sign-out
       if (!session && event !== 'SIGNED_OUT' && get().reconnecting) return;
-      if (get().reconnecting) set({ reconnecting: false });
 
       // compare user ids, never event names: TOKEN_REFRESHED and the SIGNED_IN
       // on every foreground resume keep the same id and the active workout
       const prevId = get().user?.id;
       const nextId = session?.user?.id ?? null;
-      set({ session, user: session?.user ?? null });
+      set({ session, user: session?.user ?? null, reconnecting: false });
       if (prevId && prevId !== nextId) resetAppData();
       if (prevId !== nextId) set({ betaAccess: 'unknown', earlyAccess: storedEarlyAccess(nextId) });
       // A reset link's code was exchanged for a session: ask for the new
@@ -396,7 +413,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async () => {
-    await supabase.auth.signOut();
+    // Open on a sign-in still waiting to be refreshed: the server can't be told
+    // yet, and asking would hold the sign-out until the refresh gives up.
+    const waiting = Boolean(get().user) && !get().session;
+    const { error } = waiting ? { error: null } : await supabase.auth.signOut();
+    if (waiting || error) await forgetStoredSession();
     invalidateExerciseLibrary();
     resetAppData();
     set({ user: null, session: null, profile: null, reconnecting: false, passwordRecovery: false, betaAccess: 'unknown', earlyAccess: false });

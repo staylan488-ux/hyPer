@@ -51,6 +51,18 @@ export const useWorkoutsRevision = create<{ revision: number; bump: () => void }
 }));
 
 /**
+ * Re-learns expenditure at most weekly, after the screens are up, and only from
+ * this launch's own profile and target reads, never from the phone's copy.
+ */
+export function relearnTargets() {
+  const app = useAppStore.getState();
+  const owner = app.nutritionProfile?.user_id;
+  if (owner && app.nutritionProfileLoadedForUserId === owner && app.macroTargetLoadedForUserId === owner) {
+    void app.refreshAdaptiveTargets();
+  }
+}
+
+/**
  * Loads the signed-in account into the shared stores: program, live workout,
  * targets, weekly volume, workout mode, nutrition profile and today's food.
  * The shared useTodayRefresh runs it again when the app returns on a new day
@@ -60,19 +72,21 @@ export const useWorkoutsRevision = create<{ revision: number; bump: () => void }
 export function useAccountData() {
   const load = useCallback(async (day: string) => {
     await loadAccount(day);
-    // Re-learn expenditure at most weekly, after the screens are up, and only from
-    // this launch's own profile and target reads, never from the phone's copy.
-    const app = useAppStore.getState();
-    const owner = app.nutritionProfile?.user_id;
-    if (owner && app.nutritionProfileLoadedForUserId === owner && app.macroTargetLoadedForUserId === owner) {
-      void app.refreshAdaptiveTargets();
-    }
+    relearnTargets();
     return day;
   }, []);
   const { dayKey, refreshedAt, loading } = useTodayRefresh(load, noNewDayWork);
   useEffect(() => {
     useAccountDay.setState({ dayKey, refreshedAt, loading });
   }, [dayKey, refreshedAt, loading]);
+}
+
+/** The account load again, fresh, then the screens re-read the day. `also` runs alongside. */
+export async function reloadAccount(also?: () => Promise<unknown>): Promise<void> {
+  const day = todayKey(new Date());
+  await Promise.all([loadAccount(day, true), also?.()]);
+  useWorkoutsRevision.getState().bump();
+  useAccountDay.setState({ dayKey: day, refreshedAt: Date.now() });
 }
 
 /**
@@ -85,10 +99,7 @@ export function useAccountRefresh(also?: () => Promise<unknown>) {
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const day = todayKey(new Date());
-      await Promise.all([loadAccount(day, true), also?.()]);
-      useWorkoutsRevision.getState().bump();
-      useAccountDay.setState({ dayKey: day, refreshedAt: Date.now() });
+      await reloadAccount(also);
     } catch (error) {
       console.error('Refresh failed:', error);
     } finally {
