@@ -133,7 +133,7 @@ describe('serving interpretation transport', () => {
     vi.stubGlobal('fetch', fetcher);
     for (const [text, servings] of [
       ['1,5 cups', 1.5], ['0,25 cups', 0.25], ['.5 cup', 0.5], ['1½ cups', 1.5],
-      ['2 ¼ cups', 2.25], ['I had 1,5 servings', 1.5], ['125,5 cal', 0.896],
+      ['2 ¼ cups', 2.25], ['I had 1,5 servings', 1.5], ['125,5 cal', 0.896], ['1,200.5 cal', 8.575],
     ] as const) {
       expect(servingNeedsAi(oats, text)).toBe(false);
       expect(await interpretFoodServing(oats, text, token)).toMatchObject({ status: 'resolved', servings });

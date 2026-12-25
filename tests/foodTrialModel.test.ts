@@ -354,6 +354,19 @@ describe('Gemini + independent web food pipeline', () => {
       expect(result.items.map(i => i.quantity)).toEqual([6, 3]);
     });
 
+    it('keeps both estimates without buying a second search if their shared search fails', async () => {
+      const products = [plan.products[0], plan.products[0]];
+      const estimates = products.map((_, productIndex) => ({ ...item, productIndex, evidence: 'estimate', labelSupport: { origin: 'none' } }));
+      const fetcher = vi.fn().mockResolvedValueOnce(json(envelope({ ...plan, products })))
+        .mockRejectedValueOnce(new TypeError('offline'))
+        .mockResolvedValueOnce(json(envelope(meal(estimates))));
+      vi.stubGlobal('fetch', fetcher);
+      const result = await analyzeMeal(input, 'g', 't');
+      expect(result.usage.webResearch).toMatchObject({ searchRequests: 1, complete: false, reportedCredits: null, estimatedCredits: 1 });
+      expect(result.items.map(i => i.evidence)).toEqual(['estimate', 'estimate']);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    });
+
     it('searches both products at once and keeps their order', async () => {
       let resolveFirst!: (response: Response) => void;
       const fetcher = vi.fn().mockResolvedValueOnce(json(envelope(twoPlan)))
