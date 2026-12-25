@@ -15,6 +15,9 @@ through [native/fastlane](../../../../native/fastlane/Fastfile).
 - [check-release.sh](../../../../native/scripts/check-release.sh) refuses an
   archive with wrong bundle IDs, mismatched versions, no production host or a
   local test backend.
+- Xcode keeps what it compiled in `~/.hyper-ship/xcode-cache` (about 1.7 GB, 4 GB
+  at most) and the next ship reuses it. It only starts with 8 GB free. If a build
+  ever looks wrong, ask the owner to delete that folder; the next ship makes it again.
 - Each run's output is in `~/.hyper-ship/logs/`. Its settings live outside the
   repository; check that they exist without printing values.
 - If an upload's status is uncertain, look at the existing submission before

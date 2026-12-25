@@ -50,8 +50,12 @@ platform :ios do
     # release identity while checking that the workspace is ready for archiving.
     sh("'#{native}/scripts/prepare-release.sh' '#{next_build}' '#{next_version}'")
 
+    # Reuse what earlier ships compiled, unless the disk is too full to keep it.
+    compile_cache = sh("'#{native}/scripts/compile-cache.sh' 2>/dev/null").strip
+
     build_app(
       workspace: "#{native}/ios/hyPerNative.xcworkspace",
+      xcconfig: compile_cache.empty? ? nil : compile_cache,
       scheme: "hyPerNative",
       configuration: "Release",
       export_method: "app-store",

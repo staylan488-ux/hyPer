@@ -1,0 +1,10 @@
+// Xcode keeps what it compiles for a ship and reuses each part while its source,
+// its settings and Xcode itself are the same. Passed to the archive by the
+// Fastfile, through scripts/compile-cache.sh.
+COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES
+// Outside the build clone, whose build folder every ship throws away.
+COMPILATION_CACHE_CAS_PATH = $(HOME)/.hyper-ship/xcode-cache
+// One ship's worth is about 1.7 GB. Xcode starts a new generation at half the
+// limit and drops the one before last, so less than 4 GB would keep two copies.
+COMPILATION_CACHE_LIMIT_SIZE = 4G
