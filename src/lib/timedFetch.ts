@@ -1,3 +1,4 @@
+import { lacksSignIn } from '@/lib/missingSignIn';
 import { passOnMark, twoLanes } from '@/lib/twoLanes';
 
 // Default deadline for Supabase database and auth requests. Without one a
@@ -88,6 +89,7 @@ async function sendWithDeadline(send: typeof fetch, input: RequestInfo | URL, in
   // The SDK may reach fetch only after a long session lookup. Do not send a
   // write whose save attempt was already cancelled while it waited there.
   if (callerSignal?.aborted) throw callerSignal.reason ?? new DOMException('Request aborted', 'AbortError');
+  if (lacksSignIn(input, init)) throw new TypeError('Network request failed: the sign-in is not refreshed yet');
 
   const controller = new AbortController();
   passOnMark(callerSignal, controller.signal);

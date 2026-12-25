@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { act, createElement, useEffect, useRef, type PropsWithChildren } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
 import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
+import { noSignInMessage } from '@/lib/sessionUser';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
@@ -46,6 +48,7 @@ const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnT
   '@/lib/healthWeights': { getBodyWeightHistorySince },
   '@/lib/nutritionCoach': { buildCoachContext, coachSource: () => 'gemini', coachTrendKgPerWeek: () => null, requestTargetSuggestion: suggest },
   '@/lib/photoAnalysis': { COACH_GOALS_KEY: 'coach-goals' },
+  '@/lib/sessionUser': { noSignInMessage },
   '@/lib/supabase': { supabase: { auth: { getSession } } },
   '@/lib/weightTrend': { buildWeightTrend: () => null },
   '@/stores/appStore': { useAppStore: app },
@@ -149,6 +152,13 @@ describe('Suggest targets', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Your session expired. Sign out and back in.');
     expect(announce).toHaveBeenCalledTimes(1);
     expect(announce).toHaveBeenCalledWith('Your session expired. Sign out and back in.');
+  });
+
+  it('blames the connection, not the sign-in, when an expired one could not be refreshed offline', async () => {
+    getSession.mockResolvedValue({ data: { session: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) });
+    await act(async () => { root.render(createElement(TargetsCoachSheet)); });
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Couldn’t reach hyPer. Check your connection and try again.');
   });
 
   it('aborts without calling the coach if the account switches while weight history loads', async () => {

@@ -22,6 +22,7 @@ import { useHealthCarryOver } from '~/lib/healthCarryOver';
 import { resetHistory } from '~/lib/history';
 import { useLaunchActionRunner } from '~/lib/launch';
 import { useNotesStore } from '~/lib/notes';
+import { useReloadOnReconnect } from '~/lib/reconnect';
 import { resetLiftsSummary, usePriorRecordsLookup, usePriorRecordsStore } from '~/lib/records';
 import { useResumeKeptSets } from '~/lib/resumeSets';
 import { useRestFinish, useRestLifecycle, useRestPreferences, useRestStore } from '~/lib/rest';
@@ -213,6 +214,7 @@ function RestEffects() {
 /** Account load, reminders, quick actions, WHOOP/Health sync and sign-out cleanup. */
 function AccountSyncEffects() {
   useAccountData();
+  useReloadOnReconnect();
   // The optional fuel reminder (You) follows today's food and targets.
   useFuelReminder();
   // Unsaved target changes kept on the phone restore at launch and retry when the app returns.

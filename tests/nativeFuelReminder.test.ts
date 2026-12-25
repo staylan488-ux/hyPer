@@ -723,6 +723,7 @@ describe('confirmed food writes with a failed refresh', () => {
       '@/lib/pendingEntryId': pending,
       '@/lib/savedEntry': {},
       '@/lib/saveNutritionEntry': { ...entry, persistNutritionEntry: persist },
+      '@/lib/sessionUser': {},
       '@/lib/supabase': {},
       '@/stores/authStore': { useAuthStore: auth },
       './fuel': real,

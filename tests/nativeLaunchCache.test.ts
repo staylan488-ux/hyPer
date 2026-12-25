@@ -375,6 +375,42 @@ describe('keeping accounts and builds apart', () => {
     expect(modules.fuel.getState().todayTotals.calories).toBe(860);
   });
 
+  it('can open the app before the sign-in is refreshed, only for its own account and day’s food', async () => {
+    const asked = async (storage: SpyStorage, userId = USER) => {
+      const modules = await load();
+      install(modules, storage);
+      return modules.cache.canOpenOnCopy(userId);
+    };
+    expect(await asked(savedCopy())).toBe(true);
+    expect(await asked(savedCopy(), 'user-2')).toBe(false);
+    expect(await asked(savedCopy({ target: 'user-2' }))).toBe(false);
+    expect(await asked(spyStorage())).toBe(false);
+    for (const part of ['program', 'today']) {
+      const storage = savedCopy();
+      storage.values.delete(`hyper-launch:${part}`);
+      expect(await asked(storage)).toBe(false);
+    }
+    // Installed for no backend, or after the copy was used.
+    const modules = await load();
+    expect(modules.cache.canOpenOnCopy(USER)).toBe(false);
+  });
+
+  it('fills the app opened early, keeps it through the refresh, and lets go when the sign-in is refused', async () => {
+    const modules = await load();
+    const storage = savedCopy();
+    install(modules, storage);
+    // authStore opening early: the person, before any session.
+    modules.auth.setState({ user: { id: USER } as never, loading: false, initialized: true });
+    expect(modules.app.getState().splits).toEqual([ppl]);
+    expect(modules.fuel.getState().todayTotals.calories).toBe(860);
+    modules.auth.setState({ reconnecting: true });
+    modules.auth.setState({ reconnecting: false, user: { id: USER } as never });
+    expect(modules.app.getState().splits).toEqual([ppl]);
+    expect(storage.values.size).toBe(KEYS.length);
+    modules.auth.setState({ user: null });
+    expect(storage.values.size).toBe(0);
+  });
+
   it('does not restore over a read that landed while offline', async () => {
     const modules = await load();
     const storage = savedCopy();

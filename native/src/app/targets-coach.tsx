@@ -12,6 +12,7 @@ import {
   type CoachRecommendation,
 } from '@/lib/nutritionCoach';
 import { COACH_GOALS_KEY } from '@/lib/photoAnalysis';
+import { noSignInMessage } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { buildWeightTrend } from '@/lib/weightTrend';
 import { useAppStore } from '@/stores/appStore';
@@ -97,13 +98,13 @@ export default function TargetsCoachSheet() {
         haptics.success();
         return;
       }
-      const { data } = await supabase.auth.getSession();
+      const { data, error: signInError } = await supabase.auth.getSession();
       const accessToken = data.session?.access_token;
       const userId = data.session?.user?.id;
       if (!isCurrent()) return;
       const signedInId = useAuthStore.getState().user?.id;
       if (!accessToken || !userId || (signedInId && signedInId !== userId)) {
-        throw new Error('Your session expired. Sign out and back in.');
+        throw new Error(noSignInMessage(signInError, 'Your session expired. Sign out and back in.'));
       }
       const sameAccount = () => {
         const activeId = useAuthStore.getState().user?.id;

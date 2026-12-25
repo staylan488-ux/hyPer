@@ -88,6 +88,7 @@ const { saveFoodEntry } = loadNativeModule<typeof import('../native/src/lib/food
   '@/lib/pendingEntryId': pendingIds,
   '@/lib/savedEntry': savedEntries,
   '@/lib/saveNutritionEntry': entries,
+  '@/lib/sessionUser': {},
   '@/lib/supabase': { supabase },
   '@/stores/authStore': { useAuthStore },
   './fuel': fuel,
