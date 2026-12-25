@@ -163,6 +163,14 @@ export function buildPastSetUpdate(
   };
 }
 
+/** A saved set in its workout: added, or changed where it stands. */
+export const withPastSet = (row: WorkoutSet, changes: Partial<WorkoutSet>) => (workout: HistoryWorkout): HistoryWorkout => ({
+  ...workout,
+  sets: workout.sets.some((set) => set.id === row.id)
+    ? workout.sets.map((set) => (set.id === row.id ? { ...set, ...changes } : set))
+    : [...workout.sets, { ...row, ...changes }],
+});
+
 type EmbeddedHistoryRow = Workout & {
   split_day?: { day_name?: string | null } | Array<{ day_name?: string | null }> | null;
   workout_day_plans?: { day_label?: string | null } | Array<{ day_label?: string | null }> | null;

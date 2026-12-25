@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Keyboard, ScrollView, View } from 'react-native';
 
-import { buildPastSetUpdate } from '@/lib/historyMonth';
+import { buildPastSetUpdate, withPastSet } from '@/lib/historyMonth';
 import { useAppStore } from '@/stores/appStore';
 import type { WorkoutSet } from '@/types';
 import { BlancText } from '~/components/BlancText';
@@ -83,12 +83,16 @@ export default function PastSetSheet() {
       const latest = useHistoryStore.getState().workouts.find((entry) => entry.id === workout.id) ?? workout;
       const existing = set ?? created.current;
       const log = buildPastSetUpdate(existing, values, latest);
-      if (existing) return useAppStore.getState().updateSet(existing.id, log);
+      if (existing) {
+        await useAppStore.getState().updateSet(existing.id, log);
+        return withPastSet(existing, log);
+      }
       created.current = await useAppStore.getState().addSetToWorkout(workout.id, movement.exercise_id, log);
       if (!created.current) throw new Error('Could not add that set.');
       // A simultaneous add for this movement can return the same blank
       // row to both callers. Finish recording it before acknowledging it.
-      if (log.completed && !created.current.completed) return useAppStore.getState().updateSet(created.current.id, log);
+      if (log.completed && !created.current.completed) await useAppStore.getState().updateSet(created.current.id, log);
+      return withPastSet(created.current, log);
     });
     if (ok) {
       haptics.success();

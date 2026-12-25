@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
 import * as decimalText from '@/lib/decimalText';
-import { buildPastSetUpdate } from '@/lib/historyMonth';
+import { buildPastSetUpdate, withPastSet } from '@/lib/historyMonth';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
@@ -32,6 +32,8 @@ let effort: string;
 let root: Root;
 let host: HTMLDivElement;
 let refreshed: boolean;
+/** The workout as the last save asked History to show it. */
+let shown: { sets: { id: string; reps: number | null; completed: boolean }[] };
 
 async function open(edit = false, bodyweight = false, completed = true) {
   const past = {
@@ -46,7 +48,7 @@ async function open(edit = false, bodyweight = false, completed = true) {
     '~/lib/adaptive': { adaptive: false },
     'expo-router': { useLocalSearchParams: () => ({ workout: 'past', ...(edit ? { set: 'first' } : { exercise: 'bench', number: '2' }) }) },
     'react-native': { Keyboard: { dismiss: vi.fn() }, View: Wrap, ScrollView: Wrap },
-    '@/lib/historyMonth': { buildPastSetUpdate },
+    '@/lib/historyMonth': { buildPastSetUpdate, withPastSet },
     '@/stores/appStore': { useAppStore: create(() => ({ addSetToWorkout: insert, updateSet: update })) },
     '~/components/BlancText': { BlancText: Wrap },
     '~/components/Capsule': { Capsule: (props: typeof button) => { button = props; return null; } },
@@ -59,7 +61,10 @@ async function open(edit = false, bodyweight = false, completed = true) {
     '~/lib/haptics': { haptics: { success: vi.fn(), error: vi.fn() } },
     '~/lib/history': {
       useHistoryStore: create(() => ({ workouts: [past] })),
-      editPastWorkout: async (_id: string, write: () => Promise<void>) => { await write(); return refreshed; },
+      editPastWorkout: async (_id: string, write: () => Promise<(workout: typeof past) => typeof shown>) => {
+        shown = (await write())(past);
+        return refreshed;
+      },
     },
     '~/lib/leaveGuard': { useLeaveGuard: () => leave },
     '~/lib/setEntry': setEntry,
@@ -89,6 +94,7 @@ it('offers the last figures without effort, writing only when a complete set is 
   await act(async () => fields.Reps.onChangeText('7'));
   await act(async () => button.onPress());
   expect(insert).toHaveBeenCalledWith('past', 'bench', { weight: 100, reps: 7, rpe: null, completed: true, completed_at: workout.completed_at });
+  expect(shown.sets).toMatchObject([{ id: 'first', reps: 8 }, { id: 'added', reps: 7, completed: true }]);
   expect(leave).toHaveBeenCalledOnce();
 });
 

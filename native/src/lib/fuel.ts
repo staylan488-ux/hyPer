@@ -447,13 +447,19 @@ export const useFuelStore = create<FuelState>((set, get) => {
     }),
 
     moveEntryToYesterday: async (id) => {
-      const log = get().logs.find((candidate) => candidate.id === id);
-      if (!log || !(await moveEntryToPreviousDay(log).catch(() => null))) return false;
-      await get().refreshAfterWrite();
+      const find = () => get().logs.find((candidate) => candidate.id === id);
+      const log = find();
+      const moved = log && await moveEntryToPreviousDay(log).catch(() => null);
+      if (!moved) return false;
+      const read = get().refreshAfterWrite();
+      get().showSaved({ ...log, ...find(), ...moved }, true);
+      // Still on its old day here: the read moves it.
+      if (find()?.date === log.date) await read;
       return true;
     },
 
     copyToToday: async (entries, group) => {
+      const isCurrent = captureAccountScope();
       const copied = entries.filter((log) => log.food);
       const userId = await getSessionUserId();
       if (!userId || copied.length === 0) return false;
@@ -467,17 +473,25 @@ export const useFuelStore = create<FuelState>((set, get) => {
       const retryKey = `${key}:${target?.id ?? ''}:${copied.map((log) => log.id).join(',')}`;
       const ids = copyIds.get(retryKey) ?? copied.map(() => crypto.randomUUID());
       copyIds.set(retryKey, ids);
-      let saved = await saveRepeatedEntries(userId, buildRepeatedEntries(copied, key, target), ids).catch(() => ({ ok: false as const, code: null }));
+      let rows = buildRepeatedEntries(copied, key, target);
+      let saved = await saveRepeatedEntries(userId, rows, ids).catch(() => ({ ok: false as const, code: null }));
       // Today's meal was deleted on another device: log the copy Unassigned, as a single entry does.
       if (!saved.ok && saved.code === '23503' && target) {
-        saved = await saveRepeatedEntries(userId, buildRepeatedEntries(copied, key, null), ids).catch(() => ({ ok: false as const, code: null }));
+        rows = buildRepeatedEntries(copied, key, null);
+        saved = await saveRepeatedEntries(userId, rows, ids).catch(() => ({ ok: false as const, code: null }));
       }
       if (!saved.ok) return false;
       // Counted before today shows, or a month kept from before the copy would show without it.
       edits += 1;
       copyIds.delete(retryKey);
+      if (!isCurrent()) return true;
       get().select(key);
-      await get().refreshAfterWrite();
+      const read = get().refreshAfterWrite();
+      rows.forEach((row, index) => get().showSaved({
+        ...row, source: row.source as FoodLog['source'], id: ids[index], user_id: userId, food: copied[index].food,
+      }));
+      // Today's month is not on screen yet: the read brings them.
+      if (!ids.every((id) => get().logs.some((log) => log.id === id))) await read;
       return true;
     },
 

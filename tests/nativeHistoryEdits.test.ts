@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
 import { runWorkoutEdit } from '@/lib/workoutEdit';
 import * as workoutNotes from '@/lib/workoutNotes';
-import { moveHistoryMovement, orderHistoryMovements, type HistoryWorkout } from '@/lib/historyMonth';
+import { moveHistoryMovement, orderHistoryMovements, withPastSet, type HistoryWorkout } from '@/lib/historyMonth';
 import type { StoreApi, UseBoundStore } from 'zustand';
 import type { ActivitySession, WorkoutDayPlan, WorkoutSet } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
@@ -36,11 +36,14 @@ type History = {
   showWorkoutInHistory: (workoutId: string, date: Date) => void;
   followToday: (now?: Date) => boolean;
   loadPlan: (workoutId: string) => Promise<void>;
-  editPastWorkout: (workoutId: string, mutate: () => Promise<void>) => Promise<boolean>;
+  editPastWorkout: (workoutId: string, mutate: () => Promise<((workout: HistoryWorkout) => HistoryWorkout) | void>) => Promise<boolean>;
   savePastNote: (workoutId: string, exerciseId: string, text: string) => Promise<boolean>;
+  removePastMovement: (workoutId: string, exerciseId: string) => Promise<boolean>;
+  removePastSet: (workoutId: string, exerciseId: string, setId: string) => Promise<boolean>;
   movePastMovement: (workoutId: string, exerciseId: string, direction: -1 | 1) => Promise<void>;
   deletePastWorkout: (workoutId: string) => Promise<boolean>;
   attachStats: (workout: HistoryWorkout, activity: ActivitySession) => Promise<boolean>;
+  detachStats: (workout: HistoryWorkout) => Promise<boolean>;
   mergeActivities: (chosen: ActivitySession[]) => Promise<boolean>;
   loadHistoryBests: (workouts: readonly HistoryWorkout[]) => Promise<void>;
   lookAtHistoryDay: (day: string) => void;
@@ -98,6 +101,11 @@ const store = {
   deleteWorkout: vi.fn(async (id: string) => { server.workouts.delete(id); }),
   mergeActivitySessions: vi.fn(async (): Promise<ActivitySession | null> => null),
   attachWhoopToWorkout: vi.fn(async (): Promise<HistoryWorkout> => { throw new Error('Could not finish attaching the WHOOP stats. Try again.'); }),
+  detachWhoopFromWorkout: vi.fn(async (row: HistoryWorkout) => {
+    const cleared = { ...server.workouts.get(row.id)!, whoop_session_id: null } as HistoryWorkout;
+    server.workouts.set(row.id, cleared);
+    return cleared;
+  }),
   addSetToWorkout: vi.fn(async (id: string, exerciseId: string) => {
     const row = server.workouts.get(id)!;
     const added = set(`added-${row.sets.length}`, exerciseId, false);
@@ -107,6 +115,14 @@ const store = {
   reorderWorkoutExercises: vi.fn(async (_id: string, ids: string[]) => {
     const items = [...savedPlan.items].sort((a, b) => ids.indexOf(a.exercise_id) - ids.indexOf(b.exercise_id));
     savedPlan = { ...savedPlan, items: items.map((item, order) => ({ ...item, order })) };
+  }),
+  removeExerciseFromWorkout: vi.fn(async (id: string, exerciseId: string) => {
+    const row = server.workouts.get(id)!;
+    server.workouts.set(id, { ...row, sets: row.sets.filter((entry) => entry.exercise_id !== exerciseId) });
+  }),
+  removeSetFromWorkout: vi.fn(async (id: string, _exerciseId: string, setId: string) => {
+    const row = server.workouts.get(id)!;
+    server.workouts.set(id, { ...row, sets: row.sets.filter((entry) => entry.id !== setId) });
   }),
   updateSet: vi.fn(async (setId: string, updates: Partial<WorkoutSet>) => {
     server.workouts.forEach((row, id) => {
@@ -461,6 +477,218 @@ describe('History’s day', () => {
     vi.setSystemTime(new Date(2026, 10, 21, 7, 0));
     expect(history.followToday()).toBe(false);
     expect(history.useHistoryStore.getState().day).toBe('2026-11-12');
+  });
+});
+
+describe('an edit that shows what it saved', () => {
+  const finished = { completed_at: '2026-11-02T19:00:00.000Z' };
+  const bench = set('s1', 'bench');
+  const correct = (reps: number) => async () => {
+    await store.updateSet('s1', { reps });
+    return withPastSet(bench, { reps });
+  };
+  const reps = () => shown('w1')!.sets.map((entry) => entry.reps);
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+  /** Holds every reload until it is released. */
+  const holdReload = () => {
+    const held = deferred<void>();
+    store.fetchWorkoutById.mockImplementation(async (id: string) => {
+      const row = server.workouts.get(id)!;
+      await held.promise;
+      return { ...row, notes: server.notes };
+    });
+    return held;
+  };
+  const reloadNow = store.fetchWorkoutById.getMockImplementation()!;
+  afterEach(() => { store.fetchWorkoutById.mockImplementation(reloadNow); });
+
+  it('answers once a finished workout’s set is saved, with the reload behind it', async () => {
+    await show(workout('w1', [bench], finished));
+    const reload = holdReload();
+    await expect(history.editPastWorkout('w1', correct(9))).resolves.toBe(true);
+    expect(reps()).toEqual([9]);
+    expect(store.fetchWorkoutById).toHaveBeenCalledTimes(1);
+    // An edit never un-finishes a workout: nothing to read for that.
+    expect(store.syncWorkoutCompletion).not.toHaveBeenCalled();
+
+    // The reload still decides (another phone had added a set).
+    server.workouts.set('w1', workout('w1', [set('s1', 'bench'), set('s2', 'bench')], finished));
+    store.fetchWorkoutById.mockImplementation(reloadNow);
+    reload.resolve();
+    await history.editPastWorkout('w1', async () => {});
+    expect(shown('w1')!.sets.map((entry) => entry.id)).toEqual(['s1', 's2']);
+  });
+
+  it('starts the next edit only once that reload is in', async () => {
+    await show(workout('w1', [bench], finished));
+    const reload = holdReload();
+    await history.editPastWorkout('w1', correct(9));
+    const next = history.editPastWorkout('w1', correct(10));
+    await settle();
+    expect(store.updateSet).toHaveBeenCalledTimes(1);
+    reload.resolve();
+    await expect(next).resolves.toBe(true);
+    expect(reps()).toEqual([10]);
+  });
+
+  it.each([
+    ['not finished', { completed: false }],
+    ['finished with no time', { completed_at: null }],
+  ])('waits for the sync and the reload of a workout %s', async (_name, state) => {
+    await show(workout('w1', [bench, set('s2', 'bench', false)], state));
+    const reload = holdReload();
+    let answer: boolean | null = null;
+    const edit = history.editPastWorkout('w1', correct(9)).then((saved) => { answer = saved; });
+    await settle();
+    expect(reps()[0]).toBe(9);
+    expect(store.syncWorkoutCompletion).toHaveBeenCalledTimes(1);
+    expect(answer).toBeNull();
+    reload.resolve();
+    await edit;
+    expect(answer).toBe(true);
+  });
+
+  it('says a failed save failed, and shows what the server holds', async () => {
+    await show(workout('w1', [bench], finished));
+    await expect(history.editPastWorkout('w1', async () => { throw new Error('offline'); })).resolves.toBe(false);
+    expect(reps()).toEqual([5]);
+    expect(store.fetchWorkoutById).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the corrected numbers when the reload fails', async () => {
+    await show(workout('w1', [bench], finished));
+    reloadFails = true;
+    await expect(history.editPastWorkout('w1', correct(9))).resolves.toBe(true);
+    await settle();
+    expect(reps()).toEqual([9]);
+  });
+
+  it('shows an added set beside the others', async () => {
+    await show(workout('w1', [bench], finished));
+    holdReload();
+    const add = async () => withPastSet(await store.addSetToWorkout('w1', 'bench'), { reps: 7, completed: true });
+    await expect(history.editPastWorkout('w1', add)).resolves.toBe(true);
+    expect(shown('w1')!.sets).toMatchObject([{ id: 's1', reps: 5 }, { id: 'added-1', reps: 7, completed: true }]);
+  });
+
+  it('is not undone by a month read that left before it', async () => {
+    await show(workout('w1', [bench], finished));
+    const month = deferred<unknown>();
+    monthRead.mockReturnValueOnce(month.promise);
+    const reading = history.loadHistoryMonth();
+    holdReload();
+    await history.editPastWorkout('w1', correct(9));
+    month.resolve({ workouts: [workout('w1', [bench], finished)], activities: [] });
+    await reading;
+    expect(reps()).toEqual([9]);
+  });
+
+  it('does not bring back a set deleted while its correction was saving', async () => {
+    await show(workout('w1', [bench, set('s2', 'row')], finished));
+    const reload = holdReload();
+    const saving = deferred<void>();
+    const edit = history.editPastWorkout('w1', async () => { await saving.promise; return correct(9)(); });
+    const removal = history.removePastSet('w1', 'bench', 's1');
+    saving.resolve();
+    await edit;
+    expect(shown('w1')!.sets.map((entry) => entry.id)).toEqual(['s2']);
+    reload.resolve();
+    await expect(removal).resolves.toBe(true);
+    expect(shown('w1')!.sets.map((entry) => entry.id)).toEqual(['s2']);
+  });
+
+  it('answers once a note is saved, and once a movement is removed', async () => {
+    await show(workout('w1', [bench, set('s2', 'row')], finished));
+    const reload = holdReload();
+    await expect(history.savePastNote('w1', 'bench', 'Felt quick')).resolves.toBe(true);
+    expect(workoutNotes.parseWorkoutNotes(shown('w1')!.notes).movementNotes).toEqual({ bench: 'Felt quick' });
+    reload.resolve();
+    await settle();
+
+    const second = holdReload();
+    await expect(history.removePastMovement('w1', 'row')).resolves.toBe(true);
+    expect(shown('w1')!.sets.map((entry) => entry.exercise_id)).toEqual(['bench']);
+    second.resolve();
+  });
+
+  describe('stats added right after', () => {
+    const run = { id: 'a1', date: '2026-11-02', source: 'whoop', activity_type: 'run' } as ActivitySession;
+    const attached = () => store.attachWhoopToWorkout.mockImplementationOnce(async () => {
+      const row = { ...server.workouts.get('w1')!, whoop_session_id: 'a1' } as HistoryWorkout;
+      server.workouts.set('w1', row);
+      return row;
+    });
+
+    it('stay when the edit’s slower reload answers', async () => {
+      await show(workout('w1', [bench], finished));
+      const reload = holdReload();
+      await history.editPastWorkout('w1', correct(9));
+      attached();
+      const adding = history.attachStats(shown('w1')!, run);
+      await settle();
+      reload.resolve();
+      await expect(adding).resolves.toBe(true);
+      await settle();
+      expect(shown('w1')).toMatchObject({ whoop_session_id: 'a1', sets: [{ id: 's1', reps: 9 }] });
+    });
+
+    it('do not bring back a set deleted while they saved', async () => {
+      await show(workout('w1', [bench, set('s2', 'row')], finished));
+      attached();
+      const adding = history.attachStats(shown('w1')!, run);
+      const removal = history.removePastSet('w1', 'row', 's2');
+      await expect(adding).resolves.toBe(true);
+      expect(shown('w1')!.sets.map((entry) => entry.id)).toEqual(['s1']);
+      await expect(removal).resolves.toBe(true);
+    });
+
+    it('are not replaced by a second activity picked meanwhile', async () => {
+      await show(workout('w1', [bench], finished));
+      attached();
+      const before = shown('w1')!;
+      const first = history.attachStats(before, run);
+      const second = history.attachStats(before, { ...run, id: 'a2' });
+      await expect(first).resolves.toBe(true);
+      await expect(second).resolves.toBe(false);
+      expect(store.attachWhoopToWorkout).toHaveBeenCalledTimes(1);
+      expect(shown('w1')).toMatchObject({ whoop_session_id: 'a1' });
+    });
+
+    it('come off without holding the next edit up for the month', async () => {
+      await show(workout('w1', [bench], { ...finished, whoop_session_id: 'a1' }));
+      const month = deferred<unknown>();
+      monthRead.mockReturnValueOnce(month.promise);
+      const removing = history.detachStats(shown('w1')!);
+      await expect(history.editPastWorkout('w1', correct(9))).resolves.toBe(true);
+      expect(shown('w1')).toMatchObject({ whoop_session_id: null, sets: [{ reps: 9 }] });
+      month.resolve({ workouts: [], activities: [run] });
+      await expect(removing).resolves.toBe(true);
+      expect(history.useHistoryStore.getState().activities).toEqual([run]);
+    });
+
+    it('are not added for the next account', async () => {
+      await show(workout('w1', [bench], finished));
+      const reload = holdReload();
+      await history.editPastWorkout('w1', correct(9));
+      store.attachWhoopToWorkout.mockClear();
+      const adding = history.attachStats(shown('w1')!, run);
+      invalidateAccountScope();
+      reload.resolve();
+      await expect(adding).resolves.toBe(false);
+      expect(store.attachWhoopToWorkout).not.toHaveBeenCalled();
+    });
+  });
+
+  it('leaves the next account’s screen alone when signed out during the save', async () => {
+    await show(workout('w1', [bench], finished));
+    const edit = history.editPastWorkout('w1', async () => {
+      const show = await correct(9)();
+      invalidateAccountScope();
+      return show;
+    });
+    await expect(edit).resolves.toBe(false);
+    expect(reps()).toEqual([5]);
+    expect(store.fetchWorkoutById).not.toHaveBeenCalled();
   });
 });
 
