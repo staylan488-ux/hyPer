@@ -1,6 +1,6 @@
 import { addDays, format, parseISO } from 'date-fns';
 import { getWorkoutResumeSet } from '@/lib/workoutFocus';
-import { plannedDayForDate, type PlanSchedule, type ScheduleWorkout } from '@/lib/planSchedule';
+import { createScheduleResolver, plannedDayForDate, type PlanSchedule, type ScheduleWorkout } from '@/lib/planSchedule';
 import { formatWorkoutDuration } from '@/lib/workoutSessions';
 import {
   type Split,
@@ -147,9 +147,10 @@ export function nextPlannedDay(input: NextPlannedInput): { day: SplitDay; label:
   const { activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey } = input;
   if (!activeSplit || !schedule) return null;
   const base = parseISO(dayKey);
+  const plannedOn = createScheduleResolver(activeSplit.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled);
   for (let offset = 1; offset <= 14; offset += 1) {
     const date = addDays(base, offset);
-    const day = plannedDayForDate(date, activeSplit.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled);
+    const day = plannedOn(date);
     if (day) return { day, label: `${offset === 1 ? 'Tomorrow' : format(date, 'EEE')} · ${day.day_name}` };
   }
   return null;

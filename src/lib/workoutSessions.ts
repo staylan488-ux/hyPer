@@ -62,10 +62,21 @@ export function getWorkoutStartDate(workout: Pick<Workout, 'created_at' | 'date'
   return parsedDate;
 }
 
+/**
+ * A local day as `yyyy-MM-dd`, as date-fns `format` writes it at a small part
+ * of the cost: a lift's history names the day of every set ever logged.
+ */
+function dayKeyOf(date: Date): string {
+  const year = date.getFullYear();
+  // date-fns has its own answer for an invalid date and for years that aren't four digits.
+  if (!(year >= 1000 && year <= 9999)) return format(date, 'yyyy-MM-dd');
+  return `${year}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export function getWorkoutStartDateKey(workout: Pick<Workout, 'created_at' | 'date'>): string | null {
   const startDate = getWorkoutStartDate(workout);
   if (!startDate) return null;
-  return format(startDate, 'yyyy-MM-dd');
+  return dayKeyOf(startDate);
 }
 
 export function resolveEditedSetCompletedAt(input: {

@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import type { PlanSchedule } from '@/lib/planSchedule';
+import type { HeroState } from '@/lib/todayModel';
 import type { Split, SplitDay } from '@/types';
 
-import { buildWidgetSnapshot, widgetPlan, WIDGET_PLAN_DAYS } from '../native/src/lib/widgetPlan';
+import { buildWidgetSnapshot, widgetDaysAhead, widgetPlanFromToday, WIDGET_PLAN_DAYS, type WidgetDaysAheadInput } from '../native/src/lib/widgetPlan';
 
 // The home-screen widgets read a snapshot the native app writes: today by the
 // same rule as Today's card, then the program's schedule ahead.
@@ -37,6 +38,12 @@ const base = {
   scheduleWorkouts: [],
   adaptiveSchedulingEnabled: false,
   aheadKnown: true,
+};
+
+/** Today and the days ahead together, as lib/widgets.ts writes them. */
+const widgetPlan = ({ hero, ...ahead }: WidgetDaysAheadInput & { hero: HeroState }) => {
+  const later = widgetDaysAhead(ahead);
+  return later && widgetPlanFromToday(hero, ahead.dayKey, later);
 };
 
 describe('widget plan', () => {

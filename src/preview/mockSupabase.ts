@@ -265,6 +265,7 @@ class MockBuilder implements PromiseLike<MockResult> {
   }
   update(values: Row) { this.updateVals = values; return this; }
   abortSignal() { return this; }
+  retry() { return this; }
   delete() { this.del = true; return this; }
 
   private addFilter(col: string, predicate: (value: unknown) => boolean) {

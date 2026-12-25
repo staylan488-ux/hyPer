@@ -5,11 +5,13 @@ import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
 import { formatMeasurementAmount } from '@/lib/foodUnits';
 import { prepareGenericFoods, searchGenericFoods } from '@/lib/genericFoods';
+import { keepSearch, readKeptSearch, type SearchCatalog } from '@/lib/keptSearches';
 import { decodeMealComposition } from '@/lib/mealComposition';
 import { servingLabel } from '@/lib/nutritionLedger';
 import { filterSavedMeals, retireSavedMeal } from '@/lib/savedMeals';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { foodLookupFailure, searchFatSecretFoodsSecure, searchUsdaFoodsSecureStrict, withUsdaPortion, type FoodLookupFailure } from '@/lib/usdaClient';
+import { useAuthStore } from '@/stores/authStore';
 import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
@@ -33,7 +35,7 @@ export type AddState = QuickAddState;
 /** A quick add whose save did not answer: it may have landed, and + retries the same entry. */
 const QUICK_ADD_UNCONFIRMED = "Couldn't confirm. Tap + to try again.";
 
-/** How many USDA searches and portions this session keeps. */
+/** How many USDA portions this session keeps. */
 const USDA_CACHE_LIMIT = 50;
 /** How many foods a search lists before Show more. */
 const SEARCH_FIRST = 8;
@@ -43,11 +45,7 @@ const BRANDS_FIRST = 6;
 const BRANDS_MIN_LETTERS = 3;
 /** After FatSecret answers that it is switched off, it is not asked again for this long. */
 const BRANDS_OFF_FOR_MS = 10 * 60_000;
-/** Brand results by the exact query sent. They stay on the phone, as FatSecret's terms allow. */
-const brandResults = new Map<string, Food[]>();
 let brandsOffUntil = 0;
-/** USDA results by the exact query sent, so typing back to a query needs no new lookup. */
-const usdaResults = new Map<string, Food[]>();
 /** A result with its household portion, by fdc_id, with the result it was read for. */
 const usdaPortions = new Map<string, { food: Food; full: Food }>();
 
@@ -58,15 +56,22 @@ function remember<V>(cache: Map<string, V>, key: string, value: V) {
   if (cache.size > USDA_CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
 }
 
-/** USDA search, from this session's results when the same query found foods before. */
-function searchUsda(query: string): Promise<Food[]> {
-  const kept = usdaResults.get(query);
-  if (kept) return Promise.resolve(kept);
-  return searchUsdaFoodsSecureStrict(query).then((foods) => {
-    // A failed lookup throws; an empty answer may be a failure too, so only found foods are kept.
-    if (foods.length > 0) remember(usdaResults, query, foods);
-    return foods;
-  });
+const signedInUser = () => useAuthStore.getState().user?.id;
+
+/** What this phone keeps for the exact query, so searching it again, even another day, needs no new lookup. */
+function keptSearch(catalog: SearchCatalog, query: string): Food[] | null {
+  const userId = signedInUser();
+  return userId ? readKeptSearch(userId, catalog, query) : null;
+}
+
+/** USDA search, from the phone when the same query found foods before. A failed lookup throws. */
+async function searchUsda(query: string): Promise<Food[]> {
+  const kept = keptSearch('usda', query);
+  if (kept) return kept;
+  const userId = signedInUser();
+  const foods = await searchUsdaFoodsSecureStrict(query);
+  if (userId) keepSearch(userId, 'usda', query, foods);
+  return foods;
 }
 
 /** True while FatSecret is known to be switched off. */
@@ -80,13 +85,14 @@ function brandsAreOff(): boolean {
  * results are an extra under the plain food, so their failure says nothing.
  */
 async function searchBrands(query: string): Promise<Food[] | null> {
-  const kept = brandResults.get(query);
-  if (kept) return kept;
   if (brandsAreOff()) return null;
+  const kept = keptSearch('fatsecret', query);
+  if (kept) return kept;
+  const userId = signedInUser();
   try {
     const foods = await searchFatSecretFoodsSecure(query);
     if (foods === null) brandsOffUntil = Date.now() + BRANDS_OFF_FOR_MS;
-    else if (foods.length > 0) remember(brandResults, query, foods);
+    else if (userId) keepSearch(userId, 'fatsecret', query, foods);
     return foods;
   } catch {
     return null;
@@ -637,7 +643,7 @@ export function SearchTab({ query }: { query: string }) {
   useEffect(() => {
     if (trimmed.length < 2 || listed) return;
     let current = true;
-    const timer = setTimeout(() => {
+    const ask = () => {
       searchUsda(trimmed)
         .then((foods) => {
           if (current) setFound({ query: trimmed, foods });
@@ -645,7 +651,9 @@ export function SearchTab({ query }: { query: string }) {
         .catch((error: unknown) => {
           if (current) setFound({ query: trimmed, foods: null, failure: foodLookupFailure(error) });
         });
-    }, 350);
+    };
+    // Kept foods show with the kept brands below them, so none slide in above a row being tapped.
+    const timer = keptSearch('usda', trimmed) ? (ask(), undefined) : setTimeout(ask, 350);
     return () => {
       current = false;
       clearTimeout(timer);
@@ -663,7 +671,7 @@ export function SearchTab({ query }: { query: string }) {
       });
     };
     // Words answered before need no pause for typing to stop.
-    const timer = brandResults.has(trimmed) ? (ask(), undefined) : setTimeout(ask, 350);
+    const timer = keptSearch('fatsecret', trimmed) ? (ask(), undefined) : setTimeout(ask, 350);
     return () => {
       current = false;
       clearTimeout(timer);

@@ -13,7 +13,8 @@ vi.mock('@/lib/supabase', () => ({
       return spy.missingSession ? { data: { session: null } } : client.auth.getSession();
     } },
     from: (table: string) => {
-      spy.fromCount += 1;
+      // Reads of logged sets. The names come from the exercise library, read once a session.
+      if (table !== 'exercises') spy.fromCount += 1;
       return client.from(table);
     },
   },
@@ -44,11 +45,9 @@ const client = createMockClient();
 // Each movement's history: every finished session, its records and whether it
 // is going up, and the records a finished session broke (Session complete).
 
-let id = 0;
 /** One workout's sets of a movement: [weight, reps] each, in order. */
 function session(workoutId: string, day: string, sets: Array<[number | null, number | null]>, opts: { completed?: boolean; exercise?: string; hour?: number } = {}): MovementSetRow[] {
   return sets.map(([weight, reps], index) => ({
-    id: `set-${++id}`,
     workout_id: workoutId,
     exercise_id: opts.exercise ?? 'bench',
     set_number: index + 1,
@@ -268,7 +267,7 @@ describe('the all-lifts read', () => {
   const userId = 'lift-test-owner';
   afterEach(() => {
     previewTables.workouts = previewTables.workouts.filter((row) => row.user_id !== userId);
-    previewTables.sets = previewTables.sets.filter((row) => row.workout_id !== 'test-workout');
+    previewTables.sets = previewTables.sets.filter((row) => !String(row.workout_id).startsWith('test-'));
     vi.restoreAllMocks();
     vi.useRealTimers();
     spy.missingSession = false;
@@ -278,28 +277,30 @@ describe('the all-lifts read', () => {
   it('pages the preview relationships once, scopes to the owner, and seeds even a large library', async () => {
     invalidateMovementHistoryCache();
     const exercise = previewTables.exercises[0];
-    previewTables.workouts.push({ id: 'test-workout', user_id: userId, date: '2026-10-01', completed: true });
-    previewTables.sets.push(...Array.from({ length: 1002 }, (_, i) => ({
-      id: 'test-' + String(i).padStart(4, '0'), workout_id: 'test-workout', exercise_id: i < 2 ? exercise.id : 'e' + i,
-      set_number: i + 1, weight: 100, reps: 5, completed: i !== 1001,
-    })).reverse());
+    const workoutId = (i: number) => 'test-' + String(i).padStart(4, '0');
+    const numbers = Array.from({ length: 1002 }, (_, i) => i).reverse();
+    previewTables.workouts.push(...numbers.map((i) => ({ id: workoutId(i), user_id: userId, date: '2026-10-01', completed: true })));
+    previewTables.sets.push(...numbers.map((i) => ({
+      id: 'set-' + i, workout_id: workoutId(i), exercise_id: i < 2 ? exercise.id : 'e' + i,
+      set_number: 1, weight: 100, reps: 5, completed: i !== 1001,
+    })));
     spy.fromCount = 0;
     const [first, second] = await Promise.all([fetchAllMovementSets({ userId }), fetchAllMovementSets({ userId })]);
     expect(first).toBe(second);
     expect(first).toHaveLength(1001);
     expect(first![0]).toMatchObject({
-      id: 'test-0000', workout: { completed: true, date: '2026-10-01' },
+      workout_id: 'test-0000', workout: { completed: true, date: '2026-10-01' },
       exercise: { name: exercise.name, muscle_group: exercise.muscle_group, equipment: exercise.equipment },
     });
-    expect(first!.at(-1)?.id).toBe('test-1000');
-    expect(new Set(first!.map((row) => row.id)).size).toBe(1001);
+    expect(first!.at(-1)?.workout_id).toBe('test-1000');
+    expect(new Set(first!.map((row) => row.workout_id)).size).toBe(1001);
     expect(await fetchAllMovementSets({ userId })).toBe(first);
     expect(await fetchMovementSets([String(exercise.id)], { userId })).toEqual(first!.slice(0, 2));
     expect(await fetchMovementSets(['e1000'], { userId })).toEqual(first!.slice(-1));
     expect(await fetchMovementSets(['e1000'], { userId, beforeDate: '2026-10-01' })).toEqual([]);
     expect(spy.fromCount).toBe(2);
-    expect((await fetchAllMovementSets())!.some((row) => row.workout_id === 'test-workout')).toBe(false);
-    expect((await fetchMovementSets([String(exercise.id)]))!.some((row) => row.workout_id === 'test-workout')).toBe(false);
+    expect((await fetchAllMovementSets())!.some((row) => row.workout_id === 'test-0000')).toBe(false);
+    expect((await fetchMovementSets([String(exercise.id)]))!.some((row) => row.workout_id === 'test-0000')).toBe(false);
   });
 
   it('shares the cache lifetime, force refresh and invalidation with a single lift', async () => {
@@ -396,7 +397,7 @@ describe('the movement read', () => {
     const rows = await fetchMovementSets([String(someSet.exercise_id)]);
     expect(rows!.length).toBeGreaterThan(0);
     expect(rows!.every((row) => row.exercise_id === someSet.exercise_id && row.completed)).toBe(true);
-    const finished = rows!.find((row) => row.id === someSet.id)!;
+    const finished = rows!.find((row) => row.workout_id === someSet.workout_id)!;
     expect(finished.workout).toMatchObject({ completed: true });
     expect(typeof finished.workout?.date).toBe('string');
     expect(buildMovementHistory(rows!).sessions.length).toBeGreaterThan(0);
@@ -419,7 +420,7 @@ describe('the movement read', () => {
     try {
       spy.fromCount = 0;
       const first = await fetchMovementSets([exerciseId]);
-      expect(first!.some((row) => row.id === 'set-other-user')).toBe(false);
+      expect(first!.some((row) => row.workout_id === 'w-other-user')).toBe(false);
       expect(spy.fromCount).toBe(1);
 
       // Repeat and beforeDate subset reads hit the in-memory cache (0 DB reads).

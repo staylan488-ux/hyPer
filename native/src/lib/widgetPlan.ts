@@ -6,7 +6,7 @@ import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
 import type { HeroState } from '@/lib/todayModel';
 import { isGainingGoal } from '@/lib/fuelSummary';
 import type { NutritionGoal } from '@/lib/nutritionCalculator';
-import { plannedDayForDate, type PlanSchedule, type ScheduleWorkout } from '@/lib/planSchedule';
+import { createScheduleResolver, type PlanSchedule, type ScheduleWorkout } from '@/lib/planSchedule';
 import type { Split, SplitDay, WorkoutMode } from '@/types';
 
 export type WidgetPlanKind = 'planned' | 'rest' | 'done' | 'live' | 'flexible' | 'setup';
@@ -34,8 +34,7 @@ export const WIDGET_PLAN_DAYS = 14;
 
 const movements = (day: SplitDay) => `${day.exercises.length} ${day.exercises.length === 1 ? 'movement' : 'movements'}`;
 
-export type WidgetPlanInput = {
-  hero: HeroState;
+export type WidgetDaysAheadInput = {
   dayKey: string;
   workoutMode: WorkoutMode;
   activeSplit: Split | null;
@@ -47,36 +46,40 @@ export type WidgetPlanInput = {
 };
 
 /**
- * Today by the same rule as Today's card (the hero), then each later day by
- * the program's schedule. Null while today, or the completions the days
- * after it are planned from, are still loading or failed, so a widget keeps
- * its last good plan.
+ * Each day after today by the program's schedule. Null while the completions
+ * they are planned from are still loading or failed, so a widget keeps its
+ * last good plan. Planned apart from today, whose hero changes with every
+ * logged set while these days don't.
  */
-export function widgetPlan(input: WidgetPlanInput): WidgetPlanDay[] | null {
-  const { hero, dayKey, workoutMode, activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, aheadKnown } = input;
+export function widgetDaysAhead(input: WidgetDaysAheadInput): WidgetPlanDay[] | null {
+  const { dayKey, workoutMode, activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, aheadKnown } = input;
   const base = parseISO(dayKey);
+  const plannedOn = workoutMode !== 'flexible' && activeSplit && schedule
+    ? createScheduleResolver(activeSplit.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled)
+    : null;
   // A live or trained day shows before the completions load.
-  if (!aheadKnown && workoutMode !== 'flexible' && activeSplit && schedule) return null;
+  if (plannedOn && !aheadKnown) return null;
 
   const later: WidgetPlanDay[] = [];
   for (let offset = 1; offset < WIDGET_PLAN_DAYS; offset += 1) {
     const day = format(addDays(base, offset), 'yyyy-MM-dd');
     if (workoutMode === 'flexible') {
       later.push({ day, title: 'Flexible session', detail: null, kind: 'flexible' });
-    } else if (activeSplit && schedule) {
-      const planned = plannedDayForDate(parseISO(day), activeSplit.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled);
+    } else if (plannedOn) {
+      const planned = plannedOn(parseISO(day));
       later.push(planned ? { day, title: planned.day_name, detail: movements(planned), kind: 'planned' } : { day, title: 'Rest day', detail: null, kind: 'rest' });
     } else {
       break;
     }
   }
-  return widgetPlanFromToday(hero, dayKey, later);
+  return later;
 }
 
 /**
- * Today from the hero, then the given later days. Also used with the days
- * last written while the ones ahead are unknown, so today still follows the
- * hero. Null while the hero is loading or failed.
+ * Today by the same rule as Today's card (the hero), then the given later
+ * days. Also used with the days last written while the ones ahead are
+ * unknown, so today still follows the hero. Null while the hero is loading or
+ * failed.
  */
 export function widgetPlanFromToday(hero: HeroState, dayKey: string, later: WidgetPlanDay[]): WidgetPlanDay[] | null {
   let today: WidgetPlanDay;
