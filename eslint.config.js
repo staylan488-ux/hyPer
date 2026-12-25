@@ -5,9 +5,9 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  // Generated native projects, Babel helpers and local agent worktrees
-  // (.claude/worktrees) are not application source.
-  globalIgnores(['native/ios/**', 'native/android/**', 'native/.expo/**', 'native/babel/**', '.claude/**']),
+  // Generated native projects, Babel helpers, the retired web build and local
+  // agent files (.claude/worktrees, .amp) are not application source.
+  globalIgnores(['native/ios/**', 'native/android/**', 'native/.expo/**', 'native/babel/**', 'dist/**', '.amp/**', '.claude/**']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

@@ -18,6 +18,10 @@
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
     "noEmit": true,
+    // Remember what was checked, so a repeat run only re-checks what changed.
+    // Kept in node_modules: a fresh install (every ship) starts clean.
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/src.tsbuildinfo",
 
     /* Linting */
     "strict": true,
