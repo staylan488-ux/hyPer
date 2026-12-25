@@ -12,6 +12,8 @@
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
+const { createDevScreen } = require('./scripts/dev-screen.cjs');
+
 const projectRoot = __dirname;
 const sharedSrc = path.resolve(projectRoot, '..', 'src');
 const platformDir = path.join(projectRoot, 'src', 'platform');
@@ -41,6 +43,15 @@ const config = getDefaultConfig(projectRoot);
 // function and are shared with this app through src/lib/foodTrial.
 const foodTrialShared = path.resolve(projectRoot, '..', 'supabase', 'functions', 'analyze-food-trial');
 config.watchFolders = [...(config.watchFolders ?? []), sharedSrc, foodTrialShared];
+
+// `curl 'localhost:8081/hyper/go?route=/train'` opens a screen in a running
+// Debug app and answers when it is still (scripts/dev-screen.cjs).
+const devScreen = createDevScreen();
+const upstreamMiddleware = config.server.enhanceMiddleware;
+config.server.enhanceMiddleware = (metroMiddleware, server) => {
+  const following = upstreamMiddleware ? upstreamMiddleware(metroMiddleware, server) : metroMiddleware;
+  return (req, res, next) => devScreen(req, res, () => following(req, res, next));
+};
 
 const upstreamResolve = config.resolver.resolveRequest;
 
