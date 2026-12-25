@@ -27,7 +27,7 @@ const payload = {
 
 function mockWrite(error: unknown = null) {
   mocks.insert.mockResolvedValue({ error });
-  mocks.upsert.mockResolvedValue({ error });
+  mocks.upsert.mockReturnValue({ abortSignal: async () => ({ error }) });
   mocks.eq.mockImplementation((column: string) => (
     column === 'user_id' ? Promise.resolve({ error }) : mocks
   ));
@@ -75,7 +75,7 @@ describe('nutrition entry persistence', () => {
   });
 
   it('reuses the same trial entry id after an uncertain save, keeping the complete payload', async () => {
-    mocks.upsert.mockRejectedValueOnce(new Error('Connection lost'));
+    mocks.upsert.mockReturnValueOnce({ abortSignal: () => Promise.reject(new Error('Connection lost')) });
 
     await expect(persistNutritionEntry(payload, undefined, 'retry-1')).rejects.toThrow('Connection lost');
     await persistNutritionEntry(payload, undefined, 'retry-1');

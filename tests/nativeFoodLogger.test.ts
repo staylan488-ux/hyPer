@@ -318,7 +318,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     return group;
   });
   const fuel = { selected: fuelDay, loadedMonth: fuelDay.slice(0, 7), logs: [entry], groups: dayGroups, refresh: noop, refreshAfterWrite: noop, invalidateTotals: noop, deleteEntry: vi.fn<(id: string) => Promise<boolean>>(async () => true), addGroup, ...fuelActions };
-  const useFuelStore = Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel });
+  const useFuelStore = Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel, subscribe: () => noop });
   const captureInput = (props: Input) => { if (props.accessibilityLabel) captured.inputs[props.accessibilityLabel] = props; return null; };
   const imports: Record<string, unknown> = {
     'date-fns': dates,
@@ -3004,7 +3004,7 @@ describe('real Recent and Saved quick-add', () => {
     expect(h.text()).not.toContain('120');
     await h.press('Add Milk');
     expect(h.ensureFood).toHaveBeenCalledWith(editedFood);
-    expect(h.persistEntry).toHaveBeenCalledWith(expect.objectContaining({ food_id: 'food-row', servings: 1 }), undefined, expect.any(String));
+    expect(h.persistEntry).toHaveBeenCalledWith(expect.objectContaining({ food_id: 'food-row', servings: 1 }), undefined, expect.any(String), undefined, expect.any(Function));
     expect(oldLog.food.calories).toBe(120);
   });
 
