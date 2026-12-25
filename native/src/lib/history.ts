@@ -696,6 +696,9 @@ function editStats(workout: Workout, edit: (isCurrent: () => boolean) => Promise
 /** Moves an activity's strain and heart rate onto a workout; the activity leaves the day. */
 export function attachStats(workout: Workout, activity: ActivitySession): Promise<boolean> {
   return editStats(workout, async (isCurrent) => {
+    // Another activity's stats went on while this waited: they would be replaced, and that activity stay hidden.
+    const latest = useHistoryStore.getState().workouts.find((entry) => entry.id === workout.id);
+    if (latest?.whoop_session_id && latest.whoop_session_id !== workout.whoop_session_id) return false;
     const updated = await useAppStore.getState().attachWhoopToWorkout(workout, activity).catch(() => null);
     if (!updated) {
       // The stats may have landed before hiding the activity failed: show what the server holds.
@@ -714,16 +717,18 @@ export function attachStats(workout: Workout, activity: ActivitySession): Promis
 }
 
 /** Takes the stats back off a workout; the activity returns to its day. */
-export function detachStats(workout: Workout): Promise<boolean> {
-  return editStats(workout, async () => {
-    const sessionId = workout.whoop_session_id ?? null;
+export async function detachStats(workout: Workout): Promise<boolean> {
+  const isCurrent = captureAccountScope();
+  const detached = await editStats(workout, async () => {
     const updated = await useAppStore.getState().detachWhoopFromWorkout(workout).catch(() => null);
     if (!updated) return false;
     markChanged(updated.id);
     useHistoryStore.setState((state) => ({
       workouts: state.workouts.map((entry) => (entry.id === updated.id ? withoutRemoving({ ...entry, ...updated }) : entry)),
     }));
-    if (sessionId) await loadHistoryMonth();
     return true;
   });
+  // Out of the queue: the workout's next edit does not wait for the month.
+  if (detached && workout.whoop_session_id && isCurrent()) await loadHistoryMonth();
+  return detached;
 }

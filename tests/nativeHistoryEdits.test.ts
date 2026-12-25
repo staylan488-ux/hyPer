@@ -40,6 +40,7 @@ type History = {
   movePastMovement: (workoutId: string, exerciseId: string, direction: -1 | 1) => Promise<void>;
   deletePastWorkout: (workoutId: string) => Promise<boolean>;
   attachStats: (workout: HistoryWorkout, activity: ActivitySession) => Promise<boolean>;
+  detachStats: (workout: HistoryWorkout) => Promise<boolean>;
   mergeActivities: (chosen: ActivitySession[]) => Promise<boolean>;
   loadHistoryBests: (workouts: readonly HistoryWorkout[]) => Promise<void>;
   lookAtHistoryDay: (day: string) => void;
@@ -95,6 +96,11 @@ const store = {
   deleteWorkout: vi.fn(async (id: string) => { server.workouts.delete(id); }),
   mergeActivitySessions: vi.fn(async (): Promise<ActivitySession | null> => null),
   attachWhoopToWorkout: vi.fn(async (): Promise<HistoryWorkout> => { throw new Error('Could not finish attaching the WHOOP stats. Try again.'); }),
+  detachWhoopFromWorkout: vi.fn(async (row: HistoryWorkout) => {
+    const cleared = { ...server.workouts.get(row.id)!, whoop_session_id: null } as HistoryWorkout;
+    server.workouts.set(row.id, cleared);
+    return cleared;
+  }),
   addSetToWorkout: vi.fn(async (id: string, exerciseId: string) => {
     const row = server.workouts.get(id)!;
     const added = set(`added-${row.sets.length}`, exerciseId, false);
@@ -627,6 +633,30 @@ describe('an edit that shows what it saved', () => {
       await expect(adding).resolves.toBe(true);
       expect(shown('w1')!.sets.map((entry) => entry.id)).toEqual(['s1']);
       await expect(removal).resolves.toBe(true);
+    });
+
+    it('are not replaced by a second activity picked meanwhile', async () => {
+      await show(workout('w1', [bench], finished));
+      attached();
+      const before = shown('w1')!;
+      const first = history.attachStats(before, run);
+      const second = history.attachStats(before, { ...run, id: 'a2' });
+      await expect(first).resolves.toBe(true);
+      await expect(second).resolves.toBe(false);
+      expect(store.attachWhoopToWorkout).toHaveBeenCalledTimes(1);
+      expect(shown('w1')).toMatchObject({ whoop_session_id: 'a1' });
+    });
+
+    it('come off without holding the next edit up for the month', async () => {
+      await show(workout('w1', [bench], { ...finished, whoop_session_id: 'a1' }));
+      const month = deferred<unknown>();
+      monthRead.mockReturnValueOnce(month.promise);
+      const removing = history.detachStats(shown('w1')!);
+      await expect(history.editPastWorkout('w1', correct(9))).resolves.toBe(true);
+      expect(shown('w1')).toMatchObject({ whoop_session_id: null, sets: [{ reps: 9 }] });
+      month.resolve({ workouts: [], activities: [run] });
+      await expect(removing).resolves.toBe(true);
+      expect(history.useHistoryStore.getState().activities).toEqual([run]);
     });
 
     it('are not added for the next account', async () => {
