@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
 import { trainingWeekRange } from '@/lib/weeklyVolume';
-import type { PlanSchedule } from '@/lib/planSchedule';
-import type { HeroState } from '@/lib/todayModel';
+import type { PlanSchedule, ScheduleWorkout } from '@/lib/planSchedule';
+import { nextPlannedSession, plannedDaysAfter, todayHero, type HeroState } from '@/lib/todayModel';
 import type { Split } from '@/types';
 import {
   CLOCK_SLACK_MS,
   LAUNCH_SNAPSHOT_VERSION,
   MAX_AGE_MS,
+  SEED_AHEAD_DAYS,
+  SEED_LATER_DAYS,
   backendOf,
   heroFromSeed,
   planBasis,
   planLaunchRestore,
   readEnvelope,
+  seedForDay,
   seedHero,
   serializeEnvelope,
   stableWeek,
@@ -216,15 +219,35 @@ describe('the workout and the plan card', () => {
     expect(plan({}).holdPlan).toBe(false);
   });
 
-  it('seeds only today’s plan, and only when no workout was live', () => {
+  it('seeds a plan decided today, and only when no workout was live', () => {
     expect(plan({ program: program(), training: training(null, seed()) })).toMatchObject({ holdPlan: false, seed: seed() });
+    // Decided the day before with nothing said about the days after it, or for a day still to come.
     expect(plan({ program: program(), training: training(null, seed({ dayKey: '2026-11-03' })) }).seed).toBeNull();
+    expect(plan({ program: program(), training: training(null, seed({ dayKey: '2026-11-05', ahead: ['ppl-push'] })) }).seed).toBeNull();
     expect(plan({ training: training(null, seed()) }).seed).toBeNull();
     expect(plan({ program: program(), training: training(null, { ...seed(), hero: { kind: 'resume' } }) }).seed).toBeNull();
     // A seed saved without what it was decided from is not a seed.
     const unbased: Partial<TodaySeed> = seed();
     delete unbased.basis;
     expect(plan({ program: program(), training: training(null, unbased) }).seed).toBeNull();
+  });
+
+  it('seeds a new day from the sessions planned ahead when an earlier one was decided', () => {
+    // Trained on Sunday the 1st: Monday rest, Tuesday Push, Wednesday rest, Thursday Legs.
+    const sunday = seed({ dayKey: '2026-11-01', hero: { kind: 'done', title: 'Legs' }, weekDone: 4, ahead: [null, 'ppl-push', null, 'ppl-legs', ...Array<null>(24).fill(null)] });
+    const on = (day: number, kept: unknown = sunday) => plan({ program: program(), training: training(null, kept) }, new Date(2026, 10, day, 7, 0, 0));
+    expect(on(3)).toMatchObject({ holdPlan: false, seed: { dayKey: '2026-11-03', hero: { kind: 'planned', dayId: 'ppl-push' }, next: null } });
+    // A new training week starts at none, as the day's food does.
+    expect(on(4).seed).toMatchObject({ dayKey: DAY, hero: { kind: 'rest' }, next: 'Tomorrow · Legs', weekDone: 0 });
+    expect(on(2).seed).toMatchObject({ hero: { kind: 'rest' }, next: 'Tomorrow · Push' });
+    // The same week keeps its count.
+    const monday = { ...sunday, dayKey: '2026-11-02' };
+    expect(on(3, monday).seed).toMatchObject({ hero: { kind: 'rest' }, next: 'Tomorrow · Push', weekDone: 4 });
+    // Not one of the program's days any more, or not a list of days at all.
+    expect(on(3, { ...sunday, ahead: [null, 5] }).seed).toBeNull();
+    // A workout left live is this launch's to read.
+    const live = { id: 'w1', created_at: NOW.toISOString(), date: DAY };
+    expect(plan({ program: program(), training: training(live, sunday) }).seed).toBeNull();
   });
 
   it('restores nothing when any part belongs to another account', () => {
@@ -288,6 +311,61 @@ describe('launch copy helpers', () => {
     const edited = { ...ppl, days: ppl.days.map((day) => ({ ...day, day_name: `${day.day_name} A` })) };
     const hero = heroFromSeed(decided, live({ activeSplit: edited }));
     expect(hero?.kind === 'planned' && hero.day).toBe(edited.days[0]);
+  });
+
+  it('gives each later day exactly what deciding it afresh would', () => {
+    let state = 7;
+    const random = () => (state = (state * 48_271) % 2_147_483_647) / 2_147_483_647;
+    const upTo = (n: number) => Math.floor(random() * n);
+    const key = (day: number) => new Date(Date.UTC(2026, 9, 1 + day)).toISOString().slice(0, 10);
+    const kinds = new Set<string>();
+    for (let round = 0; round < 400; round += 1) {
+      const days = Array.from({ length: 1 + upTo(6) }, (_, order) => ({ id: `d${order}`, split_id: 'ppl', day_name: `Day ${order}`, day_order: order, exercises: [] }));
+      const activeSplit: Split = { ...ppl, days };
+      const fixed = random() < 0.7;
+      const weekdays = [0, 1, 2, 3, 4, 5, 6].filter(() => random() < 0.5);
+      const schedule: PlanSchedule = {
+        splitId: 'ppl', startDate: key(upTo(20)), mode: fixed ? 'fixed' : 'flex', weekdays: fixed ? (weekdays.length ? weekdays : [1]) : [],
+        ...(fixed ? {} : { flexAnchorIndex: upTo(days.length) }), updatedAt: `${key(upTo(25))}T08:00:00.000Z`,
+      };
+      const decidedOn = 20 + upTo(10);
+      const scheduleWorkouts = Array.from({ length: upTo(20) }, (_, id): ScheduleWorkout => {
+        const date = key(upTo(decidedOn + 1));
+        return { id: `w${id}`, date, split_day_id: `d${upTo(days.length)}`, completed: true, created_at: `${date}T17:00:00.000Z` };
+      });
+      const input = { activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled: random() < 0.7 };
+      const fresh = (dayKey: string) => todayHero({
+        ...input, dayKey, heroLoading: false, currentWorkout: null, currentWorkoutDayPlan: null, todayDone: null, workoutMode: 'split',
+        scheduleLoading: false, scheduleWorkoutsLoading: false, scheduleError: false, retrySchedule: () => {}, refreshedAt: 0,
+      });
+      const basis = planBasis(input);
+      const dayKey = key(decidedOn);
+      const decided = seed({ dayKey, basis, hero: seedHero(fresh(dayKey))!, ahead: plannedDaysAfter({ ...input, dayKey }, SEED_AHEAD_DAYS) });
+      for (let later = 1; later <= SEED_LATER_DAYS; later += 1) {
+        const then = key(decidedOn + later);
+        const kept = seedForDay(decided, then, activeSplit);
+        const hero = fresh(then);
+        kinds.add(hero.kind);
+        expect(heroFromSeed(kept, { dayKey: then, activeSplit, workoutMode: 'split', basis })).toEqual(hero);
+        expect(kept?.next).toBe(hero.kind === 'rest' ? nextPlannedSession({ ...input, dayKey: then }) : null);
+        // Carried a day further, it still says the same.
+        const further = key(decidedOn + later + 1);
+        if (kept && later < SEED_LATER_DAYS) expect(seedForDay(kept, further, activeSplit)).toEqual(seedForDay(decided, further, activeSplit));
+      }
+      expect(seedForDay(decided, key(decidedOn + SEED_LATER_DAYS + 1), activeSplit)).toBeNull();
+    }
+    expect([...kinds].sort()).toEqual(['planned', 'rest']);
+  });
+
+  it('keeps a plan with no schedule to follow as it is on later days', () => {
+    const later = (kept: Partial<TodaySeed>) => seedForDay(seed({ dayKey: '2026-11-03', ...kept }), DAY, ppl)?.hero;
+    expect(later({ mode: 'flexible', hero: { kind: 'done', title: 'Session complete' } })).toEqual({ kind: 'flexible' });
+    expect(later({ hero: { kind: 'no-schedule' } })).toEqual({ kind: 'no-schedule' });
+    expect(later({ splitId: null, hero: { kind: 'first-run' } })).toEqual({ kind: 'first-run' });
+    // The phone's date went back: a day still to come says nothing about this one.
+    expect(later({ dayKey: '2026-11-05', hero: { kind: 'no-schedule' } })).toBeUndefined();
+    // Trained, with no program to plan the next day from.
+    expect(later({ hero: { kind: 'done', title: 'Session complete' }, ahead: null })).toBeUndefined();
   });
 
   it('refuses an envelope over the limit and dedups without the time', () => {
