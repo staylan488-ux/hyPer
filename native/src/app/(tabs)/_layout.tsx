@@ -13,6 +13,7 @@ import { WorkoutAccessory } from '~/components/WorkoutAccessory';
 import { adaptive } from '~/lib/adaptive';
 import { useTabBarExpand, useWorkoutBarShown } from '~/lib/workoutBar';
 import { useAccountData, useAccountDay } from '~/lib/accountData';
+import { useReloadWhenBack } from '~/lib/backOnline';
 import { useFinishedStore } from '~/lib/finished';
 import { resetLeaving } from '~/lib/finishWorkout';
 import { resetFuel } from '~/lib/fuel';
@@ -217,6 +218,8 @@ function AccountSyncEffects() {
   useFuelReminder();
   // Unsaved target changes kept on the phone restore at launch and retry when the app returns.
   useTargetEditSync();
+  // What could not load without a signal loads once it is back.
+  useReloadWhenBack();
   // Snap a meal, Log food or Train pressed outside the app, run once the app is up.
   useLaunchActionRunner();
   // WHOOP catches up when the app comes back, and Apple Health weights flow in

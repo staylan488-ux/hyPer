@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { logMacro } from '@/lib/nutritionMacros';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
@@ -85,6 +86,7 @@ export default function FuelMonthSheet() {
   // A month whose dates could not be read says so, rather than looking empty.
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  useRetryWhenBack(failed, () => setAttempt((value) => value + 1));
   // The failure arrives after the sheet does.
   useAnnounce(failed && 'Couldn’t load this month.');
   const currentDay = useCurrentDayKey();

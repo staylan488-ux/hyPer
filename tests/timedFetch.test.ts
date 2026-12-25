@@ -37,6 +37,7 @@ vi.mock('@/lib/supabase', async () => {
 import { supabase } from '@/lib/supabase';
 import { createPendingEntryId, entryWriteId } from '@/lib/pendingEntryId';
 import { persistNutritionEntry } from '@/lib/saveNutritionEntry';
+import { onSignalBack, watchSignal } from '@/lib/signal';
 import {
   LONG_REQUEST_TIMEOUT_MS, REFRESH_REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS, requestTimeoutMs, timedFetch,
 } from '@/lib/timedFetch';
@@ -335,5 +336,79 @@ describe('timedFetch', () => {
     expect(logWrites.every((write) => write.method === 'POST' && write.url.includes('on_conflict=id'))).toBe(true);
     expect(logWrites.map((write) => write.body)).toEqual([logWrites[0].body, logWrites[0].body, logWrites[0].body]);
     expect(rows.size).toBe(1);
+  });
+});
+
+describe('telling a lost signal', () => {
+  const back = vi.fn();
+  let stop: () => void;
+  let forget: () => void;
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
+    back.mockClear();
+    stop = watchSignal(async () => true);
+    forget = onSignalBack(back);
+  });
+  afterEach(() => {
+    forget();
+    stop();
+  });
+  /** A request that ends without an answer after `ms`, then the signal's return. */
+  async function lose(path: string, init: RequestInit | undefined, ms: number) {
+    const request = settled(timedFetch(`${BASE}${path}`, init));
+    await vi.advanceTimersByTimeAsync(ms);
+    expect(request.done).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+  }
+
+  it.each<[string, string, RequestInit | undefined, boolean]>([
+    ['a refused read, which the client sends again', '/rest/v1/sets', undefined, false],
+    ['a refused save', '/rest/v1/sets', { method: 'PATCH' }, false],
+  ])('hears it in %s', async (_name, path, init, reads) => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Network request failed'); }));
+    await lose(path, init, 0);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads });
+  });
+
+  it.each<[string, RequestInit | undefined, boolean]>([
+    ['read', undefined, true],
+    ['save', { method: 'POST' }, false],
+  ])('hears it in a %s given up on at its deadline', async (_name, init, reads) => {
+    vi.stubGlobal('fetch', stalledFetch());
+    await lose('/rest/v1/sets', init, REQUEST_TIMEOUT_MS);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads });
+  });
+
+  it('hears it in a save its caller gave up on, and not in a request cancelled soon after it was sent', async () => {
+    vi.stubGlobal('fetch', stalledFetch());
+    const cancelled = async (after: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), after);
+      await lose('/rest/v1/sets', { method: 'PATCH', signal: controller.signal }, after);
+    };
+    await cancelled(500);
+    expect(back).not.toHaveBeenCalled();
+    await cancelled(8_000);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('hears it back in the next answer, before a check gets one', async () => {
+    stop();
+    stop = watchSignal(async () => false);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Network request failed'); }));
+    await lose('/rest/v1/sets', undefined, 0);
+    expect(back).not.toHaveBeenCalled();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[]')));
+    await timedFetch(`${BASE}/rest/v1/sets`);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('hears nothing in an answer, whatever it says, and still hands it over', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"message":"no"}', { status: 401 })));
+    const answer = await timedFetch(`${BASE}/rest/v1/sets`);
+    expect(answer.status).toBe(401);
+    expect(await answer.json()).toEqual({ message: 'no' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(back).not.toHaveBeenCalled();
   });
 });

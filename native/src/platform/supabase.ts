@@ -1,6 +1,7 @@
 // Replaces ../src/lib/supabase.ts (see metro.config.js) with the shared safety
 // settings: every database and auth request has a deadline (timedFetch),
-// database requests leave a connection that went dead (twoLanes), token
+// database requests leave a connection that went dead (twoLanes), what failed
+// without a signal is asked for again once it is back (signal), token
 // refreshes are timed into the on-device diagnostics, and foreground and
 // background handling is bounded (authResume).
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -9,6 +10,7 @@ import { AppState } from 'react-native';
 import { withRefreshDiagnostics } from '@/lib/authDiagnostics';
 import { pauseAuth, resumeAuth } from '@/lib/authResume';
 import { createSecureAuthStorage } from '@/lib/nativeSecureStorage';
+import { watchSignal } from '@/lib/signal';
 import { createTimedFetch } from '@/lib/timedFetch';
 
 import { hyperKeychain } from '../../modules/hyper-keychain';
@@ -48,6 +50,23 @@ function makeSupabaseClient(): SupabaseClient {
 }
 
 export const supabase: SupabaseClient = makeSupabaseClient();
+
+/** How long a check for the signal waits for its answer. */
+const CHECK_TIMEOUT_MS = 5_000;
+
+/** Whether the server answers, by the smallest thing there is to ask it: Supabase's own health check, without the account. */
+async function serverAnswers(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
+  try {
+    const { status } = await xhrFetch(`${url}/auth/v1/health`, { headers: { apikey: anonKey as string }, signal: controller.signal });
+    return status > 0 && status < 500;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+if (!preview) watchSignal(serverAnswers);
 
 // Refresh the session when the app becomes active and pause the refresh timer
 // when it leaves, from React Native's AppState. Both steps are bounded and

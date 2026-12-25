@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { localDateKey } from '@/lib/dates';
 import { fetchChunkedNutritionLogsWithFoods } from '@/lib/nutritionIntake';
@@ -84,6 +85,8 @@ export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionD
     setData((prev) => (prev.refreshing ? prev : { ...prev, refreshing: true }));
     return applyResult(requestId);
   }, [applyResult]);
+
+  useRetryWhenBack(data.error !== null, refetch);
 
   return { ...data, refetch };
 }

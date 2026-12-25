@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { WeeklyNutritionData } from '@/hooks/useWeeklyNutrition';
+import { signalReturns } from './helpers/signalReturns';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,6 +68,16 @@ describe('useWeeklyNutrition', () => {
     const data = await read('2026-11-02');
     expect(data.weeklyNutrition).toEqual([]);
     expect(data.error).toContain('Couldn’t load nutrition totals');
+  });
+
+  it('loads by itself once the signal is back', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    logs = [log('2026-11-01', 2000)];
+    fetchNutritionLogsWithFoods.mockImplementationOnce(async () => { throw new Error('offline'); });
+    expect((await read('2026-11-02')).error).not.toBeNull();
+    await signalReturns();
+    expect(seen.current).toMatchObject({ error: null, loading: false, lastKey: '2026-11-02' });
+    expect(seen.current!.weeklyNutrition).toHaveLength(7);
   });
 
   it('reads the seven days ending the day it is given, oldest first, across a month', async () => {

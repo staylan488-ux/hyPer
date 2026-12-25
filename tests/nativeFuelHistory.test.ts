@@ -9,6 +9,7 @@ import { averageLoggedDays } from '@/hooks/useWeeklyNutrition';
 import * as fuelHistory from '../native/src/lib/fuelHistory';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { signalReturns } from './helpers/signalReturns';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,6 +88,7 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
   const fuel = { select: vi.fn() };
   const back = vi.fn();
   let triggerRefresh: (() => void) | undefined;
+  let pulled = false;
   const Box = ({ children }: PropsWithChildren) => createElement('div', null, children);
   const Screen = loadNativeModule<{ default: ComponentType }>('app/(tabs)/fuel/history.tsx', {
     'date-fns': dates,
@@ -94,8 +96,9 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
     'react-native': {
       ActivityIndicator: () => createElement('progress'),
       Platform: { OS: 'ios' },
-      RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => {
+      RefreshControl: ({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) => {
         triggerRefresh = onRefresh;
+        pulled ||= refreshing;
         return null;
       },
       SectionList: MockSectionList,
@@ -145,7 +148,7 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
     await act(async () => { triggerRefresh!(); });
     await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
   };
-  return { container, headings, rows, press, pullRefresh, fetchWeeklyNutrition, fuel, back };
+  return { container, headings, rows, press, pullRefresh, pulled: () => pulled, fetchWeeklyNutrition, fuel, back };
 }
 
 describe("Fuel's history", () => {
@@ -226,5 +229,18 @@ describe("Fuel's history", () => {
     await act(async () => { root?.unmount(); root = undefined; });
     const failed = await openHistory([null]);
     expect(failed.container.textContent).toContain('Couldn’t load your history. Pull down to try again.');
+  });
+
+  it('loads by itself once the signal is back, without the spinner of a pull', async () => {
+    const history = await openHistory([null]);
+    expect(history.rows()).toEqual([]);
+    let answer!: (read: Read) => void;
+    history.fetchWeeklyNutrition.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await signalReturns();
+    expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 82);
+    expect(history.pulled()).toBe(false);
+    await act(async () => answer({ weeklyNutrition: daysBefore(82, (ago) => (ago <= 3 ? 2600 : 0)), loading: false, error: null }));
+    expect(history.container.textContent).not.toContain('Couldn’t load');
+    expect(history.rows().length).toBeGreaterThan(0);
   });
 });

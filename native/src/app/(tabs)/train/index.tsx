@@ -11,6 +11,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
+import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { captureAccountScope } from '@/lib/accountScope';
 import { heldMovement, moveMovementBlock, movementBlocks } from '@/lib/movementOrder';
 import { quickStartLine, visibleTemplateItems } from '@/lib/programSummary';
@@ -72,6 +73,15 @@ type Current = NonNullable<SessionModel['current']>;
 type Movement = SessionModel['movements'][number];
 type Draft = SetDraft;
 type SetDrafts = Record<string, Draft | undefined>;
+/** Whether something came after a set was done: another set, or a rest the person started. */
+function isOvertaken(setId: string): boolean {
+  const rest = useRestStore.getState().session;
+  const sets = useAppStore.getState().currentWorkout?.sets ?? [];
+  const doneAt = Date.parse(sets.find((set) => set.id === setId)?.completed_at ?? '');
+  return sets.some((set) => set.id !== setId && set.completed && Date.parse(set.completed_at ?? '') > doneAt)
+    || (rest !== null && Date.parse(rest.startedAt) > doneAt);
+}
+
 const draftKey = (set: Current['set']) => `${set.exercise_id}:${set.id}`;
 /** The last logged set, when it reached its target or, with no target, beat last time. */
 type Beat = SetMoment & { key: number; movement: string; setNumber: number; mark: 'up' | 'check'; fresh: boolean };
@@ -487,6 +497,29 @@ function LiveWorkout({ session }: { session: SessionModel }) {
       announce(saved ? `${name} saved` : `${name} not saved. Your numbers are kept; try again.`);
     });
   });
+  // With the signal back they go up by themselves, as they were logged. One
+  // whose numbers are being changed, or were, waits for its own Retry.
+  useRetryWhenBack(!closing && loggedUnsaved.some(({ failed }) => failed), () => loggedUnsaved.forEach(({ set, failed, name }) => {
+    if (!failed || (editing && set.id === onCard?.set.id)) return;
+    const key = draftKey(set);
+    const { weight, reps, rpe, completed_at: doneAt } = unsaved[set.id]!;
+    if (weight === null || reps === null || !doneAt) return;
+    const typed = drafts.getState()[key];
+    if (typed) {
+      const now = setNumbers(typed.weight, typed.reps, isBodyweight(set.exercise));
+      if (now.weight !== weight || now.reps === null || Math.round(now.reps) !== reps || typed.rpe !== rpe) return;
+    }
+    void succeeds(() => logSet(set.id, weight, reps, rpe ?? undefined)).then((saved) => {
+      const latest = useAppStore.getState().currentWorkout;
+      if (!saved || latest?.id !== workoutId) return;
+      drafts.setState({ [key]: undefined });
+      announce(`${name} saved`);
+      // What is left of its rest, from when it was done.
+      if (!editing && afterLoggedSet(session, set, latest.sets).rest && !isOvertaken(set.id)) {
+        startRest(set.exercise_id, adaptive ? set.id : undefined, new Date(doneAt));
+      }
+    });
+  }));
   const saveNotice = (
     // On the set page, the last set's own line says it is still saving.
     <SetSaveNotice saving={slow && !(adaptive && onCard) ? slow.name : null} failed={notSaved.map(({ name }) => name)} retry={retrySaves} />
@@ -947,12 +980,7 @@ function CurrentSetCard({
     // The rest is this set's, counted from its tap, unless something came
     // after the set was done: another set, or a rest the person started. A
     // Retry keeps the time it was done, so it never repeats a rest since taken.
-    const rest = useRestStore.getState().session;
-    const sets = useAppStore.getState().currentWorkout?.sets ?? [];
-    const doneAt = Date.parse(sets.find((set) => set.id === logged.id)?.completed_at ?? '');
-    const overtaken = sets.some((set) => set.id !== logged.id && set.completed && Date.parse(set.completed_at ?? '') > doneAt)
-      || (rest !== null && Date.parse(rest.startedAt) > doneAt);
-    if (!overtaken) {
+    if (!isOvertaken(logged.id)) {
       if (after.rest) {
         // A slow save can land while the next set is being typed. The rest takes
         // the page, and those numbers wait in their fields.
@@ -962,7 +990,7 @@ function CurrentSetCard({
         }
         startRest(current.movement.exerciseId, adaptive ? logged.id : undefined, tap);
         spoken.push(`rest ${spokenClock(restSecondsFor(current.movement.exerciseId))}`);
-      } else if (rest?.workoutId === session.workoutId) {
+      } else if (useRestStore.getState().session?.workoutId === session.workoutId) {
         // The previous round's countdown no longer applies between A
         // and B, or after the last planned set.
         stopRest();

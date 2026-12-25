@@ -12,6 +12,7 @@ import * as programSummary from '@/lib/programSummary';
 import * as restPreferences from '@/lib/restPreferences';
 import * as restTimer from '@/lib/restTimer';
 import * as setAutofill from '@/lib/setAutofill';
+import { noAnswer, watchSignal } from '@/lib/signal';
 import * as warmupPlates from '@/lib/warmupPlates';
 import * as workoutFinish from '@/lib/workoutFinish';
 import { useAppStore as realAppStore } from '@/stores/appStore';
@@ -1118,6 +1119,126 @@ describe('logging a set before its save has landed', () => {
     await answer(1, 'fail');
     await correction;
     expect([up(), field('Weight in pounds'), field('Reps')]).toEqual(['s1', '110', '6']);
+  });
+
+  describe('once the signal is back', () => {
+    let stop: () => void;
+    let signal: boolean;
+    beforeEach(() => {
+      signal = false;
+      stop = watchSignal(async () => signal);
+    });
+    afterEach(() => stop());
+    /** A set logged with no signal, a second later. */
+    const failed = async (index: number) => {
+      await wait(1_000);
+      noAnswer(false, false);
+      await answer(index, 'fail');
+    };
+    const signalReturns = () => { signal = true; return wait(2_000); };
+
+    it('saves the set by itself, as it was logged, and rests for what is left from then', async () => {
+      await start();
+      await type('Weight in pounds', '82.5');
+      await press('Log set');
+      await failed(0);
+      await wait(20_000);
+      expect(writes).toHaveLength(1);
+      expect(button('Retry')).toBeTruthy();
+      await signalReturns();
+      expect(writes[1]).toMatchObject({ id: 's1', at: TAP.toISOString(), values: { weight: 82.5, reps: 8 } });
+      await answer(1, 'save');
+      expect(row('s1')).toMatchObject({ weight: 82.5, completed: true });
+      expect(resting()).toMatchObject({ startedAt: TAP.toISOString(), exerciseId: 'row', loggedSetId: 's1' });
+      await act(async () => rest.stopRest());
+      expect(page()[0]).toBe('Set 2 of 3');
+      expect(host.textContent).not.toContain('Not saved');
+    });
+
+    it('leaves a rest the person started since', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await act(async () => rest.startRest('press'));
+      const theirs = resting();
+      await signalReturns();
+      await answer(1, 'save');
+      expect(row('s1').completed).toBe(true);
+      expect(resting()).toBe(theirs);
+    });
+
+    it('starts no rest that would be over already', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await wait(600_000);
+      await signalReturns();
+      await answer(1, 'save');
+      expect(row('s1').completed).toBe(true);
+      expect(resting()).toBeNull();
+    });
+
+    it('leaves a set whose numbers were changed since, and one being typed, to their own Retry', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await type('Weight in pounds', '85');
+      await signalReturns();
+      expect(writes).toHaveLength(1);
+      await type('Weight in pounds', '80');
+      act(() => host.querySelector<HTMLElement>('[data-field="Weight in pounds"]')!.click());
+      signal = false;
+      noAnswer(false, false);
+      signal = true;
+      await wait(4_000);
+      expect(writes).toHaveLength(1);
+      expect(page()).toEqual(['Set 1 of 3', '80']);
+      await press('Retry');
+      expect(writes).toHaveLength(2);
+    });
+
+    it('saves every set left behind, without leaving the one that is up', async () => {
+      await start();
+      await press('Log set');
+      await wait(HOLD);
+      await type('Weight in pounds', '95');
+      await press('Log set');
+      await wait(HOLD);
+      await type('Weight in pounds', '97.5');
+      noAnswer(false, false);
+      await answer(0, 'fail');
+      await answer(1, 'fail');
+      expect(host.textContent).toContain('2 sets not saved');
+      await signalReturns();
+      expect(writes.slice(2).map(({ id, values }) => [id, values.weight])).toEqual([['s1', 80], ['s2', 95]]);
+      await answer(2, 'save');
+      await answer(3, 'save');
+      expect([row('s1').completed, row('s2').completed]).toEqual([true, true]);
+      expect(host.textContent).not.toContain('not saved');
+      await act(async () => rest.stopRest());
+      expect(page()).toEqual(['Set 3 of 3', '97.5']);
+    });
+
+    it('is back to Retry when it fails again', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await signalReturns();
+      await answer(1, 'fail');
+      expect(page()).toEqual(['Set 1 of 3', '80']);
+      expect(button('Retry')).toBeTruthy();
+      expect(resting()).toBeNull();
+    });
+
+    it('starts no rest in a workout that replaced the one the set was in', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await signalReturns();
+      await act(async () => realAppStore.setState({ currentWorkout: { ...realAppStore.getState().currentWorkout!, id: 'w2' } }));
+      await answer(1, 'save');
+      expect(resting()).toBeNull();
+    });
   });
 
   it('leaves a rest the person started while the set was saving', async () => {
