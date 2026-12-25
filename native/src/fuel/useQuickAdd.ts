@@ -9,7 +9,7 @@ import { saveMealFoods, type MealEntry } from '@/lib/saveMealFoods';
 import { chosenFoodLogSource } from '@/lib/saveNutritionEntry';
 import type { Food } from '@/types';
 import { announce } from '~/lib/accessibility';
-import { saveFoodEntry, type When } from '~/lib/foodLogger';
+import { saveFoodEntry, showSavedEntries, type When } from '~/lib/foodLogger';
 import { useFuelStore, type FoodLog } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 
@@ -35,7 +35,7 @@ export async function saveQuickAdd(food: Food, entry: Omit<Parameters<typeof sav
     // names), never a portion it did not show.
     const foodId = await ensureFoodRow(food);
     if (!foodId) return false;
-    await saveFoodEntry({ ...entry, foodId });
+    await saveFoodEntry({ ...entry, foodId, food });
     return true;
   } catch {
     return false;
@@ -264,6 +264,7 @@ export async function executeQuickAddAll({
       foods: together.map(({ pick, attempt }) => ({ id: attempt.pending.take(), food: pick.food, servings: pick.servings, source: pick.source })),
       when,
       groups: together[0].attempt.groups,
+      onSaved: showSavedEntries,
       watch: watchForEntries,
     });
     for (const { pick, attempt } of together) {

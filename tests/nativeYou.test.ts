@@ -6,7 +6,7 @@ import { create } from 'zustand';
 
 import * as dateFns from 'date-fns';
 
-import { captureAccountScope } from '@/lib/accountScope';
+import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
 import * as agentActions from '@/lib/agentActions';
 import * as agentGrants from '@/lib/agentGrants';
 import { createSaveGate } from '@/lib/requestGate';
@@ -1339,8 +1339,127 @@ describe('Reading every weigh-in', () => {
   });
 });
 
+describe('A weigh-in just saved', () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const older = [weighIn('monday', 81, ago(3)), weighIn('spring', 78, ago(200))];
+  const ids = (list: Array<{ id: string }> | null) => list?.map(({ id }) => id);
+  /** Every weigh-in read, then a log whose reload waits for `reload`. */
+  async function logged(entry: ReturnType<typeof weighIn>, kilograms = Number(entry.kilograms), list: unknown[] = older) {
+    const { harness, you } = youWeights();
+    harness.getAllBodyWeights.mockResolvedValue(list);
+    await you.loadWeights({ all: true });
+    const reload = deferred<unknown[]>();
+    harness.getAllBodyWeights.mockReturnValueOnce(reload.promise);
+    harness.imports['@/lib/healthWeights'].recordManualBodyWeight.mockResolvedValueOnce(entry);
+    expect(await you.logWeighIn(kilograms)).toBeNull();
+    return { harness, you, state: () => you.useWeightStore.getState(), land: (rows: unknown[]) => act(async () => { reload.resolve(rows); }) };
+  }
+
+  it('shows without waiting for the history to be read again, and that read changes nothing', async () => {
+    const today = weighIn('today', 82, ago(0));
+    const { state, land } = await logged(today);
+    expect(ids(state().history)).toEqual(['today', 'monday']);
+    expect(ids(state().all)).toEqual(['today', 'monday', 'spring']);
+    await land([today, ...older]);
+    expect(ids(state().history)).toEqual(['today', 'monday']);
+    expect(ids(state().all)).toEqual(['today', 'monday', 'spring']);
+    expect(state().loading).toBe(false);
+  });
+
+  it('takes the place of an earlier one in the same minute, beside a reading from Apple Health', async () => {
+    const minute = ago(0);
+    const health = { ...weighIn('scale', 81.8, minute), source: 'apple_health', external_id: 'scale' };
+    const first = weighIn('today', 82, minute);
+    const { state } = await logged({ ...first, kilograms: 81.4 }, 81.4, [first, health, ...older]);
+    expect(ids(state().history)).toEqual(['today', 'scale', 'monday']);
+    expect(state().history[0]).toMatchObject({ kilograms: 81.4 });
+    expect(state().loggedRevision).toBe(0);
+  });
+
+  it('takes its place by date when it is for an earlier day', async () => {
+    const { state } = await logged(weighIn('last week', 80, ago(6)));
+    expect(ids(state().history)).toEqual(['monday', 'last week']);
+    // Before the recent weigh-ins it is only among all of them.
+    const missed = await logged(weighIn('winter', 77, ago(300)));
+    expect(ids(missed.state().history)).toEqual(['monday']);
+    expect(ids(missed.state().all)).toEqual(['monday', 'spring', 'winter']);
+  });
+
+  it('never stands for the whole history before that has been read', async () => {
+    const { harness, you } = youWeights();
+    const today = weighIn('today', 82, ago(0));
+    const reload = deferred<unknown[]>();
+    harness.getBodyWeightHistorySince.mockReturnValueOnce(reload.promise);
+    harness.imports['@/lib/healthWeights'].recordManualBodyWeight.mockResolvedValueOnce(today);
+    // The sheet stays up until the weigh-in is there to be seen.
+    let closed = false;
+    const logging = you.logWeighIn(82).then((failure) => { closed = true; return failure; });
+    await act(async () => {});
+    expect(closed).toBe(false);
+    expect(you.useWeightStore.getState()).toMatchObject({ history: [], all: null, loading: true, loggedRevision: 0 });
+    await act(async () => { reload.resolve([today, older[0]]); });
+    expect(await logging).toBeNull();
+    expect(ids(you.useWeightStore.getState().history)).toEqual(['today', 'monday']);
+    expect(you.useWeightStore.getState().loggedRevision).toBe(1);
+
+    // A history that did not load is no moment to celebrate.
+    const failing = youWeights();
+    failing.harness.getBodyWeightHistorySince.mockRejectedValueOnce(new Error('offline'));
+    failing.harness.imports['@/lib/healthWeights'].recordManualBodyWeight.mockResolvedValueOnce(today);
+    expect(await failing.you.logWeighIn(82)).toBeNull();
+    await act(async () => {});
+    expect(failing.you.useWeightStore.getState()).toMatchObject({ history: [], failed: true, loggedRevision: 0 });
+  });
+
+  it('is not hidden by a read that left before it was saved', async () => {
+    const { harness, you } = youWeights();
+    harness.getAllBodyWeights.mockResolvedValue(older);
+    await you.loadWeights({ all: true });
+    const left = deferred<unknown[]>();
+    harness.getAllBodyWeights.mockReturnValueOnce(left.promise).mockReturnValueOnce(new Promise(() => {}));
+    void you.loadWeights({ all: true });
+    harness.imports['@/lib/healthWeights'].recordManualBodyWeight.mockResolvedValueOnce(weighIn('today', 82, ago(0)));
+    await you.logWeighIn(82);
+    await act(async () => { left.resolve(older); });
+    expect(ids(you.useWeightStore.getState().history)).toEqual(['today', 'monday']);
+    expect(ids(you.useWeightStore.getState().all)).toEqual(['today', 'monday', 'spring']);
+  });
+
+  it('stays deleted when it is deleted before the history is read again', async () => {
+    const today = weighIn('today', 82, ago(0));
+    const { you, state, land } = await logged(today);
+    expect(await you.deleteWeighIn(today)).toBe(true);
+    await land([today, ...older]);
+    expect(ids(state().history)).toEqual(['monday']);
+    expect(ids(state().all)).toEqual(['monday', 'spring']);
+  });
+
+  it('shows nothing when the save failed, or when the account changed meanwhile', async () => {
+    const { harness, you } = youWeights();
+    harness.getAllBodyWeights.mockResolvedValue(older);
+    await you.loadWeights({ all: true });
+    const record = harness.imports['@/lib/healthWeights'].recordManualBodyWeight;
+    record.mockRejectedValueOnce(new Error('offline'));
+    expect(await you.logWeighIn(82)).toBe('offline');
+    expect(ids(you.useWeightStore.getState().history)).toEqual(['monday']);
+
+    const save = deferred<unknown>();
+    record.mockReturnValueOnce(save.promise);
+    const logging = you.logWeighIn(82);
+    invalidateAccountScope();
+    you.resetYou();
+    harness.useAuthStore.setState({ user: { id: 'user-2' } });
+    const theirs = [weighIn('theirs', 60, ago(1))];
+    harness.getAllBodyWeights.mockResolvedValue(theirs);
+    await you.loadWeights({ all: true });
+    save.resolve(weighIn('today', 82, ago(0)));
+    expect(await logging).toBeNull();
+    expect(you.useWeightStore.getState()).toMatchObject({ history: theirs, all: theirs, loggedRevision: 0 });
+  });
+});
+
 describe('A new weigh-in', () => {
-  it('is counted once saved and read, and nothing else is', async () => {
+  it('is counted once saved and on show, and nothing else is', async () => {
     const { harness, you } = youWeights();
     const counted = () => you.useWeightStore.getState().loggedRevision;
     const record = harness.imports['@/lib/healthWeights'].recordManualBodyWeight;
@@ -1350,14 +1469,20 @@ describe('A new weigh-in', () => {
     await you.loadWeights({ all: true });
     expect(counted()).toBe(0);
 
-    // By the time it counts, the new weigh-in is on show.
+    // It counts as it shows, once saved; the reload behind it adds nothing.
     const reload = deferred<unknown[]>();
     harness.getAllBodyWeights.mockReturnValueOnce(reload.promise);
+    const save = deferred<unknown>();
+    record.mockReturnValueOnce(save.promise);
     const logging = you.logWeighIn(82);
     await act(async () => {});
     expect(counted()).toBe(0);
-    reload.resolve([weighIn('w2', 82, new Date().toISOString()), entry]);
+    const second = weighIn('w2', 82, new Date().toISOString());
+    save.resolve(second);
     expect(await logging).toBeNull();
+    expect(counted()).toBe(1);
+    expect(you.useWeightStore.getState().all).toHaveLength(2);
+    await act(async () => { reload.resolve([second, entry]); });
     expect(counted()).toBe(1);
     expect(you.useWeightStore.getState().all).toHaveLength(2);
 
@@ -1371,18 +1496,20 @@ describe('A new weigh-in', () => {
     expect(await you.logWeighIn(81.5)).toBeNull();
     expect(counted()).toBe(1);
 
-    // A save whose history refresh fails does not fire the flare either.
+    // Saved and on show, it counts though the reload behind it fails.
     record.mockResolvedValueOnce(weighIn('w3', 82.5, new Date().toISOString()));
     harness.getAllBodyWeights.mockRejectedValueOnce(new Error('offline'));
     expect(await you.logWeighIn(82.5)).toBeNull();
-    expect(counted()).toBe(1);
+    await act(async () => {});
+    expect(counted()).toBe(2);
+    expect(you.useWeightStore.getState().history[0].id).toBe('w3');
 
     expect(await you.deleteWeighIn(entry)).toBe(true);
     harness.deleteManualBodyWeight.mockRejectedValueOnce(new Error('offline'));
     expect(await you.deleteWeighIn(weighIn('w2', 82, new Date().toISOString()))).toBe(false);
     await you.loadWeights();
     await you.loadWeights({ all: true });
-    expect(counted()).toBe(1);
+    expect(counted()).toBe(2);
 
     you.resetYou();
     expect(counted()).toBe(0);

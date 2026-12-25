@@ -4,6 +4,7 @@
 // database refuses an entry whose food it does not have.
 import { captureAccountScope } from '@/lib/accountScope';
 import { ensureFoodRow } from '@/lib/foodPersistence';
+import { savedEntry } from '@/lib/savedEntry';
 import { buildEntryPayload, persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { runSaveWithRetry } from '@/lib/saveWorkoutSet';
 import { getSessionUserId } from '@/lib/sessionUser';
@@ -70,7 +71,7 @@ async function ensureFoodRows(userId: string, foods: readonly MealFood[], send: 
  * Logs the foods to one time and meal, all of them or none. False when that
  * was not confirmed; the same foods can then be sent again, edited or not.
  */
-export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [], watch }: {
+export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [], onSaved, watch }: {
   foods: readonly MealFood[];
   when: { date: Date; time: string; groupId: string | null };
   groups: readonly NutritionGroup[];
@@ -78,6 +79,8 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
   editingId?: string;
   /** Entry ids of earlier tries that were not confirmed: one no longer among the foods is taken out of the diary. */
   unconfirmed?: Iterable<string>;
+  /** Told the entries once they are confirmed, and those taken out for them, to show before the diary is read again; not if the account changed. */
+  onSaved?: (entries: ReturnType<typeof savedEntry>[], edited: boolean, removed: readonly string[]) => void;
   /** For a save the person can leave: whether its entries have been seen saved, so changes made to them since are not written over. */
   watch?: (entries: readonly MealEntry[]) => { seen: () => boolean; stop: () => void };
 }): Promise<boolean> {
@@ -100,8 +103,10 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
       if (error) throw error;
     }
 
+    let entries: ReturnType<typeof buildEntryPayload>[] = [];
+    let seen = false;
     const write = async (group: NutritionGroup | null) => {
-      const entries = foods.map(({ servings, source }, index) =>
+      entries = foods.map(({ servings, source }, index) =>
         buildEntryPayload({ foodId: foodIds[index], servings, source, entryDate: when.date, time: when.time, group }));
       if (editingId) {
         await persistNutritionEntry(entries[0], editingId);
@@ -118,6 +123,7 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
         });
         if (error) throw error;
       } finally {
+        seen = watched?.seen() ?? false;
         watched?.stop();
       }
     };
@@ -128,6 +134,10 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
       // The meal was deleted on another device: the entries go Unassigned, as one food's does (saveFoodEntry).
       if (!group || (failure as { code?: string } | null)?.code !== '23503') throw failure;
       await write(null);
+    }
+    // Seen already, they may have been changed since: showing them as saved would undo that on screen.
+    if (onSaved && !seen && await getSessionUserId() === userId) {
+      onSaved(entries.map((entry, index) => savedEntry(userId, editingId ?? foods[index].id, entry, foods[index].food)), Boolean(editingId), removed);
     }
     return true;
   } catch (failure) {

@@ -45,11 +45,13 @@ import * as groupRules from '@/lib/nutritionGroups';
 import * as macros from '@/lib/nutritionMacros';
 import * as pendingIds from '@/lib/pendingEntryId';
 import * as repeated from '@/lib/repeatEntries';
+import * as savedEntries from '@/lib/savedEntry';
 import * as entries from '@/lib/saveNutritionEntry';
 import { SET_SAVE_TIMEOUT_MS } from '@/lib/saveWorkoutSet';
 import * as sessionUser from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { REQUEST_TIMEOUT_MS } from '@/lib/timedFetch';
+import { useAuthStore } from '@/stores/authStore';
 import type { NutritionGroup } from '@/types';
 import type { FoodLog } from '../native/src/lib/fuel';
 import * as meals from '../native/src/lib/meals';
@@ -84,8 +86,10 @@ const { saveFoodEntry } = loadNativeModule<typeof import('../native/src/lib/food
   'date-fns': dates,
   '@/lib/foodLoggerUtils': loggerUtils,
   '@/lib/pendingEntryId': pendingIds,
+  '@/lib/savedEntry': savedEntries,
   '@/lib/saveNutritionEntry': entries,
   '@/lib/supabase': { supabase },
+  '@/stores/authStore': { useAuthStore },
   './fuel': fuel,
   './meals': meals,
 });

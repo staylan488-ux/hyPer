@@ -35,7 +35,7 @@ import { Section } from '~/components/Section';
 import { SwipeRow } from '~/components/SwipeRow';
 import { announce, speak, useLargeText } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
-import { SAVE_FAILED, workerAccessToken, type When } from '~/lib/foodLogger';
+import { SAVE_FAILED, showSavedEntries, workerAccessToken, type When } from '~/lib/foodLogger';
 import { haptics } from '~/lib/haptics';
 import { figureLayout, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { isPreviewActive } from '~/platform/previewFlag';
@@ -190,7 +190,7 @@ async function runPhotoSave({
 }): Promise<string | null> {
   try {
     const foods = photoMealFoods({ items, combine, mealId, summary: draft.summary, provider: draft.provider, replacing: Boolean(editingId) });
-    if (await saveMealFoods({ foods, ...destination, editingId, unconfirmed })) return null;
+    if (await saveMealFoods({ foods, ...destination, editingId, unconfirmed, onSaved: showSavedEntries })) return null;
     if (editingId) return SAVE_FAILED;
     for (const { id } of foods) unconfirmed.add(id);
     return mealFoodsUnconfirmed(foods);

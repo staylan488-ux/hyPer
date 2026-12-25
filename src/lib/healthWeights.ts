@@ -5,6 +5,7 @@ import {
   setHealthWeightSyncEnabled,
   type BodyWeightMeasurement,
 } from '@/lib/healthWeightCore';
+import { runSaveWithRetry } from '@/lib/saveWorkoutSet';
 import { supabase } from '@/lib/supabase';
 
 export {
@@ -177,7 +178,10 @@ export async function getLatestBodyWeight(userId: string): Promise<BodyWeightMea
   return data as BodyWeightMeasurement | null;
 }
 
-/** Record a weigh-in the user typed. */
+/**
+ * Record a weigh-in the user typed. After a dropped connection it is sent once
+ * more: the row is the account's for that minute, so it can't be saved twice.
+ */
 export async function recordManualBodyWeight(
   userId: string,
   kilograms: number,
@@ -186,11 +190,19 @@ export async function recordManualBodyWeight(
   const row = buildManualWeightMeasurement(userId, kilograms, measuredAt);
   if (!row) throw new Error('That weight does not look right. Enter a value between 0 and 500 kg.');
 
-  const { data, error } = await supabase
-    .from('body_weight_measurements')
-    .upsert(row, { onConflict: 'user_id,source,external_id' })
-    .select()
-    .single();
+  let lastTry: AbortSignal | undefined;
+  const { data, error } = await runSaveWithRetry((signal) => {
+    lastTry = signal;
+    return supabase
+      .from('body_weight_measurements')
+      .upsert(row, { onConflict: 'user_id,source,external_id' })
+      .select()
+      .abortSignal(signal)
+      .single();
+  }).catch((failure: unknown) => {
+    // The helper's own timeout names a set, and the sheet shows the message.
+    throw lastTry?.aborted ? new Error('Could not save that weigh-in. Check your connection and try again.') : failure;
+  });
   if (error) throw new Error(error.message);
   return data as BodyWeightMeasurement;
 }
