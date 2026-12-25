@@ -212,10 +212,14 @@ Settled; do not reopen or "improve" them without being asked.
 ## Checks
 
 - `cd native && npx tsc --noEmit`. It also type-checks the shared code the app imports.
-- Simulator: start Metro (`npx expo start --port 8081`), then build with
-  `npx expo run:ios --device <udid> --no-bundler` (CocoaPods required). Prefer
-  this development build over Expo Go: links opened with `xcrun simctl openurl`
-  stop at an "Open in …?" prompt that a script cannot answer.
+- Simulator: `node native/scripts/sim-app.mjs <udid>` puts the current app on a
+  booted simulator, then start Metro (`cd native && npx expo start --port 8081`)
+  and open the app. It reuses an app any checkout on this Mac already built and
+  compiles (CocoaPods required) only when Swift, app config, the widgets or a
+  package changed, so run it instead of xcodebuild or `expo run:ios`. A
+  TypeScript change needs neither: reload. Prefer this development build over
+  Expo Go: links opened with `xcrun simctl openurl` stop at an "Open in …?"
+  prompt that a script cannot answer.
 - Motion: record a cold launch with `xcrun simctl io <udid> recordVideo`, slice it
   with ffmpeg and check the frames; a still screenshot cannot show a handover
   jump or a stutter.
