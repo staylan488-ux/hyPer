@@ -598,6 +598,50 @@ describe('an edit that shows what it saved', () => {
     second.resolve();
   });
 
+  describe('stats added right after', () => {
+    const run = { id: 'a1', date: '2026-11-02', source: 'whoop', activity_type: 'run' } as ActivitySession;
+    const attached = () => store.attachWhoopToWorkout.mockImplementationOnce(async () => {
+      const row = { ...server.workouts.get('w1')!, whoop_session_id: 'a1' } as HistoryWorkout;
+      server.workouts.set('w1', row);
+      return row;
+    });
+
+    it('stay when the edit’s slower reload answers', async () => {
+      await show(workout('w1', [bench], finished));
+      const reload = holdReload();
+      await history.editPastWorkout('w1', correct(9));
+      attached();
+      const adding = history.attachStats(shown('w1')!, run);
+      await settle();
+      reload.resolve();
+      await expect(adding).resolves.toBe(true);
+      await settle();
+      expect(shown('w1')).toMatchObject({ whoop_session_id: 'a1', sets: [{ id: 's1', reps: 9 }] });
+    });
+
+    it('do not bring back a set deleted while they saved', async () => {
+      await show(workout('w1', [bench, set('s2', 'row')], finished));
+      attached();
+      const adding = history.attachStats(shown('w1')!, run);
+      const removal = history.removePastSet('w1', 'row', 's2');
+      await expect(adding).resolves.toBe(true);
+      expect(shown('w1')!.sets.map((entry) => entry.id)).toEqual(['s1']);
+      await expect(removal).resolves.toBe(true);
+    });
+
+    it('are not added for the next account', async () => {
+      await show(workout('w1', [bench], finished));
+      const reload = holdReload();
+      await history.editPastWorkout('w1', correct(9));
+      store.attachWhoopToWorkout.mockClear();
+      const adding = history.attachStats(shown('w1')!, run);
+      invalidateAccountScope();
+      reload.resolve();
+      await expect(adding).resolves.toBe(false);
+      expect(store.attachWhoopToWorkout).not.toHaveBeenCalled();
+    });
+  });
+
   it('leaves the next account’s screen alone when signed out during the save', async () => {
     await show(workout('w1', [bench], finished));
     const edit = history.editPastWorkout('w1', async () => {
