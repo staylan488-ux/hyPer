@@ -8,7 +8,7 @@ import { create } from 'zustand';
 import { captureAccountScope, getAccountScopeGeneration } from '@/lib/accountScope';
 import { searchExercises } from '@/lib/exerciseSearch';
 import {
-  buildLiftSummaries, buildMovementHistory, fetchAllMovementSets, fetchMovementSets, fetchPriorRecords, getMovementCacheVersion,
+  buildLiftSummaries, buildMovementHistory, fetchAllMovementSets, fetchMovementSets, fetchPriorRecords, forgetMovementSets, getMovementCacheVersion, lastMovementSets,
   type AllMovementSetRow, type LiftSummary, type MovementHistory, type MovementRecords, type MovementSetRow,
 } from '@/lib/movementHistory';
 import { useAppStore } from '@/stores/appStore';
@@ -157,6 +157,7 @@ export function resetLiftsSummary() {
 }
 
 onPastMovementRemoved((workoutId, exerciseId) => {
+  forgetMovementSets(exerciseId);
   const { rows } = useLiftsStore.getState();
   if (rows) useLiftsStore.setState({ rows: rows.filter((row) => row.workout_id !== workoutId || row.exercise_id !== exerciseId) });
 });
@@ -240,6 +241,16 @@ export function useLiftsSummary(on = true): LiftsSummaryState {
   return { lifts, loaded: rows !== null, loading: Boolean(account && !rows && !failed), failed, refreshing, refresh };
 }
 
+/** A movement's sets as last read here or for Lifts, to show while its page reads them again. */
+function keptMovementRows(account: string, exerciseId: string): MovementSetRow[] | null {
+  const last = lastMovementSets(exerciseId);
+  if (last) return last;
+  const lifts = useLiftsStore.getState();
+  const rows = lifts.loadedAccountKey === account ? lifts.rows?.filter((row) => row.exercise_id === exerciseId) : null;
+  // None yet is not "No sessions": the read may find its first.
+  return rows?.length ? rows : null;
+}
+
 export type MovementHistoryState = {
   history: MovementHistory | null;
   /** True until the first read lands or fails. */
@@ -262,16 +273,22 @@ export function useMovementHistory(exerciseId: string | undefined): MovementHist
   const key = account && exerciseId ? `${account}:${exerciseId}` : null;
   const [result, setResult] = useState<{ key: string; rows: MovementSetRow[] | null; failed: boolean; refreshing: boolean } | null>(null);
   const shown = result?.key === key ? result : null;
-  const rows = shown?.rows;
+  // Opened again, or known from the workout or Lifts: shown at once, until the read below lands.
+  const kept = useMemo(() => (account && exerciseId ? keptMovementRows(account, exerciseId) : null), [account, exerciseId]);
+  const rows = shown?.rows ?? kept;
   const history = useMemo(() => rows ? buildMovementHistory(rows) : null, [rows]);
   const request = useRef(0);
 
   useEffect(() => onPastMovementRemoved((workoutId, removed) => {
     if (removed !== exerciseId) return;
-    setResult((state) => state?.key === key && state.rows
-      ? { ...state, rows: state.rows.filter((row) => row.workout_id !== workoutId) }
-      : state);
-  }), [key, exerciseId]);
+    setResult((state) => {
+      const same = state?.key === key ? state : null;
+      const before = same?.rows ?? kept;
+      return key && before
+        ? { key, failed: false, refreshing: false, ...same, rows: before.filter((row) => row.workout_id !== workoutId) }
+        : state;
+    });
+  }), [key, exerciseId, kept]);
 
   const read = useCallback(async (force = false) => {
     const userId = historyOwner(account, revision);

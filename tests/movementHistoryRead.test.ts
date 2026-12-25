@@ -5,7 +5,7 @@ import { invalidateAccountScope } from '@/lib/accountScope';
 import { invalidateExerciseLibrary } from '@/lib/exerciseLibrary';
 import {
   buildLiftSummaries, buildMovementHistory, fetchAllMovementSets, fetchMovementSets, fetchPriorRecords,
-  invalidateMovementHistoryCache, recordsOnTheDay, type AllMovementSetRow,
+  invalidateMovementHistoryCache, lastMovementSets, recordsOnTheDay, type AllMovementSetRow,
 } from '@/lib/movementHistory';
 import type { WorkoutSet } from '@/types';
 
@@ -281,6 +281,45 @@ describe('reading some movements', () => {
       await some(list);
       expect(asked('workouts')).toBe(before + 1);
     }
+  });
+
+  describe('what is kept of them, to show while a page reads again', () => {
+    const kept = (id: string) => lastMovementSets(id)?.length ?? null;
+
+    it('outlives a set logged since, and belongs to one account', async () => {
+      invalidateAccountScope();
+      const sets = (await some(ids.slice(0, 2)))!.filter((row) => row.exercise_id === ids[0]).length;
+      expect(sets).toBeGreaterThan(0);
+      invalidateMovementHistoryCache();
+      expect(kept(ids[0])).toBe(sets);
+      invalidateAccountScope();
+      expect(kept(ids[0])).toBeNull();
+      await some([ids[1]]);
+      expect([kept(ids[0]), kept(ids[1])]).toEqual([null, sets]);
+    });
+
+    it('is only a whole history, read after every change so far', async () => {
+      invalidateAccountScope();
+      await some([ids[0]], day(1));
+      expect(kept(ids[0])).toBeNull();
+      onRequest = invalidateMovementHistoryCache;
+      await some([ids[0]]);
+      expect(kept(ids[0])).toBeNull();
+    });
+
+    it('is a few movements: a workout’s, not every one ever trained', async () => {
+      invalidateAccountScope();
+      await some(ids);
+      expect(ids.every((id) => kept(id) === null)).toBe(true);
+      for (let from = 0; from < 36; from += 12) await some(ids.slice(from, from + 12));
+      expect(ids.filter((id) => kept(id) !== null)).toEqual(ids.slice(12, 36));
+    });
+
+    it('is nothing for a movement with no sets, whose page then waits for the read', async () => {
+      invalidateAccountScope();
+      await some(['never']);
+      expect(kept('never')).toBeNull();
+    });
   });
 
   it('fails when a long list’s read does', async () => {

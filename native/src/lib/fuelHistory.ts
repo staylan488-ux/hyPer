@@ -1,6 +1,7 @@
 import { addDays, differenceInCalendarDays, format, parseISO, startOfWeek, subDays, subWeeks } from 'date-fns';
 
 import type { DailyNutrition } from '@/hooks/useWeeklyNutrition';
+import { getAccountScopeGeneration } from '@/lib/accountScope';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 
@@ -9,12 +10,19 @@ const WEEK = { weekStartsOn: 1 } as const;
 
 const key = (date: Date) => format(date, 'yyyy-MM-dd');
 
+let firstLogged: { scope: number; day: string } | null = null;
+
+/** The day readFirstLoggedDay last found for this account, to show while it reads again. */
+export const lastFirstLoggedDay = (): string | undefined =>
+  (firstLogged?.scope === getAccountScopeGeneration() ? firstLogged.day : undefined);
+
 /**
  * The first day the account has food logged: null when it has none,
  * undefined when signed out or the read fails. (Kept out of the screen so the
  * React Compiler, which skips a component with a try, still compiles it.)
  */
 export async function readFirstLoggedDay(): Promise<string | null | undefined> {
+  const scope = getAccountScopeGeneration();
   try {
     const userId = await getSessionUserId();
     if (!userId) return undefined;
@@ -25,7 +33,9 @@ export async function readFirstLoggedDay(): Promise<string | null | undefined> {
       .order('date', { ascending: true })
       .limit(1);
     if (error || !data) return undefined;
-    return (data as { date: string }[])[0]?.date ?? null;
+    const day = (data as { date: string }[])[0]?.date ?? null;
+    firstLogged = day ? { scope, day } : null;
+    return day;
   } catch {
     return undefined;
   }

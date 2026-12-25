@@ -15,7 +15,7 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 // Fuel's history (native/src/app/(tabs)/fuel/history.tsx): the logged days by
 // week, newest first, each week headed by its averages; a day opens in Fuel.
 
-type Read = { weeklyNutrition: DailyNutrition[]; loading: false; error: null } | null;
+type Read = { weeklyNutrition: DailyNutrition[]; firstKey?: string; loading: false; error: null } | null;
 
 let root: Root | undefined;
 afterEach(async () => {
@@ -81,9 +81,10 @@ function MockSectionList<T, S extends { data: T[] }>({
   );
 }
 
-async function openHistory(reads: Read[], firstLogged: string | null | undefined = '2026-10-20', options: { compile?: boolean } = {}) {
+async function openHistory(reads: Read[], firstLogged: string | null | undefined = '2026-10-20', options: { compile?: boolean; last?: Read; lastFirstLogged?: string | null } = {}) {
   // Each read is answered in turn; what it asked for is checked by its arguments.
   const fetchWeeklyNutrition = vi.fn<(last?: string, days?: number) => Promise<Read>>(async () => reads.shift() ?? null);
+  const lastNutritionDays = vi.fn(() => options.last ?? null);
   const fuel = { select: vi.fn() };
   const back = vi.fn();
   let triggerRefresh: (() => void) | undefined;
@@ -102,7 +103,7 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
       View: Box,
     },
     'react-native-safe-area-context': { initialWindowMetrics: { insets: { top: 59, bottom: 34, left: 0, right: 0 } } },
-    '@/hooks/useWeeklyNutrition': { averageLoggedDays, fetchWeeklyNutrition },
+    '@/hooks/useWeeklyNutrition': { averageLoggedDays, fetchWeeklyNutrition, lastNutritionDays },
     '~/components/BlancText': { BlancText: ({ children }: PropsWithChildren) => createElement('span', null, children) },
     '~/components/Capsule': {
       Capsule: ({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) => createElement('button', { onClick: onPress, disabled }, title),
@@ -123,14 +124,15 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
     '~/lib/accountData': { useCurrentDayKey: () => TODAY },
     '~/lib/format': { formatWhole: (value: number) => Math.round(value).toLocaleString('en-US') },
     '~/lib/fuel': { useFuelStore: { getState: () => fuel } },
-    '~/lib/fuelHistory': { ...fuelHistory, readFirstLoggedDay: async () => firstLogged },
+    '~/lib/fuelHistory': { ...fuelHistory, readFirstLoggedDay: async () => firstLogged, lastFirstLoggedDay: () => options.lastFirstLogged },
     '~/lib/scrollRoom': { scrollRoomExtra: () => 0 },
     '~/lib/workoutBar': { useWorkoutBarShown: () => false },
     '~/theme/blanc': { space: { gutter: 16 }, useBlanc: () => ({ graphite: 'graphite' }) },
-  }, options).default;
+  }, { compile: options.compile }).default;
   const container = document.createElement('div');
   root = createRoot(container);
   await act(async () => { root!.render(createElement(Screen)); });
+  const settle = async () => { await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); }); };
   await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
   const headings = () => [...container.querySelectorAll('h2')].map((heading) => heading.textContent);
   const rows = () => [...container.querySelectorAll('[data-row]')].map((row) => row.textContent);
@@ -145,7 +147,7 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
     await act(async () => { triggerRefresh!(); });
     await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
   };
-  return { container, headings, rows, press, pullRefresh, fetchWeeklyNutrition, fuel, back };
+  return { container, headings, rows, press, pullRefresh, settle, fetchWeeklyNutrition, lastNutritionDays, fuel, back };
 }
 
 describe("Fuel's history", () => {
@@ -217,6 +219,28 @@ describe("Fuel's history", () => {
     await history.pullRefresh();
     expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 250);
     expect(history.rows()).toEqual(['Thu, Nov 12 2,500 kcal · 125 g']);
+  });
+
+  it('opens on the weeks it last read, then shows what the new read finds', async () => {
+    let land!: (read: Read) => void;
+    const reading = new Promise<Read>((resolve) => { land = resolve; });
+    const last: Read = { weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2400 : 0)), firstKey: '2026-08-24', loading: false, error: null };
+    const history = await openHistory([reading as unknown as Read], new Promise(() => {}) as never, { last, lastFirstLogged: '2026-11-01', compile: true });
+    expect(history.lastNutritionDays).toHaveBeenCalledWith('2026-11-13', 82);
+    expect(history.rows()).toEqual(['Thu, Nov 12 2,400 kcal · 120 g']);
+    expect(history.container.querySelector('progress')).toBeNull();
+    // The logging began inside these weeks, known from last time too.
+    expect(history.container.textContent).not.toContain('Show earlier weeks');
+    land({ weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2500 : 0)), loading: false, error: null });
+    await history.settle();
+    expect(history.rows()).toEqual(['Thu, Nov 12 2,500 kcal · 125 g']);
+  });
+
+  it('keeps the weeks it last read when there is no signal, and says so', async () => {
+    const last: Read = { weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2400 : 0)), firstKey: '2026-08-24', loading: false, error: null };
+    const history = await openHistory([null], undefined, { last });
+    expect(history.rows()).toEqual(['Thu, Nov 12 2,400 kcal · 120 g']);
+    expect(history.container.textContent).toContain('Couldn’t refresh your history. Pull down to try again.');
   });
 
   it('says when nothing is logged yet, and when the days could not load', async () => {

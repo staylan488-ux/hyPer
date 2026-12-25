@@ -22,8 +22,9 @@ const fetchNutritionLogsWithFoods = vi.fn(async (_user: string, range: { from: s
 vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'me' }));
 vi.mock('@/lib/nutritionLogQueries', () => ({ fetchNutritionLogsWithFoods: (...args: Parameters<typeof fetchNutritionLogsWithFoods>) => fetchNutritionLogsWithFoods(...args) }));
 
-const { averageLoggedDays, fetchWeeklyNutrition, useWeeklyNutrition } = await import('@/hooks/useWeeklyNutrition');
+const { averageLoggedDays, fetchWeeklyNutrition, lastNutritionDays, useWeeklyNutrition } = await import('@/hooks/useWeeklyNutrition');
 const { getDailyIntake } = await import('@/lib/nutritionIntake');
+const { invalidateAccountScope } = await import('@/lib/accountScope');
 
 const log = (date: string, calories: number, protein = 0): Log => ({ date, servings: 1, food_id: date, food: { id: date, calories, protein } });
 
@@ -45,6 +46,8 @@ async function read(lastDay?: string) {
 }
 
 beforeEach(() => {
+  // Every test is an account of its own: nothing read before it is kept.
+  invalidateAccountScope();
   logs = [];
   seen.current = null;
   fetchNutritionLogsWithFoods.mockClear();
@@ -104,6 +107,84 @@ describe('useWeeklyNutrition', () => {
     expect(afterMidnight.firstKey).toBe('2026-10-29');
     expect(afterMidnight.lastKey).toBe('2026-11-04');
     expect(afterMidnight.weeklyNutrition.at(-1)?.date).toBe('2026-11-04');
+  });
+
+  describe('opened again', () => {
+    const reopen = () => {
+      act(() => root.unmount());
+      root = createRoot(host);
+      seen.current = null;
+    };
+    /** Opens it and stops before the read answers. */
+    async function open(lastDay: string) {
+      let land!: (result: Awaited<ReturnType<typeof fetchNutritionLogsWithFoods>>) => void;
+      fetchNutritionLogsWithFoods.mockImplementationOnce(() => new Promise((resolve) => { land = resolve; }));
+      await act(async () => { root.render(createElement(Probe, { lastDay })); });
+      return async (data: Log[]) => {
+        await act(async () => { land({ data, error: null }); for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
+      };
+    }
+
+    it('shows what it last read at once, then what the new read finds', async () => {
+      logs = [log('2026-11-04', 2000, 140)];
+      await read('2026-11-04');
+      reopen();
+      const land = await open('2026-11-04');
+      expect(seen.current).toMatchObject({ loading: false, refreshing: false, error: null, firstKey: '2026-10-29', lastKey: '2026-11-04' });
+      expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
+      await land([log('2026-11-04', 2300, 150)]);
+      expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2300, protein: 150 });
+    });
+
+    it('keeps it with no signal, and says it could not load', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      logs = [log('2026-11-04', 2000, 140)];
+      await read('2026-11-04');
+      reopen();
+      fetchNutritionLogsWithFoods.mockImplementationOnce(async () => ({ data: [], error: new Error('offline') as never }));
+      const data = await read('2026-11-04');
+      expect(data.weeklyNutrition.at(-1)?.calories).toBe(2000);
+      expect(data.error).toContain('Couldn’t load nutrition totals');
+      reopen();
+      await open('2026-11-04');
+      expect(seen.current!.weeklyNutrition.at(-1)?.calories).toBe(2000);
+    });
+
+    it('waits for other days, and for another account', async () => {
+      logs = [log('2026-11-04', 2000, 140)];
+      await read('2026-11-04');
+      expect(lastNutritionDays('2026-11-04', 91)).toBeNull();
+      reopen();
+      await open('2026-11-05');
+      expect(seen.current).toMatchObject({ loading: true, weeklyNutrition: [] });
+      invalidateAccountScope();
+      reopen();
+      await open('2026-11-04');
+      expect(seen.current).toMatchObject({ loading: true, weeklyNutrition: [] });
+    });
+
+    it('keeps nothing from a read that finished after its account signed out', async () => {
+      const land = await open('2026-11-04');
+      invalidateAccountScope();
+      await land([log('2026-11-04', 2000)]);
+      expect(lastNutritionDays('2026-11-04')).toBeNull();
+    });
+
+    it('waits, rather than say nothing is logged, when the last read found nothing', async () => {
+      await read('2026-11-04');
+      expect(seen.current).toMatchObject({ loading: false, weeklyNutrition: [] });
+      reopen();
+      await open('2026-11-04');
+      expect(seen.current).toMatchObject({ loading: true });
+    });
+
+    it('keeps the few spans asked for last', async () => {
+      logs = [log('2026-11-01', 2000)];
+      for (const day of ['01', '02', '03', '04', '05', '06']) await fetchWeeklyNutrition(`2026-11-${day}`);
+      await fetchWeeklyNutrition('2026-11-01');
+      await fetchWeeklyNutrition('2026-11-07');
+      expect(['01', '02', '03', '07'].map((day) => lastNutritionDays(`2026-11-${day}`) !== null)).toEqual([true, false, true, true]);
+    });
   });
 
   it('still ends today when no day is given', async () => {

@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ActivityIndicator, Platform, RefreshControl, SectionList, View } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
-import { averageLoggedDays, fetchWeeklyNutrition, type DailyNutrition } from '@/hooks/useWeeklyNutrition';
+import { averageLoggedDays, fetchWeeklyNutrition, lastNutritionDays, type DailyNutrition } from '@/hooks/useWeeklyNutrition';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { makeGlassScrollStir } from '~/components/GlassField';
@@ -17,7 +17,7 @@ import { speak, useAnnounce } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { formatWhole } from '~/lib/format';
 import { useFuelStore } from '~/lib/fuel';
-import { historySpan, historyWeeks, historyWeekTitle, readFirstLoggedDay } from '~/lib/fuelHistory';
+import { historySpan, historyWeeks, historyWeekTitle, lastFirstLoggedDay, readFirstLoggedDay } from '~/lib/fuelHistory';
 import { scrollRoomExtra } from '~/lib/scrollRoom';
 import { useWorkoutBarShown } from '~/lib/workoutBar';
 import { space, useBlanc } from '~/theme/blanc';
@@ -115,13 +115,18 @@ export default function FuelHistoryScreen() {
   }, [accessory, updateScrollRoom]);
 
   const [loadedWeeks, setLoadedWeeks] = useState(PAGE_WEEKS);
-  const [loadedFirstKey, setLoadedFirstKey] = useState<string | null>(null);
-  const [days, setDays] = useState<DailyNutrition[] | null>(null);
+  // Opened again, the weeks last read show at once while they are read again.
+  const [last] = useState(() => {
+    const span = historySpan(todayKey, PAGE_WEEKS);
+    return lastNutritionDays(span.lastKey, span.days);
+  });
+  const [loadedFirstKey, setLoadedFirstKey] = useState<string | null>(last?.firstKey ?? null);
+  const [days, setDays] = useState<DailyNutrition[] | null>(last?.weeklyNutrition ?? null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   // The first day ever logged, so Show earlier weeks stops where the logging began.
-  const [firstLogged, setFirstLogged] = useState<string | null | undefined>(undefined);
+  const [firstLogged, setFirstLogged] = useState<string | null | undefined>(lastFirstLoggedDay);
   const latest = useRef(0);
   const firstLoggedRead = useRef(0);
 
