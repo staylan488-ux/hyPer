@@ -2,6 +2,7 @@ import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Split, Workout } from '@/types';
+import type { RecentLog } from '@/lib/recentFoods';
 import type { TodaySeed } from '../native/src/lib/launchSnapshot';
 import { create } from 'zustand';
 import * as splitDraft from '@/lib/splitDraft';
@@ -38,7 +39,7 @@ const BUILD = '2.0.0+42';
 // Wednesday 4 November 2026, early afternoon (local time).
 const NOW = new Date(2026, 10, 4, 13, 0, 0);
 const DAY = '2026-11-04';
-const KEYS = ['program', 'templates', 'volume', 'target', 'profile', 'today', 'month', 'training'].map((part) => `hyper-launch:${part}`);
+const KEYS = ['program', 'templates', 'volume', 'target', 'profile', 'today', 'month', 'training', 'recent'].map((part) => `hyper-launch:${part}`);
 
 const ppl: Split = {
   id: 'ppl', user_id: USER, name: 'PPL', description: null, days_per_week: 4, is_active: true,
@@ -49,6 +50,10 @@ const ppl: Split = {
 };
 const log = (id: string, date: string, calories: number, protein: number, user = USER) => ({
   id, user_id: user, date, logged_at: null, food_id: `food-${id}`, servings: 1, food: { calories, protein, carbs: 5, fat: 2 },
+});
+const eaten = (id: string): RecentLog => ({
+  food_id: id, servings: 1.5, source: 'manual', date: '2026-11-03', logged_at: null, created_at: '2026-11-03T08:00:00Z', meal_type: 'breakfast',
+  food: { id, name: id, calories: 150, protein: 5, carbs: 27, fat: 3, serving_size: 40, serving_unit: 'g' } as RecentLog['food'],
 });
 const target = { id: 't1', user_id: USER, calories: 2800, protein: 160, carbs: 350, fat: 80 };
 const seed: TodaySeed = { dayKey: DAY, splitId: 'ppl', mode: 'flexible', basis: '[["push","legs"],null,true]', hero: { kind: 'flexible' }, next: null, weekDone: 2 };
@@ -65,6 +70,7 @@ const bodies = (): Record<string, unknown> => ({
   today: { dayKey: DAY, totals: { calories: 860, protein: 52, carbs: 10, fat: 4 } },
   month: { month: '2026-11', dayKey: DAY, logs: [log('a', DAY, 500, 30), log('b', DAY, 360, 22)], groups: [] },
   training: { workout: null, today: seed },
+  recent: { logs: [eaten('oats')] },
 });
 const stamp = (part: string, userId = USER) => ({ v: 2, part, userId, backend: BACKEND, build: BUILD, savedAt: NOW.getTime() - 3_600_000 });
 
@@ -418,6 +424,9 @@ describe('keeping accounts and builds apart', () => {
     const modules = await load();
     const storage = savedCopy();
     modules.cache.installLaunchCache({ preview: false, backend: BACKEND, build: '2.0.1+43', storage });
+    // Recent's part goes once Log food asks for it.
+    expect([...storage.values.keys()]).toEqual(['hyper-launch:recent']);
+    expect(modules.cache.readKeptRecentLogs(USER)).toBeNull();
     expect(storage.values.size).toBe(0);
   });
 });
@@ -600,6 +609,99 @@ describe('when and how the copy is written', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(writesOf(storage, 'program')).toBe(0);
     expect(storage.values.has('hyper-launch:program')).toBe(false);
+  });
+});
+
+describe('Recent’s logs', () => {
+  it('leaves them alone at launch, and hands them over when Log food opens', async () => {
+    const modules = await load();
+    const storage = savedCopy();
+    install(modules, storage);
+    await signIn(modules);
+    expect(storage.getItem).not.toHaveBeenCalledWith('hyper-launch:recent');
+    expect(modules.cache.readKeptRecentLogs(USER)).toEqual([eaten('oats')]);
+  });
+
+  it('keeps the logs this launch read, once, for the next one', async () => {
+    const modules = await load();
+    const storage = spyStorage();
+    install(modules, storage);
+    await signIn(modules);
+    modules.cache.noteRecentLogs(USER, [eaten('oats'), eaten('milk')]);
+    modules.cache.noteRecentLogs(USER, [eaten('oats'), eaten('milk')]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    modules.cache.noteRecentLogs(USER, [eaten('oats'), eaten('milk')]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(writesOf(storage, 'recent')).toBe(1);
+
+    const next = await load();
+    install(next, storage);
+    await signIn(next);
+    expect(next.cache.readKeptRecentLogs(USER)).toEqual([eaten('oats'), eaten('milk')]);
+  });
+
+  it('never shows or keeps another account’s', async () => {
+    const modules = await load();
+    // Only Recent's part is another account's: the launch itself never looks at it.
+    const storage = savedCopy({ recent: 'user-2' });
+    install(modules, storage);
+    const callback = await signIn(modules);
+    expect(modules.cache.readKeptRecentLogs(USER)).toBeNull();
+    expect(storage.values.has('hyper-launch:recent')).toBe(false);
+
+    // A read that lands after the switch belongs to nobody signed in here.
+    mocks.user = 'user-2';
+    await callback('SIGNED_IN', { user: { id: 'user-2' } });
+    modules.cache.noteRecentLogs(USER, [eaten('oats')]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(storage.values.has('hyper-launch:recent')).toBe(false);
+    expect(modules.cache.readKeptRecentLogs('user-2')).toBeNull();
+  });
+
+  it('forgets logs waiting to be saved at sign-out', async () => {
+    const modules = await load();
+    const storage = spyStorage();
+    install(modules, storage);
+    const callback = await signIn(modules);
+    modules.cache.noteRecentLogs(USER, [eaten('oats')]);
+    await callback('SIGNED_OUT', null);
+    await callback('SIGNED_IN', { user: { id: USER } });
+    leave?.();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(storage.values.has('hyper-launch:recent')).toBe(false);
+  });
+
+  it.each<[string, unknown]>([
+    ['no logs', { logs: [] }],
+    ['no list', { logs: null }],
+    ['a log without a day', { logs: [{ ...eaten('oats'), date: null }] }],
+    ['a food without its figures', { logs: [{ ...eaten('oats'), food: { id: 'oats', name: 'Oats' } }] }],
+    ['a food without a name', { logs: [{ ...eaten('oats'), food: { ...eaten('oats').food, name: undefined } }] }],
+  ])('waits for the read with %s', async (_name, body) => {
+    const modules = await load();
+    install(modules, spyStorage({ 'hyper-launch:recent': JSON.stringify({ stamp: stamp('recent'), body }) }));
+    await signIn(modules);
+    expect(modules.cache.readKeptRecentLogs(USER)).toBeNull();
+  });
+
+  it('reads and keeps nothing in preview, nor from another build or a month ago', async () => {
+    const preview = await load();
+    const untouched = savedCopy();
+    install(preview, untouched, { preview: true });
+    expect(preview.cache.readKeptRecentLogs(USER)).toBeNull();
+    preview.cache.noteRecentLogs(USER, [eaten('milk')]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(untouched.getItem).not.toHaveBeenCalled();
+    expect(untouched.setItem).not.toHaveBeenCalled();
+
+    for (const change of [{ build: '1.9.9+1' }, { savedAt: NOW.getTime() - 31 * 86_400_000 }]) {
+      const modules = await load();
+      const storage = spyStorage({ 'hyper-launch:recent': JSON.stringify({ stamp: { ...stamp('recent'), ...change }, body: bodies().recent }) });
+      install(modules, storage);
+      await signIn(modules);
+      expect(modules.cache.readKeptRecentLogs(USER)).toBeNull();
+      expect(storage.values.size).toBe(0);
+    }
   });
 });
 

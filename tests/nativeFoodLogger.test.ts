@@ -142,7 +142,7 @@ afterEach(async () => {
 /** What Fuel's close-the-gap card hands Log food to review (context.ts offerReview). */
 let reviewHandoff: { food: Food; servings: number } | null = null;
 
-function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, worker = false, savedMeal = false, params = {}, device = true, clockGroup = null, realReview = false, realAi = false, realLists = false, realClock = false, realWhen = false, compile = false, omitPhotoTab = false, fuelActions, readRecent, readDayGroups, dayGroups = [], fuelDay = '2026-11-03', sameDay = true, large = false, height = 874, rowActions = false }: {
+function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, worker = false, savedMeal = false, params = {}, device = true, clockGroup = null, realReview = false, realAi = false, realLists = false, realClock = false, realWhen = false, compile = false, omitPhotoTab = false, fuelActions, readRecent, keptRecent = null, readDayGroups, dayGroups = [], fuelDay = '2026-11-03', sameDay = true, large = false, height = 874, rowActions = false }: {
   adaptive?: boolean;
   editing?: boolean;
   entry?: typeof loggedMilk;
@@ -161,6 +161,8 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   realLists?: boolean;
   /** Runs the real Recent cache against this data-read boundary. */
   readRecent?: typeof recentFoods.loadRecentLogs;
+  /** What the phone kept of Recent from the launch before. */
+  keptRecent?: recentFoods.RecentLog[] | null;
   /** Runs a custom loadDayGroups promise (e.g. deferred) for the sheet's day. */
   readDayGroups?: (key: string) => Promise<NutritionGroup[]>;
   realClock?: boolean;
@@ -656,6 +658,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
         '@/lib/recentFoods': { ...recentFoods, loadRecentLogs: readRecent },
         '@/stores/authStore': { useAuthStore: zustand.create(() => ({ user: { id: 'user-a' } })) },
         '~/lib/fuel': { useFuelStore: zustand.create(() => fuel) },
+        '~/lib/launchCache': { noteRecentLogs: () => {}, readKeptRecentLogs: () => keptRecent },
       }) : {
         useRecentLogs: () => ({ logs: [{ ...loggedMilk, food_id: milk.id }], failed: false, version: 0, settle: noop, retry: noop }),
         useHiddenRecentFoods: () => ({ hidden: {}, hide: noop }),
@@ -3090,6 +3093,38 @@ describe('real Recent and Saved quick-add', () => {
     expect(h.captured.pressables['Add Milk 24']).toBeDefined();
     expect(h.persistEntry).toHaveBeenCalledOnce();
     expect(readRecent).toHaveBeenCalledOnce();
+  });
+
+  it('opens on the last list this phone read while the fresh one loads, and takes the fresh one in', async () => {
+    const kept = { ...loggedMilk, food_id: milk.id };
+    const fresh = deferred<Awaited<ReturnType<typeof recentFoods.loadRecentLogs>>>();
+    const h = loggerHarness({ realLists: true, readRecent: () => fresh.promise, keptRecent: [kept] });
+    await h.render();
+    expect(h.captured.pressables['Add Milk']).toBeDefined();
+    expect(h.captured.pressables['Add Oats']).toBeUndefined();
+    await act(async () => { fresh.resolve({ logs: [kept, { ...kept, food_id: 'oats', food: { ...milk, id: 'oats', name: 'Oats' } }], error: null }); });
+    expect(h.captured.pressables['Add Milk']).toBeDefined();
+    expect(h.captured.pressables['Add Oats']).toBeDefined();
+  });
+
+  it('waits for the read when everything the phone kept has left the window', async () => {
+    const fresh = deferred<Awaited<ReturnType<typeof recentFoods.loadRecentLogs>>>();
+    const h = loggerHarness({ realLists: true, readRecent: () => fresh.promise, keptRecent: [{ ...loggedMilk, food_id: milk.id, date: '2026-01-05' }] });
+    await h.render();
+    expect(h.captured.pressables['Add Milk']).toBeUndefined();
+    await act(async () => { fresh.resolve({ logs: [{ ...loggedMilk, food_id: milk.id }], error: null }); });
+    expect(h.captured.pressables['Add Milk']).toBeDefined();
+  });
+
+  it('stays on the kept list with no connection, and still offers Retry when nothing was kept', async () => {
+    const readRecent = async () => ({ logs: null, error: new Error('offline') });
+    const h = loggerHarness({ realLists: true, readRecent, keptRecent: [{ ...loggedMilk, food_id: milk.id }] });
+    await h.render();
+    expect(h.captured.pressables['Add Milk']).toBeDefined();
+    expect(h.text()).not.toContain('Recent foods could not load.');
+    const first = loggerHarness({ realLists: true, readRecent });
+    await first.render();
+    expect(first.text()).toContain('Recent foods could not load.');
   });
 
   it('marks the current saved version among earlier logs with the same name', async () => {

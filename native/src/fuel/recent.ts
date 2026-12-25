@@ -2,16 +2,20 @@
 // the next open shows them at once while a fresh read runs, and the foods
 // hidden from the list on this device. Fuel's close-the-gap picks and the
 // Fuel reminder read the same kept logs (readRecentCache, loadRecentCache).
+// They also stay on the phone between launches (launchCache), only to open the
+// list with: picks and reminders wait for this launch's own read.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   loadRecentLogs,
   pruneHiddenRecentFoods,
+  stillInWindow,
   type HiddenRecentFoods,
   type RecentLog,
 } from '@/lib/recentFoods';
 import { useAuthStore } from '@/stores/authStore';
 import { useFuelStore } from '~/lib/fuel';
+import { noteRecentLogs, readKeptRecentLogs } from '~/lib/launchCache';
 
 type RecentCache = { userId: string; logs: RecentLog[]; at: number };
 let cache: RecentCache | null = null;
@@ -19,6 +23,7 @@ const listeners = new Set<() => void>();
 
 function keep(next: RecentCache | null) {
   cache = next;
+  if (next) noteRecentLogs(next.userId, next.logs);
   for (const listener of listeners) listener();
 }
 
@@ -88,13 +93,20 @@ const sameLogs = (a: RecentLog[], b: RecentLog[]) =>
       && JSON.stringify(log.food) === JSON.stringify(other.food);
   });
 
+/** What the list opens with: this launch's logs, or after a launch the last ones this phone read. */
+function firstLogs(userId: string): RecentLog[] | null {
+  if (cache?.userId === userId) return cache.logs;
+  const kept = stillInWindow(readKeptRecentLogs(userId) ?? []);
+  return kept.length > 0 ? kept : null;
+}
+
 /**
  * The window's logs: the kept ones at once, then the fresh read. Once the
  * person has started using the list (`settled`), a fresh read only refreshes
  * the kept copy, so rows never move under a finger; the next open shows it.
  */
 export function useRecentLogs(userId: string) {
-  const [logs, setLogs] = useState<RecentLog[] | null>(() => (cache?.userId === userId ? cache.logs : null));
+  const [logs, setLogs] = useState<RecentLog[] | null>(() => firstLogs(userId));
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   // bumped when fresh logs replace what is shown, so the rows swap without motion

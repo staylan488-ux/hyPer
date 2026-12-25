@@ -203,9 +203,17 @@ export function pruneHiddenRecentFoods(hidden: HiddenRecentFoods, now = new Date
   return Object.fromEntries(Object.entries(hidden).filter(([, at]) => Number.isFinite(at) && at >= windowStart));
 }
 
+const windowFrom = (now: Date) => format(subDays(now, RECENT_WINDOW_DAYS - 1), 'yyyy-MM-dd');
+
+/** Logs read on an earlier day, without the days that have left the window since. */
+export function stillInWindow(logs: RecentLog[], now = new Date()): RecentLog[] {
+  const from = windowFrom(now);
+  return logs.filter((log) => log.date >= from);
+}
+
 /** The window's logs with their foods, for rankRecentFoods. */
 export async function loadRecentLogs(userId: string, now = new Date()): Promise<{ logs: RecentLog[] | null; error: unknown }> {
-  const from = format(subDays(now, RECENT_WINDOW_DAYS - 1), 'yyyy-MM-dd');
+  const from = windowFrom(now);
   const { data, error } = await fetchNutritionLogsWithFoods<Omit<RecentLog, 'food'>, Food>(
     userId,
     { from },
