@@ -1,6 +1,7 @@
 import { recordAuthDiagnostic } from '@/lib/authDiagnostics';
 import { pendingAuthRecovery, recoverAuthSession } from '@/lib/authResume';
 import { supabase } from '@/lib/supabase';
+import { markRepeatable } from '@/lib/twoLanes';
 import type { WorkoutSet } from '@/types';
 
 export const SET_SAVE_TIMEOUT_MS = 8_000;
@@ -15,8 +16,10 @@ class SetSaveTimeoutError extends Error {
 
 // Bound the whole operation, including the SDK's wait before fetch starts.
 // Aborting fetch alone cannot release a caller waiting on that earlier work.
-async function saveAttempt<T>(request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
+async function saveAttempt<T>(request: (signal: AbortSignal) => PromiseLike<T>, alreadySaved?: () => boolean): Promise<T> {
   const controller = new AbortController();
+  // The same payload on both attempts, so a silent connection can be left early.
+  markRepeatable(controller.signal, alreadySaved);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -41,14 +44,18 @@ async function saveAttempt<T>(request: (signal: AbortSignal) => PromiseLike<T>):
 // ticker and requests a refresh; it does not cancel the SDK's in-flight
 // refresh. timedFetch must settle stalled refresh transports so this recovery
 // and the retry can make progress. Later manual retries share that recovery.
+//
+// `alreadySaved`: the write was seen saved meanwhile, so an attempt that is
+// still waiting is not sent again over a second connection.
 export async function runSaveWithRetry<R extends { error: unknown; status: number }>(
   request: (signal: AbortSignal) => PromiseLike<R>,
+  alreadySaved?: () => boolean,
 ): Promise<R> {
   for (let attempt = 1; ; attempt += 1) {
     await pendingAuthRecovery();
     let result: R;
     try {
-      result = await saveAttempt(request);
+      result = await saveAttempt(request, alreadySaved);
     } catch (error) {
       if (error instanceof SetSaveTimeoutError) {
         recordAuthDiagnostic('set-save:timeout', { detail: `attempt ${attempt}` });

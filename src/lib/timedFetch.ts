@@ -1,3 +1,5 @@
+import { passOnMark, twoLanes } from '@/lib/twoLanes';
+
 // Default deadline for Supabase database and auth requests. Without one a
 // half-dead connection can leave a load or save waiting for minutes; with it
 // the request fails like any other network error ({ error, status: 0 } from
@@ -39,15 +41,47 @@ export function requestTimeoutMs(input: RequestInfo | URL): number | null {
   return null;
 }
 
+function pathOf(input: RequestInfo | URL): string {
+  try {
+    return new URL(requestUrl(input)).pathname;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * How a request is sent: with a second lane (twoLanes), database requests
+ * leave a connection that went silent, and edge functions follow them.
+ * Sign-in and everything else always use the global fetch.
+ */
+function sender(spare: typeof fetch | undefined): (path: string) => typeof fetch {
+  const plain: typeof fetch = (input, init) => fetch(input, init);
+  if (!spare) return () => plain;
+  const lanes = twoLanes(plain, spare);
+  return (path) => {
+    if (path.startsWith('/rest/v1/')) return lanes.send;
+    return path.startsWith('/functions/v1/') ? lanes.sendOnce : plain;
+  };
+}
+
 /**
  * fetch with a per-request deadline, for the Supabase client's global.fetch.
  * A caller's own signal (the 8 s set-save abort, for example) still aborts
  * first. Built on a plain AbortController because AbortSignal.any and
  * AbortSignal.timeout need newer iOS than the app supports.
+ *
+ * `spare` is a second fetch that shares no connections with the global one.
  */
-export const timedFetch: typeof fetch = async (input, init) => {
+export function createTimedFetch(spare?: typeof fetch): typeof fetch {
+  const sendFor = sender(spare);
+  return (input, init) => sendWithDeadline(sendFor(pathOf(input)), input, init);
+}
+
+export const timedFetch: typeof fetch = createTimedFetch();
+
+async function sendWithDeadline(send: typeof fetch, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const timeoutMs = requestTimeoutMs(input);
-  if (timeoutMs === null) return fetch(input, init);
+  if (timeoutMs === null) return send(input, init);
 
   const callerSignal = init?.signal
     ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
@@ -56,6 +90,7 @@ export const timedFetch: typeof fetch = async (input, init) => {
   if (callerSignal?.aborted) throw callerSignal.reason ?? new DOMException('Request aborted', 'AbortError');
 
   const controller = new AbortController();
+  passOnMark(callerSignal, controller.signal);
   let rejectAborted!: (reason: unknown) => void;
   const aborted = new Promise<never>((_, reject) => { rejectAborted = reject; });
   const abort = (reason: unknown) => {
@@ -77,7 +112,7 @@ export const timedFetch: typeof fetch = async (input, init) => {
   try {
     return await Promise.race([
       (async () => {
-        const response = await fetch(input, { ...init, signal: controller.signal });
+        const response = await send(input, { ...init, signal: controller.signal });
         // fetch resolves at headers. Include the entire body in the hard
         // deadline too. A late response stays in this losing branch and can
         // never reach auth-js to overwrite a newer session.
@@ -90,4 +125,4 @@ export const timedFetch: typeof fetch = async (input, init) => {
     clearTimeout(timer);
     callerSignal?.removeEventListener('abort', forwardAbort);
   }
-};
+}

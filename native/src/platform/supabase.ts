@@ -1,17 +1,19 @@
 // Replaces ../src/lib/supabase.ts (see metro.config.js) with the shared safety
-// settings: every database and auth request has a deadline
-// (timedFetch), token refreshes are timed into the on-device diagnostics, and
-// foreground and background handling is bounded (authResume).
+// settings: every database and auth request has a deadline (timedFetch),
+// database requests leave a connection that went dead (twoLanes), token
+// refreshes are timed into the on-device diagnostics, and foreground and
+// background handling is bounded (authResume).
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { AppState } from 'react-native';
 
 import { withRefreshDiagnostics } from '@/lib/authDiagnostics';
 import { pauseAuth, resumeAuth } from '@/lib/authResume';
 import { createSecureAuthStorage } from '@/lib/nativeSecureStorage';
-import { timedFetch } from '@/lib/timedFetch';
+import { createTimedFetch } from '@/lib/timedFetch';
 
 import { hyperKeychain } from '../../modules/hyper-keychain';
 import { isPreviewActive } from './previewFlag';
+import { xhrFetch } from './xhrFetch';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -39,8 +41,9 @@ function makeSupabaseClient(): SupabaseClient {
       detectSessionInUrl: false,
       flowType: 'pkce',
     },
-    // A stalled connection fails after a deadline instead of hanging.
-    global: { fetch: withRefreshDiagnostics(timedFetch) },
+    // A stalled connection is left for a fresh one, and a request with no
+    // answer fails after a deadline instead of hanging.
+    global: { fetch: withRefreshDiagnostics(createTimedFetch(xhrFetch)) },
   });
 }
 

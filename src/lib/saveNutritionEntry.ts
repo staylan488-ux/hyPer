@@ -50,7 +50,7 @@ async function upsertWithRetry(
         if (Date.now() - startedAt > REQUEST_TIMEOUT_MS - SET_SAVE_TIMEOUT_MS) throw new Error(SAVE_TIMED_OUT);
       }
       return supabase.from('nutrition_logs').upsert(row, { onConflict: 'id' }).abortSignal(signal);
-    });
+    }, alreadySaved);
   } catch (failure) {
     // The helper's own timeout names a set, and the meal builder shows the message.
     throw lastTry?.aborted ? new Error(SAVE_TIMED_OUT) : failure;

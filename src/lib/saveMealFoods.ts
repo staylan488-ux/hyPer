@@ -85,10 +85,10 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
   watch?: (entries: readonly MealEntry[]) => { seen: () => boolean; stop: () => void };
 }): Promise<boolean> {
   const isAccountCurrent = captureAccountScope();
-  const send: Send = (request) => runSaveWithRetry((signal) => {
+  const send: Send = (request, alreadySaved) => runSaveWithRetry((signal) => {
     if (!isAccountCurrent()) throw new Error('The account changed during the save.');
     return request(signal);
-  });
+  }, alreadySaved);
   try {
     if (editingId && foods.length !== 1) throw new Error('An entry is replaced by one food.');
     const userId = await getSessionUserId();
@@ -120,7 +120,7 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
           tries += 1;
           if (tries > 1 && watched?.seen()) return Promise.resolve({ error: null, status: 201 });
           return supabase.from('nutrition_logs').upsert(rows, { onConflict: 'id' }).abortSignal(signal);
-        });
+        }, () => watched?.seen() ?? false);
         if (error) throw error;
       } finally {
         seen = watched?.seen() ?? false;
