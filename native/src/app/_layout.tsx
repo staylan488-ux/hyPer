@@ -104,16 +104,14 @@ function RootShell() {
   const screen = useAuthScreen();
   // A workout press sends the warm wave through the glass behind the app.
   useGlassPressWave();
-  // Cold launch only, and never under Reduce Motion, a scripted dev check or a launch from a press.
+  // Cold launch only, and never under Reduce Motion, a scripted dev check, or a launch from a press, a widget or a card: those go straight to their screen.
   const reducedMotion = useReducedMotion();
   const editor = (name: string, detents: SheetDetents): NativeStackNavigationOptions => isEditorPage(name)
     ? { presentation: 'card', animation: reducedMotion ? 'fade' : 'default', contentStyle: { backgroundColor: p.ground } }
     : sheet(detents);
-  const [introDone, setIntroDone] = useState(() => reducedMotion || introPlayed() || Boolean(readDevLaunch().skipIntro) || launchWaiting());
-  // A press from outside the app goes straight to its screen; one that arrives during the intro hurries it.
+  const [introDone, setIntroDone] = useState(() => reducedMotion || introPlayed() || Boolean(readDevLaunch().skipIntro) || launchWaiting() || pendingLaunchLink() !== null);
+  // A press that arrives during the intro hurries it.
   const hurryIntro = useLaunchActions(screen, introDone);
-  // A widget or card that launched the app opens a screen with no P to land on.
-  const [launchedToScreen] = useState(() => pendingLaunchLink() !== null);
 
   useEffect(() => {
     if (introDone && screen !== 'boot') void SplashScreen.hideAsync().catch(() => {});
@@ -202,7 +200,7 @@ function RootShell() {
           </Stack.Protected>
         </Stack>
         {introDone ? null : (
-          <BrandIntro ready={screen !== 'boot'} hurry={hurryIntro} markless={launchedToScreen} onDone={() => setIntroDone(true)} />
+          <BrandIntro ready={screen !== 'boot'} hurry={hurryIntro} onDone={() => setIntroDone(true)} />
         )}
         <ReduceMotionSync />
         <SwipeRowDismissSync />

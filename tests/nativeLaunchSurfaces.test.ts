@@ -132,11 +132,16 @@ describe('Snap a meal surfaces', () => {
     expect(moduleScope).toMatch(/^takeNativeLaunch\(\);$/m);
     // a Fuel reminder tap too, so it is a press from the tap on (never left for the tabs to find later)
     expect(moduleScope).toMatch(/^followReminderTaps\(\);$/m);
-    expect(layout).toMatch(/const \[introDone, setIntroDone\] = useState\(\(\) => [^\n]*\|\| launchWaiting\(\)\);/);
+    expect(layout).toMatch(/const \[introDone, setIntroDone\] = useState\(\(\) => [^\n]*\|\| launchWaiting\(\) \|\| [^\n]*\);/);
     expect(layout).toContain('const hurryIntro = useLaunchActions(screen, introDone);');
     expect(layout).toMatch(/<BrandIntro [^>]*hurry=\{hurryIntro\}/);
     // the same landing as a tap
     expect(intro).toMatch(/useEffect\(\(\) => \{\s*if \(hurry\) setSkipped\(true\);\s*\}, \[hurry\]\);/);
     expect(intro).toContain('onTouchStart={() => setSkipped(true)}');
+  });
+
+  it('leaves the intro out when a widget or a lock-screen card launched the app, as it does for a press', () => {
+    const layout = read('src/app/_layout.tsx');
+    expect(layout).toMatch(/const \[introDone, setIntroDone\] = useState\(\(\) => [^\n]*\|\| pendingLaunchLink\(\) !== null\);/);
   });
 });
