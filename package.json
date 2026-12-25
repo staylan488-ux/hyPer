@@ -10,6 +10,7 @@
     "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "leftovers": "node scripts/leftovers.mjs",
     "evidence:import": "node scripts/import-evidence.mjs",
     "photo-worker": "node scripts/photo-food-worker.mjs"
   },
