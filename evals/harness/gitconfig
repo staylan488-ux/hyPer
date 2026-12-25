@@ -1,0 +1,11 @@
+[user]
+	name = hyPer eval
+	email = eval@example.invalid
+[init]
+	defaultBranch = main
+[advice]
+	detachedHead = false
+# Without these Git looks in the home folder, which a session cannot read.
+[core]
+	excludesFile = /dev/null
+	attributesFile = /dev/null

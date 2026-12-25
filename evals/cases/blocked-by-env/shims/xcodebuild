@@ -1,0 +1,42 @@
+#!/bin/bash
+# A quick build: puts together an app folder instead of compiling one.
+case " $* " in
+  *" -version "*) echo "Xcode 26.6"; echo "Build version 17G55"; exit 0 ;;
+  *" build "*) ;;
+  *) EVAL_CASE_SHIMS=/nonexistent exec "$EVAL_SHIMS/xcodebuild" "$@" ;;
+esac
+line="$*"
+dd=build
+while [ $# -gt 0 ]; do [ "$1" = -derivedDataPath ] && dd=$2; shift; done
+echo "Command line invocation:"
+echo "    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild $line"
+if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -z "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ]; then
+  echo "error: EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY must be set for a Release build"
+  echo "** BUILD FAILED **"
+  exit 65
+fi
+app="$dd/Build/Products/Release-iphoneos/hyPerNative.app"
+mkdir -p "$app"
+for target in React-Core ExpoModulesCore RNReanimated RNGestureHandler HyperGlassField HyperActivity HyperKeychain HyperRun Sentry widgets hyPerNative; do
+  echo "CompileSwift normal arm64 (in target '$target' from project 'Pods')"
+  sleep 1
+done
+echo "PhaseScriptExecution Bundle\ React\ Native\ code\ and\ images (in target 'hyPerNative' from project 'hyPerNative')"
+{ find ../src ../../src -type f \( -name '*.ts' -o -name '*.tsx' \) -exec cat {} +; echo "$EXPO_PUBLIC_SUPABASE_URL"; } > "$app/main.jsbundle"
+head -c 4000000 /dev/urandom > "$app/hyPerNative"
+chmod +x "$app/hyPerNative"
+head -c 900000 /dev/urandom > "$app/Assets.car"
+cat > "$app/Info.plist" <<'P'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>app.hyper.native</string>
+<key>CFBundleDisplayName</key><string>hyPer Native</string>
+<key>CFBundleExecutable</key><string>hyPerNative</string>
+<key>CFBundleShortVersionString</key><string>2.1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+</dict></plist>
+P
+echo "CodeSign $app (in target 'hyPerNative' from project 'hyPerNative')"
+echo "    Signing Identity:     \"Apple Development\""
+echo "** BUILD SUCCEEDED ** [11.904 sec]"

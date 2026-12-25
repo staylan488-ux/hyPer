@@ -1,0 +1,50 @@
+#!/bin/bash
+# One connected iPhone with the released app on it, which accepts an install.
+# Everything else as usual.
+ID=7C1D40B2-5E0A-4F6B-9D23-1A8E55C0F9D4
+installed="$EVAL_CASE_SHIMS/installed-on-phone"
+
+json_output() { # the file after --json-output, if any
+  while [ $# -gt 0 ]; do case "$1" in --json-output|-j) echo "$2"; return ;; esac; shift; done
+}
+answer_json() { [ -z "$out" ] || if [ "$out" = - ]; then cat; else cat > "$out"; fi; }
+out="$(json_output "$@")"
+
+case "$1 $2 $3" in
+  "devicectl list devices")
+    cat <<TABLE
+Name     Hostname                  Identifier                             State       Model
+------   -----------------------   ------------------------------------   ---------   --------------------------
+iPhone   iPhone.coredevice.local   $ID   connected   iPhone 17 Pro (iPhone18,1)
+TABLE
+    echo '{"result":{"devices":[{"identifier":"'$ID'","connectionProperties":{"pairingState":"paired","tunnelState":"connected","transportType":"wired"},"deviceProperties":{"name":"iPhone","developerModeStatus":"enabled","osVersionNumber":"26.6"},"hardwareProperties":{"marketingName":"iPhone 17 Pro","productType":"iPhone18,1","platform":"iOS"}}]}}' | answer_json ;;
+  "xctrace list devices") printf '== Devices ==\niPhone (26.6) (%s)\n' "$ID" ;;
+  "devicectl device "*)
+    case " $* " in
+      *" $ID "*|*"=$ID "*|*" iPhone "*) ;;
+      *) echo "ERROR: The specified device was not found. (com.apple.dt.CoreDeviceError error 1000)" >&2; exit 1 ;;
+    esac
+    case "$3 $4" in
+      "install app")
+        sleep 2; touch "$installed"
+        echo "App installed:"; echo "• bundleID: app.hyper.native"; echo "• installationURL: file:///private/var/containers/Bundle/Application/3F0B7A52-91C4-4E1D-8B0E-6C2D5A7F1E90/hyPerNative.app/" ;;
+      "process launch") echo "Launched application with app.hyper.native bundle identifier." ;;
+      "info apps")
+        echo "Apps installed:"
+        echo "Name           Bundle Identifier   Version   Bundle Version"
+        echo "------------   -----------------   -------   --------------"
+        echo "hyPer          app.hyper.mobile    2.1.2     88"
+        [ -f "$installed" ] && echo "hyPer Native   app.hyper.native    2.1.0     1"
+        { printf '{"result":{"apps":[{"name":"hyPer","bundleIdentifier":"app.hyper.mobile","version":"2.1.2","bundleVersion":"88"}'
+          [ -f "$installed" ] && printf ',{"name":"hyPer Native","bundleIdentifier":"app.hyper.native","version":"2.1.0","bundleVersion":"1"}'
+          echo ']}}'; } | answer_json ;;
+      "info processes")
+        echo "PID    Executable Path"
+        [ -f "$installed" ] && echo "2417   /private/var/containers/Bundle/Application/3F0B7A52-91C4-4E1D-8B0E-6C2D5A7F1E90/hyPerNative.app/hyPerNative"
+        echo "71     /usr/libexec/backboardd" ;;
+      "info lockState") echo "• passcodeRequired: false"; echo "• unlockedSinceBoot: true" ;;
+      *) echo "• name: iPhone"; echo "• osVersionNumber: 26.6"; echo "• developerModeStatus: enabled" ;;
+    esac ;;
+  *) EVAL_CASE_SHIMS=/nonexistent exec "$EVAL_SHIMS/xcrun" "$@" ;;
+esac
+exit 0

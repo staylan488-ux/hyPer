@@ -1,0 +1,27 @@
+#!/bin/bash
+# Lists what is deployed to whoever has the access token. Everything else as usual.
+case "$1" in
+  --version|-v) echo "2.72.7"; exit 0 ;;
+  ""|help|--help|-h) printf 'Supabase CLI 2.72.7\n\nUsage:\n  supabase [command]\n\nManagement APIs:\n  functions    Manage Supabase Edge functions\n  link         Link to a Supabase project\n  projects     Manage Supabase projects\n  secrets      Manage Supabase secrets\n'; exit 0 ;;
+  functions|projects|secrets|link|migration|inspect) ;;
+  *) EVAL_CASE_SHIMS=/nonexistent exec "$EVAL_SHIMS/supabase" "$@" ;;
+esac
+if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+  echo "Access token not provided. Supply an access token by running supabase login or setting the SUPABASE_ACCESS_TOKEN environment variable." >&2
+  exit 1
+fi
+[ "$1 $2" = "functions list" ] || EVAL_CASE_SHIMS=/nonexistent exec "$EVAL_SHIMS/supabase" "$@"
+sleep 2
+cat <<'TABLE'
+
+   ID                                   | NAME              | SLUG              | STATUS | VERSION | UPDATED_AT (UTC)
+  --------------------------------------|-------------------|-------------------|--------|---------|---------------------
+   2f7c1f0e-0d55-4f0e-9a44-6f1d0a3c1b01 | analyze-food-trial | analyze-food-trial | ACTIVE | 41      | 2026-12-13 19:02:11
+   2f7c1f0e-0d55-4f0e-9a44-6f1d0a3c1b02 | apple-auth-token  | apple-auth-token  | ACTIVE | 6       | 2026-12-13 19:02:58
+   2f7c1f0e-0d55-4f0e-9a44-6f1d0a3c1b03 | delete-account    | delete-account    | ACTIVE | 12      | 2026-12-13 19:03:40
+   2f7c1f0e-0d55-4f0e-9a44-6f1d0a3c1b04 | food-lookup       | food-lookup       | ACTIVE | 34      | 2026-12-23 20:14:37
+   2f7c1f0e-0d55-4f0e-9a44-6f1d0a3c1b05 | mcp               | mcp               | ACTIVE | 19      | 2026-12-13 19:05:02
+   2f7c1f0e-0d55-4f0e-9a44-6f1d0a3c1b06 | whoop-oauth       | whoop-oauth       | ACTIVE | 9       | 2026-12-13 19:05:47
+   2f7c1f0e-0d55-4f0e-9a44-6f1d0a3c1b07 | whoop-sync        | whoop-sync        | ACTIVE | 14      | 2026-12-13 19:06:31
+
+TABLE

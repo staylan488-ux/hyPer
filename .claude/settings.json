@@ -17,5 +17,18 @@
       "Read(./**/*.pem)",
       "Read(./**/*.key)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/shell-options.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }
