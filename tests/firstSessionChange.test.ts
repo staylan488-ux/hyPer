@@ -16,6 +16,8 @@ const server = vi.hoisted(() => ({
   trip: 1,
   /** Answers instead of the table, by request; `landed` also runs it (a lost answer). */
   answers: {} as Record<string, { error: { message: string }; landed?: boolean } | undefined>,
+  /** Requests held on their way to the server, once, until released. */
+  hold: {} as Record<string, Promise<void> | undefined>,
   /** Requests that find no signal, every time they are sent. */
   offline: (() => false) as (request: string) => boolean,
 }));
@@ -46,6 +48,9 @@ vi.mock('@/lib/supabase', () => {
       const { trip } = server;
       server.log.push({ trip, request });
       if (server.offline(request)) return { data: null, error: { message: 'Network request failed' }, status: 0 };
+      const held = server.hold[request];
+      delete server.hold[request];
+      await held;
       const planned = server.answers[request];
       delete server.answers[request];
       const answer = planned && !planned.landed ? null : run(table, verb, patch, filters);
@@ -137,6 +142,7 @@ beforeEach(async () => {
   server.log = [];
   server.trip = 1;
   server.answers = {};
+  server.hold = {};
   server.offline = () => false;
   useAppStore.setState({ ...actions, activeSplit: split, splits: [split], currentWorkout: workout, currentWorkoutDayPlan: null });
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -254,6 +260,16 @@ describe('the first swap in a program workout', () => {
       expect(order(app().currentWorkoutDayPlan!.items)).toEqual(['row', 'dip']);
 
       server.offline = () => false;
+      await read();
+      expect(plans()[0].items[1]).toMatchObject({ exercise_id: 'curl', ...curlItem });
+      expect(app().currentWorkoutDayPlan!.items).toEqual(plans()[0].items);
+    });
+
+    it('swaps from the plan as it was when only the failed swap’s own is on the phone', async () => {
+      server.offline = (request) => ['insert sets', 'delete sets', 'update workout_day_plans'].includes(request);
+      await swap('curl', dip);
+      await read();
+      server.offline = () => false;
       expect(await swap('curl', dip)).toBe('saved');
       // As planned: the place, the target and the superset of the movement it replaces.
       expect(order(plans()[0].items)).toEqual(['row', 'dip']);
@@ -357,16 +373,84 @@ describe('the first swap in a program workout', () => {
       expect(setsOnServer()).toContain('pull-up 1 done');
     });
 
-    it('leaves what landed alone once a read has shown it', async () => {
+    it('leaves the swap standing once one of its sets was logged on another phone', async () => {
       server.answers = { 'insert sets': { error: { message: 'Network request failed' }, landed: true } };
       server.offline = (request) => request === 'delete sets';
-      expect(await swap()).toContain('Please try again.');
+      expect(await swap('curl', dip)).toContain('Please try again.');
+      Object.assign(server.tables.sets.find((entry) => entry.exercise_id === 'dip')!, { completed: true });
       await read();
-      expect(setsOnScreen()).toContain('pull-up 1');
+      expect(setsOnScreen()).toContain('dip 1 done');
 
       server.offline = () => false;
+      server.log = [];
+      await read();
+      expect(server.log.map(({ request }) => request)).toEqual(['select workouts']);
+      expect(setsOnScreen()).toEqual(['curl 1', 'curl 2', 'dip 1 done', 'dip 2', 'row 1 done', 'row 2']);
+    });
+
+    describe('with a read during the save', () => {
+      /** Reads the workout while one of the swap's saves is still on its way. */
+      const swapAround = async (held: string, from: string, to: Exercise) => {
+        let release!: () => void;
+        server.hold = { [held]: new Promise((resolve) => { release = resolve; }) };
+        const result = app().substituteWorkoutExercise(from, to).then(() => 'saved', (error: Error) => error.message);
+        await vi.runAllTimersAsync();
+        await read();
+        const seen = setsOnScreen();
+        release();
+        await vi.runAllTimersAsync();
+        return { result: await result, seen };
+      };
+
+      it('takes back sets the read showed when the plan does not save', async () => {
+        server.answers = { 'insert workout_day_plans': { error: { message: 'timed out' } } };
+        const { result, seen } = await swapAround('insert workout_day_plans', 'curl', dip);
+        expect(seen).toContain('dip 1');
+        expect(result).toBe('Could not swap the exercise. Please try again.');
+        expect(setsOnServer()).toEqual(['curl 1', 'curl 2', 'row 1 done', 'row 2']);
+        expect(setsOnScreen()).toEqual(setsOnServer());
+
+        expect(await swap('curl', dip)).toBe('saved');
+        expect(setsOnServer()).toEqual(['dip 1', 'dip 2', 'row 1 done', 'row 2']);
+      });
+
+      it('puts back the plan the read showed when only the new one lands', async () => {
+        const skip = app().skipWorkoutExercise(ID, 'row', true);
+        await vi.runAllTimersAsync();
+        await skip;
+        server.answers = { 'insert sets': { error: { message: 'timed out' } } };
+        const before = app().currentWorkoutDayPlan;
+        const { result } = await swapAround('update workout_day_plans', 'curl', dip);
+        expect(app().currentWorkoutDayPlan).not.toBe(before);
+        expect(result).toBe('Could not add the replacement. Please try again.');
+        expect(plans()[0].items).toEqual(before!.items);
+        await read();
+        expect(app().currentWorkoutDayPlan!.items[1]).toMatchObject({ exercise_id: 'curl', ...curlItem });
+      });
+    });
+
+    it('refuses a skip while a failed swap’s plan may still be the workout’s', async () => {
+      server.offline = (request) => request !== 'insert workout_day_plans';
+      await swap('curl', dip);
+      // Signal for all but taking the swap back.
+      server.offline = (request) => ['delete sets', 'update workout_day_plans'].includes(request);
+      const skip = app().skipWorkoutExercise(ID, 'row', true).then(() => 'saved', (error: Error) => error.message);
+      await vi.runAllTimersAsync();
+      expect(await skip).toContain('Try again.');
+
+      server.offline = () => false;
+      const again = app().skipWorkoutExercise(ID, 'row', true);
+      await vi.runAllTimersAsync();
+      await again;
+      expect(plans()[0].items).toMatchObject([{ exercise_id: 'row', skipped: true }, { exercise_id: 'curl', ...curlItem }]);
+    });
+
+    it('keeps old sets that could not be taken out yet off the screen', async () => {
+      server.offline = (request) => request === 'delete sets';
       expect(await swap('curl', dip)).toBe('saved');
-      expect(setsOnServer()).toEqual(['dip 1', 'dip 2', 'pull-up 1', 'row 1 done', 'row 2']);
+      await read();
+      expect(setsOnServer()).toContain('curl 1');
+      expect(setsOnScreen()).toEqual(['dip 1', 'dip 2', 'row 1 done', 'row 2']);
     });
 
     it.each([

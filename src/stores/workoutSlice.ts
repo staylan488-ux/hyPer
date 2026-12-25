@@ -343,13 +343,30 @@ export function createWorkoutSlice(
 
   /**
    * What the last swap still has to do on the server: take its old sets out, or
-   * take back what a swap that failed may have saved. When it cannot get through,
-   * the next swap or read of the live workout does it first.
+   * (`undoes`) take back what a swap that failed may have saved. When it cannot
+   * get through, the next swap or read of the live workout does it first; until
+   * then a read leaves out the unlogged `sets` it is taking out.
    */
-  let swapCleanup: { workoutId: string; run: () => Promise<boolean>; running?: Promise<boolean> } | null = null;
+  let swapCleanup: {
+    workoutId: string;
+    sets: string[];
+    undoes: boolean;
+    isAccountCurrent: () => boolean;
+    run: () => Promise<boolean>;
+    running?: Promise<boolean>;
+  } | null = null;
+  const withoutSwapped = (workout: Workout): Workout => {
+    const leaving = swapCleanup?.workoutId === workout.id ? swapCleanup.sets : [];
+    return leaving.length === 0 ? workout
+      : { ...workout, sets: workout.sets.filter((entry) => entry.completed || !leaving.includes(entry.id)) };
+  };
   const cleanUpSwap = async (): Promise<boolean> => {
     const cleanup = swapCleanup;
     if (!cleanup) return true;
+    if (!cleanup.isAccountCurrent()) {
+      swapCleanup = null;
+      return true;
+    }
     cleanup.running ??= cleanup.run().finally(() => { cleanup.running = undefined; });
     const done = await cleanup.running;
     if (done && swapCleanup === cleanup) swapCleanup = null;
@@ -665,7 +682,8 @@ export function createWorkoutSlice(
         if (workoutMutationSeq !== readSeq) return;
 
         if (workout && canResumeWorkout(workout as Workout)) {
-          const { workout: nextWorkout, hasEmbeddedPlan, plan: embeddedPlan } = readLiveWorkout(workout);
+          const { workout: readWorkout, hasEmbeddedPlan, plan: embeddedPlan } = readLiveWorkout(workout);
+          const nextWorkout = withoutSwapped(readWorkout);
           if (!nextWorkout.split_day_id) {
             let resolvedPlan = embeddedPlan;
             let planError: unknown = null;
@@ -787,26 +805,31 @@ export function createWorkoutSlice(
       const saves = await Promise.allSettled([addSets(), savePlan()]);
       if (saves.some((save) => save.status === 'rejected')) {
         const added: string[] = rows.map((row) => row.id);
-        // The plan the swap started from, or the swap's own that a read brought. Any other is newer.
-        const isOwnPlan = () => {
+        // What to put back: what the phone shows, unless a read brought the swap's own plan. A newer plan stays.
+        const itemsToRestore = () => {
           const now = get().currentWorkoutDayPlan;
-          return now === currentWorkoutDayPlan || (now?.id === plan.id && isSamePlan(now.items, nextItems));
+          if (now?.workout_id !== currentWorkout.id || isSamePlan(now.items, nextItems)) return plan.items;
+          return isSamePlan(now.items, plan.items) ? now.items : null;
         };
-        swapCleanup = { workoutId: currentWorkout.id, run: async () => {
-          // Once a read has shown the new sets, they stand.
-          if (!isAccountCurrent() || get().currentWorkout?.sets.some((entry) => added.includes(entry.id))) return true;
+        swapCleanup = { workoutId: currentWorkout.id, sets: added, undoes: true, isAccountCurrent, run: async () => {
+          // Logged on another phone: the swap stands.
+          if (get().currentWorkout?.sets.some((entry) => entry.completed && added.includes(entry.id))) return true;
           // By id, so a save whose answer was lost is taken back too.
           const undone = await Promise.allSettled([
             runSaveWithRetry((signal) => supabase.from('sets').delete().in('id', added).eq('completed', false).abortSignal(signal)),
-            runSaveWithRetry(async (signal) => (isOwnPlan()
-              ? supabase.from('workout_day_plans').update({ items: plan.items }).eq('id', plan.id).abortSignal(signal)
-              : { error: null, status: 200 })),
+            runSaveWithRetry(async (signal) => {
+              const items = itemsToRestore();
+              return items ? supabase.from('workout_day_plans').update({ items }).eq('id', plan.id).abortSignal(signal) : { error: null, status: 200 };
+            }),
           ]);
           if (undone.some((result) => result.status === 'rejected' || result.value.error)) return false;
           const now = get().currentWorkoutDayPlan;
-          if (now && now !== currentWorkoutDayPlan && isOwnPlan()) set({ currentWorkoutDayPlan: { ...now, items: plan.items } });
+          if (now?.id === plan.id && isSamePlan(now.items, nextItems)) set({ currentWorkoutDayPlan: { ...now, items: plan.items } });
           return true;
         } };
+        // A read during the save may have shown the new sets.
+        const shown = get().currentWorkout;
+        if (isAccountCurrent() && shown?.id === currentWorkout.id) set({ currentWorkout: withoutSwapped(shown) });
         // The workout already had a plan the phone had not seen: with it read, swap in that one.
         if (await cleanUpSwap() && taken && isAccountCurrent() && await get().fetchWorkoutDayPlanByWorkoutId(currentWorkout.id, { throwOnError: true })) {
           return get().substituteWorkoutExercise(exerciseId, replacement);
@@ -817,7 +840,7 @@ export function createWorkoutSlice(
       // Both are in, so the swap stands and shows. Undoing it after a delete whose
       // answer was lost would leave the movement with no sets at all.
       const replaced = sourceSets.filter((entry) => !entry.completed).map((entry) => entry.id);
-      swapCleanup = { workoutId: currentWorkout.id, run: async () => !isAccountCurrent() || runSaveWithRetry((signal) => supabase
+      swapCleanup = { workoutId: currentWorkout.id, sets: replaced, undoes: false, isAccountCurrent, run: () => runSaveWithRetry((signal) => supabase
         .from('sets').delete().in('id', replaced).eq('completed', false).abortSignal(signal))
         .then(({ error }) => !error, () => false) };
       void cleanUpSwap();
@@ -1629,7 +1652,10 @@ export function createWorkoutSlice(
 
     ensureWorkoutDayPlan: writesWorkout(async (workoutId, fallbackLabel) => {
       const isCurrentAccount = captureAccountScope();
-      if (swapCleanup?.workoutId === workoutId) await cleanUpSwap();
+      // Or a change would build on the plan of a swap that failed.
+      if (swapCleanup?.undoes && swapCleanup.workoutId === workoutId && !await cleanUpSwap()) {
+        throw new Error('Could not create the workout plan. Try again.');
+      }
       // The live workout on its program day: the phone holds all a first plan needs.
       const shown = programDayPlan(workoutId);
       if (shown) {
