@@ -227,6 +227,12 @@ Settled; do not reopen or "improve" them without being asked.
   action.
   `-hyperGlassLevel off|faint|soft|full` compares the glass's strengths and
   `-hyperGlassStats YES` logs its frame rate.
+- Several screens, or one after an edit: don't launch again and sleep. With the
+  Debug app open, `curl 'localhost:8081/hyper/go?route=/train/history'` opens a
+  screen and answers when it is still, in about a second; take the screenshot
+  then. After a launch, the same address without a route answers once the app is
+  up. The glass and the liquid keep drifting, and a `-hyperAction` runs on its
+  own timer: wait for those. An answer that names an error means it isn't there.
 - Accessibility: `xcrun simctl ui <udid> content_size accessibility-extra-extra-extra-large`
   shows AX5 (`large` is the default) and `xcrun simctl ui <udid> increase_contrast enabled`
   the contrast palette. A script can't drive VoiceOver in the simulator: use
