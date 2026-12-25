@@ -8,6 +8,7 @@ import { Alert, Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
 import { saveAdaptiveSplitScheduling } from '@/lib/adaptiveSplitScheduling';
+import { onAppVisible } from '@/lib/appVisibility';
 import { createScheduleResolver } from '@/lib/planSchedule';
 import { plural, quickStartLine } from '@/lib/programSummary';
 import { dayLabel } from '@/lib/splitDraft';
@@ -62,6 +63,8 @@ export function ProgramDays() {
   useEffect(() => {
     const app = useAppStore.getState();
     void Promise.all([app.fetchSplits(), app.fetchWorkoutMode(), app.fetchCurrentWorkout(), app.fetchFlexTemplates()]);
+    // An assistant may have changed one while the app was away.
+    return onAppVisible(() => void app.fetchSplits());
   }, []);
 
   // A program just made is the one to look at.

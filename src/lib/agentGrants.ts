@@ -154,13 +154,15 @@ export async function listAgentGrants(
   if (!grants.length || !client.rpc) return grants;
   // Keep disconnect available even if the permissions service is offline.
   try {
-    const { data, error } = await client.rpc('agent_access');
+    let { data, error } = await client.rpc('agent_grants');
+    // A database from before program changes.
+    if ((error as { code?: string } | null)?.code === 'PGRST202') ({ data, error } = await client.rpc('agent_access'));
     if (error || !Array.isArray(data)) return grants;
     return grants.map((grant) => {
       const row = data.find((item) => item.client_id === grant.clientId);
       if (!row) return grant;
-      const { nutrition, weight, workouts } = row;
-      return { ...grant, grantedAt: row.granted_at, access: { nutrition, weight, workouts } };
+      const { nutrition, weight, workouts, programs = null } = row;
+      return { ...grant, grantedAt: row.granted_at, access: { nutrition, weight, workouts, programs } };
     });
   } catch {
     return grants;
@@ -174,6 +176,7 @@ export async function setAgentAccess(userId: string, grant: AgentGrant, access: 
   const { error } = await client.rpc('set_agent_access', {
     p_user_id: userId, p_client_id: grant.clientId, p_granted_at: grant.grantedAt,
     p_nutrition: access.nutrition, p_weight: access.weight, p_workouts: access.workouts,
+    ...(access.programs ? { p_programs: access.programs } : {}),
   });
   if (error) throw error;
 }

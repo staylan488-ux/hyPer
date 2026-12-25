@@ -598,6 +598,8 @@ describe('the consent page', () => {
       'let your assistant add weigh-ins',
       'programs, completed lifting sets, runs and other activities, with notes and heart rate',
       'also shares your height, sex, birth year and body fat',
+      'create programs, and change the days, exercises, sets, reps, supersets and notes',
+      'can’t delete a program or make one active',
       'Change access or disconnect anytime in hyPer under You → Connections.',
       'Continue with Google',
       'Allow access',
@@ -608,6 +610,19 @@ describe('the consent page', () => {
     }
   });
 
+  it('keeps program changes off and out of sight until workouts are shared and they are chosen', () => {
+    expect(page).toMatch(/<li id="programs-row" hidden>/);
+    expect(page).toMatch(/<select id="access-programs">\s*<option value="off" selected>/);
+    const source = code(consent);
+    // Hidden means off, on opening, on every change and after Switch account.
+    expect(source).toMatch(/programsRow\.hidden = access\.workouts\.value === 'off';\s*if \(programsRow\.hidden\) access\.programs\.value = 'off';/);
+    expect(source).toMatch(/access\.workouts\.addEventListener\('change', syncPrograms\)/);
+    expect(source).toMatch(/defaultSelected\);\s*\}\s*syncPrograms\(\);/);
+    // The choice is always sent. It is left out only where it cannot be kept, and then only as Off.
+    expect(source).toMatch(/save\(\{ p_programs: choices\.programs \}\)/);
+    expect(source).toMatch(/'PGRST202' && choices\.programs === 'off'\) result = await save\(\{\}\)/);
+  });
+
   // The MCP server is its own piece of work; where it is present, the two are held together.
   const toolsFile = path.resolve(__dirname, '../supabase/functions/mcp/tools.ts');
 
@@ -616,9 +631,10 @@ describe('the consent page', () => {
     const names = [...tools.matchAll(/^\s{4}name: '([a-z_]+)',$/gm)].map((match) => match[1]).sort();
     // A new tool means the list of what an agent can do needs another look.
     expect(names).toEqual([
-      'create_food', 'delete_food_log', 'get_activity_history', 'get_day_summary', 'get_nutrition_profile',
+      'create_food', 'create_program', 'delete_food_log', 'get_activity_history', 'get_day_summary', 'get_nutrition_profile',
       'get_nutrition_summary', 'get_programs', 'get_weekly_set_limits', 'get_weight_history',
-      'get_workout_history', 'log_body_weight', 'log_food', 'search_foods', 'update_food', 'update_food_log', 'update_workout_set',
+      'get_workout_history', 'log_body_weight', 'log_food', 'search_exercises', 'search_foods', 'update_food', 'update_food_log',
+      'update_program', 'update_workout_set',
     ]);
   });
 });

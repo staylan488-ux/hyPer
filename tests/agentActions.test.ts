@@ -455,3 +455,17 @@ it('undoes a set atomically and warns when the latest version has changed', asyn
   await expect(undoAgentAction(USER_ID, action)).resolves.toMatchObject({ affected: 'workout' });
   expect(rpcMock).toHaveBeenCalledWith('undo_agent_set', { p_action: 'action' });
 });
+
+it('undoes a program change through the database, or says why the program was left alone', async () => {
+  const row = { id: 'action', user_id: USER_ID, created_at: '2026-12-26T12:00:00Z', summary: 'Upper lower: added Bench press' };
+  const [created, changed] = (['create_program', 'update_program'] as const).map((kind) => (
+    normalizeAgentAction({ ...row, tool_name: kind, undo_payload: { kind, program_id: 'program' } })!));
+  expect(formatAgentActionTitle(changed, 'lb')).toBe('Upper lower: added Bench press');
+  expect(normalizeAgentAction({ ...row, tool_name: 'update_program', undo_payload: { kind: 'update_program' } })).toBeNull();
+  rpcMock.mockResolvedValue({ data: null, error: null });
+  await expect(undoAgentAction(USER_ID, created)).rejects.toThrow('so it was kept');
+  await expect(undoAgentAction(USER_ID, changed)).rejects.toThrow('undo that one first');
+  rpcMock.mockResolvedValue({ data: '2026-12-26T12:15:00Z', error: null });
+  await expect(undoAgentAction(USER_ID, changed)).resolves.toEqual({ undoneAt: '2026-12-26T12:15:00Z', affected: 'program' });
+  expect(rpcMock).toHaveBeenLastCalledWith('undo_agent_program', { p_action: 'action' });
+});

@@ -72,6 +72,7 @@ function load() {
     'react-native-reanimated': { default: { View: Wrap } },
     '@/hooks/useAdaptiveSplitScheduling': adaptiveHook,
     '@/lib/adaptiveSplitScheduling': adaptive,
+    '@/lib/appVisibility': { onAppVisible: () => noop },
     '@/lib/programSummary': programSummary,
     '@/stores/appStore': { useAppStore: app },
     '@/stores/authStore': { useAuthStore },

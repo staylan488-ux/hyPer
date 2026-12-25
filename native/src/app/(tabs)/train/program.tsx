@@ -7,6 +7,7 @@ import Animated from 'react-native-reanimated';
 
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
 import { saveAdaptiveSplitScheduling } from '@/lib/adaptiveSplitScheduling';
+import { onAppVisible } from '@/lib/appVisibility';
 import { exerciseTotal, plural, quickStartLine, shownActiveProgram, visibleTemplateItems } from '@/lib/programSummary';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -55,6 +56,8 @@ function ProgramList() {
   useEffect(() => {
     const store = useAppStore.getState();
     void Promise.all([store.fetchSplits(), store.fetchWorkoutMode(), store.fetchCurrentWorkout(), store.fetchFlexTemplates()]);
+    // An assistant may have changed one while the app was away.
+    return onAppVisible(() => void store.fetchSplits());
   }, []);
 
   const switchMode = (next: 'split' | 'flexible') => {

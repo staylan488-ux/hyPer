@@ -86,7 +86,12 @@ const auth = create(() => ({ user: { id: 'user-1' } as { id: string } | null }))
 const haptics = { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() };
 const push = vi.fn(), editProgram = vi.fn(), newProgram = vi.fn(), startQuickStart = vi.fn(async () => {}), refuseSaving = vi.fn(() => false);
 const go = vi.fn();
-let hidden: () => void = noop, visible: () => void = noop, front = 0;
+let hidden: () => void = noop, front = 0;
+const returns = new Set<() => void>(), visible = () => returns.forEach((run) => run());
+const appVisibility = {
+  onAppHidden: (run: () => void) => { hidden = run; return noop; },
+  onAppVisible: (run: () => void) => { returns.add(run); return () => { returns.delete(run); }; },
+};
 let page: Page, options: { headerTitle?: unknown; unstable_headerRightItems: () => Header[] };
 let root: Root, host: HTMLDivElement;
 
@@ -99,7 +104,7 @@ function load() {
   };
   const edits = loadNativeModule<Props>('lib/programEdits.ts', {
     '@/hooks/useSplitDraftAutosave': { useSplitDraftAutosave },
-    '@/lib/appVisibility': { onAppHidden: (run: () => void) => { hidden = run; return noop; }, onAppVisible: (run: () => void) => { visible = run; return noop; } },
+    '@/lib/appVisibility': appVisibility,
     '@/lib/splitDraft': splitDraft, '@/lib/splitDraftStorage': splitDraftStorage,
     '@/stores/appStore': { useAppStore: app }, '@/stores/authStore': { useAuthStore: auth }, '@/stores/splitEditStore': { useSplitEditStore },
     './accessibility': { screenReaderRunning: () => false }, './program': program,
@@ -114,6 +119,7 @@ function load() {
     'react-native': { Alert: { alert }, Pressable: Wrap, View: Wrap, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1 }) },
     '@/hooks/useAdaptiveSplitScheduling': { useAdaptiveSplitScheduling: () => true },
     '@/lib/adaptiveSplitScheduling': { saveAdaptiveSplitScheduling: vi.fn(async () => {}) },
+    '@/lib/appVisibility': appVisibility,
     '@/lib/planSchedule': { createScheduleResolver: resolver },
     '@/lib/programSummary': programSummary, '@/lib/splitDraft': splitDraft, '@/lib/volumeSuggestions': {}, '@/lib/muscleVolume': muscleVolume,
     '@/stores/appStore': { useAppStore: app }, '@/stores/splitEditStore': { useSplitEditStore }, '@/types': {},
@@ -208,6 +214,19 @@ describe('changing a movement where it stands', () => {
     expect(page.stops[0].rows[0].sets).toBe(6);
     expect(page.note).toBeNull();
     expect(useSplitEditStore.getState().draft).toBeNull();
+  });
+
+  it('shows what an assistant changed while the app was away, once it is back', async () => {
+    await show();
+    expect(fetchSplits).toHaveBeenCalledOnce();
+    const now = split('s1', 'Upper / Lower', true);
+    now.days[0].exercises[0].target_sets = 6;
+    fetchSplits.mockImplementationOnce(async () => { app.setState({ splits: [now, split('s2', 'Full body', false)] }); });
+    await act(async () => visible());
+    expect(page.stops[0].rows[0].sets).toBe(6);
+    expect(backend.rpc).not.toHaveBeenCalled();
+    await act(async () => root.render(null));
+    expect(returns.size).toBe(0);
   });
 
   it('says when a save failed, keeps the change, and tries again when tapped or when the app is back', async () => {

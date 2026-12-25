@@ -701,7 +701,9 @@ export async function undoRecentAgentAction(action: AgentAction): Promise<{ ok: 
         ? state.actions.map((candidate) => (candidate.id === action.id ? { ...candidate, undone_at: undoneAt } : candidate))
         : state.actions,
     }));
-    if (affected === 'workout') {
+    if (affected === 'program') {
+      void useAppStore.getState().fetchSplits({ force: true });
+    } else if (affected === 'workout') {
       void useAppStore.getState().calculateWeeklyVolume();
     } else if (affected === 'weight') {
       void loadWeights({ all: useWeightStore.getState().all !== null });

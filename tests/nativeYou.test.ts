@@ -82,7 +82,7 @@ function youHarness() {
   const listAgentActions = vi.fn<(userId: string) => Promise<{ actions: agentActions.AgentAction[]; tableMissing: boolean }>>(
     async () => ({ actions: [], tableMissing: false }),
   );
-  const undoAgentAction = vi.fn<(userId: string, action: agentActions.AgentAction) => Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' }>>(
+  const undoAgentAction = vi.fn<(userId: string, action: agentActions.AgentAction) => Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'program' }>>(
     async (_userId, action) => ({
       undoneAt: '2026-11-23T18:00:00.000Z',
       affected: action.undo_payload.kind === 'log_body_weight' ? 'weight' : 'nutrition',
@@ -99,6 +99,7 @@ function youHarness() {
     updateMacroTarget: vi.fn<(target: unknown) => Promise<void>>(async () => {}),
     updateNutritionProfile: vi.fn<(input: unknown) => Promise<void>>(async () => {}),
     fetchTargetChange: vi.fn(async () => {}),
+    fetchSplits: vi.fn(async () => {}),
     connectWhoop: vi.fn<(returnTo: string) => Promise<string | null>>(async () => null),
     fetchWhoopConnection: vi.fn(async () => null),
     syncWhoop: vi.fn(async () => null),
@@ -2080,7 +2081,7 @@ describe('AI agents in Connections', () => {
     clock.key = '2026-11-23';
     const grant: agentGrants.AgentGrant = {
       clientId: 'client', name: 'Claude', host: 'claude.ai', grantedAt: '2026-11-23T11:00:00Z',
-      access: { nutrition: 'edit', weight: 'recent_log', workouts: 'off' },
+      access: { nutrition: 'edit', weight: 'recent_log', workouts: 'off', programs: 'off' },
     };
     const { harness, Screen, rows, sheets, alerts, announcements } = connectionsHarness();
     harness.listAgentGrants.mockResolvedValue([grant]);
@@ -2098,6 +2099,40 @@ describe('AI agents in Connections', () => {
     await act(async () => { sheets.at(-1)!.choose(2); });
     expect(alerts.at(-1)?.title).toBe('Couldn’t confirm access');
     expect(row('Workouts').value).toBe('Read only');
+  });
+
+  it('offers program changes with Workouts on, and takes them away when it goes off', async () => {
+    clock.key = '2026-11-23';
+    const access = { nutrition: 'off', weight: 'off', workouts: 'read', programs: 'off' } as const;
+    const grant: agentGrants.AgentGrant = { clientId: 'client', name: 'Claude', host: 'claude.ai', grantedAt: '2026-11-23T11:00:00Z', access };
+    const earlier: agentGrants.AgentGrant = { ...grant, clientId: 'earlier', name: 'Earlier', access: { ...access, programs: null } };
+    const { harness, Screen, rows, sheets, alerts } = connectionsHarness();
+    harness.listAgentGrants.mockResolvedValue([grant, earlier]);
+    await mount(createElement(Screen));
+    const press = async (name: string) => { await act(async () => { rows.filter((item) => item.title === name).at(-1)!.onPress?.(); }); };
+    const row = (name: string) => rows.filter((item) => item.title === name).at(-1);
+    await press('Claude');
+    expect(row('Program changes')?.value).toBe('Off');
+    await press('Program changes');
+    expect(sheets.at(-1)?.title).toBe('Claude · Program changes');
+    await act(async () => { sheets.at(-1)!.choose(1); });
+    expect(harness.setAgentAccess).toHaveBeenLastCalledWith('user-1', expect.anything(), { ...access, programs: 'edit' });
+    expect(row('Program changes')?.value).toBe('Create and edit');
+
+    await press('Workouts');
+    rows.length = 0;
+    await act(async () => { sheets.at(-1)!.choose(0); });
+    expect(harness.setAgentAccess).toHaveBeenLastCalledWith('user-1', expect.anything(), { ...access, workouts: 'off', programs: 'off' });
+    expect(row('Workouts')?.value).toBe('Off');
+    expect(rows.filter((item) => item.title === 'Program changes' && item.value !== 'Create and edit')).toEqual([]);
+
+    // Connected before programs were shared: it has to be connected again, so there is nothing to choose.
+    await press('Earlier');
+    expect(row('Program changes')?.value).toBe('Off');
+    const asked = sheets.length;
+    await press('Program changes');
+    expect(sheets).toHaveLength(asked);
+    expect(alerts.at(-1)?.title).toBe('Connect it again first');
   });
 
   it('lists connected agents, disconnects via swipe or tap confirmation, and restores on failure', async () => {
@@ -2261,6 +2296,14 @@ describe('AI agents in Connections', () => {
     await act(async () => { undoWeight.onPress?.(); });
     expect(harness.getBodyWeightHistorySince).toHaveBeenCalled();
     expect(announcements).toContain('Logged 176.4 lb undone');
+
+    // A program put back is read again, so the screens do not keep showing the change.
+    const programAction: agentActions.AgentAction = {
+      ...foodAction, id: 'act-3', tool_name: 'update_program', summary: 'Upper lower: added Bench press', undo_payload: { kind: 'update_program', program_id: 'p-1' },
+    };
+    harness.undoAgentAction.mockResolvedValueOnce({ undoneAt: loggedAt, affected: 'program' });
+    await expect(you.undoRecentAgentAction(programAction)).resolves.toEqual({ ok: true });
+    expect(harness.useAppStore.getState().fetchSplits).toHaveBeenCalledExactlyOnceWith({ force: true });
 
     // Sign-out clears recent agent actions.
     await act(async () => { you.resetYou(); });
