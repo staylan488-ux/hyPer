@@ -244,8 +244,10 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     useEffect(() => { captured.context = context as unknown as Context; }, [context]);
     return null;
   };
-  const lookup = deferred<{ status: 'stale' | 'miss' } | { status: 'failed'; reason: 'offline' | 'unavailable' | 'limited' }>();
-  const lookedUp: string[] = [];
+  const lookup = {
+    ...deferred<{ status: 'stale' | 'miss' } | { status: 'failed'; reason: 'offline' | 'unavailable' | 'limited' }>(),
+    asked: [] as string[],
+  };
   const analysis = deferred<typeof photoResult>();
   const analyze = vi.fn(() => analysis.promise);
   const token = vi.fn(async () => 'test');
@@ -409,7 +411,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     '@/lib/requestGate': requestGate,
     '@/lib/barcodes': barcodes,
     '@/lib/withTimeout': timeout,
-    '@/lib/barcodeLookup': { lookupBarcode: (barcode: string, current: () => boolean) => { captured.scanCurrent = current; lookedUp.push(barcode); return lookup.promise; } },
+    '@/lib/barcodeLookup': { lookupBarcode: (barcode: string, current: () => boolean) => { captured.scanCurrent = current; lookup.asked.push(barcode); return lookup.promise; } },
     '@/lib/photoAnalysis': { getPhotoWorkerSettings: () => ({ provider: 'openai' }), analyzeFoodPhoto: analyze },
     '@/lib/photoReview': { ...photoReview, groundPhotoItems: ground },
     '@/lib/mealDestination': { resolveMealDestination: resolveDestination },
@@ -799,7 +801,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   // Snap a meal pressed while this sheet is on top (lib/launch.ts hands it over).
   const ask = (atMs?: number) => act(async () => { launchActions.askLoggerCamera(atMs); });
   return {
-    captured, imports, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, lookedUp, analysis, analyze,
+    captured, imports, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
     token, ground, alert, tap, success, error, saveMeal, resolveDestination, saveFood, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
     refusePress, announce, when, addGroup, dismissKeyboard, warmGenericFoods, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
   };
@@ -1442,9 +1444,9 @@ describe('native food logger transitions', () => {
     expect(h.busy()).toBe(false);
 
     // Retry asks for the same code again, with no second scan or typing.
-    expect(h.lookedUp).toEqual(['012345678905']);
+    expect(h.lookup.asked).toEqual(['012345678905']);
     await h.click('Retry');
-    expect(h.lookedUp).toEqual(['012345678905', '012345678905']);
+    expect(h.lookup.asked).toEqual(['012345678905', '012345678905']);
   });
 
   it('still offers a new product when the catalogs answered that they have none', async () => {
