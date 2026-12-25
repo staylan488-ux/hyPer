@@ -126,7 +126,7 @@ it('writes the figures before confirming a shared placeholder as saved', async (
 
 it.each([false, true])('shows suggested figures as unlogged in History until the set is actually recorded (large text %s)', async (large) => {
   let spoken = '';
-  const row = loadNativeModule<{ LoggedSetRow: (props: { number: number; set: typeof last; saving?: boolean }) => ReactNode }>('components/LoggedSetRow.tsx', {
+  const row = loadNativeModule<{ LoggedSetRow: (props: { number: number; set: typeof last; unsaved?: 'saving' | 'failed' }) => ReactNode }>('components/LoggedSetRow.tsx', {
     'expo-symbols': { SymbolView: Empty },
     'react-native': { View: Wrap },
     './BlancText': { BlancText: Wrap },
@@ -141,8 +141,8 @@ it.each([false, true])('shows suggested figures as unlogged in History until the
     '~/lib/setEntry': setEntry,
     '~/theme/blanc': { useBlanc: () => ({}) },
   });
-  const render = async (completed: boolean, saving = false) => {
-    await act(async () => root.render(createElement(row.LoggedSetRow, { number: 1, set: { ...last, completed }, saving })));
+  const render = async (completed: boolean, unsaved?: 'saving' | 'failed') => {
+    await act(async () => root.render(createElement(row.LoggedSetRow, { number: 1, set: { ...last, completed }, unsaved })));
   };
   await render(false);
   expect(host.textContent).toBe('Not logged');
@@ -152,7 +152,10 @@ it.each([false, true])('shows suggested figures as unlogged in History until the
   expect(host.textContent).toContain('100 lb × 8');
   expect(host.textContent).toContain('RIR 1');
   expect(host.textContent).not.toContain('Saving');
-  await render(true, true);
+  await render(true, 'failed');
+  expect(host.textContent).toContain('Not saved · 100 lb × 8');
+  expect(spoken).toContain('100 lb × 8, not saved');
+  await render(true, 'saving');
   expect(host.textContent).toContain('Saving · 100 lb × 8');
   expect(spoken).toContain('100 lb × 8, still saving');
 });

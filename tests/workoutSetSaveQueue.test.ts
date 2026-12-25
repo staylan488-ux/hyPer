@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
+import type { Exercise, Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
 
 type Row = Record<string, unknown>;
 type Fault = 'refuse' | 'hang' | null;
@@ -57,10 +57,12 @@ vi.mock('@/lib/supabase', () => ({ supabase: server.client }));
 
 import { invalidateAccountScope } from '@/lib/accountScope';
 import { SET_SAVE_RETRY_PAUSE_MS, SET_SAVE_TIMEOUT_MS } from '@/lib/saveWorkoutSet';
-import { hasPendingSetSaves } from '@/lib/workoutFinish';
+import * as workoutFinish from '@/lib/workoutFinish';
 import { resetAppData, useAppStore } from '@/stores/appStore';
 import { SET_SAVE_SLOW_MS } from '@/stores/workoutSlice';
+import { loadNativeModule } from './helpers/loadNativeModule';
 
+const { hasPendingSetSaves } = workoutFinish;
 const START = new Date('2026-12-24T18:00:00.000Z');
 const NOT_LOGGED = { weight: null, reps: null, rpe: null, completed: false, completed_at: null };
 const app = () => useAppStore.getState();
@@ -247,6 +249,84 @@ describe('a set logged before its save lands', () => {
     expect(await removal).toBe('The set could not save. Retry it before removing the exercise.');
     expect(server.state.writes).toEqual([]);
     expect(app().currentWorkoutDayPlan).toBe(plan);
+  });
+});
+
+// A failed set's numbers are only on this phone, under its unlogged row.
+describe('changing a movement with a set that did not save', () => {
+  const change = (work: Promise<unknown>) => work.then(() => 'done', (error: Error) => error.message);
+  const squat = { id: 'squat', name: 'Squat' } as unknown as Exercise;
+
+  it.each([
+    ['swapping it', () => app().substituteWorkoutExercise('bench', squat), 'swapping'],
+    ['removing it', () => app().removeSessionExercise('bench'), 'removing the exercise'],
+    ['removing a set', () => app().removeLastUncompletedSet('bench'), 'removing a set'],
+    ['lowering a flexible session’s sets', () => app().updateFlexibleExerciseMeta('bench', { target_sets: 3 }), 'removing a set'],
+  ])('refuses %s until the set is saved', async (_case, run, doing) => {
+    const plan = { id: 'plan-1', workout_id: 'workout-1', day_label: 'Push', items: [{ exercise_id: 'bench', order: 0, target_sets: 4 }] } as unknown as WorkoutDayPlan;
+    server.state.tables.workout_day_plans = [plan as unknown as Row];
+    if (/flexible/.test(_case)) useAppStore.setState({ currentWorkout: { ...app().currentWorkout!, split_day_id: null } });
+    useAppStore.setState({ currentWorkoutDayPlan: plan });
+    server.state.fault = (op) => (op === 'update sets' ? 'refuse' : null);
+    const save = outcome(app().logSet('d', 185, 8));
+    await pass(5_000);
+    expect(await save).toBe('failed');
+    server.state.fault = () => null;
+    const result = change(run());
+    await pass(5_000);
+    expect(await result).toBe(`The set could not save. Retry it before ${doing}.`);
+    expect(server.state.writes).toEqual([]);
+    expect(app().currentWorkout?.sets.map(({ id }) => id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(app().currentWorkoutDayPlan).toBe(plan);
+  });
+});
+
+// iOS suspends the app soon after the phone locks, unless it holds background time.
+describe('background time while a set saves', () => {
+  const held = new Set<string>();
+  let begun = 0;
+  beforeEach(() => {
+    held.clear();
+    begun = 0;
+    loadNativeModule('lib/setSaveBackground.ts', {
+      '@/lib/workoutFinish': workoutFinish,
+      '../../modules/hyper-activity': {
+        beginBackgroundTask: (name: string) => {
+          const token = `${name}-${(begun += 1)}`;
+          held.add(token);
+          return token;
+        },
+        endBackgroundTask: (token: string) => held.delete(token),
+      },
+    });
+  });
+  afterEach(() => workoutFinish.keepRunningWhileSetsSave(() => () => {}));
+
+  it('is held from the tap until the rest after the save is set up', async () => {
+    held.add('MealAnalysis');
+    server.state.travel = () => 2_000;
+    const save = outcome(app().logSet('a', 185, 8));
+    expect([...held]).toEqual(['MealAnalysis', 'SetSave-1']);
+    await pass(4_000);
+    expect(await save).toBe('saved');
+    expect(held.has('SetSave-1')).toBe(true);
+    await pass(2_000);
+    // A meal being analysed keeps its own.
+    expect([...held]).toEqual(['MealAnalysis']);
+  });
+
+  it('is given back by every set, saved, failed or left behind by a sign-out', async () => {
+    server.state.fault = () => 'hang';
+    const saves = ['a', 'b'].map((id) => outcome(app().logSet(id, 185, 8)));
+    await pass(100);
+    saves.push(outcome(app().logSet('a', 190, 8)));
+    expect(held.size).toBe(3);
+    invalidateAccountScope();
+    resetAppData();
+    // Well inside the 30 seconds iOS allows.
+    await pass(25_000);
+    expect(await Promise.all(saves)).not.toContain('saved');
+    expect([begun, held.size]).toEqual([3, 0]);
   });
 });
 

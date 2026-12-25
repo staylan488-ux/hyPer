@@ -35,6 +35,7 @@ import {
   useWorkoutDayPlan,
 } from '~/lib/session';
 import { isLiveWorkout } from '~/lib/sessionModel';
+import '~/lib/setSaveBackground';
 import { useTargetEditSync } from '~/lib/targetEdits';
 import { resetTodayPlan, useTodayPlan } from '~/lib/today';
 import { resetTrainingHours } from '~/lib/trainingHours';

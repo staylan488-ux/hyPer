@@ -762,7 +762,8 @@ describe('adaptive set logging', () => {
     await act(async () => control('Log set').click());
     expect(logSet).toHaveBeenCalledExactlyOnceWith('s3', 82.5, 9, undefined);
     expect(startRest).not.toHaveBeenCalled();
-    expect(field('Weight in pounds').textContent).toBe('82,5');
+    // The logged number, written as the app writes it.
+    expect(field('Weight in pounds').textContent).toBe('82.5');
     expect(field('Reps').textContent).toBe('9');
     await act(async () => control('Retry').click());
     expect(logSet).toHaveBeenCalledTimes(2);
@@ -979,6 +980,68 @@ describe('logging a set before its save has landed', () => {
     expect(resting()).toBeNull();
     await answer(1, 'save');
     expect(resting()).toMatchObject({ startedAt: new Date(TAP.getTime() + 5_000).toISOString(), loggedSetId: 's2' });
+  });
+
+  it('starts no rest when an older set is saved after a later one was logged and rested', async () => {
+    await start();
+    await press('Log set');
+    await type('Weight in pounds', '95');
+    await answer(0, 'fail');
+    await wait(60_000);
+    await press('Log set');
+    await answer(1, 'save');
+    expect(resting()?.loggedSetId).toBe('s2');
+    await wait(100_000);
+    await act(async () => rest.stopRest());
+    expect(up()).toBe('s1');
+    await press('Retry');
+    await answer(2, 'save');
+    expect(row('s1').completed).toBe(true);
+    expect(resting()).toBeNull();
+  });
+
+  it('keeps a rest started after a set that is only saved by a later Retry', async () => {
+    await start();
+    await press('Log set');
+    await answer(0, 'fail');
+    await wait(10_000);
+    await act(async () => rest.startRest('row'));
+    const theirs = resting();
+    await press('Retry');
+    await answer(1, 'save');
+    expect(resting()).toBe(theirs);
+  });
+
+  it.each([true, false])('keeps the figures in a field opened before an earlier set failed (new layout %s)', async (adaptive) => {
+    previous = {};
+    history = {};
+    await start(adaptive);
+    await type('Weight in pounds', '95');
+    await type('Reps', '8');
+    await press('Log set');
+    const figures = () => [field('Weight in pounds'), field('Reps')];
+    // Taken from set 1: there is no target and no last time.
+    expect([up(), ...figures()]).toEqual(['s2', '95', '8']);
+    await act(async () => host.querySelector<HTMLElement>('[data-field="Reps"]')!.click());
+    await answer(0, 'fail');
+    expect([up(), ...figures()]).toEqual(['s2', '95', '8']);
+    if (!adaptive) return;
+    // Cancel goes back to what was there when it opened.
+    await type('Reps', '12');
+    await press('Cancel');
+    expect(figures()).toEqual(['95', '8']);
+  });
+
+  it('offers the numbers a set was last corrected to, not the ones first logged on the card', async () => {
+    await start();
+    await press('Log set');
+    await answer(0, 'fail');
+    // From the movement's sheet, over this page.
+    const correction = realAppStore.getState().logSet('s1', 110, 6).catch(() => undefined);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await answer(1, 'fail');
+    await correction;
+    expect([up(), field('Weight in pounds'), field('Reps')]).toEqual(['s1', '110', '6']);
   });
 
   it('leaves a rest the person started while the set was saving', async () => {

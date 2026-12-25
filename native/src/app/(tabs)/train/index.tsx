@@ -720,10 +720,12 @@ function CurrentSetCard({
   const unsaved = useAppStore((state) => state.unsavedSets[current.set.id]);
   const failed = unsaved?.failed === true;
   const draft = edited ?? suggestedDraft(current, previous, targets, bodyweight, unsaved);
-  // Once touched, this set stays up while an earlier one is still saving:
-  // were that save to fail, the numbers would change under the finger.
+  // Once touched, this set and its figures stay while an earlier one is still
+  // saving: were that save to fail, they would change under the finger.
   const holdWhileSaving = () => {
-    if (hasPendingSetSaves(session.workoutId)) hold(current.set.id);
+    if (!hasPendingSetSaves(session.workoutId)) return;
+    hold(current.set.id);
+    drafts.setState((state) => ({ [key]: state[key] ?? draft }));
   };
   const setDraft = (change: (entry: Draft) => Draft) => {
     holdWhileSaving();
@@ -844,10 +846,10 @@ function CurrentSetCard({
     const loggedReps = Math.round(reps);
     const loggedTarget = setTargetFor(logged, current.movement.sets, targets);
     const isCurrentAccount = captureAccountScope();
-    // Kept until the set is saved, to come back with Retry if it isn't.
-    drafts.setState({ [key]: draft });
     // The set shows as logged and the card moves on now; the save runs behind it.
     const saving = logSet(logged.id, weight, loggedReps, draft.rpe ?? undefined);
+    // The store has its numbers now, and gives back the latest with Retry if it can't save.
+    drafts.setState({ [key]: undefined });
     // One line for VoiceOver per log: focus stays on Log set while the card
     // changes under it, so nothing else says the set saved.
     const spoken = [`Set ${current.setNumber} of ${current.movement.sets.length} logged`];
@@ -888,20 +890,19 @@ function CurrentSetCard({
       loggedAt.current = 0;
       haptics.error();
       onBeat((latest) => (latest?.id === logged.id ? null : latest));
-      // A correction made while it was saving has the numbers to keep.
-      const kept = useAppStore.getState().unsavedSets[logged.id];
-      if (kept && (kept.weight !== weight || kept.reps !== loggedReps || kept.rpe !== draft.rpe)) drafts.setState({ [key]: undefined });
       // Nothing touched since: back to this set, with its numbers and Retry.
       if (useFocusStore.getState() === movedOnTo) focus(logged.exercise_id);
       announce(`Set ${current.setNumber} not saved. Your numbers are kept; try again.`);
       return;
     }
-    if (drafts.getState()[key]) drafts.setState({ [key]: undefined });
     // The rest is this set's, counted from its tap, unless something came
-    // after it: another set, or a rest the person started.
+    // after the set was done: another set, or a rest the person started. A
+    // Retry keeps the time it was done, so it never repeats a rest since taken.
     const rest = useRestStore.getState().session;
-    const overtaken = useAppStore.getState().currentWorkout?.sets.some((set) => set.id !== logged.id && set.completed && Date.parse(set.completed_at ?? '') > tappedAt)
-      || (rest !== null && Date.parse(rest.startedAt) > tappedAt);
+    const sets = useAppStore.getState().currentWorkout?.sets ?? [];
+    const doneAt = Date.parse(sets.find((set) => set.id === logged.id)?.completed_at ?? '');
+    const overtaken = sets.some((set) => set.id !== logged.id && set.completed && Date.parse(set.completed_at ?? '') > doneAt)
+      || (rest !== null && Date.parse(rest.startedAt) > doneAt);
     if (!overtaken) {
       if (after.rest) {
         // A slow save can land while the next set is being typed. The rest takes
@@ -952,8 +953,8 @@ function CurrentSetCard({
   if (adaptive) {
     const startTyping = (field: SetField) => {
       setRatingFor(null);
-      if (beforeTyping.current?.key !== key) beforeTyping.current = { key, original: edited };
       startEditing(field);
+      if (beforeTyping.current?.key !== key) beforeTyping.current = { key, original: drafts.getState()[key] };
     };
     const open = () => {
       Keyboard.dismiss();

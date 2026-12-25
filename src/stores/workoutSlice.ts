@@ -94,6 +94,13 @@ function keepPendingSets(workout: Workout): Workout {
   return { ...workout, sets: workout.sets.map((row) => ({ ...row, ...setSaves.get(row.id)?.shown })) };
 }
 
+/** A set that failed to save has its numbers only here: they would go with its row. */
+function refuseUnsavedSets({ currentWorkout, unsavedSets }: AppState, exerciseIds: string[], doing: string) {
+  if (currentWorkout?.sets.some((row) => !row.completed && unsavedSets[row.id]?.failed && exerciseIds.includes(row.exercise_id))) {
+    throw new Error(`The set could not save. Retry it before ${doing}.`);
+  }
+}
+
 /** A live workout as read from the server, with its day plan. */
 function readLiveWorkout(row: unknown) {
   const read = extractEmbeddedDayPlan(row);
@@ -677,6 +684,7 @@ export function createWorkoutSlice(
         ? get().currentWorkoutDayPlan
         : await get().ensureWorkoutDayPlan(initial.id);
       if (!await waitForWorkoutSetSaves(initial.id)) throw new Error('The set could not save. Retry it before swapping.');
+      refuseUnsavedSets(get(), [exerciseId], 'swapping');
       const { currentWorkout, currentWorkoutDayPlan } = get();
       if (!isAccountCurrent() || !currentWorkout || currentWorkout.id !== initial.id || currentWorkout.completed) {
         throw new Error('This workout is no longer open.');
@@ -875,6 +883,12 @@ export function createWorkoutSlice(
 
         return item;
       });
+      if (hasSetUpdate) {
+        // Fewer sets, here and for a superset partner, whose items changed with it.
+        const fewer = nextItems.filter((item, index) => item !== currentWorkoutDayPlan.items[index]
+          && workout.sets.filter((row) => row.exercise_id === item.exercise_id).length > normalizeTargetSets(updates.target_sets));
+        refuseUnsavedSets(get(), fewer.map((item) => item.exercise_id), 'removing a set');
+      }
 
       const updatedPlan = await updateDayPlanItemsRow(
         currentWorkoutDayPlan.id,
@@ -937,6 +951,7 @@ export function createWorkoutSlice(
       // A set shown as logged stays behind. Were its save to fail after that,
       // it would be left unlogged in a movement that is no longer listed.
       if (!await waitForWorkoutSetSaves(open.id)) throw new Error('The set could not save. Retry it before removing the exercise.');
+      refuseUnsavedSets(get(), [exerciseId], 'removing the exercise');
       const { currentWorkout, currentWorkoutDayPlan } = get();
       if (!isAccountCurrent() || currentWorkout?.id !== open.id || currentWorkoutDayPlan?.workout_id !== open.id) return;
 
@@ -953,6 +968,7 @@ export function createWorkoutSlice(
       const isAccountCurrent = captureAccountScope();
       const { currentWorkout } = get();
       if (!currentWorkout) return;
+      refuseUnsavedSets(get(), [exerciseId], 'removing a set');
 
       const removableSet = currentWorkout.sets
         .filter((set) => set.exercise_id === exerciseId && !set.completed)

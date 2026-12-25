@@ -559,6 +559,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
           useWorkoutDayPlan: noop,
         },
         '~/lib/sessionModel': { isLiveWorkout: sessionModel.isLiveWorkout },
+        '~/lib/setSaveBackground': {},
         '~/lib/targetEdits': { useTargetEditSync },
         '~/lib/today': { resetTodayPlan, useTodayPlan: noop },
         '~/lib/trainingHours': { resetTrainingHours },
