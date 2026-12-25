@@ -315,10 +315,10 @@ describe('reading some movements', () => {
       expect(ids.filter((id) => kept(id) !== null)).toEqual(ids.slice(12, 36));
     });
 
-    it('is empty, not unknown, for a movement with no sets', async () => {
+    it('is nothing for a movement with no sets, whose page then waits for the read', async () => {
       invalidateAccountScope();
       await some(['never']);
-      expect(kept('never')).toBe(0);
+      expect(kept('never')).toBeNull();
     });
   });
 

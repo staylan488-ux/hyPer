@@ -113,7 +113,8 @@ function keepNutritionDays(key: string, read: NutritionDays) {
   if (keptSpans.scope !== scope) keptSpans = { scope, spans: new Map() };
   const { spans } = keptSpans;
   spans.delete(key);
-  spans.set(key, read);
+  // Nothing logged is nothing to show: the read may find the first food.
+  if (read.weeklyNutrition.length > 0) spans.set(key, read);
   if (spans.size > KEPT_SPANS) spans.delete(spans.keys().next().value!);
 }
 

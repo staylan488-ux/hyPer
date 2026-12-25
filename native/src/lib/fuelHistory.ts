@@ -10,10 +10,10 @@ const WEEK = { weekStartsOn: 1 } as const;
 
 const key = (date: Date) => format(date, 'yyyy-MM-dd');
 
-let firstLogged: { scope: number; day: string | null } | null = null;
+let firstLogged: { scope: number; day: string } | null = null;
 
-/** What readFirstLoggedDay last answered for this account, to show while it reads again. */
-export const lastFirstLoggedDay = (): string | null | undefined =>
+/** The day readFirstLoggedDay last found for this account, to show while it reads again. */
+export const lastFirstLoggedDay = (): string | undefined =>
   (firstLogged?.scope === getAccountScopeGeneration() ? firstLogged.day : undefined);
 
 /**
@@ -34,7 +34,7 @@ export async function readFirstLoggedDay(): Promise<string | null | undefined> {
       .limit(1);
     if (error || !data) return undefined;
     const day = (data as { date: string }[])[0]?.date ?? null;
-    firstLogged = { scope, day };
+    firstLogged = day ? { scope, day } : null;
     return day;
   } catch {
     return undefined;

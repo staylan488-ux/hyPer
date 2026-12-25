@@ -243,9 +243,12 @@ export function useLiftsSummary(on = true): LiftsSummaryState {
 
 /** A movement's sets as last read here or for Lifts, to show while its page reads them again. */
 function keptMovementRows(account: string, exerciseId: string): MovementSetRow[] | null {
+  const last = lastMovementSets(exerciseId);
+  if (last) return last;
   const lifts = useLiftsStore.getState();
-  return lastMovementSets(exerciseId)
-    ?? (lifts.loadedAccountKey === account ? lifts.rows?.filter((row) => row.exercise_id === exerciseId) ?? null : null);
+  const rows = lifts.loadedAccountKey === account ? lifts.rows?.filter((row) => row.exercise_id === exerciseId) : null;
+  // None yet is not "No sessions": the read may find its first.
+  return rows?.length ? rows : null;
 }
 
 export type MovementHistoryState = {

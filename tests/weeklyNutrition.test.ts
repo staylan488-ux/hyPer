@@ -170,7 +170,16 @@ describe('useWeeklyNutrition', () => {
       expect(lastNutritionDays('2026-11-04')).toBeNull();
     });
 
+    it('waits, rather than say nothing is logged, when the last read found nothing', async () => {
+      await read('2026-11-04');
+      expect(seen.current).toMatchObject({ loading: false, weeklyNutrition: [] });
+      reopen();
+      await open('2026-11-04');
+      expect(seen.current).toMatchObject({ loading: true });
+    });
+
     it('keeps the few spans asked for last', async () => {
+      logs = [log('2026-11-01', 2000)];
       for (const day of ['01', '02', '03', '04', '05', '06']) await fetchWeeklyNutrition(`2026-11-${day}`);
       await fetchWeeklyNutrition('2026-11-01');
       await fetchWeeklyNutrition('2026-11-07');

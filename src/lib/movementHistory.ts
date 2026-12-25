@@ -570,8 +570,10 @@ function keepMovementSets(exerciseIds: string[], rows: MovementSetRow[]) {
   const { byMovement } = keptSets;
   const read = rowsByExercise(rows);
   for (const id of exerciseIds) {
+    const sets = read.get(id);
     byMovement.delete(id);
-    byMovement.set(id, read.get(id) ?? []);
+    // None is nothing to show: its page waits for the read, which may find a first session.
+    if (sets) byMovement.set(id, sets);
     if (byMovement.size > KEPT_MOVEMENTS) byMovement.delete(byMovement.keys().next().value!);
   }
 }
@@ -598,7 +600,9 @@ export async function fetchMovementSets(
   const version = movementCacheVersion;
   const rows = await readMovementSets(exerciseIds, options);
   const current = scope === getAccountScopeGeneration() && version === movementCacheVersion;
-  if (rows && current && !options.beforeDate && exerciseIds.length <= MAX_LISTED_MOVEMENTS) keepMovementSets(exerciseIds, rows);
+  // Nothing at all, without the account named, can also mean the sign-in ran out: the sets kept stay.
+  const answered = rows && (rows.length > 0 || options.userId);
+  if (answered && current && !options.beforeDate && exerciseIds.length <= MAX_LISTED_MOVEMENTS) keepMovementSets(exerciseIds, rows);
   return rows;
 }
 

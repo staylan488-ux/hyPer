@@ -28,7 +28,8 @@ describe('the first day with food logged', () => {
     expect(lastFirstLoggedDay()).toBe('2026-03-02');
     answer.read = async () => ({ data: [], error: null });
     await readFirstLoggedDay();
-    expect(lastFirstLoggedDay()).toBeNull();
+    // All of it deleted: not known, rather than none, while the next read runs.
+    expect(lastFirstLoggedDay()).toBeUndefined();
   });
 
   it('is never another account’s, even when its read lands late', async () => {

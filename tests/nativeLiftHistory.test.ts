@@ -234,6 +234,42 @@ describe('the compiled lift views', () => {
       expect(page).toMatchObject({ history: null, loading: true });
     });
 
+    it('waits for a lift’s first session instead of saying it has none', async () => {
+      // Read when its first workout began, and by Lifts: no sets yet.
+      previewTables.sets = previewTables.sets.filter((row) => row.exercise_id !== 'bench');
+      await movement.fetchPriorRecords(['bench', 'row'], 'live', PREVIEW_USER_ID);
+      await mount();
+      expect(records.useLiftsStore.getState().rows).not.toBeNull();
+      act(() => root!.unmount());
+      previewTables.sets.push(set('latest', 'bench', 125));
+      movement.invalidateMovementHistoryCache();
+      const land = hold();
+      await open();
+      expect(page).toMatchObject({ history: null, loading: true });
+      await land(null);
+      expect(page).toMatchObject({ history: null, failed: true });
+    });
+
+    it('keeps a lift’s sets when the sign-in ran out and could not be renewed', async () => {
+      await open();
+      movement.invalidateMovementHistoryCache();
+      const session = vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({ data: { session: null }, error: null } as never);
+      await expect(movement.fetchMovementSets(['bench'])).resolves.toEqual([]);
+      session.mockRestore();
+      hold();
+      await open();
+      expect(ids()).toEqual(['latest', 'first']);
+    });
+
+    it('forgets a lift once the account is found to have no sets of it', async () => {
+      await open();
+      previewTables.sets = [];
+      movement.invalidateMovementHistoryCache();
+      await open();
+      expect(page.history?.sessions).toEqual([]);
+      expect(movement.lastMovementSets('bench')).toBeNull();
+    });
+
     it('does not bring back a session taken out of a workout', async () => {
       await open();
       const land = hold();
