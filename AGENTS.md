@@ -24,6 +24,26 @@ assistants read and log a user's data.
   then show one real moment in the app before spreading it. Work inside an
   approved direction needs no new approval.
 
+## Sharing the Mac
+
+Builds, tests and simulators run on the owner's own 16 GB Mac, beside their own
+work and other agents. Sessions that overlapped them have pushed its load past
+700 and made it unusable.
+
+- One heavy job at a time: an Xcode build, a simulator boot, a screen recording
+  or the full test suite. Let one finish before starting the next.
+- A change to TypeScript only needs no native build: open the installed app
+  against Metro. Build again when Swift, app config or a package changed.
+- One simulator. Use one that is already running if no other session is, and
+  don't create new devices.
+- Before the final reply, stop what you started: Metro, the simulator you booted,
+  recordings. Leave alone what you did not start, and say it is running.
+- With less than 10 GB of disk free, start no build or simulator; say what
+  holds the space.
+- A recursive delete asks the owner first, and may wait hours for an answer. Never
+  chain one to work or to stopping a server. Put scratch files in `mktemp -d` and
+  leave them; do any delete that is needed last, in one command.
+
 ## Guides
 
 Read only the guide relevant to the task. Skill sources live in .agents/skills;
