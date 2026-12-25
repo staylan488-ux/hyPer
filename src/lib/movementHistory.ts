@@ -3,22 +3,21 @@
 // finished session broke. Pure rules plus one paged read; the native app
 // draws them (Train's movement page and Session complete).
 import { getAccountScopeGeneration } from '@/lib/accountScope';
+import { getExerciseLibrary } from '@/lib/exerciseLibrary';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { calculateE1RM, toFiniteNumber } from '@/lib/workoutProgress';
 import { canResumeWorkout, getWorkoutStartDateKey } from '@/lib/workoutSessions';
-import type { MuscleGroup } from '@/types';
+import type { Exercise, MuscleGroup } from '@/types';
 
 /** A logged set as the read returns it, with the workout it belongs to. */
 export interface MovementSetRow {
-  id: string;
   workout_id: string;
   exercise_id: string;
   set_number: number;
   weight: number | string | null;
   reps: number | string | null;
   completed?: boolean | null;
-  completed_at?: string | null;
   workout?: { date: string; created_at?: string | null; completed?: boolean | null } | null;
 }
 
@@ -387,15 +386,28 @@ export function recordsOnTheDay(rows: readonly MovementSetRow[], now: Date = new
   return broken;
 }
 
-/** Rows per request: the API's own cap. */
+/** Workouts per request: the API's own cap. */
 const PAGE_SIZE = 1_000;
 
 /**
- * Inner-join embed on workouts so Postgres filters by the user's own workouts
- * instead of scanning all tenants' sets for popular shared exercises.
+ * Asking for more movements than this reads every set instead and picks them
+ * out here: a long list costs the database more than no list, and that one
+ * answer then serves History, Lifts and each movement's page.
  */
-const SELECT = 'id, workout_id, exercise_id, set_number, weight, reps, completed, completed_at, workout:workouts!inner(date, created_at, completed)';
-const ALL_SELECT = 'id, workout_id, exercise_id, set_number, weight, reps, completed, completed_at, exercise:exercises(id, name, muscle_group, muscle_group_secondary, equipment), workout:workouts!inner(date, created_at, completed)';
+const MAX_LISTED_MOVEMENTS = 12;
+
+/**
+ * Read by workout, its sets inside, so Postgres starts from the user's own
+ * workouts and one page holds 1,000 of them. Asked as sets with their
+ * workout, the API's row cap on the embed makes Postgres walk every account's
+ * sets, and a page holds only 1,000 sets.
+ */
+const SELECT = 'id, date, created_at, completed, sets!inner(exercise_id, set_number, weight, reps)';
+
+type WorkoutPageRow = NonNullable<MovementSetRow['workout']> & {
+  id: string;
+  sets: Array<Pick<MovementSetRow, 'exercise_id' | 'set_number' | 'weight' | 'reps'>>;
+};
 
 const MOVEMENT_CACHE_TTL_MS = 60_000;
 const MOVEMENT_CACHE_MAX_ENTRIES = 250;
@@ -405,6 +417,9 @@ let movementCacheVersion = 0;
 const movementCache = new Map<string, MovementCacheEntry>();
 const allMovementCache = new Map<string, { rows: AllMovementSetRow[]; at: number }>();
 const movementInFlight = new Map<string, Promise<MovementSetRow[] | null>>();
+
+/** What this account's reads are kept under until the next sign-in or invalidation. */
+const cachePrefixOf = (userId: string) => `${getAccountScopeGeneration()}:${movementCacheVersion}:${userId}:`;
 
 /** Clears cached movement history (called after workout/set mutations and account resets). */
 export function invalidateMovementHistoryCache(): void {
@@ -444,29 +459,79 @@ async function resolveMovementUserId(explicitUserId?: string): Promise<string | 
   return getSessionUserId();
 }
 
+/**
+ * The logged sets of these movements (of all, without a list), a page of
+ * workouts at a time: after the last workout read, so one added or deleted
+ * mid-read never shifts another past a page. In workout order, then set
+ * order, both by id. Null when any page fails.
+ */
 async function queryMovementSetsPages(
   exerciseIds: string[] | undefined,
   userId: string | undefined,
   beforeDate: string | undefined,
-): Promise<AllMovementSetRow[] | null> {
-  const rows: AllMovementSetRow[] = [];
+): Promise<MovementSetRow[] | null> {
+  const rows: MovementSetRow[] = [];
   let after: string | null = null;
   for (;;) {
-    let query = supabase.from('sets').select(exerciseIds ? SELECT : ALL_SELECT).eq('completed', true);
-    if (exerciseIds) query = query.in('exercise_id', exerciseIds);
-    if (userId) query = query.eq('workout.user_id', userId);
-    if (beforeDate) query = query.lt('workout.date', beforeDate);
+    let query = supabase.from('workouts').select(SELECT).eq('sets.completed', true);
+    if (exerciseIds) query = query.in('sets.exercise_id', exerciseIds);
+    if (userId) query = query.eq('user_id', userId);
+    if (beforeDate) query = query.lt('date', beforeDate);
     if (after !== null) query = query.gt('id', after);
-    const { data, error } = await query.order('id', { ascending: true }).limit(PAGE_SIZE);
+    const { data, error } = await query
+      .order('id', { ascending: true })
+      .order('id', { ascending: true, referencedTable: 'sets' })
+      .limit(PAGE_SIZE);
     if (error) {
       console.error('Error loading movement history:', error);
       return null;
     }
-    const page = (data || []) as unknown as AllMovementSetRow[];
-    rows.push(...page);
+    const page = (data || []) as unknown as WorkoutPageRow[];
+    for (const { id, sets, ...workout } of page) {
+      for (const set of sets) rows.push({ ...set, workout_id: id, completed: true, workout });
+    }
     if (page.length < PAGE_SIZE) return rows;
     after = page[page.length - 1].id;
   }
+}
+
+/** Every logged set, one read shared by its callers. Kept only if no edit or account change overtook it. */
+function readAllSets(userId: string, prefix: string, force = false): Promise<AllMovementSetRow[] | null> {
+  const cached = allMovementCache.get(prefix);
+  if (!force && cached && Date.now() - cached.at < MOVEMENT_CACHE_TTL_MS) return Promise.resolve(cached.rows);
+
+  const pending = force ? undefined : movementInFlight.get(prefix);
+  if (pending) return pending;
+  const request = queryMovementSetsPages(undefined, userId, undefined).catch(() => null).then((rows) => {
+    if (rows && prefix === cachePrefixOf(userId)) {
+      const at = Date.now();
+      allMovementCache.set(prefix, { rows, at });
+      // A refresh can also remove the last set of a movement.
+      for (const key of movementCache.keys()) if (key.startsWith(prefix)) movementCache.delete(key);
+      cacheMovements(prefix, rowsByExercise(rows), at);
+    }
+    return rows;
+  }).finally(() => {
+    if (movementInFlight.get(prefix) === request) movementInFlight.delete(prefix);
+  });
+  movementInFlight.set(prefix, request);
+  return request;
+}
+
+/** Gives each set its movement's name and search terms. False when the library can't be read. */
+async function nameMovements(rows: AllMovementSetRow[], reading: Promise<Exercise[] | null>): Promise<boolean> {
+  const unnamed = rows.filter((row) => row.exercise === undefined);
+  if (unnamed.length === 0) return true;
+  let library = await reading;
+  let byId = new Map(library?.map((exercise) => [exercise.id, exercise]));
+  // The library in memory can be older than a movement added on another device.
+  if (library && unnamed.some((row) => !byId.has(row.exercise_id))) {
+    library = await getExerciseLibrary({ force: true }).catch(() => null);
+    byId = new Map(library?.map((exercise) => [exercise.id, exercise]));
+  }
+  if (!library) return false;
+  for (const row of unnamed) row.exercise = byId.get(row.exercise_id) ?? null;
+  return true;
 }
 
 /** All logged sets for the Lifts browser, including the details needed for search. */
@@ -484,34 +549,19 @@ export async function fetchAllMovementSets(
   }
   if (userId === null) return [];
   if (!current()) return null;
-  const read = () => queryMovementSetsPages(undefined, userId, undefined).catch(() => null);
-  if (!userId) return read();
-
-  const prefix = `${scope}:${version}:${userId}:`;
-  const cached = allMovementCache.get(prefix);
-  if (!options.force && cached && Date.now() - cached.at < MOVEMENT_CACHE_TTL_MS) return cached.rows;
-
-  const pending = options.force ? undefined : movementInFlight.get(prefix);
-  if (pending) return pending;
-  const request = read().then((rows) => {
-    if (!rows || !current()) return null;
-    const at = Date.now();
-    allMovementCache.set(prefix, { rows, at });
-    // A refresh can also remove the last set of a movement.
-    for (const key of movementCache.keys()) if (key.startsWith(prefix)) movementCache.delete(key);
-    cacheMovements(prefix, rowsByExercise(rows), at);
-    return rows;
-  }).finally(() => {
-    if (movementInFlight.get(prefix) === request) movementInFlight.delete(prefix);
-  });
-  movementInFlight.set(prefix, request);
-  return request;
+  // Beside the sets, not after them. It holds retired and custom movements too.
+  const library = getExerciseLibrary().catch(() => null);
+  const rows = await (userId
+    ? readAllSets(userId, cachePrefixOf(userId), options.force)
+    : queryMovementSetsPages(undefined, undefined, undefined).catch(() => null));
+  if (!rows || !current()) return null;
+  const named = await nameMovements(rows, library);
+  return named && current() ? rows : null;
 }
 
 /**
  * Every logged set of these movements, with its workout's day and whether it
- * finished, a page at a time (after the last id read, so a set added or
- * deleted mid-read never shifts another past a page). Null when a read fails.
+ * finished. Null when a read fails.
  */
 export async function fetchMovementSets(
   exerciseIds: string[],
@@ -532,6 +582,8 @@ export async function fetchMovementSets(
   if (getAccountScopeGeneration() !== scopeGen) return null;
 
   const cachePrefix = userId ? `${scopeGen}:${cacheVersion}:${userId}:` : null;
+  const before = options.beforeDate;
+  const inRange = (row: MovementSetRow) => !before || Boolean(row.workout && row.workout.date < before);
   const now = Date.now();
 
   const cachedRows: MovementSetRow[] = [];
@@ -541,32 +593,28 @@ export async function fetchMovementSets(
     for (const exerciseId of uniqueIds) {
       const entry = movementCache.get(`${cachePrefix}${exerciseId}`);
       if (entry && now - entry.at < MOVEMENT_CACHE_TTL_MS) {
-        if (options.beforeDate) {
-          for (const row of entry.rows) {
-            if (row.workout && row.workout.date < options.beforeDate) cachedRows.push(row);
-          }
-        } else {
-          cachedRows.push(...entry.rows);
-        }
+        for (const row of entry.rows) if (inRange(row)) cachedRows.push(row);
       } else {
         missingIds.push(exerciseId);
       }
-    }
-    // A large library can outgrow the per-movement cache. Its remaining
-    // movements are still available in the browser's complete read.
-    const all = missingIds.length ? allMovementCache.get(cachePrefix) : undefined;
-    if (all && now - all.at < MOVEMENT_CACHE_TTL_MS) {
-      const missing = new Set(missingIds);
-      for (const row of all.rows) {
-        if (missing.has(row.exercise_id) && (!options.beforeDate || (row.workout && row.workout.date < options.beforeDate))) cachedRows.push(row);
-      }
-      return cachedRows;
     }
   } else {
     missingIds.push(...uniqueIds);
   }
 
   if (missingIds.length === 0) return cachedRows;
+
+  // A long list reads every set. A short one uses that read too while it is
+  // fresh: a large library can outgrow the per-movement cache.
+  const lastAll = cachePrefix && !options.force ? allMovementCache.get(cachePrefix) : undefined;
+  const allFresh = lastAll !== undefined && now - lastAll.at < MOVEMENT_CACHE_TTL_MS;
+  if (userId && cachePrefix && (allFresh || missingIds.length > MAX_LISTED_MOVEMENTS)) {
+    const all = await readAllSets(userId, cachePrefix, options.force);
+    if (!all) return null;
+    const missing = new Set(missingIds);
+    for (const row of all) if (missing.has(row.exercise_id) && inRange(row)) cachedRows.push(row);
+    return cachedRows;
+  }
 
   const flightKey = cachePrefix && !options.force
     ? `${cachePrefix}${options.beforeDate ?? ''}:${[...missingIds].sort().join(',')}`

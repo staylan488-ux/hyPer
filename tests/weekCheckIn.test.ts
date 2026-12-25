@@ -98,9 +98,8 @@ describe('food', () => {
 describe('records', () => {
   const names: Record<string, string> = { bench: 'Bench press', lever: 'Front lever', squat: 'Squat', row: 'Row' };
   const weekSet = (exercise: string, weight: number, reps: number, date = '2026-11-04'): WeekSet => ({ exercise_id: exercise, name: names[exercise], weight, reps, date });
-  let rowId = 0;
   const priorRow = (exercise: string, weight: number, reps: number, date: string, completed = true): MovementSetRow => ({
-    id: `r${++rowId}`, workout_id: `w-${date}`, exercise_id: exercise, set_number: 1, weight, reps, completed: true,
+    workout_id: `w-${date}`, exercise_id: exercise, set_number: 1, weight, reps, completed: true,
     workout: { date, created_at: null, completed },
   });
   const ids = ['bench', 'lever', 'squat', 'row'];

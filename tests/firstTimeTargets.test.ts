@@ -164,7 +164,6 @@ describe('a start from a relative', () => {
 });
 
 const setRow = (exerciseId: string, workoutId: string, date: string, setNumber: number, weight: number, reps: number): MovementSetRow => ({
-  id: `${workoutId}-${exerciseId}-${setNumber}`,
   workout_id: workoutId,
   exercise_id: exerciseId,
   set_number: setNumber,
