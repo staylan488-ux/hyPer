@@ -9,6 +9,7 @@ import * as repeated from '@/lib/repeatEntries';
 import * as meals from '../../native/src/lib/meals';
 import type { FoodLog } from '../../native/src/lib/fuel';
 import { loadNativeModule } from './loadNativeModule';
+import * as keptMonths from '../../native/src/lib/keptMonths';
 
 /** Real Fuel store; only database reads/writes are stand-ins. */
 export function nativeFuelStore(userId = 'user-1') {
@@ -30,6 +31,7 @@ export function nativeFuelStore(userId = 'user-1') {
     '@/lib/repeatEntries': { ...repeated, saveRepeatedEntries: copy },
     '@/lib/sessionUser': { getSessionUserId: async () => userId },
     '@/lib/supabase': { supabase: { from: () => query } },
+    './keptMonths': keptMonths,
     './meals': meals,
   });
   return { ...fuel, read, copy, move };

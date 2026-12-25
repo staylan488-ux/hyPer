@@ -29,6 +29,7 @@ import { haptics } from '~/lib/haptics';
 import {
   followToday,
   loadHistoryMonth,
+  prepareHistoryNeighbours,
   selectHistoryDay,
   useHistoryStore,
   workoutsOnDay,
@@ -69,6 +70,7 @@ function HistoryList({ tab, onTab }: { tab: HistoryTab; onTab: (tab: HistoryTab)
   const day = useHistoryStore((state) => state.day);
   const workouts = useHistoryStore((state) => state.workouts);
   const activities = useHistoryStore((state) => state.activities);
+  const loaded = useHistoryStore((state) => state.loaded);
   const loading = useHistoryStore((state) => state.loading);
   const failed = useHistoryStore((state) => state.failed);
   const whoop = useAppStore((state) => state.whoopConnection);
@@ -90,6 +92,7 @@ function HistoryList({ tab, onTab }: { tab: HistoryTab; onTab: (tab: HistoryTab)
       followToday();
     }, []),
   );
+  useFocusEffect(useCallback(() => { if (loaded) prepareHistoryNeighbours(month); }, [month, loaded]));
 
   const dayWorkouts = useMemo(() => workoutsOnDay(workouts, day), [workouts, day]);
   const dayActivities = useMemo(

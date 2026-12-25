@@ -16,6 +16,7 @@ import * as historyDay from '../native/src/lib/historyDay';
 import * as historyShelves from '../native/src/lib/historyShelves';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import * as keptMonths from '../native/src/lib/keptMonths';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -91,7 +92,7 @@ const useNow = vi.fn(() => new Date(`${day}T20:00:00`).getTime());
 const alert = vi.fn();
 const history = loadNativeModule<{ historyActivityName: unknown; useHistoryStore: UseBoundStore<StoreApi<State>>; confirmDeleteActivity: (entry: State) => void }>('lib/history.ts', {
   'date-fns': dates, 'react-native': { Alert: { alert } }, zustand: { create },
-  '@/lib/accountScope': {}, '@/lib/activitySessions': activitySessions, '@/lib/historyMonth': historyMonth,
+  './keptMonths': keptMonths, '@/lib/accountScope': {}, '@/lib/activitySessions': activitySessions, '@/lib/historyMonth': historyMonth,
   '@/lib/movementHistory': {}, '@/lib/supabase': {}, '@/lib/whoopStatus': {}, '@/lib/workoutEdit': {},
   '@/lib/workoutNotes': {}, '@/stores/appStore': {}, './accountData': {}, './haptics': {},
 });
@@ -116,6 +117,7 @@ const useLiftsSummary = vi.fn<(on: boolean) => typeof lifts>(() => lifts);
 let refreshControl: { onRefresh: () => void };
 const loadHistoryMonth = vi.fn(async () => {});
 const loadHistoryBests = vi.fn(async () => {});
+const prepareHistoryNeighbours = vi.fn();
 // Another month is empty until it has been read.
 const selectHistoryDay = vi.fn((date: Date) => {
   const another = !dates.isSameMonth(date, store.getState().month as Date);
@@ -171,7 +173,7 @@ async function open(state: State = {}, tab: 'days' | 'lifts' = 'days') {
     '~/lib/accessibility': silentAccessibility,
     '~/lib/accountData': { useCurrentDayKey: () => clock().today },
     '~/lib/haptics': { haptics },
-    '~/lib/history': { historyActivityName: history.historyActivityName, followToday, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, selectHistoryDay, useHistoryStore: store },
+    '~/lib/history': { historyActivityName: history.historyActivityName, followToday, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, prepareHistoryNeighbours, selectHistoryDay, useHistoryStore: store },
     '~/lib/historyActions': {
       useWhoopSync: () => ({ syncing: false, sync: vi.fn() }),
       workoutActions: ({ id }: { id: string }, base: string) => ({ open: () => router.push(base === '/train' ? `open ${id}` : `open ${id} in ${base}`), menu: [{ title: 'Open', run: vi.fn() }, { title: 'Delete workout', run: () => remove(id) }] }),

@@ -52,6 +52,7 @@ const router = { dismiss: vi.fn(), navigate: vi.fn() };
 const saveTrackedRun = vi.fn<(run: runTracker.FinishedRun) => Promise<{ id: string; date?: string; started_at?: string } | null>>();
 const loadHistoryMonth = vi.fn<(month?: Date) => Promise<void>>();
 const selectHistoryDay = vi.fn<(day: Date) => void>();
+const markChanged = vi.fn<(...ids: string[]) => void>();
 
 let root: Root;
 let host: HTMLDivElement;
@@ -122,7 +123,7 @@ async function renderRunScreen({ fallback = false, ownerId = 'anna' } = {}) {
     '~/components/Section': { Section: box },
     '~/lib/accessibility': accessibility,
     '~/lib/haptics': { haptics },
-    '~/lib/history': { loadHistoryMonth, selectHistoryDay },
+    '~/lib/history': { loadHistoryMonth, markChanged, selectHistoryDay },
     '~/lib/launchLink': launchLink,
     '~/lib/runSetup': runSetup,
     '../../modules/hyper-glass-field': { HyperPathView: null },
@@ -224,6 +225,7 @@ describe('saving a finished run', () => {
     tracker.finishedRun = run;
     saveTrackedRun.mockReset();
     loadHistoryMonth.mockReset().mockResolvedValue();
+    markChanged.mockReset();
     router.dismiss.mockReset();
     router.navigate.mockReset();
     host = document.createElement('div');
@@ -246,6 +248,9 @@ describe('saving a finished run', () => {
     expect(tracker.discard).not.toHaveBeenCalled();
     expect(button('Start run')).toBeUndefined();
     expect(selectHistoryDay).toHaveBeenCalledWith(new Date(run.startedAtMs));
+    // First, so a month kept from before the run is not what opens.
+    expect(markChanged).toHaveBeenCalledWith('activity-1');
+    expect(markChanged.mock.invocationCallOrder[0]).toBeLessThan(selectHistoryDay.mock.invocationCallOrder[0]);
     expect(loadHistoryMonth).toHaveBeenCalledTimes(1);
     expect(loadHistoryMonth.mock.calls[0][0]?.getMonth()).toBe(new Date(run.startedAtMs).getMonth());
     expect(router.navigate).toHaveBeenCalledWith('/train/history');

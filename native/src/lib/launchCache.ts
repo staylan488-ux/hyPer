@@ -12,7 +12,7 @@ import { create } from 'zustand';
 import { initialAppData, useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 
-import { isFuelMonthFromCopy, restoreFuelCopy, useFuelStore } from './fuel';
+import { isFuelMonthFromCopy, isFuelMonthFromPhone, restoreFuelCopy, useFuelStore } from './fuel';
 import {
   LAUNCH_SNAPSHOT_VERSION,
   PARTS,
@@ -256,10 +256,10 @@ function save(part: Part) {
   persist(part, out);
 }
 
-/** Fuel shows another month than today's, from a read of its own (not the copy). */
+/** Fuel shows another month than today's, from a read of this launch (not the copy). */
 function leftTodaysMonth(): boolean {
   const f = useFuelStore.getState();
-  return f.loadedMonth !== null && f.loadedMonth !== f.todayKey.slice(0, 7) && !isFuelMonthFromCopy();
+  return f.loadedMonth !== null && f.loadedMonth !== f.todayKey.slice(0, 7) && !isFuelMonthFromPhone();
 }
 
 /** A part's body from this launch's own reads or edits, or undefined when nothing of it is fresh. */

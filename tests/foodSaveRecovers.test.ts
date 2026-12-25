@@ -56,6 +56,7 @@ import type { NutritionGroup } from '@/types';
 import type { FoodLog } from '../native/src/lib/fuel';
 import * as meals from '../native/src/lib/meals';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import * as keptMonths from '../native/src/lib/keptMonths';
 
 type Row = Record<string, unknown> & { id: string };
 /** What the network does with the next writes to the food log, in order; then all is well. */
@@ -68,6 +69,7 @@ let drops: Drop[];
 let writes: Array<{ method: string; body: Row }>;
 
 const fuel = loadNativeModule<typeof import('../native/src/lib/fuel')>('lib/fuel.ts', {
+  './keptMonths': keptMonths,
   'date-fns': dates,
   zustand: { create },
   '@/lib/accountScope': accountScope,

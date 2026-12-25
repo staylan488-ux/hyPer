@@ -1,5 +1,6 @@
 import { buildCalendarDays } from '@/lib/dates';
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
+import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { getWorkoutStartDate, getWorkoutStartDateKey, resolveEditedSetCompletedAt, resolveWorkoutTitle } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
@@ -174,17 +175,20 @@ function unwrapEmbedded<T>(value: T | T[] | null | undefined): T | null {
 
 /**
  * Loads a History month: its workouts with their program-day or session
- * names, and its activities. The store fetchers return [] when nobody is
- * signed in, and throw when a read fails. `fetchWorkoutsByMonth` embeds
+ * names, and its activities. Throws when a read fails or nobody is signed in. `fetchWorkoutsByMonth` embeds
  * `split_days` and `workout_day_plans` in one query; separate lookups run
  * only when a caller/mock returned workouts without those embedded fields.
  */
 export async function fetchHistoryMonth(month: Date): Promise<{ workouts: HistoryWorkout[]; activities: ActivitySession[] }> {
   const store = useAppStore.getState();
-  const [workouts, activities] = await Promise.all([
+  const [workouts, activities, userId] = await Promise.all([
     store.fetchWorkoutsByMonth(month),
     store.fetchActivitySessionsByMonth(month),
+    getSessionUserId(),
   ]);
+  // Without a session (it ran out with no signal to renew it) both come back
+  // empty, which is not a month with nothing logged.
+  if (!userId) throw new Error('Not signed in');
   const rows = workouts as EmbeddedHistoryRow[];
   // Every program's days, as read after the month (the programs may have loaded meanwhile).
   const knownDays = new Map(

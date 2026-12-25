@@ -9,6 +9,7 @@ import { moveHistoryMovement, orderHistoryMovements, type HistoryWorkout } from 
 import type { StoreApi, UseBoundStore } from 'zustand';
 import type { ActivitySession, WorkoutDayPlan, WorkoutSet } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import * as keptMonths from '../native/src/lib/keptMonths';
 
 // native/src/lib/history.ts as this test uses it. Written out here: importing
 // its types would bring React Native's global types (its own fetch) into the
@@ -29,6 +30,8 @@ type History = {
   }>>;
   resetHistory: () => void;
   loadHistoryMonth: (month?: Date) => Promise<void>;
+  prepareHistoryNeighbours: (month: Date) => void;
+  markChanged: (...ids: string[]) => void;
   selectHistoryDay: (date: Date) => void;
   showWorkoutInHistory: (workoutId: string, date: Date) => void;
   followToday: (now?: Date) => boolean;
@@ -65,6 +68,8 @@ let reloadFails: boolean;
 // Set while a reload reads the workout, so a plan read can tell it belongs to a reload.
 let reloading = false;
 let planRead: (options?: { throwOnError?: boolean }, inReload?: boolean) => Promise<WorkoutDayPlan | null>;
+// Every workout write anywhere in the app, the live workout's included.
+let workoutWrites = 0;
 let monthRead: Mock<(...args: unknown[]) => unknown>;
 let bump: ReturnType<typeof vi.fn>;
 let setsRead: Mock<(...args: unknown[]) => Promise<unknown[]>>;
@@ -124,6 +129,7 @@ const supabase = {
 
 function load(): History {
   return loadNativeModule<History>('lib/history.ts', {
+    './keptMonths': keptMonths,
     'date-fns': dateFns,
     'react-native': { Alert: { alert: vi.fn() } },
     zustand: { create },
@@ -135,7 +141,7 @@ function load(): History {
       moveHistoryMovement,
       orderHistoryMovements,
     },
-    '@/lib/movementHistory': { fetchMovementSets: (...args: unknown[]) => setsRead(...args), recordsOnTheDay: (rows: unknown[]) => (rows.length > 0 ? bestsFound : new Map()) },
+    '@/lib/movementHistory': { getMovementCacheVersion: () => workoutWrites, fetchMovementSets: (...args: unknown[]) => setsRead(...args), recordsOnTheDay: (rows: unknown[]) => (rows.length > 0 ? bestsFound : new Map()) },
     '@/lib/supabase': { supabase },
     '@/lib/whoopStatus': { whoopSyncMessage: () => '' },
     '@/lib/workoutEdit': { runWorkoutEdit },
@@ -163,6 +169,7 @@ beforeEach(() => {
   bestsFound = new Map();
   reloadFails = false;
   reloading = false;
+  workoutWrites = 0;
   planRead = async () => null;
   monthRead = vi.fn<(...args: unknown[]) => unknown>();
   bump = vi.fn();
@@ -548,5 +555,188 @@ describe('the month\'s bests', () => {
     reading.resolve([{}]);
     await read;
     expect(bests()).toEqual({});
+  });
+});
+
+describe('months already read', () => {
+  type Rows = { workouts: HistoryWorkout[]; activities: ActivitySession[] };
+  const DEC = new Date(2026, 11, 1), NOV = new Date(2026, 10, 1), OCT = new Date(2026, 9, 1);
+  const rows = (...ids: string[]): Rows => ({ workouts: ids.map((id) => workout(id, [set(`${id}-s`, 'bench')])), activities: [] });
+  const state = () => {
+    const { month, workouts, loaded, loading, failed } = history.useHistoryStore.getState();
+    return { month: dateFns.format(month, 'yyyy-MM'), ids: workouts.map((row) => row.id), loaded, loading, failed };
+  };
+  /** Reads a month answered when the test says. */
+  const hold = () => {
+    const read = deferred<Rows>();
+    monthRead.mockReturnValueOnce(read.promise);
+    return async (value: Rows) => { read.resolve(value); await flush(); };
+  };
+  const flush = async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); };
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T10:00:00'));
+    monthRead.mockResolvedValueOnce(rows('dec')).mockResolvedValueOnce(rows('nov'));
+    await history.loadHistoryMonth(DEC);
+    await history.loadHistoryMonth(NOV);
+    expect(state()).toEqual({ month: '2026-11', ids: ['nov'], loaded: true, loading: false, failed: false });
+  });
+
+  it('shows at once on the way back, then what a new read finds', async () => {
+    const land = hold();
+    void history.loadHistoryMonth(DEC);
+    expect(state()).toEqual({ month: '2026-12', ids: ['dec'], loaded: true, loading: false, failed: false });
+    await land(rows('dec', 'elsewhere'));
+    expect(state().ids).toEqual(['dec', 'elsewhere']);
+  });
+
+  it('stays, saying it could not refresh, when there is no signal', async () => {
+    monthRead.mockRejectedValue(new Error('offline'));
+    await history.loadHistoryMonth(DEC);
+    expect(state()).toEqual({ month: '2026-12', ids: ['dec'], loaded: true, loading: false, failed: true });
+    await history.loadHistoryMonth(OCT);
+    expect(state()).toEqual({ month: '2026-10', ids: [], loaded: false, loading: false, failed: true });
+  });
+
+  it('is not shown from before an edit in History or a set logged in the live workout', async () => {
+    hold();
+    await history.deletePastWorkout('nov');
+    void history.loadHistoryMonth(DEC);
+    expect(state()).toMatchObject({ ids: [], loading: true });
+
+    history.resetHistory();
+    monthRead.mockResolvedValueOnce(rows('dec')).mockResolvedValueOnce(rows('nov'));
+    await history.loadHistoryMonth(DEC);
+    await history.loadHistoryMonth(NOV);
+    workoutWrites += 1;
+    hold();
+    void history.loadHistoryMonth(DEC);
+    expect(state()).toMatchObject({ ids: [], loading: true });
+  });
+
+  it('waits for a run just saved on its own page, which the kept month lacks', () => {
+    hold();
+    history.markChanged('run');
+    history.selectHistoryDay(new Date(2026, 11, 20));
+    expect(state()).toMatchObject({ month: '2026-12', ids: [], loading: true });
+  });
+
+  it('reads the months beside again only after a few minutes, however many changes were made', async () => {
+    monthRead.mockClear();
+    monthRead.mockResolvedValue(rows('beside'));
+    for (let edit = 0; edit < 4; edit += 1) {
+      history.markChanged('dec');
+      history.prepareHistoryNeighbours(DEC);
+      await flush();
+    }
+    expect(monthRead.mock.calls).toEqual([[NOV]]);
+    vi.setSystemTime(new Date('2026-12-20T10:05:00'));
+    history.prepareHistoryNeighbours(DEC);
+    expect(monthRead).toHaveBeenCalledTimes(2);
+  });
+
+  it('tries the month beside again at once after a failed read', async () => {
+    monthRead.mockClear();
+    monthRead.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(rows('oct'));
+    history.prepareHistoryNeighbours(NOV);
+    await flush();
+    history.prepareHistoryNeighbours(NOV);
+    expect(monthRead).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not kept when it was read before a change', async () => {
+    await history.deletePastWorkout('nov');
+    monthRead.mockResolvedValueOnce(rows('dec'));
+    await history.loadHistoryMonth(DEC);
+    hold();
+    void history.loadHistoryMonth(NOV);
+    expect(state()).toMatchObject({ ids: [], loading: true });
+  });
+
+  it('is not kept when a set was logged in the live workout while it was read', async () => {
+    const land = hold();
+    void history.loadHistoryMonth();
+    workoutWrites += 1;
+    await land(rows('nov'));
+    monthRead.mockResolvedValueOnce(rows('dec'));
+    await history.loadHistoryMonth(DEC);
+    hold();
+    void history.loadHistoryMonth(NOV);
+    expect(state()).toMatchObject({ ids: [], loading: true });
+  });
+
+  it('goes back and forth at once, however quickly', () => {
+    for (const [month, id] of [[DEC, 'dec'], [NOV, 'nov'], [DEC, 'dec'], [NOV, 'nov']] as const) {
+      hold();
+      void history.loadHistoryMonth(month);
+      expect(state()).toMatchObject({ ids: [id], loading: false });
+    }
+  });
+
+  it('leaves nothing for the next account', async () => {
+    history.resetHistory();
+    invalidateAccountScope();
+    hold();
+    void history.loadHistoryMonth(NOV);
+    expect(state().ids).toEqual([]);
+  });
+
+  it('keeps an edit made while a kept month is read again', async () => {
+    const land = hold();
+    void history.loadHistoryMonth(DEC);
+    await history.deletePastWorkout('dec');
+    expect(state().ids).toEqual([]);
+    await land(rows('dec'));
+    expect(state().ids).toEqual([]);
+  });
+
+  it('reads the months beside this one ahead, never one to come, and once', async () => {
+    monthRead.mockClear();
+    monthRead.mockResolvedValueOnce(rows('oct'));
+    history.prepareHistoryNeighbours(NOV); // December is still kept.
+    history.prepareHistoryNeighbours(NOV);
+    await flush();
+    history.prepareHistoryNeighbours(NOV);
+    expect(monthRead.mock.calls).toEqual([[OCT]]);
+    hold();
+    void history.loadHistoryMonth(OCT);
+    expect(state()).toEqual({ month: '2026-10', ids: ['oct'], loaded: true, loading: false, failed: false });
+
+    monthRead.mockClear();
+    history.prepareHistoryNeighbours(DEC); // November is kept, January has not come.
+    expect(monthRead).not.toHaveBeenCalled();
+  });
+
+  it('shows one read ahead when it lands, unless another month was turned to', async () => {
+    const ahead = hold();
+    history.prepareHistoryNeighbours(NOV);
+    hold();
+    void history.loadHistoryMonth(OCT);
+    expect(state()).toMatchObject({ month: '2026-10', loading: true });
+    await ahead(rows('oct'));
+    expect(state()).toEqual({ month: '2026-10', ids: ['oct'], loaded: true, loading: false, failed: false });
+
+    history.resetHistory();
+    const late = hold();
+    hold();
+    history.prepareHistoryNeighbours(OCT); // September, then November.
+    hold();
+    void history.loadHistoryMonth(new Date(2026, 8, 1));
+    hold();
+    void history.loadHistoryMonth(new Date(2026, 5, 1));
+    await late(rows('sep'));
+    expect(state()).toMatchObject({ month: '2026-06', ids: [], loading: true });
+  });
+
+  it('waits for a workout the kept month has never held instead of saying it is gone', async () => {
+    const land = hold();
+    history.showWorkoutInHistory('elsewhere', new Date(2026, 11, 5));
+    expect(state()).toMatchObject({ month: '2026-12', ids: [], loading: true });
+    await land(rows('dec', 'elsewhere'));
+    expect(state().ids).toEqual(['dec', 'elsewhere']);
+    hold();
+    history.showWorkoutInHistory('nov', new Date(2026, 10, 2));
+    expect(state()).toMatchObject({ month: '2026-11', ids: ['nov'], loading: false });
   });
 });

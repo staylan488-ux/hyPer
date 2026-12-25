@@ -27,13 +27,14 @@ afterEach(async () => {
 });
 
 /** The real month sheet; only views, the store and the date read are stand-ins. */
-async function openMonthSheet(reads: Array<Promise<Read>>, selected = '2026-11-03') {
+async function openMonthSheet(reads: Array<Promise<Read>>, selected = '2026-11-03', kept: Record<string, string[]> = {}) {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-04T10:00:00'));
   const read = vi.fn(() => reads.shift() ?? Promise.resolve({ data: [], error: null }));
   const query = { select: () => query, eq: () => query, gte: () => query, lte: read };
   const fuel = { selected, loadedMonth: '2026-11', logs: [{ date: '2026-11-02', food: { calories: 520 }, servings: 1 }], select: vi.fn() };
   const back = vi.fn();
+  const prepareFuelMonth = vi.fn();
   const pan = { activeOffsetX: () => pan, failOffsetY: () => pan, runOnJS: () => pan, onEnd: () => pan };
   const Box = ({ children }: { children?: ReactNode }) => createElement('div', null, children);
   const Press = ({ accessibilityLabel, onPress, children }: { accessibilityLabel?: string; onPress?: () => void; children?: ReactNode }) =>
@@ -70,7 +71,12 @@ async function openMonthSheet(reads: Array<Promise<Read>>, selected = '2026-11-0
     '~/components/MonthCalendar': { MonthCalendar },
     '~/fuel/DayMark': { DayMark: () => null },
     '~/lib/accountData': { useCurrentDayKey: () => dates.format(new Date(), 'yyyy-MM-dd') },
-    '~/lib/fuel': { dayKey: (date: Date) => dates.format(date, 'yyyy-MM-dd'), useFuelStore: { getState: () => fuel } },
+    '~/lib/fuel': {
+      dayKey: (date: Date) => dates.format(date, 'yyyy-MM-dd'),
+      keptFuelLogs: (month: string) => kept[month]?.map((date) => ({ date })) ?? null,
+      prepareFuelMonth,
+      useFuelStore: { getState: () => fuel },
+    },
     '~/lib/accessibility': silentAccessibility,
     '~/lib/format': { formatWhole: String },
     '~/lib/haptics': { haptics },
@@ -86,7 +92,7 @@ async function openMonthSheet(reads: Array<Promise<Read>>, selected = '2026-11-0
   };
   // A day with food says so: its kcal in the month Fuel holds, "food logged" in a month whose dates alone are read.
   const hasEntries = (day: string) => container.querySelector(`[aria-label="${day}, food logged"], [aria-label="${day}, 520 calories"]`) !== null;
-  return { container, press, hasEntries, read, fuel, back };
+  return { container, press, hasEntries, read, fuel, back, prepareFuelMonth };
 }
 
 const FAILED = 'Couldn’t load this month. Tap to try again.';
@@ -119,6 +125,37 @@ describe('Fuel month sheet', () => {
     expect(sheet.read).toHaveBeenCalledTimes(2);
     expect(sheet.container.textContent).not.toContain(FAILED);
     expect(sheet.hasEntries('Monday, October 12')).toBe(true);
+  });
+
+  it('reads the food of a month once its days are marked, so choosing one shows it at once', async () => {
+    const dates = deferred<Read>();
+    const sheet = await openMonthSheet([dates.promise]);
+    await sheet.press('Previous month');
+    expect(sheet.prepareFuelMonth).not.toHaveBeenCalled();
+    await act(async () => dates.resolve({ data: [{ date: '2026-10-12' }], error: null }));
+    expect(sheet.prepareFuelMonth.mock.calls).toEqual([['2026-10']]);
+  });
+
+  it('reads no food for a month passed on the way to another', async () => {
+    const passed = deferred<Read>();
+    const sheet = await openMonthSheet([passed.promise, Promise.resolve({ data: [], error: null })]);
+    await sheet.press('Previous month');
+    await sheet.press('Previous month');
+    await act(async () => passed.resolve({ data: [{ date: '2026-10-12' }], error: null }));
+    expect(sheet.prepareFuelMonth.mock.calls).toEqual([['2026-09']]);
+  });
+
+  it('marks a month read before at once, keeps those marks when it cannot be read again, and follows a read that lands', async () => {
+    const sheet = await openMonthSheet([Promise.resolve({ data: null, error: new Error('offline') })], undefined, { '2026-10': ['2026-10-12'] });
+    await sheet.press('Previous month');
+    expect(sheet.hasEntries('Monday, October 12')).toBe(true);
+    expect(sheet.container.textContent).not.toContain(FAILED);
+    await act(async () => { root!.unmount(); root = undefined; });
+
+    const again = await openMonthSheet([Promise.resolve({ data: [{ date: '2026-10-13' }], error: null })], undefined, { '2026-10': ['2026-10-12'] });
+    await again.press('Previous month');
+    expect(again.hasEntries('Monday, October 12')).toBe(false);
+    expect(again.hasEntries('Tuesday, October 13')).toBe(true);
   });
 
   it('drops the failure on the way back to the month Fuel has loaded', async () => {

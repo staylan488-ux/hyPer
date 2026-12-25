@@ -4,7 +4,7 @@
 // Fuel shows one month at a time: the selected day's entries and meal groups
 // come from the loaded month. Today's totals are kept apart so Today stays
 // right while Fuel looks at another month.
-import { endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
+import { addDays, endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
 import { create } from 'zustand';
 
 import { captureAccountScope } from '@/lib/accountScope';
@@ -27,6 +27,7 @@ import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import type { Food, NutritionGroup, NutritionLog } from '@/types';
 
+import { createKeptMonths } from './keptMonths';
 import { mealForTime } from './meals';
 
 export type FoodLog = NutritionLog & { created_at?: string | null; food: Food | null };
@@ -117,50 +118,92 @@ const defaultsFailed = new Set<string>();
 const defaultsInFlight = new Map<string, Promise<void>>();
 // A copy's row ids until it is confirmed, so a retry after a lost answer rewrites the same rows.
 const copyIds = new Map<string, string[]>();
-// Today's month as the phone's copy (launchCache.ts), until a real read replaces it.
-let monthFromCopy = false;
+// The month on screen as a copy, until a real read replaces it: today's from
+// the phone (launchCache.ts), or one read earlier this launch and kept.
+let monthFromCopy: false | 'phone' | 'kept' = false;
+// Months read earlier, good until this app changes the food log or its meals.
+let edits = 0;
+const kept = createKeptMonths<{ logs: FoodLog[]; groups: NutritionGroup[] }>(() => String(edits));
+// When the read of the month on screen began; null while it is a copy.
+let shownSince: string | null = null;
 const deletedEntries = new Map<string, Promise<boolean>>();
 // Undo's writes on their way, so a second Undo waits for the first instead of writing again.
 const restoringEntries = new Map<string, Promise<boolean>>();
 
+/** The same entries with the same amounts and figures, in any order. */
+function sameEntries(a: readonly FoodLog[], b: readonly FoodLog[]): boolean {
+  const written = (logs: readonly FoodLog[]) => logs
+    .map(({ id, food_id, servings, food }) => JSON.stringify([id, food_id, servings, food?.calories, food?.protein, food?.carbs, food?.fat]))
+    .sort().join();
+  return written(a) === written(b);
+}
+
+/** A month's entries and meal groups, or null when either could not be read. */
+async function readMonth(userId: string, month: string, expectedFoodIds?: string[]): Promise<{ logs: FoodLog[]; groups: NutritionGroup[] } | null> {
+  const start = parseISO(`${month}-01`);
+  const from = dayKey(startOfMonth(start));
+  const to = dayKey(endOfMonth(start));
+  const [logs, groups] = await Promise.all([
+    fetchNutritionLogsWithFoods<NutritionLog, Food>(userId, { from, to }, '*', FOOD_COLUMNS, expectedFoodIds),
+    supabase
+      .from('nutrition_groups')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('date', from)
+      .lte('date', to)
+      .order('sort_order', { ascending: true }),
+  ]);
+  if (logs.error || !logs.data || groups.error) return null;
+  return { logs: logs.data as FoodLog[], groups: (groups.data ?? []) as NutritionGroup[] };
+}
+
 export const useFuelStore = create<FuelState>((set, get) => {
+  /** Leaves the month on screen for `month`, shown at once when it was read before. */
+  const turnTo = (month: string, request: number) => {
+    const { loadedMonth, logs, groups } = get();
+    if (loadedMonth) kept.keep(loadedMonth, { logs, groups }, shownSince);
+    const show = (copy: { logs: FoodLog[]; groups: NutritionGroup[] } | null) => {
+      if (!copy || request !== monthRequest || get().loadedMonth === month) return;
+      monthFromCopy = 'kept';
+      shownSince = null;
+      set({ loadedMonth: month, logs: copy.logs.filter((log) => !deletedEntries.has(log.id)), groups: copy.groups, status: 'ready' });
+    };
+    show(kept.get(month));
+    // From here, so coming straight back is noticed even while the sign-in is being renewed.
+    if (loadedMonth && get().loadedMonth !== month) set({ status: 'loading' });
+    void kept.coming(month)?.then(show);
+  };
+
   const loadMonth = async (month: string): Promise<void> => {
     const isCurrent = captureAccountScope();
     const request = ++monthRequest;
     const movesBefore = entryMoves;
+    const since = kept.now();
+    // A month already on screen keeps what it shows.
+    const notRead = () => set({ status: get().loadedMonth === month ? 'ready' : 'error' });
+    if (get().loadedMonth !== month) turnTo(month, request);
     const userId = await getSessionUserId();
-    if (!userId || request !== monthRequest || !isCurrent()) return;
+    if (request !== monthRequest || !isCurrent()) return;
+    if (!userId) {
+      if (get().status === 'loading') notRead();
+      return;
+    }
     const { loadedMonth, logs: shown } = get();
     // A reload of the month on screen reads its foods alongside its logs.
     const expectedFoodIds = loadedMonth === month ? shown.map((log) => log.food_id) : undefined;
-    if (loadedMonth !== month) set({ status: 'loading' });
-    const start = parseISO(`${month}-01`);
-    const from = dayKey(startOfMonth(start));
-    const to = dayKey(endOfMonth(start));
-    const [logsResult, groupsResult] = await Promise.all([
-      fetchNutritionLogsWithFoods<NutritionLog, Food>(userId, { from, to }, '*', FOOD_COLUMNS, expectedFoodIds),
-      supabase
-        .from('nutrition_groups')
-        .select('*')
-        .eq('user_id', userId)
-        .gte('date', from)
-        .lte('date', to)
-        .order('sort_order', { ascending: true }),
-    ]);
+    set({ status: loadedMonth === month ? 'ready' : 'loading' });
+    const read = await readMonth(userId, month, expectedFoodIds);
     if (request !== monthRequest || !isCurrent()) return;
     if (movesBefore !== entryMoves) return loadMonth(month);
-    if (logsResult.error || !logsResult.data || groupsResult.error) {
-      // a month already on screen keeps what it shows
-      set({ status: get().loadedMonth === month ? 'ready' : 'error' });
-      return;
-    }
-    const logs = (logsResult.data as FoodLog[]).filter((log) => !deletedEntries.has(log.id));
+    if (!read) return notRead();
+    const logs = read.logs.filter((log) => !deletedEntries.has(log.id));
     const { todayKey } = get();
     monthFromCopy = false;
+    shownSince = since;
     set({
       loadedMonth: month,
       logs,
-      groups: (groupsResult.data ?? []) as NutritionGroup[],
+      groups: read.groups,
       status: 'ready',
       ...(monthOf(todayKey) === month ? {
         todayTotals: sumMacros(logs.filter((log) => log.date === todayKey)),
@@ -182,15 +225,38 @@ export const useFuelStore = create<FuelState>((set, get) => {
   // An edit while the month on screen is the phone's copy: the account load's
   // first read may have left before it and would bring the old rows back, so
   // that read is dropped and the month is read again once the edit settles.
+  // Every edit also ends what is kept of other months.
   const editsCopy = <A extends unknown[], R>(edit: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
-    if (!monthFromCopy) return edit(...args);
-    monthRequest += 1;
+    const copy = monthFromCopy !== false;
+    if (copy) monthRequest += 1;
     try {
       return await edit(...args);
     } finally {
-      void loadMonth(monthOf(get().selected));
+      edits += 1;
+      if (copy) void loadMonth(monthOf(get().selected));
     }
   };
+
+  /** Saves a portion and shows it. The month is read again by changePortion, once the change is counted. */
+  const savePortion = editsCopy(async (entry: FoodLog, servings: number) => {
+    if (!Number.isFinite(servings) || servings <= 0) return false;
+    const current = captureAccountScope();
+    const userId = await getSessionUserId();
+    if (!current() || !userId || userId !== entry.user_id) return false;
+    // Only the amount changes. A concurrent food substitution or portion
+    // edit should never silently apply yesterday's draft to a new serving.
+    const { data, error } = await supabase.from('nutrition_logs')
+      .update({ servings })
+      .eq('user_id', userId).eq('id', entry.id).eq('food_id', entry.food_id)
+      .eq('date', entry.date).eq('servings', entry.servings)
+      .select('id').maybeSingle();
+    if (!current() || error || !data) return false;
+    get().invalidateTotals();
+    set({ logs: get().logs.map((item) =>
+      item.id === entry.id && item.food_id === entry.food_id ? { ...item, servings } : item) });
+    syncTodayTotals();
+    return true;
+  });
 
   return {
     selected: today(),
@@ -208,7 +274,8 @@ export const useFuelStore = create<FuelState>((set, get) => {
 
     select: (key) => {
       set({ selected: key });
-      if (monthOf(key) !== get().loadedMonth) void loadMonth(monthOf(key));
+      // Also back before another month arrived, whose read would replace this one.
+      if (monthOf(key) !== get().loadedMonth || get().status === 'loading') void loadMonth(monthOf(key));
       else void get().ensureDayGroups(key);
     },
 
@@ -224,6 +291,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
       // A read started before the write must not mark the old totals current.
       monthRequest += 1;
       todayRequest += 1;
+      edits += 1;
       set((state) => ({ totalsNeedRefresh: true, writeRevision: state.writeRevision + 1 }));
     },
 
@@ -277,6 +345,10 @@ export const useFuelStore = create<FuelState>((set, get) => {
         FOOD_COLUMNS,
       );
       if (!error && data && get().todayKey === key && isCurrent() && request === todayRequest) {
+        // Today changed elsewhere since its month was kept: an edit on that older
+        // list would count today without the change, so the month is read first.
+        const before = kept.get(monthOf(key))?.logs.filter((log) => log.date === key);
+        if (before && !sameEntries(before, data)) kept.drop(monthOf(key));
         set({ todayTotals: sumMacros(data.filter((log) => !deletedEntries.has(log.id))), todayLoadedForUserId: userId, todayLoadedKey: key, todayCopyKey: null, totalsNeedRefresh: false });
       }
     },
@@ -293,7 +365,8 @@ export const useFuelStore = create<FuelState>((set, get) => {
         if (!result) return;
         if (!result.ok) {
           if (!result.inserted) defaultsFailed.add(key);
-          await loadMonth(monthOf(key));
+          // Only while it is still the month to show: this would bring it back over the one chosen since.
+          if (monthOf(get().selected) === monthOf(key)) await loadMonth(monthOf(key));
           return;
         }
         if (get().loadedMonth === monthOf(key)) set({ groups: mergeGroups(get().groups, result.groups) });
@@ -358,26 +431,11 @@ export const useFuelStore = create<FuelState>((set, get) => {
       return restoring;
     }),
 
-    changePortion: editsCopy(async (entry: FoodLog, servings: number) => {
-      if (!Number.isFinite(servings) || servings <= 0) return false;
-      const current = captureAccountScope();
-      const userId = await getSessionUserId();
-      if (!current() || !userId || userId !== entry.user_id) return false;
-      // Only the amount changes. A concurrent food substitution or portion
-      // edit should never silently apply yesterday's draft to a new serving.
-      const { data, error } = await supabase.from('nutrition_logs')
-        .update({ servings })
-        .eq('user_id', userId).eq('id', entry.id).eq('food_id', entry.food_id)
-        .eq('date', entry.date).eq('servings', entry.servings)
-        .select('id').maybeSingle();
-      if (!current() || error || !data) return false;
-      get().invalidateTotals();
-      set({ logs: get().logs.map((item) =>
-        item.id === entry.id && item.food_id === entry.food_id ? { ...item, servings } : item) });
-      syncTodayTotals();
-      void get().refresh().catch(() => {});
-      return true;
-    }),
+    changePortion: async (entry, servings) => {
+      const changed = await savePortion(entry, servings);
+      if (changed) void get().refresh().catch(() => {});
+      return changed;
+    },
 
     moveEntry: editsCopy(async (id: string, groupId: string | null) => {
       // a dropped connection reports a failure instead of nothing at all
@@ -415,6 +473,8 @@ export const useFuelStore = create<FuelState>((set, get) => {
         saved = await saveRepeatedEntries(userId, buildRepeatedEntries(copied, key, null), ids).catch(() => ({ ok: false as const, code: null }));
       }
       if (!saved.ok) return false;
+      // Counted before today shows, or a month kept from before the copy would show without it.
+      edits += 1;
       copyIds.delete(retryKey);
       get().select(key);
       await get().refreshAfterWrite();
@@ -528,7 +588,27 @@ export function suggestedGroup(groups: NutritionGroup[], at = new Date()): Nutri
   return meal ? groups.find((group) => group.label === meal) ?? null : null;
 }
 
-export const isFuelMonthFromCopy = () => monthFromCopy;
+export const isFuelMonthFromCopy = () => monthFromCopy !== false;
+/** The month on screen is still what the phone kept from another launch. */
+export const isFuelMonthFromPhone = () => monthFromCopy === 'phone';
+
+/** The food read earlier for a month Fuel is not showing, or null. */
+export const keptFuelLogs = (month: string): FoodLog[] | null => kept.get(month)?.logs ?? null;
+
+/** Reads a month quietly, so choosing a day in it shows that day at once. */
+export function prepareFuelMonth(month: string) {
+  if (useFuelStore.getState().loadedMonth === month) return;
+  kept.prepare(month, async () => {
+    const userId = await getSessionUserId();
+    return userId ? readMonth(userId, month) : null;
+  });
+}
+
+/** The other month within a week of a day, one step of Fuel's week strip away, or null. */
+export function fuelMonthBeside(key: string): string | null {
+  const day = parseISO(key);
+  return [-7, 7].map((days) => monthOf(dayKey(addDays(day, days)))).find((month) => month !== monthOf(key) && month <= monthOf(today())) ?? null;
+}
 
 /**
  * Launch: today's figures (and its month, when known) from the phone's copy.
@@ -542,7 +622,7 @@ export function restoreFuelCopy(copy: {
   const state = useFuelStore.getState();
   if (state.loadedMonth !== null || state.status !== 'idle' || state.todayLoadedForUserId !== null || copy.todayKey !== today()) return false;
   const month = copy.month?.month === monthOf(copy.todayKey) ? copy.month : null;
-  monthFromCopy = month !== null;
+  monthFromCopy = month ? 'phone' : false;
   useFuelStore.setState({
     selected: copy.todayKey,
     todayKey: copy.todayKey,
@@ -557,6 +637,8 @@ export function restoreFuelCopy(copy: {
 /** Sign-out: nothing of this account's food stays on screen or reaches the next account's widget. */
 export function resetFuel() {
   monthFromCopy = false;
+  shownSince = null;
+  kept.clear();
   monthRequest += 1;
   todayRequest += 1;
   defaultsFailed.clear();

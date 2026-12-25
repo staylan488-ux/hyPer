@@ -137,6 +137,7 @@ async function open() {
     '~/lib/history': {
       followToday: () => true,
       loadHistoryMonth: vi.fn(),
+      prepareHistoryNeighbours: vi.fn(),
       selectHistoryDay: vi.fn(),
       useHistoryStore: create(() => ({
         month: new Date('2026-11-01T00:00:00'),

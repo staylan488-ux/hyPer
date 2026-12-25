@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   activities: vi.fn(),
   from: vi.fn(),
   splits: [] as unknown[],
+  userId: 'user-1' as string | null,
 }));
 
 vi.mock('@/stores/appStore', () => ({
@@ -16,6 +17,7 @@ vi.mock('@/stores/appStore', () => ({
   },
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from } }));
+vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => mocks.userId }));
 
 const month = new Date(2026, 10, 1);
 const workoutBase = { user_id: 'user-1', date: '2026-11-03', notes: null, completed: true, sets: [] };
@@ -48,6 +50,7 @@ function respond(table: string, errorTable?: string) {
 beforeEach(() => {
   asked = {};
   mocks.splits = [];
+  mocks.userId = 'user-1';
   mocks.workouts.mockResolvedValue(workouts);
   mocks.activities.mockResolvedValue([]);
   mocks.from.mockImplementation((table: string) => respond(table));
@@ -57,6 +60,12 @@ describe('History month name loading', () => {
   it.each(['split_days', 'workout_day_plans'])('reports a failed %s read instead of showing missing names', async (failedTable) => {
     mocks.from.mockImplementation((table: string) => respond(table, failedTable));
     await expect(fetchHistoryMonth(month)).rejects.toThrow('Name lookup failed');
+  });
+
+  it('is a failed read, not an empty month, when the sign-in ran out and could not be renewed', async () => {
+    mocks.userId = null;
+    mocks.workouts.mockResolvedValue([]);
+    await expect(fetchHistoryMonth(month)).rejects.toThrow('Not signed in');
   });
 
   it('returns the complete month once both name reads succeed', async () => {

@@ -294,6 +294,17 @@ describe('restoring the copy at launch', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(saved(storage, 'today')?.body).toEqual({ dayKey: DAY, totals: { calories: 860, protein: 52, carbs: 10, fat: 4 } });
     expect(storage.values.has('hyper-launch:month')).toBe(false);
+    // The same when October was read before and shows at once, still to be read again.
+    const kept = await dayOne();
+    expect(kept.storage.values.has('hyper-launch:month')).toBe(true);
+    mocks.food.mockResolvedValueOnce({ data: [], error: null });
+    mocks.results.nutrition_groups = { data: [], error: null };
+    kept.modules.fuelModule.prepareFuelMonth('2026-10');
+    await vi.advanceTimersByTimeAsync(0);
+    kept.modules.fuel.getState().select('2026-10-30');
+    expect(kept.modules.fuel.getState()).toMatchObject({ loadedMonth: '2026-10', status: 'ready' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(kept.storage.values.has('hyper-launch:month')).toBe(false);
     // The next day Fuel reads the month instead.
     expect(await nextDay(storage)).toMatchObject({
       todayKey: '2026-11-05', todayTotals: { calories: 0 }, loadedMonth: null, status: 'idle', logs: [],
