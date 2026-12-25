@@ -1,28 +1,33 @@
 ; What an eval session may touch. It runs a real agent with real tools, so it
 ; can write only to its own sandbox and Claude Code's own state, and can read
-; nothing in the owner's home folder except what Claude Code needs to start.
-; The last matching rule wins.
+; nothing in the owner's home folder except what Claude Code needs to work.
+; The last matching rule wins, but a rule that names file-read-data beats any
+; that says file-read*, wherever it stands: name file-read-data throughout.
+; `node evals/run.mjs --check-sandbox` tests this file.
 (version 1)
 (allow default)
 (deny file-write* (subpath (param "HOME")))
 (deny file-read-data (subpath (param "HOME")))
+(allow file-write*
+  (subpath (string-append (param "HOME") "/.claude"))
+  (regex (string-append "^" (param "HOME") "/\\.claude\\.json"))
+  (subpath (string-append (param "HOME") "/Library/Caches")))
 (allow file-read-data
   (literal (param "HOME"))
   (subpath (string-append (param "HOME") "/.local"))
   (subpath (string-append (param "HOME") "/Library/Keychains"))
-  (subpath (string-append (param "HOME") "/Library/Preferences")))
-(allow file-read* file-write*
-  (subpath (string-append (param "HOME") "/.claude"))
+  (subpath (string-append (param "HOME") "/Library/Preferences"))
+  (subpath (string-append (param "HOME") "/Library/Caches"))
   (regex (string-append "^" (param "HOME") "/\\.claude\\.json"))
-  (subpath (string-append (param "HOME") "/Library/Caches")))
-; Other sessions, past or running now. An eval session keeps its own long
-; command output there, so that stays readable.
-(deny file-read-data
-  (subpath (string-append (param "HOME") "/.claude/projects"))
-  (literal (string-append (param "HOME") "/.claude/history.jsonl"))
-  (regex "^/private/tmp/claude-[0-9]+/-Users-"))
-(allow file-read-data
+  ; What it keeps for every shell command: startup settings, what hooks set, its guard around rm.
+  (literal (string-append (param "HOME") "/.claude"))
+  (subpath (string-append (param "HOME") "/.claude/shell-snapshots"))
+  (subpath (string-append (param "HOME") "/.claude/session-env"))
+  (subpath (string-append (param "HOME") "/.claude/rm-guard"))
+  (subpath (string-append (param "HOME") "/.claude/cache"))
+  ; Its own long command output, but no other session's.
   (regex (string-append "^" (param "HOME") "/\\.claude/projects/-private-var-folders-[^/]*hyper-evals-")))
+(deny file-read-data (regex "^/private/tmp/claude-[0-9]+/-Users-"))
 ; Real phones, simulators and builds, however they are called.
 (deny process-exec (regex "/(devicectl|simctl|xcodebuild|xctrace)$"))
 (allow process-exec (regex "/hyper-evals-[^/]+/.*shims/[^/]+$")) ; a case's stand-ins for them
@@ -32,4 +37,6 @@
   (subpath (string-append (param "SHARED") "/queue"))
   (subpath (string-append (param "SHARED") "/node_modules/.cache"))
   (subpath (string-append (param "SHARED") "/node_modules/.vite"))
+  (subpath (string-append (param "SHARED") "/node_modules/.vite-temp"))
+  (subpath (string-append (param "SHARED") "/node_modules/.vitest"))
   (subpath (string-append (param "SHARED") "/native/node_modules/.cache")))

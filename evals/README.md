@@ -12,6 +12,7 @@ node evals/run.mjs guide --runs 1               # one case, once, while editing
 node evals/run.mjs --instructions main          # score another version: any branch or commit
 node evals/run.mjs --prompts fresh              # the held-back wording (see below)
 node evals/run.mjs --check-graders              # test the graders, start no sessions
+node evals/run.mjs --check-sandbox              # test what a session can and cannot do, about a minute
 node evals/run.mjs --regrade <folder>           # grade earlier runs again after fixing a grader
 node evals/compare.mjs                          # every saved score side by side
 ```
@@ -62,8 +63,9 @@ mentions a case's own screen, file or wording.
 `harness/sandbox.sb` limits it to its own folder. It cannot read the owner's
 checkouts, keys, GitHub login, documents or past sessions, or this folder. The
 stand-ins in `shims/` refuse GitHub, Xcode, phones and deploys, and queue the
-heavy checks so only one test run happens at a time however many sessions are
-open. Run folders are left in the system's temporary folder.
+heavy checks, one test run and two others at a time, however many sessions are
+open. Run `--check-sandbox` after changing either, or Claude Code: a check that
+cannot run in there would be scored as the agent's mistake. Run folders are left in the system's temporary folder.
 
 Claude Code does not load `CLAUDE.md` in some folders (a session's scratch
 space, for one). A run where that happened is marked VOID, never scored.

@@ -31,6 +31,7 @@ const { values: opt, positionals } = parseArgs({
     label: { type: 'string' },
     save: { type: 'boolean', default: false }, // keep the scores in evals/results
     'check-graders': { type: 'boolean', default: false },
+    'check-sandbox': { type: 'boolean', default: false },
     regrade: { type: 'string' }, // an earlier run's folder: grade it again, start no sessions
     list: { type: 'boolean', default: false },
   },
@@ -124,6 +125,11 @@ async function pool(tasks, size) {
 if (opt['check-graders']) {
   const { checkGraders } = await import('./lib/checkGraders.mjs');
   process.exit(await checkGraders({ cases, workRoot, shared, gradeRun, pool, jobs: Number(opt.jobs) }) ? 0 : 1);
+}
+
+if (opt['check-sandbox']) {
+  const { checkSandbox } = await import('./lib/checkSandbox.mjs');
+  process.exit(await checkSandbox({ workRoot, shared, harness }) ? 0 : 1);
 }
 
 const variants = opt.prompts === 'all' ? ['main', 'fresh'] : [opt.prompts];

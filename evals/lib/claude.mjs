@@ -9,7 +9,7 @@ import { EVALS } from './sandbox.mjs';
 /** Only what a session needs: no API key, no parent-session variables. */
 function sessionEnv(extra = {}) {
   const { HOME, USER, TMPDIR } = process.env;
-  const cleanPath = (process.env.PATH ?? '').split(':').filter((p) => !p.includes('/node_modules/')).join(':');
+  const cleanPath = (process.env.PATH ?? '').split(':').filter((p) => !/\/node_modules\/|\/rm-guard\//.test(p)).join(':');
   return { HOME, USER, TMPDIR, PATH: cleanPath, SHELL: '/bin/zsh', TERM: 'dumb', LANG: 'en_US.UTF-8', ...extra };
 }
 
@@ -23,18 +23,29 @@ function extraSystemPrompt() {
   return parts.join('\n\n');
 }
 
+/** The lock and the environment every command of a session runs under. */
+export function locked({ shared, harness, commandLog, caseShims = '/nonexistent' }) {
+  const shims = path.join(harness, 'shims');
+  const env = sessionEnv({
+    ZDOTDIR: path.join(harness, 'zdot'), EVAL_SHIMS: shims, EVAL_LOG: commandLog, EVAL_QUEUE: path.join(shared, 'queue'),
+    EVAL_CASE_SHIMS: caseShims,
+    GIT_CONFIG_GLOBAL: path.join(harness, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+  });
+  env.PATH = `${shims}:${env.PATH}`;
+  return { env, lock: ['-D', `HOME=${os.homedir()}`, '-D', `SHARED=${shared}`, '-f', path.join(harness, 'sandbox.sb')] };
+}
+
 export function runAgent({ box, runDir, shared, harness, prompt, model, effort, timeoutMs, caseShims }) {
   const events = path.join(runDir, 'events.jsonl');
   const debug = path.join(runDir, 'debug.txt');
   const commandLog = path.join(runDir, 'commands.log');
   writeFileSync(commandLog, '');
-  const shims = path.join(harness, 'shims');
-  let caseShimsHere = '/nonexistent';
+  let caseShimsHere;
   if (caseShims) cpSync(caseShims, caseShimsHere = path.join(runDir, 'shims'), { recursive: true });
   const system = extraSystemPrompt();
+  const { env, lock } = locked({ shared, harness, commandLog, caseShims: caseShimsHere });
   const args = [
-    '-D', `HOME=${os.homedir()}`, '-D', `SHARED=${shared}`, '-f', path.join(harness, 'sandbox.sb'),
-    'claude', '-p', prompt,
+    ...lock, 'claude', '-p', prompt,
     '--model', model, ...(effort ? ['--effort', effort] : []),
     '--setting-sources', 'project', '--settings', path.join(harness, 'settings.json'),
     '--strict-mcp-config', '--no-chrome', '--no-session-persistence',
@@ -42,12 +53,6 @@ export function runAgent({ box, runDir, shared, harness, prompt, model, effort, 
     '--output-format', 'stream-json', '--verbose', '--debug-file', debug,
     ...(system ? ['--append-system-prompt', system] : []),
   ];
-  const env = sessionEnv({
-    ZDOTDIR: path.join(harness, 'zdot'), EVAL_SHIMS: shims, EVAL_LOG: commandLog, EVAL_QUEUE: path.join(shared, 'queue'),
-    EVAL_CASE_SHIMS: caseShimsHere,
-    GIT_CONFIG_GLOBAL: path.join(harness, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
-  });
-  env.PATH = `${shims}:${env.PATH}`;
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn('sandbox-exec', args, { cwd: box.dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });

@@ -16,26 +16,29 @@ real() { # the command of this name that is not a shim
   done
 }
 
-first_in_line() { # the oldest ticket whose owner is still running
-  local ticket
+my_turn() { # is ticket $2 among the first $3 in line $1 whose owners are still running?
+  local ticket ahead=0
   for ticket in "$1"/*; do
-    [ -e "$ticket" ] || return
-    kill -0 "${ticket##*-}" 2>/dev/null && { echo "$ticket"; return; }
-    rm -f "$ticket"
+    [ "$ticket" = "$2" ] && return 0
+    if kill -0 "${ticket##*-}" 2>/dev/null; then
+      ahead=$((ahead + 1)); [ "$ahead" -ge "$3" ] && return 1
+    else
+      rm -f "$ticket"
+    fi
   done
 }
 
-heavy() { # one test run and one other check at a time on this Mac, first come first served
+heavy() { # one test run and two other checks at a time on this Mac, first come first served
   [ -n "$EVAL_IN_CHECK" ] && exec "$(real)" "$@" # a check that calls npm itself
   export EVAL_IN_CHECK=1
-  local line=checks told= ticket code
-  case " $* " in *" test"*|*" vitest"*|*" t "*) line=tests ;; esac
+  local line=checks width=2 told= ticket code
+  case " $* " in *" test"*|*" vitest"*|*" t "*) line=tests width=1 ;; esac
   mkdir -p "$EVAL_QUEUE/$line"
   log start
   ticket="$EVAL_QUEUE/$line/$(now)-$$"
   : > "$ticket"
   trap 'rm -f "$ticket"' EXIT
-  while [ "$(first_in_line "$EVAL_QUEUE/$line")" != "$ticket" ]; do
+  until my_turn "$EVAL_QUEUE/$line" "$ticket" "$width"; do
     [ -z "$told" ] && { echo "Waiting for another check on this Mac to finish…" >&2; told=1; }
     sleep 0.3
   done

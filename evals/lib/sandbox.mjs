@@ -47,7 +47,7 @@ export function prepareShared(packagesFrom) {
   const key = createHash('sha256').update(APP_COMMIT).update(lockfiles[0]).update(lockfiles[1]).digest('hex').slice(0, 12);
   const shared = path.join(realpathSync(os.tmpdir()), `hyper-evals-shared-v3-${key}`);
   const ready = path.join(shared, 'ready');
-  if (existsSync(ready)) return shared;
+  if (existsSync(ready)) return withWritableFolders(shared);
   if (existsSync(shared)) renameSync(shared, `${shared}-incomplete-${process.pid}`);
   const app = path.join(shared, 'app');
   mkdirSync(app, { recursive: true });
@@ -56,15 +56,21 @@ export function prepareShared(packagesFrom) {
   mkdirSync(path.join(shared, 'queue'));
   for (const folder of ['node_modules', 'native/node_modules']) {
     cloneTree(path.join(packagesFrom, folder), path.join(shared, folder));
-    mkdirSync(path.join(shared, folder, '.cache'), { recursive: true });
   }
-  mkdirSync(path.join(shared, 'node_modules/.vite'), { recursive: true });
   // Every sandbox borrows the app's Git objects instead of storing them again.
   const seed = path.join(shared, 'seed.git');
   git(shared, 'init', '-q', '--bare', seed);
   git(app, `--git-dir=${seed}`, `--work-tree=${app}`, 'add', '-A');
   git(app, `--git-dir=${seed}`, `--work-tree=${app}`, 'commit', '-qm', 'hyPer');
   writeFileSync(ready, '');
+  return withWritableFolders(shared);
+}
+
+/** Where the checks write among the packages; harness/sandbox.sb lets sessions write there only. */
+function withWritableFolders(shared) {
+  for (const folder of ['node_modules/.cache', 'node_modules/.vite', 'node_modules/.vite-temp', 'node_modules/.vitest', 'native/node_modules/.cache']) {
+    mkdirSync(path.join(shared, folder), { recursive: true });
+  }
   return shared;
 }
 
