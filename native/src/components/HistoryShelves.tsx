@@ -12,7 +12,7 @@ import { useAppStore } from '@/stores/appStore';
 import { announce, useAnnounce, useReduceMotion } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
-import { followToday, historyActivityName, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, selectHistoryDay, useHistoryStore } from '~/lib/history';
+import { followToday, historyActivityName, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, prepareHistoryNeighbours, selectHistoryDay, useHistoryStore } from '~/lib/history';
 import { activityActions, useWhoopSync, workoutActions } from '~/lib/historyActions';
 import { useHistoryBase } from '~/lib/historyRoutes';
 import { FALL, FLICK, letGo, RISE, SLIDE, step, type ShelfMotion } from '~/lib/historyMotion';
@@ -89,6 +89,7 @@ export function HistoryShelves({ tab = 'days', onTab = () => {} }: { tab?: Histo
     void useAppStore.getState().fetchWhoopConnection();
   }, []);
   useFocusEffect(useCallback(() => { followToday(parseISO(today)); }, [today]));
+  useFocusEffect(useCallback(() => { if (loaded) prepareHistoryNeighbours(month); }, [month, loaded]));
   // The running workout is still being written: it has set nothing yet.
   useEffect(() => { void loadHistoryBests(workouts); }, [workouts]);
   useAnnounce(failed && !loading && !byLift ? loaded ? "Couldn't refresh" : "Couldn't load this month" : null);

@@ -15,6 +15,7 @@ import { PREVIEW_USER_ID, previewTables } from '@/preview/previewData';
 import { resetAppData, useAppStore } from '@/stores/appStore';
 import type { WorkoutDayPlan } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import * as keptMonths from '../native/src/lib/keptMonths';
 
 vi.mock('@/lib/supabase', async () => {
   const { createMockClient } = await import('@/preview/mockSupabase');
@@ -48,6 +49,7 @@ const auth = create<{ user: { id: string } | null }>(() => ({ user: { id: PREVIE
 const clock = create(() => ({ today: '2026-11-10' }));
 const accountData = { useCurrentDayKey: () => clock((state) => state.today), useWorkoutsRevision: { getState: () => ({ bump: vi.fn() }) } };
 const history = loadNativeModule<History>('lib/history.ts', {
+  './keptMonths': keptMonths,
   'date-fns': dates, 'react-native': {}, zustand: { create },
   '@/lib/accountScope': accountScope, '@/lib/historyMonth': historyMonth, '@/lib/movementHistory': movement,
   '@/lib/activitySessions': {}, '@/lib/whoopStatus': {}, '@/lib/workoutNotes': {}, '@/lib/workoutEdit': workoutEdit,

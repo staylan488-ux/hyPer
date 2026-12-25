@@ -16,7 +16,7 @@ import { DayMark } from '~/fuel/DayMark';
 import { speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { formatWhole } from '~/lib/format';
-import { dayKey, useFuelStore } from '~/lib/fuel';
+import { dayKey, keptFuelLogs, prepareFuelMonth, useFuelStore } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { useBlanc } from '~/theme/blanc';
 
@@ -101,12 +101,17 @@ export default function FuelMonthSheet() {
       setDayKcal(sameKcal(loadedMonthKcal(month)));
       return;
     }
-    setLogged(sameDays(new Set()));
+    const key = format(month, 'yyyy-MM');
+    const kept = keptFuelLogs(key);
+    setLogged(sameDays(new Set(kept?.map((log) => log.date))));
     setDayKcal(null);
     void readLoggedDays(month).then((read) => {
       if (!current || read === undefined) return;
-      if (read) setLogged(read);
-      else setFailed(true);
+      if (read) {
+        setLogged(sameDays(read));
+        // A day here may be chosen next: its food is read meanwhile.
+        prepareFuelMonth(key);
+      } else if (!kept) setFailed(true);
     });
     return () => {
       current = false;

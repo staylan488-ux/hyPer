@@ -1,6 +1,6 @@
 import { presentChoices } from '~/lib/choices';
 import { addWeeks, format, isAfter, isSameDay, startOfDay } from 'date-fns';
-import { router, Stack, useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { Alert, Pressable, ScrollView, useWindowDimensions, View, type AlertButton } from 'react-native';
@@ -41,7 +41,7 @@ import { DayMark } from '~/fuel/DayMark';
 import { GapRow } from '~/fuel/GapPicks';
 import { announce, screenReaderRunning, speak, useAnnounce, useLargeText, useReduceMotion, useScreenReader } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
-import { dayKey, todayLogsInMatchingMeal, useFuelDay, useFuelStore, useTodayKey, type FoodLog } from '~/lib/fuel';
+import { dayKey, fuelMonthBeside, prepareFuelMonth, todayLogsInMatchingMeal, useFuelDay, useFuelStore, useTodayKey, type FoodLog } from '~/lib/fuel';
 import { haptics } from '~/lib/haptics';
 import { foldHolds, foldMeal, mealFoldKey, unfoldMeal, useMealFold } from '~/lib/mealFolds';
 import { blockExit, figureLayout, mealExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
@@ -261,6 +261,13 @@ export default function FuelScreen() {
   // Bulking, going past a target is a good day, not a red one.
   const goal = useAppStore((state) => state.nutritionProfile?.goal);
   const { selected, logs, groups, loaded, status } = useFuelDay();
+  // Near a month's edge the next step can cross it: that month is read once this day has settled.
+  const beside = loaded ? fuelMonthBeside(selected) : null;
+  useFocusEffect(useCallback(() => {
+    if (!beside) return;
+    const timer = setTimeout(() => prepareFuelMonth(beside), 800);
+    return () => clearTimeout(timer);
+  }, [beside]));
   const savedMeals = useKnownSavedMeals(userId);
   const savedMealsByName = useMemo(() => indexSavedMeals(savedMeals), [savedMeals]);
   // The latest delete's Undo, for a few seconds; leaving Fuel lets it go.

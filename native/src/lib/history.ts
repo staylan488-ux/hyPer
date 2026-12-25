@@ -2,7 +2,7 @@
 // and every edit to a past workout, through the shared store actions and the
 // shared edit protocol in src/lib/workoutEdit (edit → reload → completion only
 // after a clean save).
-import { format, isSameMonth, startOfMonth } from 'date-fns';
+import { addMonths, format, isSameMonth, startOfMonth } from 'date-fns';
 import { Alert } from 'react-native';
 import { create } from 'zustand';
 
@@ -11,7 +11,7 @@ import { formatActivityStartTime, getActivitySessionDateKey, guardActivityEdit, 
 import { fetchHistoryMonth, historyDayKey, moveHistoryMovement, orderHistoryMovements, type HistoryWorkout } from '@/lib/historyMonth';
 import { supabase } from '@/lib/supabase';
 import { whoopSyncMessage } from '@/lib/whoopStatus';
-import { fetchMovementSets, recordsOnTheDay } from '@/lib/movementHistory';
+import { fetchMovementSets, getMovementCacheVersion, recordsOnTheDay } from '@/lib/movementHistory';
 import { runWorkoutEdit } from '@/lib/workoutEdit';
 import { parseWorkoutNotes, serializeWorkoutNotes } from '@/lib/workoutNotes';
 import { useAppStore } from '@/stores/appStore';
@@ -20,6 +20,7 @@ import type { ActivitySession, ActivitySessionInput, Workout, WorkoutDayPlan } f
 import { useWorkoutsRevision } from './accountData';
 import { haptics } from './haptics';
 import type { UnnamedBest } from './historyShelves';
+import { createKeptMonths } from './keptMonths';
 
 export const NOTE_LIMIT = 200;
 
@@ -115,6 +116,14 @@ function mergeMonthRows<T extends { id: string }>(fetched: T[], shown: T[], sinc
   ];
 }
 
+// Months read earlier, good until a workout or activity changes: here (changeSeq)
+// or in the live workout (the shared count of every workout write).
+type MonthRows = { workouts: HistoryWorkout[]; activities: ActivitySession[] };
+const kept = createKeptMonths<MonthRows>(() => `${changeSeq}:${getMovementCacheVersion()}`);
+const monthKeyOf = (month: Date) => format(month, 'yyyy-MM');
+// When the read of the month on screen began; null while it is a kept one.
+let shownSince: string | null = null;
+
 function withoutRemoving(workout: HistoryWorkout): HistoryWorkout {
   return workout.sets.some((set) => removing.has(set.id)) ? { ...workout, sets: workout.sets.filter((set) => !removing.has(set.id)) } : workout;
 }
@@ -137,6 +146,8 @@ export function resetHistory() {
   removing.clear();
   reloads.clear();
   changes.clear();
+  kept.clear();
+  shownSince = null;
   const state = initial();
   shownToday = state.day;
   useHistoryStore.setState(state);
@@ -146,15 +157,29 @@ export async function loadHistoryMonth(month = useHistoryStore.getState().month)
   const request = ++monthRequest;
   const isCurrent = captureAccountScope();
   const since = changeSeq;
+  const start = kept.now();
   const state = useHistoryStore.getState();
-  const changed = !isSameMonth(month, state.month);
-  // A retry after a failure shows Loading, not "Nothing logged", until it answers.
-  useHistoryStore.setState(
-    changed ? { month, loaded: false, loading: true, failed: false, workouts: [], activities: [] } : { month, failed: false, loading: !state.loaded },
-  );
+  if (isSameMonth(month, state.month)) {
+    // A retry after a failure shows Loading, not "Nothing logged", until it answers.
+    useHistoryStore.setState({ month, failed: false, loading: !state.loaded });
+  } else {
+    if (state.loaded) kept.keep(monthKeyOf(state.month), { workouts: state.workouts, activities: state.activities }, shownSince);
+    shownSince = null;
+    // A month read before shows at once, and is read again behind it.
+    const shown = (rows: MonthRows) => ({
+      loaded: true, loading: false,
+      workouts: mergeMonthRows(rows.workouts, [], changeSeq).map(withoutRemoving), activities: mergeMonthRows(rows.activities, [], changeSeq),
+    });
+    const copy = kept.get(monthKeyOf(month));
+    useHistoryStore.setState({ month, failed: false, ...(copy ? shown(copy) : { loaded: false, loading: true, workouts: [], activities: [] }) });
+    void kept.coming(monthKeyOf(month))?.then((rows) => {
+      if (rows && request === monthRequest && !useHistoryStore.getState().loaded) useHistoryStore.setState({ failed: false, ...shown(rows) });
+    });
+  }
   try {
     const { workouts, activities } = await fetchHistoryMonth(month);
     if (request !== monthRequest || !isCurrent()) return;
+    shownSince = start;
     useHistoryStore.setState((current) => ({
       workouts: mergeMonthRows(workouts, current.workouts, since).map(withoutRemoving),
       activities: mergeMonthRows(activities, current.activities, since),
@@ -164,6 +189,14 @@ export async function loadHistoryMonth(month = useHistoryStore.getState().month)
   } catch {
     if (request !== monthRequest || !isCurrent()) return;
     useHistoryStore.setState({ loading: false, failed: true });
+  }
+}
+
+/** Reads the months beside this one quietly, so turning to either shows it at once. */
+export function prepareHistoryNeighbours(month: Date) {
+  for (const step of [-1, 1]) {
+    const beside = addMonths(startOfMonth(month), step);
+    if (beside <= new Date()) kept.prepare(monthKeyOf(beside), () => fetchHistoryMonth(beside));
   }
 }
 
@@ -205,6 +238,8 @@ export async function loadHistoryBests(workouts: readonly HistoryWorkout[]) {
 export function showWorkoutInHistory(workoutId: string, date: Date) {
   const state = useHistoryStore.getState();
   const unread = isSameMonth(date, state.month) && !state.workouts.some((workout) => workout.id === workoutId);
+  // Kept before this workout came from another device: its page waits for the read instead of saying it is gone.
+  if (!kept.get(monthKeyOf(date))?.workouts.some((workout) => workout.id === workoutId)) kept.drop(monthKeyOf(date));
   selectHistoryDay(date);
   if (unread) void loadHistoryMonth(startOfMonth(date));
 }

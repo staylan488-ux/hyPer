@@ -8,6 +8,7 @@ import * as repeatEntries from '@/lib/repeatEntries';
 import type { NutritionGroup } from '@/types';
 import * as meals from '../native/src/lib/meals';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import * as keptMonths from '../native/src/lib/keptMonths';
 
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 
@@ -57,6 +58,7 @@ function loadFuel(): FuelModule {
     },
   };
   return loadNativeModule<FuelModule>('lib/fuel.ts', {
+    './keptMonths': keptMonths,
     'date-fns': dates,
     zustand: { create },
     '@/lib/accountScope': { captureAccountScope: () => () => true },

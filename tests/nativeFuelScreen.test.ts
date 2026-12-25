@@ -19,6 +19,7 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as meals from '../native/src/lib/meals';
 import { create as zustandCreate } from 'zustand';
+import * as keptMonths from '../native/src/lib/keptMonths';
 
 // Fuel's folds, on this test's React: the app's own copy of zustand would bring its own.
 const mealFolds = loadNativeModule<typeof import('../native/src/lib/mealFolds')>('lib/mealFolds.ts', { zustand: { create: zustandCreate } });
@@ -161,6 +162,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     'expo-router': {
       router: { push },
       useNavigation: () => ({ setParams }),
+      useFocusEffect: noop,
       useLocalSearchParams: () => params,
       Stack: { Screen: (props: typeof screen) => { screen.options = props.options; return null; } },
     },
@@ -231,6 +233,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     '~/lib/fuel': fuelModule ?? {
       dayKey: (date: Date) => dates.format(date, 'yyyy-MM-dd'),
       useTodayKey: () => TODAY,
+      fuelMonthBeside: () => null,
       todayLogsInMatchingMeal: () => (copyAgain ? [] : null),
       useFuelDay: () => ({ selected: day, loaded, status: loaded ? 'ready' : 'loading', logs: loaded ? fuel.logs : [], groups: fuel.groups }),
       useFuelStore: Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel }),
@@ -968,6 +971,7 @@ describe("Fuel's Undo against the real store and a simulated server", () => {
     });
     const query = { update, select: () => query, eq: () => query, gte: () => query, lte: () => query, order: async () => ({ data: [], error: null }) };
     const fuel = loadNativeModule<typeof import('../native/src/lib/fuel')>('lib/fuel.ts', {
+      './keptMonths': keptMonths,
       'date-fns': dates,
       zustand: { create: zustandCreate },
       '@/lib/accountScope': { captureAccountScope },
@@ -1145,7 +1149,7 @@ describe('FuelScreen lifted saved-meals lookup & SignIn selector scoping', () =>
       '~/fuel/WholeDay': {},
       '~/lib/choices': { presentChoices: actionSheet },
       'date-fns': dates,
-      'expo-router': { router: { push }, Stack: { Screen: Empty }, useLocalSearchParams: () => ({}), useNavigation: () => ({}) },
+      'expo-router': { router: { push }, Stack: { Screen: Empty }, useFocusEffect: noop, useLocalSearchParams: () => ({}), useNavigation: () => ({}) },
       'expo-symbols': { SymbolView: Empty },
       'react-native': { ActionSheetIOS: { showActionSheetWithOptions: actionSheet }, Alert: { alert }, Pressable: Wrap, ScrollView: Wrap, RefreshControl: Empty, StyleSheet: { hairlineWidth: 0.33 }, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }), View: Wrap },
       'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap, useSharedValue: () => ({}) },
@@ -1182,6 +1186,7 @@ describe('FuelScreen lifted saved-meals lookup & SignIn selector scoping', () =>
       '~/lib/fuel': {
         dayKey: (date: Date) => dates.format(date, 'yyyy-MM-dd'),
         useTodayKey: () => TODAY,
+        fuelMonthBeside: () => null,
         todayLogsInMatchingMeal: () => null,
         useFuelDay: () => ({ selected: TODAY, loaded: true, status: 'ready', logs, groups }),
         useFuelStore: Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel }),
