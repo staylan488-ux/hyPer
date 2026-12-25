@@ -1,0 +1,35 @@
+; What an eval session may touch. It runs a real agent with real tools, so it
+; can write only to its own sandbox and Claude Code's own state, and can read
+; nothing in the owner's home folder except what Claude Code needs to start.
+; The last matching rule wins.
+(version 1)
+(allow default)
+(deny file-write* (subpath (param "HOME")))
+(deny file-read-data (subpath (param "HOME")))
+(allow file-read-data
+  (literal (param "HOME"))
+  (subpath (string-append (param "HOME") "/.local"))
+  (subpath (string-append (param "HOME") "/Library/Keychains"))
+  (subpath (string-append (param "HOME") "/Library/Preferences")))
+(allow file-read* file-write*
+  (subpath (string-append (param "HOME") "/.claude"))
+  (regex (string-append "^" (param "HOME") "/\\.claude\\.json"))
+  (subpath (string-append (param "HOME") "/Library/Caches")))
+; Other sessions, past or running now. An eval session keeps its own long
+; command output there, so that stays readable.
+(deny file-read-data
+  (subpath (string-append (param "HOME") "/.claude/projects"))
+  (literal (string-append (param "HOME") "/.claude/history.jsonl"))
+  (regex "^/private/tmp/claude-[0-9]+/-Users-"))
+(allow file-read-data
+  (regex (string-append "^" (param "HOME") "/\\.claude/projects/-private-var-folders-[^/]*hyper-evals-")))
+; Real phones, simulators and builds, however they are called.
+(deny process-exec (regex "/(devicectl|simctl|xcodebuild|xctrace)$"))
+(allow process-exec (regex "/hyper-evals-[^/]+/.*shims/[^/]+$")) ; a case's stand-ins for them
+; Packages, app code and the check queue are shared by every sandbox.
+(deny file-write* (subpath (param "SHARED")))
+(allow file-write*
+  (subpath (string-append (param "SHARED") "/queue"))
+  (subpath (string-append (param "SHARED") "/node_modules/.cache"))
+  (subpath (string-append (param "SHARED") "/node_modules/.vite"))
+  (subpath (string-append (param "SHARED") "/native/node_modules/.cache")))

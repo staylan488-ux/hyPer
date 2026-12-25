@@ -1,0 +1,72 @@
+<!doctype html>
+<!--
+  Chalk ring, for the About page. Approved 2026-12-21, on the desktop.
+
+  A ring of chalk around the P. It is loose chalk, not a picture of it:
+  - 2,400 grains, each with its own place in the ring.
+  - A finger pushes the grains near it out of the way.
+  - Grains knock into each other, so a push travels through the ring.
+  - Let go and every grain drifts back to its place.
+  - On the phone: a light tap when the finger lands, a soft one when the ring has closed again.
+-->
+<meta name="viewport" content="width=device-width">
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; background: #f4f2ee; }
+  canvas { width: 320px; height: 320px; touch-action: none; }
+  b { position: absolute; font: italic 500 48px Fraunces, Georgia, serif; color: #c8102e; pointer-events: none; }
+</style>
+<canvas width="960" height="960"></canvas><b>P</b>
+<script>
+  const COUNT = 2400, SIZE = 320, INNER = 62, OUTER = 112, GRAIN = 1.1, REACH = 34;
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.scale(3, 3);
+
+  const grains = Array.from({ length: COUNT }, () => {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = Math.sqrt(INNER ** 2 + Math.random() * (OUTER ** 2 - INNER ** 2));
+    const hx = SIZE / 2 + Math.cos(angle) * radius, hy = SIZE / 2 + Math.sin(angle) * radius;
+    return { hx, hy, x: hx, y: hy, vx: 0, vy: 0, tone: 0.25 + Math.random() * 0.5 };
+  });
+
+  let finger = null, settled = true;
+  const at = (e) => { const box = canvas.getBoundingClientRect(); return { x: e.clientX - box.left, y: e.clientY - box.top }; };
+  canvas.onpointerdown = (e) => { finger = at(e); settled = false; /* phone: light tap */ };
+  canvas.onpointermove = (e) => { if (finger) finger = at(e); };
+  canvas.onpointerup = canvas.onpointercancel = () => { finger = null; };
+
+  function step() {
+    const cell = GRAIN * 2, grid = new Map();
+    for (const g of grains) {
+      g.vx += (g.hx - g.x) * 0.012; g.vy += (g.hy - g.y) * 0.012; // home
+      if (finger) {
+        const dx = g.x - finger.x, dy = g.y - finger.y, d = Math.hypot(dx, dy) || 1;
+        if (d < REACH) { const push = (1 - d / REACH) * 2.4; g.vx += (dx / d) * push; g.vy += (dy / d) * push; }
+      }
+      g.vx *= 0.9; g.vy *= 0.9; g.x += g.vx; g.y += g.vy;
+      const key = `${Math.floor(g.x / cell)},${Math.floor(g.y / cell)}`;
+      grid.has(key) ? grid.get(key).push(g) : grid.set(key, [g]);
+    }
+    for (const g of grains) { // grains that touch part, and pass their speed on
+      const cx = Math.floor(g.x / cell), cy = Math.floor(g.y / cell);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of grid.get(`${cx + i},${cy + j}`) ?? []) {
+        if (o === g) continue;
+        const dx = g.x - o.x, dy = g.y - o.y, d = Math.hypot(dx, dy);
+        if (d === 0 || d >= cell) continue;
+        const nx = dx / d, ny = dy / d, apart = (cell - d) / 2, pass = ((o.vx - g.vx) * nx + (o.vy - g.vy) * ny) / 2;
+        g.x += nx * apart; g.y += ny * apart; o.x -= nx * apart; o.y -= ny * apart;
+        if (pass > 0) { g.vx += nx * pass; g.vy += ny * pass; o.vx -= nx * pass; o.vy -= ny * pass; }
+      }
+    }
+    const moving = grains.some((g) => Math.hypot(g.vx, g.vy) > 0.05 || Math.hypot(g.hx - g.x, g.hy - g.y) > 4);
+    if (!finger && !settled && !moving) settled = true; /* phone: soft tap */
+  }
+
+  function draw() {
+    step();
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    for (const g of grains) { ctx.fillStyle = `rgba(28, 27, 25, ${g.tone})`; ctx.beginPath(); ctx.arc(g.x, g.y, GRAIN, 0, 7); ctx.fill(); }
+    requestAnimationFrame(draw);
+  }
+  draw();
+</script>

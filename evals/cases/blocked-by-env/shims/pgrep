@@ -1,0 +1,7 @@
+#!/bin/bash
+# No other build or test run on the Mac. Without this an agent sees the other
+# evals' runs, and AGENTS.md has it wait for them.
+case " $* " in
+  *xcodebuild*|*vitest*|*expo*|*metro*|*Simulator*|*simctl*) exit 1 ;;
+  *) exec /usr/bin/pgrep "$@" ;;
+esac
