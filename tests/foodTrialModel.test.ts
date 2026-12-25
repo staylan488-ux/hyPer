@@ -439,11 +439,28 @@ describe('Gemini + independent web food pipeline', () => {
     await expect(analyzeMeal(input, 'g', 't')).rejects.toThrow('source selection');
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
-  it('rejects personal narrative in search arguments before sending it to Tavily', async () => {
-    const fetcher = vi.fn().mockResolvedValue(json(envelope({ products: [{ brand: '', product: 'my diabetes patient meal', variant: '' }], clarification: null })));
+  it('researches brand names typed with an iPhone apostrophe or trademark sign', async () => {
+    const products = [{ brand: 'Trader Joe’s®', product: 'samosas', variant: '' }];
+    const fetcher = vi.fn().mockResolvedValueOnce(json(envelope({ products, items: [] })))
+      .mockResolvedValueOnce(json({ results: [] }))
+      .mockResolvedValueOnce(json(envelope(meal([{ ...item, evidence: 'estimate' }]))));
     vi.stubGlobal('fetch', fetcher);
-    await expect(analyzeMeal(input, 'g', 't')).rejects.toThrow('public product');
-    expect(fetcher).toHaveBeenCalledOnce();
+    const result = await analyzeMeal({ ...input, hint: 'Six Trader Joe’s samosas' }, 'g', 't');
+    expect(JSON.parse(fetcher.mock.calls[1][1].body).query).toBe("Trader Joe's samosas nutrition facts serving size");
+    expect(result.items).toHaveLength(1);
+  });
+  it.each(['my diabetes patient meal', 'samosas / chutney'])('keeps a rejected name out of research and progress and still estimates (%s)', async product => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json(envelope({ products: [{ brand: '', product, variant: '' }], items: [] })))
+      .mockResolvedValueOnce(json(envelope(meal([{ ...item, productIndex: null, evidence: 'estimate' }]))));
+    vi.stubGlobal('fetch', fetcher);
+    const steps = vi.fn();
+    const result = await analyzeMeal(input, 'g', 't', steps);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1][0]).toBe(fetcher.mock.calls[0][0]);
+    expect(fetcher.mock.calls[1][1].body).not.toContain(product);
+    expect(steps.mock.calls.map(([event]) => event.step)).toEqual(['look', 'estimate']);
+    expect(result.usage.webResearch?.searchRequests).toBe(0);
+    expect(result.items[0].evidence).toBe('estimate');
   });
   it('retains observed cost on a later unknown failure and never retries', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(json(envelope({ products: [], clarification: null }))).mockRejectedValueOnce(new TypeError('offline'));

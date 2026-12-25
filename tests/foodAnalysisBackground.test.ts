@@ -103,6 +103,33 @@ describe('mealRequestId parity with analyze-food-trial gateway', () => {
 });
 
 describe('background-resilient Gemini food analysis recovery', () => {
+  it.each(['request', 'stream', 'reply'])('collects the same job after an iPhone %s failure and a dropped status check', async (stage) => {
+    const lost = new Error('The network connection was lost.');
+    const fetcher = vi.fn()
+      .mockImplementationOnce(async () => {
+        if (stage === 'request') throw lost;
+        const body = new ReadableStream({ start(controller) { controller.error(lost); } });
+        return new Response(body, { headers: { 'content-type': stage === 'stream' ? 'text/event-stream' : 'application/json' } });
+      })
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValueOnce(Response.json(previewFoodTrialResult));
+    vi.stubGlobal('fetch', fetcher);
+    const meal = { images: [], hint: 'six samosas' };
+    const result = await analyzeFoodTrial({
+      ...meal, accessToken: 'tok', onProgress: () => {},
+      recover: {
+        getAccessToken: async () => 'tok',
+        isBackgroundSuspended: () => false,
+        wasBackgrounded: () => true,
+        waitForForeground: async () => {},
+        retryDelayMs: 1,
+      },
+    });
+    expect(result.items).toHaveLength(1);
+    const check = { action: 'status', requestId: await mealRequestId(meal) };
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([{ ...meal, progress: true }, check, check]);
+  });
+
   it('polls the read-only status endpoint after a dropped SSE stream and returns the completed estimate', async () => {
     const expectedId = await mealRequestId({ images: [], hint: 'six samosas' });
     const bodies: Record<string, unknown>[] = [];

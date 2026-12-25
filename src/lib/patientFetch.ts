@@ -15,18 +15,6 @@
  * worker itself gives up, not because a socket blinked.
  */
 
-/** Errors that mean "try again", as opposed to a real answer from the worker. */
-function isTransient(error: unknown): boolean {
-  if (isAbort(error)) return true;
-  // fetch() network failures surface as TypeError with runtime-specific text
-  if (error instanceof TypeError) return true;
-  return false;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
-}
-
 /**
  * The worker could not be reached at all - refused, unresolvable, offline - as
  * opposed to reached and then cut off mid-job. The worker runs on the user's
@@ -64,7 +52,7 @@ export async function patientPost(input: {
   const unreachableAfterMs = input.unreachableAfterMs ?? 15_000;
 
   const startedAt = Date.now();
-  let lastError: unknown;
+  let timedOut = false;
   // Once the worker has plausibly seen the request, a failure is a dropped
   // socket around a running job - keep re-attaching for the whole budget. Wall
   // clock on purpose: time suspended in the background counts, so a request
@@ -84,24 +72,23 @@ export async function patientPost(input: {
         signal: controller.signal,
       });
     } catch (error) {
-      if (!isTransient(error)) throw error;
-      lastError = error;
+      // Only fetch is inside this try. The worker's own refusals are HTTP
+      // responses. Expo rejects with a plain Error even for our own abort.
+      timedOut = controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
       if (Date.now() - attemptStartedAt >= reachedAfterMs) reached = true;
       // Timeouts never trigger the fast exit: a hang looks the same as a
       // long-running job, so it keeps the patient behaviour.
-      fastNetworkFailures = !reached && error instanceof TypeError ? fastNetworkFailures + 1 : 0;
+      fastNetworkFailures = !reached && !timedOut ? fastNetworkFailures + 1 : 0;
       if (fastNetworkFailures >= unreachableAfterAttempts && Date.now() - startedAt >= unreachableAfterMs) {
         throw new WorkerUnreachableError();
       }
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     } finally {
       clearTimeout(timeout);
     }
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
   }
   // Timeouts pass through so callers keep their "kept running past every
   // retry" wording; a raw network error ("Load failed") says nothing useful.
-  if (isAbort(lastError)) throw lastError;
-  throw new Error(lastError instanceof TypeError
-    ? 'Lost the connection to the food-analysis worker and could not get it back. Make sure it is running and check Settings.'
-    : 'The request did not complete in time.');
+  if (timedOut) throw new DOMException('The request did not complete in time.', 'AbortError');
+  throw new Error('Lost the connection to the food-analysis worker and could not get it back. Make sure it is running and check Settings.');
 }

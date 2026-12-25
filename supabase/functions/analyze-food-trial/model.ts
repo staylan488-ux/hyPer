@@ -350,7 +350,11 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
     const clarificationUsed = input.clarificationUsed || /(?:^|\n)Answer:/i.test(input.hint);
     if (plan.needsFoodIdentity === true && !clarificationUsed) return questionResult('What was the main food in this meal?');
     if (!Array.isArray(plan.products) || plan.products.length > 2) throw new Error('Unusable product research plan.');
-    const products: ProductQuery[] = plan.products.map(value => { productSearchQuery(value); return value as ProductQuery; });
+    // The original meal stays available for estimation. Only public names
+    // can appear in progress or go to search, even if the planner slips up.
+    const products: ProductQuery[] = plan.products.filter(value => {
+      try { productSearchQuery(value); return true; } catch { return false; }
+    });
     let evidence: ExtractedSource[] = [];
     if (products.length) {
       // Both searches are reserved and sent in product order, then awaited
@@ -373,7 +377,7 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
     }
     // A complete knowledge-based meal is already the final answer. Keep its real
     // response metadata and apply the same validation/usage path as researched food.
-    const directMeal = !products.length && plan.items !== undefined && plan.needsFoodIdentity !== true;
+    const directMeal = !plan.products.length && plan.items !== undefined && plan.needsFoodIdentity !== true;
     if (!directMeal) report({ step: 'estimate' });
     const final = directMeal ? planned : await timed('finalizer', () => model(buildMealRequest(input, evidence, products), 'finalizer'));
     const result = parseMealResponse(final, new Date(), Date.now() - started, input, evidence);
