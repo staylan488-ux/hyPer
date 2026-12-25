@@ -3,6 +3,7 @@ import * as dates from 'date-fns';
 import { act, createElement, type ComponentType, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import * as calendar from '@/lib/nutritionCalendar';
 import * as macros from '@/lib/nutritionMacros';
@@ -13,13 +14,6 @@ import { signalReturns } from './helpers/signalReturns';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Read = { data: { date: string }[] | null; error: unknown };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 
 let root: Root | undefined;
 afterEach(async () => {

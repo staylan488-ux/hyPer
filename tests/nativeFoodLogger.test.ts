@@ -3,6 +3,7 @@ import * as dates from 'date-fns';
 import { act, Children, createContext, createElement, Fragment, isValidElement, useCallback, useContext, useEffect, useState, type ComponentType, type PropsWithChildren, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import * as zustand from 'zustand';
 
 import * as analysisProgress from '@/lib/analysisProgress';
@@ -67,13 +68,6 @@ const photoItem: photoReview.PhotoReviewItem = {
   modelCalories: 120, modelProtein: 8, modelCarbs: 12, modelFat: 5, confidence: 0.8, notes: '',
   groundedFood: null, groundingCandidates: [],
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 
 type Button = { title: string; disabled?: boolean; onPress: () => void };
 type Field = { label: string; value?: string; unit?: string; invalid?: boolean; onChangeText: (text: string) => void; onFocus?: () => void; onBlur?: () => void; onSubmitEditing?: () => void };

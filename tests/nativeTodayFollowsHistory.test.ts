@@ -2,6 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
 
 import type { PlanSchedule, ScheduleWorkout } from '@/lib/planSchedule';
@@ -31,12 +32,6 @@ const schedule: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-01', mo
 const done = (id: string, date: string, dayId: string): ScheduleWorkout => ({
   id, date, split_day_id: dayId, completed: true, created_at: `${date}T17:00:00.000Z`, completed_at: `${date}T18:00:00.000Z`,
 }) as ScheduleWorkout;
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 
 let root: Root;
 let host: HTMLDivElement;

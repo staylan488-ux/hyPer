@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { createChain } from './helpers/queryChain';
 
 const supabaseMock = vi.hoisted(() => ({
@@ -229,12 +230,6 @@ describe('auth session must-work behavior', () => {
 });
 
 type AuthCallback = (event: string, session: { user: { id: string } } | null) => void;
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
-}
 
 function profilesByUser(results: Record<string, () => Promise<{ data: Profile | null; error: unknown }>>) {
   const requested: string[] = [];

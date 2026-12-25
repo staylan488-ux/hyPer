@@ -2,61 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Split, Workout, WorkoutSet } from '@/types';
 
-type Result = { data: unknown; error: unknown; status?: number };
+import { answer, backend, flush, hold, supabase } from './helpers/queuedSupabase';
 
-// Every query builder method chains; the terminal call (single, maybeSingle
-// or awaiting the builder) answers with the next result queued for its table.
-const backend = vi.hoisted(() => {
-  const queues = new Map<string, Array<() => Promise<Result>>>();
-  const calls: string[] = [];
-  const next = (table: string) => {
-    const queued = queues.get(table)?.shift();
-    return queued ? queued() : Promise.resolve({ data: null, error: null, status: 200 });
-  };
-  const from = (table: string) => {
-    calls.push(table);
-    let answer: Promise<Result> | null = null;
-    const settle = () => (answer ??= next(table));
-    const query: Record<string, unknown> = {};
-    for (const method of ['select', 'update', 'upsert', 'insert', 'delete', 'eq', 'neq', 'in', 'order', 'limit', 'abortSignal']) {
-      query[method] = () => query;
-    }
-    query.single = () => settle();
-    query.maybeSingle = () => settle();
-    query.then = (resolve: (value: Result) => unknown, reject: (error: unknown) => unknown) => settle().then(resolve, reject);
-    return query;
-  };
-  return {
-    queues,
-    calls,
-    client: {
-      from,
-      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: 'user-1' } } }, error: null })) },
-    },
-  };
-});
-
-vi.mock('@/lib/supabase', () => ({ supabase: backend.client }));
+vi.mock('@/lib/supabase', () => import('./helpers/queuedSupabase'));
 
 import { resetAppData, useAppStore } from '@/stores/appStore';
 
-function hold(table: string) {
-  let release!: (result: Result) => void;
-  const promise = new Promise<Result>((resolve) => { release = resolve; });
-  const queue = backend.queues.get(table) ?? [];
-  queue.push(() => promise);
-  backend.queues.set(table, queue);
-  return release;
-}
-
-function answer(table: string, result: Result) {
-  const queue = backend.queues.get(table) ?? [];
-  queue.push(() => Promise.resolve(result));
-  backend.queues.set(table, queue);
-}
-
 const callsTo = (table: string) => backend.calls.filter((name) => name === table).length;
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function split(name: string): Split {
   return {
@@ -79,9 +31,7 @@ function workoutWith(set: WorkoutSet): Workout {
 }
 
 beforeEach(() => {
-  backend.client.auth.getSession.mockReset().mockResolvedValue({ data: { session: { user: { id: 'user-1' } } }, error: null });
-  backend.queues.clear();
-  backend.calls.length = 0;
+  backend.reset();
   resetAppData();
   useAppStore.setState({ workoutMode: 'split' });
 });
@@ -92,8 +42,8 @@ describe('shared store reads', () => {
       currentWorkout: workoutWith(openSet),
       currentWorkoutDayPlan: { id: 'plan', workout_id: 'workout-1', day_label: 'Arms', items: [] },
     });
-    let release!: (result: Awaited<ReturnType<typeof backend.client.auth.getSession>>) => void;
-    backend.client.auth.getSession.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    let release!: (result: Awaited<ReturnType<typeof supabase.auth.getSession>>) => void;
+    supabase.auth.getSession.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
     const save = useAppStore.getState().saveFlexibleTemplateFromCurrentWorkout();
     resetAppData();
     release({ data: { session: { user: { id: 'user-2' } } }, error: null });
@@ -115,8 +65,8 @@ describe('shared store reads', () => {
 
   it.each(['fetchSplits', 'fetchWorkoutMode', 'fetchFlexTemplates'] as const)(
     'invalidates %s even when reset happens before its session lookup resolves', async (action) => {
-      let release!: (result: Awaited<ReturnType<typeof backend.client.auth.getSession>>) => void;
-      backend.client.auth.getSession.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+      let release!: (result: Awaited<ReturnType<typeof supabase.auth.getSession>>) => void;
+      supabase.auth.getSession.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
       const stale = useAppStore.getState()[action]();
       resetAppData();
       release({ data: { session: { user: { id: 'user-1' } } }, error: null });
@@ -127,7 +77,7 @@ describe('shared store reads', () => {
   );
 
   it('makes one splits request for concurrent callers', async () => {
-    answer('splits', { data: [split('Upper Lower')], error: null });
+    answer('splits', [split('Upper Lower')]);
 
     await Promise.all([
       useAppStore.getState().fetchSplits(),
@@ -146,7 +96,7 @@ describe('shared store reads', () => {
     const mountRead = useAppStore.getState().fetchSplits();
     await flush();
 
-    answer('splits', { data: null, error: null }); // the delete
+    answer('splits', null); // the delete
     await expect(useAppStore.getState().deleteSplit('split-1')).resolves.toEqual({ ok: true });
     expect(useAppStore.getState().splits).toEqual([]);
     expect(useAppStore.getState().activeSplit).toBeNull();
@@ -164,7 +114,7 @@ describe('shared store reads', () => {
     const mountRead = useAppStore.getState().fetchSplits();
     await flush();
 
-    answer('splits', { data: [split('Renamed')], error: null });
+    answer('splits', [split('Renamed')]);
     await useAppStore.getState().fetchSplits({ force: true });
     expect(useAppStore.getState().activeSplit?.name).toBe('Renamed');
 
@@ -176,9 +126,9 @@ describe('shared store reads', () => {
   });
 
   it('does not reuse a failed read', async () => {
-    answer('splits', { data: null, error: { message: 'offline' } });
+    answer('splits', null, { message: 'offline' });
     await useAppStore.getState().fetchSplits();
-    answer('splits', { data: [split('Upper Lower')], error: null });
+    answer('splits', [split('Upper Lower')]);
     await useAppStore.getState().fetchSplits();
 
     expect(callsTo('splits')).toBe(2);
@@ -186,9 +136,9 @@ describe('shared store reads', () => {
   });
 
   it('makes one live workout and one day plan request for concurrent callers', async () => {
-    answer('workouts', { data: workoutWith(openSet), error: null });
-    answer('workout_day_plans', { data: livePlan, error: null });
-    answer('workout_day_plans', { data: livePlan, error: null });
+    answer('workouts', workoutWith(openSet));
+    answer('workout_day_plans', livePlan);
+    answer('workout_day_plans', livePlan);
 
     await Promise.all([
       useAppStore.getState().fetchCurrentWorkout(),
@@ -211,11 +161,11 @@ describe('shared store reads', () => {
     await flush();
 
     const logged = { ...openSet, weight: 100, reps: 8, rpe: 8, completed: true, completed_at: '2026-09-30T10:00:00.000Z' };
-    answer('sets', { data: logged, error: null, status: 200 });
+    answer('sets', logged, null, 200);
     await useAppStore.getState().logSet('set-1', 100, 8, 8);
 
-    answer('workouts', { data: workoutWith(logged), error: null });
-    answer('workout_day_plans', { data: livePlan, error: null });
+    answer('workouts', workoutWith(logged));
+    answer('workout_day_plans', livePlan);
     await useAppStore.getState().fetchCurrentWorkout();
     releaseOld({ data: workoutWith(openSet), error: null });
     await oldRead;
@@ -232,7 +182,7 @@ describe('shared store reads', () => {
     ]);
     await flush();
 
-    answer('program_preferences', { data: null, error: null });
+    answer('program_preferences', null);
     await useAppStore.getState().setWorkoutMode('flexible');
     release({ data: { workout_mode: 'split' }, error: null });
     await reads;
@@ -244,7 +194,7 @@ describe('shared store reads', () => {
   it('shares the templates read and updates locally on delete without a redundant reload', async () => {
     const template = { id: 'template-1', user_id: 'user-1', label: 'Arms', items: [] };
     const kept = { ...template, id: 'template-2', label: 'Legs' };
-    answer('flex_day_templates', { data: [template, kept], error: null });
+    answer('flex_day_templates', [template, kept]);
     await Promise.all([
       useAppStore.getState().fetchFlexTemplates(),
       useAppStore.getState().fetchFlexTemplates(),
@@ -255,7 +205,7 @@ describe('shared store reads', () => {
     const staleRead = useAppStore.getState().fetchFlexTemplates();
     await flush();
 
-    answer('flex_day_templates', { data: null, error: null }); // the delete
+    answer('flex_day_templates', null); // the delete
     await useAppStore.getState().deleteFlexTemplate('template-1');
 
     releaseOld({ data: [template, kept], error: null });
@@ -271,7 +221,7 @@ describe('shared store reads', () => {
     const template = { id: 'template-1', user_id: 'user-1', label: 'Arms', items: [] };
     useAppStore.setState({ flexTemplates: [template] });
 
-    answer('flex_day_templates', { data: null, error: { message: 'offline' } });
+    answer('flex_day_templates', null, { message: 'offline' });
     await useAppStore.getState().deleteFlexTemplate('template-1');
 
     expect(useAppStore.getState().flexTemplates).toEqual([template]);
@@ -288,8 +238,8 @@ describe('hydratedForUserId', () => {
   ]);
 
   it('names the account once splits, the live workout and the mode have all loaded', async () => {
-    answer('splits', { data: [split('Upper Lower')], error: null });
-    answer('workouts', { data: null, error: null });
+    answer('splits', [split('Upper Lower')]);
+    answer('workouts', null);
     const releaseMode = hold('program_preferences');
     const loading = loadAll();
     await flush();
@@ -304,9 +254,9 @@ describe('hydratedForUserId', () => {
 
   it('stays unset while one of the reads keeps failing', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    answer('splits', { data: [split('Upper Lower')], error: null });
-    answer('workouts', { data: null, error: { message: 'offline' } });
-    answer('program_preferences', { data: null, error: null });
+    answer('splits', [split('Upper Lower')]);
+    answer('workouts', null, { message: 'offline' });
+    answer('program_preferences', null);
     await loadAll();
     quiet.mockRestore();
 
@@ -314,9 +264,9 @@ describe('hydratedForUserId', () => {
   });
 
   it('is cleared by a reset, and a read still running from before it cannot restore it', async () => {
-    answer('splits', { data: [split('Upper Lower')], error: null });
-    answer('workouts', { data: null, error: null });
-    answer('program_preferences', { data: null, error: null });
+    answer('splits', [split('Upper Lower')]);
+    answer('workouts', null);
+    answer('program_preferences', null);
     await loadAll();
     expect(useAppStore.getState().hydratedForUserId).toBe('user-1');
 
@@ -349,15 +299,15 @@ describe('independent snapshot readiness', () => {
     ['nutrition_profiles', 'fetchNutritionProfile', 'nutritionProfileLoadedForUserId'],
   ] as const)('%s distinguishes an unread value from a successful empty read', async (table, action, marker) => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    answer(table, { data: null, error: { message: 'offline' } });
+    answer(table, null, { message: 'offline' });
     await useAppStore.getState()[action]();
     expect(useAppStore.getState()[marker]).toBeNull();
 
-    answer(table, { data: null, error: null });
+    answer(table, null);
     await useAppStore.getState()[action]();
     expect(useAppStore.getState()[marker]).toBe('user-1');
 
-    answer(table, { data: null, error: { message: 'offline' } });
+    answer(table, null, { message: 'offline' });
     await useAppStore.getState()[action]();
     expect(useAppStore.getState()[marker]).toBe('user-1');
     resetAppData();

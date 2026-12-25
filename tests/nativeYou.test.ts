@@ -2,6 +2,7 @@
 import { act, createElement, Fragment, useEffect, type ComponentType, type PropsWithChildren, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
 
 import * as dateFns from 'date-fns';
@@ -41,12 +42,6 @@ type YouModule = {
   loadYou: (options?: { force?: boolean }) => Promise<void>;
   useTargetsStore: { getState: () => { status: 'loading' | 'ready' | 'error' } };
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 
 const saved = { id: 'macro-1', user_id: 'user-1', calories: 2400, protein: 180, carbs: 250, fat: 70, source: 'manual' };
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);

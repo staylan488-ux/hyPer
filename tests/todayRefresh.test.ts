@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { msUntilNextLocalDay, shouldRefreshToday, TODAY_REFRESH_INTERVAL_MS, todayKey } from '@/lib/todayRefresh';
 import { useTodayRefresh, type TodayRefreshState } from '@/hooks/useTodayRefresh';
 
@@ -35,13 +36,6 @@ function browser() {
     show() { doc.visibilityState = 'visible'; doc.dispatchEvent(new Event('visibilitychange')); },
     hide() { doc.visibilityState = 'hidden'; doc.dispatchEvent(new Event('visibilitychange')); },
   };
-}
-
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<void>((res, rej) => { resolve = () => res(); reject = rej; });
-  return { promise, resolve, reject };
 }
 
 function mount<T>(load: (day: string) => Promise<T>, onNewDay: () => void, seed?: (day: string) => T | null) {

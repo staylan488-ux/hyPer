@@ -3,6 +3,7 @@ import * as dates from 'date-fns';
 import { act, createElement, Fragment, useImperativeHandle, useLayoutEffect, type ComponentType, type PropsWithChildren, type ReactNode, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import * as fuelSummary from '@/lib/fuelSummary';
 import * as composition from '@/lib/mealComposition';
@@ -826,15 +827,10 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
   const undo = () => act(async () => { undoBar.props!.onUndo(); });
   const wait = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
   const buttons = (call: number) => alert.mock.calls[call][2] as AlertButton[];
-  function later<T>() {
-    let resolve!: (value: T) => void;
-    const promise = new Promise<T>((done) => { resolve = done; });
-    return { promise, resolve };
-  }
 
   it('holds a newer delete’s Undo behind an older Undo’s failure, then gives it its full time', async () => {
     fakeTimers();
-    const oats = later<boolean>();
+    const oats = deferred<boolean>();
     restoreEntry.mockReturnValueOnce(oats.promise);
     await renderFuel({ milk: true });
     await remove('Oats');
@@ -860,7 +856,7 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
 
   it('leaves a newer delete’s Undo to its own time when an older Undo succeeds meanwhile', async () => {
     fakeTimers();
-    const oats = later<boolean>();
+    const oats = deferred<boolean>();
     restoreEntry.mockReturnValueOnce(oats.promise);
     await renderFuel({ milk: true });
     await remove('Oats');
@@ -876,8 +872,8 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
 
   it('keeps a newer Undo running while an older Undo fails, and puts back only what each was for', async () => {
     fakeTimers();
-    const oats = later<boolean>();
-    const milk = later<boolean>();
+    const oats = deferred<boolean>();
+    const milk = deferred<boolean>();
     restoreEntry.mockReturnValueOnce(oats.promise).mockReturnValueOnce(milk.promise);
     await renderFuel({ milk: true });
     await remove('Oats');
@@ -927,7 +923,7 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
 
   it('holds a newer delete’s Undo behind an older delete’s failure, then gives it its full time', async () => {
     fakeTimers();
-    const oats = later<boolean>();
+    const oats = deferred<boolean>();
     deleteEntry.mockReturnValueOnce(oats.promise);
     await renderFuel({ milk: true });
     await remove('Oats');

@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import { prepareWorkoutFinish, trackWorkoutSetSave } from '@/lib/workoutFinish';
-
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 
 describe('workout Finish confirmation', () => {
   for (const timing of ['before confirmation', 'while confirming'] as const) {

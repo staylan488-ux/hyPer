@@ -2,6 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
 
 import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
@@ -15,12 +16,6 @@ const session = (workoutId: string) => ({
   workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{ completed: true, exercise_id: 'row' }],
   movements: [{ exerciseId: 'row', skipped: false, sets: [] }],
 }) as unknown as SessionModel;
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
-
 let auth: ReturnType<typeof account>;
 const account = () => create(() => ({ user: { id: 'owner' } as { id: string } | null }));
 let resetLeaving: () => void;

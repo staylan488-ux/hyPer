@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { resolveBarcodeByPriority } from '@/lib/barcodePriority';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 

@@ -2,6 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import * as dateFns from 'date-fns';
 import { create } from 'zustand';
 
@@ -24,12 +25,6 @@ const fetchHistoryMonth = vi.fn<(month: Date) => Promise<{ workouts: Workout[]; 
 const loadHistoryMonth = vi.fn<() => Promise<void>>();
 const historyStore = create(() => ({ month: november, workouts: [] as Workout[], plans: {} as Record<string, unknown> }));
 const accountDay = create(() => ({ dayKey: '2026-11-07', refreshedAt: 1 }));
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 
 let useFinishedToday: (done: boolean) => Finished;
 let root: Root;

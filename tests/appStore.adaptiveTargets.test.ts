@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { createChain, fromTables, type Chain } from './helpers/queryChain';
 
 import type { MacroTarget } from '@/types';
@@ -300,12 +301,6 @@ describe('refreshAdaptiveTargets write order and status', () => {
     expect(supabaseMock.from).not.toHaveBeenCalled();
   });
 });
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => { resolve = r; });
-  return { promise, resolve };
-}
 
 describe('refreshAdaptiveTargets against concurrent edits', () => {
   beforeEach(() => {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import type { NativeRunControl, NativeRunSample } from '@/lib/nativeBridge';
 import { createNativeRunSource } from '@/lib/nativeRunSource';
 import {
@@ -147,12 +148,6 @@ function range(from: number, to: number): number[] {
 // every awaited bridge call resolves in a microtask; one macrotask turn lets
 // the whole fire-and-forget start()/resync() chain settle
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
-}
 
 // t = T0 + seq * 1000 by construction, so delivered timestamps map back to
 // the native sequence without relying on any extra field on GpsSample

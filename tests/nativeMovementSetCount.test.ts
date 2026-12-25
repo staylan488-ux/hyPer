@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import { createNoteAutosaver } from '@/lib/noteAutosave';
 import type { FlexiblePlanItem, WorkoutSet } from '@/types';
@@ -14,12 +15,6 @@ type Movement = {
   changeSetCount: (workoutId: string, exerciseId: string, change: 'add' | 'remove') => Promise<boolean>;
   reorderMovements: (workoutId: string, exerciseIds: string[], followOrder?: boolean) => Promise<void>;
 };
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 
 const item = (exerciseId: string, order: number): FlexiblePlanItem => ({
   exercise_id: exerciseId, exercise_name: exerciseId, order, target_sets: 2, notes: null, hidden: false, superset_group_id: null,

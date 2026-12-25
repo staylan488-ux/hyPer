@@ -2,61 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FlexiblePlanItem, Workout } from '@/types';
 
-type Result = { data: unknown; error: unknown };
-const backend = vi.hoisted(() => {
-  const queues = new Map<string, Array<() => Promise<Result>>>();
-  const writes: string[] = [];
-  const reads: string[] = [];
-  const inserted: Record<string, unknown> = {};
-  const client = {
-    auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: 'user-1' } } }, error: null })) },
-    from: (table: string) => {
-      reads.push(table);
-      let result: Promise<Result> | undefined;
-      const settle = () => result ??= queues.get(table)?.shift()?.() ?? Promise.resolve({ data: null, error: null });
-      const query: Record<string, unknown> = {};
-      for (const method of ['select', 'eq', 'order', 'limit', 'insert', 'delete']) {
-        query[method] = (value: unknown) => {
-          if (method === 'insert' || method === 'delete') writes.push(`${table}.${method}`);
-          if (method === 'insert') inserted[table] = value;
-          return query;
-        };
-      }
-      query.single = settle;
-      query.maybeSingle = settle;
-      query.then = (resolve: (value: Result) => unknown, reject: (error: unknown) => unknown) => settle().then(resolve, reject);
-      return query;
-    },
-  };
-  return { queues, writes, reads, inserted, client };
-});
-vi.mock('@/lib/supabase', () => ({ supabase: backend.client }));
+import { answer, backend, flush, hold, supabase } from './helpers/queuedSupabase';
+
+vi.mock('@/lib/supabase', () => import('./helpers/queuedSupabase'));
 
 import { resetAppData, useAppStore } from '@/stores/appStore';
 
-function answer(table: string, data: unknown, error: unknown = null) {
-  const queue = backend.queues.get(table) ?? [];
-  queue.push(() => Promise.resolve({ data, error }));
-  backend.queues.set(table, queue);
-}
-function hold(table: string) {
-  let release!: (result: Result) => void;
-  const promise = new Promise<Result>((resolve) => { release = resolve; });
-  const queue = backend.queues.get(table) ?? [];
-  queue.push(() => promise);
-  backend.queues.set(table, queue);
-  return release;
-}
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const workout: Workout = { id: 'workout-1', user_id: 'user-1', split_day_id: null, date: '2026-11-03', notes: null, completed: false, sets: [] };
 const plan = { id: 'plan-1', workout_id: workout.id, day_label: 'Pull', items: [] };
 
 beforeEach(() => {
   resetAppData();
-  backend.queues.clear();
-  backend.writes.length = 0;
-  backend.reads.length = 0;
-  backend.client.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } }, error: null });
+  backend.reset();
 });
 
 describe('all workout Start routes coordinate', () => {
@@ -71,7 +28,7 @@ describe('all workout Start routes coordinate', () => {
     const program = store.startWorkout('split-day-1');
     releaseExisting({ data: null, error: null });
     expect(await Promise.all([flexible, quickStart, program])).toEqual([workout, workout, workout]);
-    expect(backend.writes).toEqual(['workouts.insert', 'workout_day_plans.insert']);
+    expect(backend.mutations).toEqual(['workouts.insert', 'workout_day_plans.insert']);
     expect(useAppStore.getState().currentWorkout).toEqual(workout);
   });
 
@@ -86,7 +43,7 @@ describe('all workout Start routes coordinate', () => {
     releaseExisting({ data: null, error: null });
     expect(await program).toEqual(programWorkout);
     expect(await flexible).toBeNull();
-    expect(backend.writes).toEqual(['workouts.insert']);
+    expect(backend.mutations).toEqual(['workouts.insert']);
   });
 
   it('releases a failed shared attempt so either route can retry', async () => {
@@ -101,7 +58,7 @@ describe('all workout Start routes coordinate', () => {
     answer('workouts', workout);
     answer('workout_day_plans', plan);
     expect(await useAppStore.getState().startFlexibleWorkout('Pull')).toEqual(workout);
-    expect(backend.writes.filter((write) => write === 'workouts.insert')).toHaveLength(1);
+    expect(backend.mutations.filter((write) => write === 'workouts.insert')).toHaveLength(1);
     quiet.mockRestore();
   });
 
@@ -111,7 +68,7 @@ describe('all workout Start routes coordinate', () => {
     const oldResult = old.catch((error: unknown) => error);
     await flush();
     resetAppData();
-    backend.client.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-2' } } }, error: null });
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-2' } } }, error: null });
     const nextWorkout = { ...workout, id: 'workout-2', user_id: 'user-2' };
     answer('workouts', null);
     answer('workouts', nextWorkout);
@@ -137,8 +94,8 @@ describe('starting a program day changed before it started', () => {
     answer('sets', []);
     answer('workout_day_plans', saved);
     expect(await useAppStore.getState().startWorkout('split-day-1', items)).toEqual(started);
-    expect(backend.writes).toEqual(['workouts.insert', 'workout_day_plans.insert', 'sets.insert']);
-    expect(backend.reads).not.toContain('split_exercises');
+    expect(backend.mutations).toEqual(['workouts.insert', 'workout_day_plans.insert', 'sets.insert']);
+    expect(backend.calls).not.toContain('split_exercises');
     expect(backend.inserted.sets).toEqual([
       ...[1, 2].map((set_number) => expect.objectContaining({ exercise_id: 'row', set_number })),
       ...[1, 2].map((set_number) => expect.objectContaining({ exercise_id: 'bench', set_number })),
@@ -155,7 +112,7 @@ describe('starting a program day changed before it started', () => {
     const created = vi.fn();
     const starting = useAppStore.getState().startWorkout('split-day-1', [...items, items[0]], created);
     await flush();
-    expect(backend.writes).toEqual(['workouts.insert', 'workout_day_plans.insert']);
+    expect(backend.mutations).toEqual(['workouts.insert', 'workout_day_plans.insert']);
     expect(created).not.toHaveBeenCalled();
     release({ data: { ...plan, items }, error: null });
     await starting;
@@ -169,7 +126,7 @@ describe('starting a program day changed before it started', () => {
     answer('workouts', { ...started, created_at: new Date().toISOString(), sets: [{ id: 'saved' }] });
     await useAppStore.getState().startWorkout('split-day-1', items, created);
     expect(created).not.toHaveBeenCalled();
-    expect(backend.writes).toEqual([]);
+    expect(backend.mutations).toEqual([]);
   });
 
   it('leaves no workout behind when the changes cannot be saved', async () => {
@@ -179,8 +136,8 @@ describe('starting a program day changed before it started', () => {
     answer('sets', []);
     answer('workout_day_plans', null, new Error('offline'));
     await expect(useAppStore.getState().startWorkout('split-day-1', items)).rejects.toThrow();
-    expect(backend.writes).toContain('workouts.delete');
-    expect(backend.writes).not.toContain('sets.insert');
+    expect(backend.mutations).toContain('workouts.delete');
+    expect(backend.mutations).not.toContain('sets.insert');
     expect(useAppStore.getState().currentWorkout).toBeNull();
     quiet.mockRestore();
   });
@@ -191,8 +148,8 @@ describe('starting a program day changed before it started', () => {
     answer('split_exercises', [{ exercise_id: 'bench', target_sets: 1 }]);
     answer('sets', []);
     await useAppStore.getState().startWorkout('split-day-1');
-    expect(backend.reads).toContain('split_exercises');
-    expect(backend.writes).toEqual(['workouts.insert', 'sets.insert']);
+    expect(backend.calls).toContain('split_exercises');
+    expect(backend.mutations).toEqual(['workouts.insert', 'sets.insert']);
     expect(useAppStore.getState().currentWorkoutDayPlan).toBeNull();
   });
 });

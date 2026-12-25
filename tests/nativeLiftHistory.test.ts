@@ -3,6 +3,7 @@ import * as dates from 'date-fns';
 import { act, createElement, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { create, type StoreApi } from 'zustand';
 
 import { signalReturns } from './helpers/signalReturns';
@@ -89,12 +90,6 @@ function Probe({ on = true }: { on?: boolean }) {
 async function mount(on = true) {
   root = createRoot(document.createElement('div'));
   await act(async () => { root!.render(createElement(Probe, { on })); });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { resolve, promise };
 }
 
 beforeEach(() => {

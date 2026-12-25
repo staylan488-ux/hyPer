@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import type { Workout, WorkoutSet } from '@/types';
 
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn<typeof fetch>() }));
@@ -25,12 +26,6 @@ const workout: Workout = {
   id: 'workout-1', user_id: 'user-1', split_day_id: null, date: '2026-10-25',
   notes: null, completed: false, sets: [firstSet],
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
-}
 
 function responseFor(init: RequestInit | undefined, id: string): Response {
   return Response.json({
