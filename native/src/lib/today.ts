@@ -4,7 +4,7 @@ import { create } from 'zustand';
 
 import { fetchHistoryMonth, historyDayKey, historyWorkoutTitle, orderHistoryMovements, type HistoryWorkout } from '@/lib/historyMonth';
 import type { PlanSchedule, ScheduleWorkout } from '@/lib/planSchedule';
-import { nextPlannedDay, todayHero, weekSessionTarget, type HeroState } from '@/lib/todayModel';
+import { nextPlannedDay, plannedDaysAfter, todayHero, weekSessionTarget, type HeroState } from '@/lib/todayModel';
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
 import { usePlanSchedule } from '@/hooks/usePlanSchedule';
 import { useScheduleWorkouts } from '@/hooks/useScheduleWorkouts';
@@ -18,7 +18,7 @@ import type { Split, SplitDay } from '@/types';
 import { useAccountDay, useWorkoutsRevision } from './accountData';
 import { loadHistoryMonth, useHistoryStore } from './history';
 import { noteTodayPlan, useLaunchHint } from './launchCache';
-import { heroFromSeed, planBasis, seedHero, type TodaySeed } from './launchSnapshot';
+import { SEED_AHEAD_DAYS, heroFromSeed, planBasis, seedForDay, seedHero, type TodaySeed } from './launchSnapshot';
 
 /** Bumped after the schedule is saved on this device, so screens re-read it. */
 export const useScheduleRevision = create<{ revision: number; bump: () => void }>((set) => ({
@@ -154,8 +154,9 @@ export function resetTodayPlan(): void {
  * today-done, week-sessions reads and noteTodayPlan persistence run once rather
  * than duplicating per screen.
  *
- * A cold start later the same day shows the plan this phone last decided
- * (launchCache's seed) while the reads it rests on land; `seeded` says so.
+ * A cold start, or the app open past midnight, shows the plan this phone last
+ * decided for the day (launchCache's seed) while the reads it rests on land;
+ * `seeded` says so.
  */
 export function useTodayPlan(): TodayPlan {
   const consumerId = useId();
@@ -179,7 +180,7 @@ export function useTodayPlan(): TodayPlan {
   const workoutMode = useAppStore((state) => (isDriver ? state.workoutMode : 'split'));
   const hydratedForUserId = useAppStore((state) => (isDriver ? state.hydratedForUserId : null));
   const workoutLoaded = useAppStore((state) => isDriver && Boolean(userId) && state.workoutLoadedForUserId === userId);
-  const launchSeed = useLaunchHint((state) => (isDriver ? state.seed : null));
+  const keptSeed = useLaunchHint((state) => (isDriver ? state.seed : null));
   const holdPlan = useLaunchHint((state) => (isDriver ? state.holdPlan : false));
   const adaptiveSchedulingEnabled = useAdaptiveSplitScheduling();
   const revision = useScheduleRevision((state) => (isDriver ? state.revision : 0));
@@ -253,8 +254,9 @@ export function useTodayPlan(): TodayPlan {
     ],
   );
 
-  // The plan decided earlier today, while this launch decides it again, and
+  // The plan decided for today earlier, while this launch decides it again, and
   // only from the same schedule and days (a change shows the card's place).
+  const launchSeed = useMemo(() => (keptSeed ? seedForDay(keptSeed, dayKey, activeSplit) : null), [keptSeed, dayKey, activeSplit]);
   const basis = useMemo(
     () => (userId ? planBasis({ activeSplit, schedule, adaptiveSchedulingEnabled }) : ''),
     [userId, activeSplit, schedule, adaptiveSchedulingEnabled],
@@ -290,6 +292,11 @@ export function useTodayPlan(): TodayPlan {
 
   // Kept for the next cold start: only a plan decided from this launch's own reads.
   const stable = userId && storeReady && !currentWorkout && doneConfirmed && !fromSeed ? seedHero(hero) : null;
+  const seedsAhead = stable !== null && aheadKnown && workoutMode !== 'flexible';
+  const ahead = useMemo(
+    () => (seedsAhead ? plannedDaysAfter({ activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey }, SEED_AHEAD_DAYS) : null),
+    [seedsAhead, activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey],
+  );
   const seedJson = stable
     ? JSON.stringify({
       dayKey,
@@ -299,6 +306,7 @@ export function useTodayPlan(): TodayPlan {
       hero: stable,
       next,
       weekDone: week.dates?.length ?? null,
+      ahead,
     } satisfies TodaySeed)
     : null;
   useEffect(() => {

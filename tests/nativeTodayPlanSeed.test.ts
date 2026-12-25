@@ -146,6 +146,32 @@ describe('today’s plan from the phone’s copy', () => {
     expect(latest.upNext).toBeUndefined();
   });
 
+  it('shows a new day’s plan from the sessions planned ahead the day before', async () => {
+    hint.setState({ seed: plannedSeed({ dayKey: '2026-11-03', hero: { kind: 'done', title: 'Push' }, ahead: ['legs', null, 'push'] }) });
+    await render();
+    expect(latest).toMatchObject({ seeded: true, hero: { kind: 'planned', day: ppl.days[1] }, weekDone: 2 });
+    expect(noteTodayPlan).not.toHaveBeenCalled();
+  });
+
+  it('goes on to the new day’s plan at midnight without an empty place between', async () => {
+    readTodayDone.mockResolvedValueOnce({ title: 'Push' });
+    ready();
+    accountDay.setState({ loading: false });
+    reads.setState({ schedule: SCHEDULE });
+    hint.setState({ seed: null });
+    await render();
+    expect(latest.hero).toEqual({ kind: 'done', title: 'Push' });
+    const noted = noteTodayPlan.mock.calls.at(-1)![0];
+    // In order from Push, which nothing recorded here has moved on from.
+    expect(noted.ahead?.slice(0, 2)).toEqual(['push', 'push']);
+    await update(() => {
+      hint.setState({ seed: noted });
+      accountDay.setState({ dayKey: '2026-11-05', refreshedAt: 2 });
+    });
+    // The new day's own reads are still out.
+    expect(latest).toMatchObject({ seeded: true, hero: { kind: 'planned', day: ppl.days[0] } });
+  });
+
   it('gives way to the real plan once the store is ready and the reads land', async () => {
     readTodayDone.mockResolvedValue({ title: 'Push' });
     await render();
@@ -234,8 +260,20 @@ describe('noting today’s plan for the next cold start', () => {
     await update(() => reads.setState({ tick: 1 }));
     expect(noteTodayPlan).toHaveBeenCalledTimes(1);
     expect(noteTodayPlan).toHaveBeenCalledWith({
-      dayKey: DAY, splitId: 'ppl', mode: 'split', basis: BASIS, hero: { kind: 'done', title: 'Push' }, next: null, weekDone: 1,
+      dayKey: DAY, splitId: 'ppl', mode: 'split', basis: BASIS, hero: { kind: 'done', title: 'Push' }, next: null, weekDone: 1, ahead: null,
     });
+  });
+
+  it('says nothing of the days ahead until the finished sessions they rest on have loaded', async () => {
+    readTodayDone.mockResolvedValue({ title: 'Push' });
+    ready();
+    accountDay.setState({ loading: false });
+    reads.setState({ schedule: SCHEDULE, scheduleWorkoutsLoading: true });
+    await render();
+    expect(latest.hero.kind).toBe('done');
+    expect(noteTodayPlan.mock.calls.at(-1)![0].ahead).toBeNull();
+    await update(() => reads.setState({ scheduleWorkoutsLoading: false }));
+    expect(noteTodayPlan.mock.calls.at(-1)![0].ahead).toHaveLength(launchSnapshot.SEED_AHEAD_DAYS);
   });
 
   it('does not note a plan when the done read failed', async () => {

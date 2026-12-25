@@ -142,18 +142,34 @@ type NextPlannedInput = {
   dayKey: string;
 };
 
+/** How far ahead the next session is looked for. */
+export const NEXT_SESSION_DAYS = 14;
+
+/** A coming session as its cards name it, `offset` days after a day: "Tomorrow · Lower", "Fri · Upper". */
+export const nextSessionLabel = (date: Date, offset: number, day: SplitDay) =>
+  `${offset === 1 ? 'Tomorrow' : format(date, 'EEE')} · ${day.day_name}`;
+
 /** The first session planned after dayKey by the schedule rules, with its label ("Tomorrow · Lower"). */
 export function nextPlannedDay(input: NextPlannedInput): { day: SplitDay; label: string } | null {
   const { activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey } = input;
   if (!activeSplit || !schedule) return null;
   const base = parseISO(dayKey);
   const plannedOn = createScheduleResolver(activeSplit.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled);
-  for (let offset = 1; offset <= 14; offset += 1) {
+  for (let offset = 1; offset <= NEXT_SESSION_DAYS; offset += 1) {
     const date = addDays(base, offset);
     const day = plannedOn(date);
-    if (day) return { day, label: `${offset === 1 ? 'Tomorrow' : format(date, 'EEE')} · ${day.day_name}` };
+    if (day) return { day, label: nextSessionLabel(date, offset, day) };
   }
   return null;
+}
+
+/** The session planned for each of the `count` days after dayKey by the schedule rules, as its day's id; null on a rest day. */
+export function plannedDaysAfter(input: NextPlannedInput, count: number): (string | null)[] | null {
+  const { activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, dayKey } = input;
+  if (!activeSplit || !schedule) return null;
+  const base = parseISO(dayKey);
+  const plannedOn = createScheduleResolver(activeSplit.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled);
+  return Array.from({ length: count }, (_, index) => plannedOn(addDays(base, index + 1))?.id ?? null);
 }
 
 /** On a rest day, the next planned session by the same schedule rules, as "Tomorrow · Lower". */

@@ -1,11 +1,11 @@
 // The rules a saved part of the launch copy (launchCache.ts) must pass before a
 // cold start may draw it. Pure: no React Native, no stores.
-import { format } from 'date-fns';
+import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
 
 import { sumMacros, type MacroTotals } from '@/lib/nutritionMacros';
 import type { NutritionProfile } from '@/lib/nutritionProfile';
 import type { PlanSchedule } from '@/lib/planSchedule';
-import type { HeroState } from '@/lib/todayModel';
+import { NEXT_SESSION_DAYS, nextSessionLabel, type HeroState } from '@/lib/todayModel';
 import { todayKey } from '@/lib/todayRefresh';
 import { trainingWeekRange } from '@/lib/weeklyVolume';
 import { canResumeWorkout } from '@/lib/workoutSessions';
@@ -57,7 +57,12 @@ export type TodaySeed = {
   hero: SeedHero;
   next: string | null;
   weekDone: number | null;
+  /** The program day planned for each day after dayKey (null: rest), once the sessions they rest on are known. */
+  ahead?: (string | null)[] | null;
 };
+/** Days a seed also answers for, and the days after them that name each one's next session. */
+export const SEED_LATER_DAYS = 14;
+export const SEED_AHEAD_DAYS = SEED_LATER_DAYS + NEXT_SESSION_DAYS;
 export type LiveMark = { id: string; created_at: string | null; date: string };
 export type TrainingBody = { workout: LiveMark | null; today: TodaySeed | null };
 export type LaunchRestore = {
@@ -162,7 +167,9 @@ function isSeed(value: unknown): value is TodaySeed {
     && typeof value.basis === 'string'
     && isSeedHero(value.hero)
     && (value.next === null || typeof value.next === 'string')
-    && (value.weekDone === null || finite(value.weekDone));
+    && (value.weekDone === null || finite(value.weekDone))
+    && (value.ahead === undefined || value.ahead === null
+      || (Array.isArray(value.ahead) && value.ahead.every((day) => day === null || typeof day === 'string')));
 }
 
 function trainingOf(body: unknown): TrainingBody | null {
@@ -217,7 +224,7 @@ export function planLaunchRestore(copies: Partial<Record<Part, Envelope>>, userI
     profile,
     fuel,
     holdPlan: Boolean(program) && (!training || live),
-    seed: program && training && training.workout === null && training.today?.dayKey === key ? training.today : null,
+    seed: program && training?.today && training.workout === null ? seedForDay(training.today, key, program.activeSplit) : null,
   };
 }
 
@@ -272,6 +279,34 @@ export function planBasis(input: { activeSplit: Split | null; schedule: PlanSche
       : null,
     adaptiveSchedulingEnabled,
   ]);
+}
+
+/**
+ * The seed as it stands on dayKey. On a later day than it was decided for, the
+ * session planned for that day when it was, by the same rules: nothing else was
+ * trained on this phone since, or the seed would be newer. A session trained or
+ * a program changed elsewhere shows once this launch's reads land, as on the
+ * day itself. Null when the seed can't say.
+ */
+export function seedForDay(seed: TodaySeed, dayKey: string, activeSplit: Split | null): TodaySeed | null {
+  if (seed.dayKey === dayKey) return seed;
+  const day = parseISO(dayKey);
+  const later = differenceInCalendarDays(day, parseISO(seed.dayKey));
+  if (!(later > 0)) return null;
+  const sameWeek = trainingWeekRange(day).weekStart === trainingWeekRange(parseISO(seed.dayKey)).weekStart;
+  const on = (hero: SeedHero, next: string | null = null): TodaySeed => ({
+    ...seed, dayKey, hero, next, weekDone: sameWeek ? seed.weekDone : 0, ahead: seed.ahead?.slice(later) ?? null,
+  });
+  if (seed.mode === 'flexible') return on({ kind: 'flexible' });
+  // Without a program or a schedule every day is the same.
+  if (seed.hero.kind === 'first-run' || seed.hero.kind === 'no-schedule') return on(seed.hero);
+  const planned = later <= SEED_LATER_DAYS ? seed.ahead?.[later - 1] : undefined;
+  if (planned === undefined) return null;
+  if (planned !== null) return on({ kind: 'planned', dayId: planned });
+  const offset = (seed.ahead ?? []).slice(later, later + NEXT_SESSION_DAYS).findIndex((id) => id !== null) + 1;
+  const nextId = offset > 0 ? seed.ahead?.[later + offset - 1] : null;
+  const nextDay = activeSplit?.days.find((candidate) => candidate.id === nextId);
+  return on({ kind: 'rest' }, nextDay ? nextSessionLabel(addDays(day, offset), offset, nextDay) : null);
 }
 
 /** The kept hero, only for the same day, program, mode and basis, with the planned day taken from the live program. */
