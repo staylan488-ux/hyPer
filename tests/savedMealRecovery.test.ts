@@ -37,6 +37,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: { from: () => {
     in: (key: string, values: unknown[]) => { filters.push((row) => values.includes(row[key])); return chain; },
     order: () => chain,
     limit: () => chain,
+    retry: () => chain,
     maybeSingle: async () => { const result = await run(); return { ...result, data: result.data?.[0] ?? null }; },
     single: async () => chain.maybeSingle(),
     then: (resolve: (value: unknown) => unknown) => run().then(resolve),
@@ -73,13 +74,13 @@ describe('saved-meal barcode recovery through the real insert and scan paths', (
     const result = await replaceSavedMeal('user-a', 'old', values(calories));
     expect(result.id).not.toBeNull();
     const { findSavedFoodByBarcode } = await import('@/lib/savedBarcodeFoods');
-    expect(await findSavedFoodByBarcode(barcode)).toMatchObject({ id: result.id, calories, serving_size: 250, serving_unit: 'g' });
+    expect(await findSavedFoodByBarcode(barcode, 'user-a')).toMatchObject({ id: result.id, calories, serving_size: 250, serving_unit: 'g' });
     // Existing logs can still reference both immutable nutrition snapshots.
     expect(db.rows.find((row) => row.id === 'old')).toMatchObject({ calories: 100, source: 'manual_entry' });
     expect(db.rows.find((row) => row.calories === 200)).toMatchObject({ calories: 200, source: 'manual_entry', external_id: null });
     expect(db.rows.filter((row) => row.source === 'saved_meal')).toHaveLength(1);
     const laterEdit = await replaceSavedMeal('user-a', result.id!, values(400));
-    expect(await findSavedFoodByBarcode(barcode)).toMatchObject({ id: laterEdit.id, calories: 400 });
+    expect(await findSavedFoodByBarcode(barcode, 'user-a')).toMatchObject({ id: laterEdit.id, calories: 400 });
   });
 
   it('leaves the food untouched if durable recovery cannot be stored', async () => {
@@ -99,7 +100,7 @@ describe('saved-meal barcode recovery through the real insert and scan paths', (
     db.failRead = false;
     const result = await replaceSavedMeal('user-a', 'old', values(300));
     const { findSavedFoodByBarcode } = await import('@/lib/savedBarcodeFoods');
-    expect(await findSavedFoodByBarcode(barcode)).toMatchObject({ id: result.id, calories: 300 });
+    expect(await findSavedFoodByBarcode(barcode, 'user-a')).toMatchObject({ id: result.id, calories: 300 });
   });
 
   it('recovers a released barcode after relaunch, even if no replacement was inserted', async () => {
@@ -110,6 +111,6 @@ describe('saved-meal barcode recovery through the real insert and scan paths', (
     const second = await import('@/lib/savedMeals');
     const result = await second.replaceSavedMeal('user-a', 'old', values(300));
     const { findSavedFoodByBarcode } = await import('@/lib/savedBarcodeFoods');
-    expect(await findSavedFoodByBarcode(barcode)).toMatchObject({ id: result.id, calories: 300 });
+    expect(await findSavedFoodByBarcode(barcode, 'user-a')).toMatchObject({ id: result.id, calories: 300 });
   });
 });

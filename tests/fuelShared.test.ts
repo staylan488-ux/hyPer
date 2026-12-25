@@ -26,6 +26,7 @@ vi.mock('@/lib/usdaClient', () => ({
   searchUsdaFoodsSecure: vi.fn(async () => []),
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
+vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'u1' }));
 
 import { lookupBarcode } from '@/lib/barcodeLookup';
 import { amountError, amountForUnit, formatMacroInput, servingsForAmount } from '@/lib/foodUnits';
