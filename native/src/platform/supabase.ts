@@ -12,6 +12,7 @@ import { pauseAuth, resumeAuth } from '@/lib/authResume';
 import { createSecureAuthStorage } from '@/lib/nativeSecureStorage';
 import { watchSignal } from '@/lib/signal';
 import { createTimedFetch } from '@/lib/timedFetch';
+import { withTimeout } from '@/lib/withTimeout';
 
 import { hyperKeychain } from '../../modules/hyper-keychain';
 import { isPreviewActive } from './previewFlag';
@@ -66,7 +67,18 @@ async function serverAnswers(): Promise<boolean> {
   }
 }
 
-if (!preview) watchSignal(serverAnswers);
+/**
+ * Whether requests work again. A sign-in that ran out with no signal is
+ * renewed first, as before any request: until it is, requests go out without
+ * the account, and the server answers those with nothing instead of an error.
+ */
+async function requestsWork(): Promise<boolean> {
+  if (!await serverAnswers()) return false;
+  const { error } = await withTimeout(supabase.auth.getSession(), CHECK_TIMEOUT_MS, 'The sign-in was not renewed');
+  return !error;
+}
+
+if (!preview) watchSignal(requestsWork);
 
 // Refresh the session when the app becomes active and pause the refresh timer
 // when it leaves, from React Native's AppState. Both steps are bounded and

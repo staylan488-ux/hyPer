@@ -455,22 +455,25 @@ describe('the app closed before a set was saved', () => {
     expect(phone.size).toBe(0);
   });
 
-  it('brings back one that failed as not saved, and leaves saving it to the person', async () => {
+  it('saves one that had failed too, and is back to not saved if it fails again', async () => {
     server.state.fault = () => 'refuse';
     const save = outcome(app().logSet('a', 185, 8));
     await pass(5_000);
     expect(await save).toBe('failed');
     closeApp();
-    server.state.fault = () => null;
+    server.state.fault = (op) => (op.startsWith('update') ? 'refuse' : null);
     await openApp();
-    await pass(1_000);
+    expect(shown()).toMatchObject({ weight: 185, completed: true });
+    await pass(5_000);
     expect(shown().completed).toBe(false);
     expect(app().unsavedSets.a).toMatchObject({ weight: 185, reps: 8, completed_at: START.toISOString(), failed: true });
-    expect(server.state.writes).toEqual([]);
-    const retry = outcome(app().logSet('a', 185, 8));
+    expect(kept()).toEqual(['a']);
+    closeApp();
+    server.state.fault = () => null;
+    await openApp();
     await pass(200);
-    expect(await retry).toBe('saved');
-    expect(stored().completed_at).toBe(START.toISOString());
+    expect(app().unsavedSets.a).toBeUndefined();
+    expect(stored()).toMatchObject({ weight: 185, reps: 8, completed: true, completed_at: START.toISOString() });
     expect(phone.size).toBe(0);
   });
 
@@ -512,10 +515,10 @@ describe('the app closed before a set was saved', () => {
     expect(server.state.writes).toEqual([]);
   });
 
-  it('never loses a logged set without saying so, whenever the app is closed', async () => {
+  it('saves every logged set once the app is opened again, whenever it was closed', async () => {
     let seed = 7;
     const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
-    const seen = { closed: 0, inFlight: 0, lost: 0, wrong: 0, told: 0 };
+    const seen = { closed: 0, inFlight: 0, failed: 0, lost: 0, wrong: 0 };
     for (let round = 0; round < 150; round += 1) {
       freshWorkout();
       phone.clear();
@@ -530,6 +533,7 @@ describe('the app closed before a set was saved', () => {
       }
       seen.closed += 1;
       if (hasPendingSetSaves('workout-1')) seen.inFlight += 1;
+      seen.failed += Object.values(app().unsavedSets).filter((set) => set?.failed).length;
       closeApp();
       server.state.fault = () => null;
       server.state.travel = () => 30;
@@ -537,14 +541,13 @@ describe('the app closed before a set was saved', () => {
       await pass(1_000);
       for (const [id, weight] of tapped) {
         const row = stored(id);
-        const told = app().unsavedSets[id];
-        if (row.completed) { if (row.weight !== weight || shown(id).weight !== weight) seen.wrong += 1; } else if (told?.failed && told.weight === weight) seen.told += 1;
-        else seen.lost += 1;
+        if (!row.completed) seen.lost += 1;
+        else if (row.weight !== weight || shown(id).weight !== weight) seen.wrong += 1;
       }
     }
     expect(seen).toMatchObject({ closed: 150, lost: 0, wrong: 0 });
     // It only proves something if the app was often closed mid-save, and some saves had failed.
     expect(seen.inFlight).toBeGreaterThan(50);
-    expect(seen.told).toBeGreaterThan(5);
+    expect(seen.failed).toBeGreaterThan(5);
   });
 });

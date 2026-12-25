@@ -54,9 +54,14 @@ function pathOf(input: RequestInfo | URL): string {
   }
 }
 
-function isRead(input: RequestInfo | URL, init: RequestInit | undefined): boolean {
-  const method = init?.method ?? (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET');
-  return /^(get|head)$/i.test(method);
+// postgrest-js sends a refused read again, up to three times, and numbers each.
+const LAST_RETRY = 3;
+
+/** Whether a read that just ended without an answer is not sent again: refused for the last time, or given up on. */
+function isFailedRead(input: RequestInfo | URL, init: RequestInit | undefined, gaveUp: boolean): boolean {
+  const request = typeof Request !== 'undefined' && input instanceof Request ? input : undefined;
+  if (!pathOf(input).startsWith('/rest/v1/') || !/^(get|head)$/i.test(init?.method ?? request?.method ?? 'GET')) return false;
+  return gaveUp || Number(new Headers(init?.headers ?? request?.headers).get('X-Retry-Count')) >= LAST_RETRY;
 }
 
 /**
@@ -136,7 +141,9 @@ async function sendWithDeadline(send: typeof fetch, input: RequestInfo | URL, in
     return response;
   } catch (error) {
     const gaveUp = controller.signal.aborted;
-    if (!gaveUp || Date.now() - sentAt >= GAVE_UP_AFTER_MS) noAnswer(isRead(input, init), gaveUp);
+    if (!gaveUp || Date.now() - sentAt >= GAVE_UP_AFTER_MS) {
+      noAnswer({ failedRead: isFailedRead(input, init, gaveUp), timedOut: gaveUp });
+    }
     throw error;
   } finally {
     clearTimeout(timer);

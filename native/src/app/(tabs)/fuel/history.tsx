@@ -199,7 +199,8 @@ export default function FuelHistoryScreen() {
     setRefreshing(true);
     return readAgain();
   };
-  useRetryWhenBack(failed, readAgain);
+  // Not over a read that is out already, such as earlier weeks.
+  useRetryWhenBack(failed && !busy, readAgain);
 
   const failure = days ? 'Couldn’t refresh your history. Pull down to try again.' : 'Couldn’t load your history. Pull down to try again.';
   useAnnounce(failed && !busy ? failure : null);

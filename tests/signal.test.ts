@@ -9,12 +9,12 @@ vi.mock('@/lib/appVisibility', () => ({
   },
 }));
 
-import { answered, CHECK_AFTER_MOST_MS, CHECK_AFTER_MS, noAnswer, onSignalBack, UNSTEADY_MS, watchSignal } from '@/lib/signal';
+import { answered, CHECK_AFTER_MS, CHECK_AFTER_UNANSWERED_MS, noAnswer, onSignalBack, REFUSED_AGAIN, TIMED_OUT_AGAIN, watchSignal } from '@/lib/signal';
 
 // Nothing tells the app that the signal is back, so src/lib/signal asks.
 
 let signal: boolean;
-const check = vi.fn(async () => signal);
+const check = vi.fn<() => Promise<boolean>>();
 const back = vi.fn();
 let stop: () => void;
 let forget: () => void;
@@ -24,8 +24,12 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
   signal = false;
   app.visible = true;
-  check.mockClear();
-  back.mockClear();
+  // With no signal iOS refuses the check at once.
+  check.mockReset().mockImplementation(async () => {
+    if (!signal) throw new TypeError('Network request failed');
+    return true;
+  });
+  back.mockReset();
   stop = watchSignal(check);
   forget = onSignalBack(back);
 });
@@ -44,7 +48,7 @@ describe('noticing the signal is back', () => {
   });
 
   it('asks every couple of seconds once a request got no answer, until one comes, and says so once', async () => {
-    noAnswer(false, false);
+    noAnswer();
     await wait(60_000);
     expect(check).toHaveBeenCalledTimes(60_000 / CHECK_AFTER_MS);
     expect(back).not.toHaveBeenCalled();
@@ -57,30 +61,39 @@ describe('noticing the signal is back', () => {
     expect(back).toHaveBeenCalledTimes(1);
   });
 
-  it('counts a check that throws as no answer', async () => {
-    check.mockRejectedValueOnce(new Error('refused'));
-    noAnswer(false, false);
-    signal = true;
-    await wait(CHECK_AFTER_MS);
-    expect(back).not.toHaveBeenCalled();
-    await wait(CHECK_AFTER_MS);
-    expect(back).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not wait for the next check when another request is answered', async () => {
-    noAnswer(false, false);
+  it('asks at once when another request is answered, and takes only its own check for the signal', async () => {
+    noAnswer();
     await wait(CHECK_AFTER_MS + 500);
-    expect(back).not.toHaveBeenCalled();
     answered();
+    await wait(0);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(back).not.toHaveBeenCalled();
+    signal = true;
+    answered();
+    await wait(0);
     expect(back).toHaveBeenCalledTimes(1);
     await wait(60_000);
-    expect(check).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledTimes(3);
+  });
+
+  it.each<[string, () => Promise<boolean>]>([
+    ['the network takes its checks and never answers', () => new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('timed out')), 5_000); })],
+    ['the server answers and requests do not work yet', async () => false],
+  ])('asks less often while %s', async (_name, how) => {
+    check.mockImplementation(how);
+    noAnswer();
+    await wait(3_600_000);
+    expect(check.mock.calls.length).toBeLessThan(3_600_000 / CHECK_AFTER_UNANSWERED_MS + 5);
+    expect(back).not.toHaveBeenCalled();
+    check.mockImplementation(async () => true);
+    await wait(5_000 + CHECK_AFTER_UNANSWERED_MS);
+    expect(back).toHaveBeenCalledTimes(1);
   });
 
   it('has one check out at a time, however long it takes', async () => {
     let answer!: (answered: boolean) => void;
     check.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
-    noAnswer(false, false);
+    noAnswer();
     await wait(CHECK_AFTER_MS);
     for (const listener of app.back) listener();
     await wait(30_000);
@@ -91,7 +104,7 @@ describe('noticing the signal is back', () => {
   });
 
   it('asks nothing while the app is away, and at once on the return', async () => {
-    noAnswer(false, false);
+    noAnswer();
     app.visible = false;
     signal = true;
     await wait(3_600_000);
@@ -106,29 +119,42 @@ describe('noticing the signal is back', () => {
     signal = true;
     const waits: number[] = [];
     for (let round = 0; round < 7; round += 1) {
-      noAnswer(false, false);
+      noAnswer();
       const from = Date.now(), before = back.mock.calls.length;
       while (back.mock.calls.length === before) await wait(500);
       waits.push(Date.now() - from);
       await wait(1_000);
     }
     expect(waits).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]);
-    expect(waits.at(-1)).toBe(CHECK_AFTER_MOST_MS);
+    expect(waits.at(-1)).toBe(REFUSED_AGAIN.most);
     // Another request being answered does not cut that wait short.
-    noAnswer(false, false);
+    noAnswer();
     const before = back.mock.calls.length;
     await wait(CHECK_AFTER_MS);
     answered();
+    await wait(0);
     expect(back).toHaveBeenCalledTimes(before);
-    await wait(CHECK_AFTER_MOST_MS + UNSTEADY_MS);
-    noAnswer(false, false);
+    await wait(REFUSED_AGAIN.most + REFUSED_AGAIN.within);
+    noAnswer();
     await wait(CHECK_AFTER_MS);
     expect(back).toHaveBeenCalledTimes(before + 2);
   });
 
+  it('leaves a link too slow for what it asks again more and more alone', async () => {
+    signal = true;
+    // Everything asked for again runs out of time.
+    back.mockImplementation(() => { setTimeout(() => noAnswer({ failedRead: true, timedOut: true }), 30_000); });
+    noAnswer({ failedRead: true, timedOut: true });
+    await wait(3_600_000);
+    expect(back.mock.calls.length).toBeLessThanOrEqual(17);
+    back.mockReset();
+    await wait(30_000 + TIMED_OUT_AGAIN.most);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   it('asks nothing when it is off', async () => {
     stop();
-    noAnswer(true, true);
+    noAnswer({ failedRead: true });
     await wait(60_000);
     expect(check).not.toHaveBeenCalled();
   });
@@ -137,34 +163,19 @@ describe('noticing the signal is back', () => {
 describe('whether something failed to load meanwhile', () => {
   const lost = () => (back.mock.lastCall as [{ reads: boolean }])[0].reads;
 
-  it('is no after a gap short enough for a read to be sent again within it', async () => {
-    noAnswer(true, false);
-    signal = true;
-    await wait(CHECK_AFTER_MS);
-    expect(lost()).toBe(false);
-  });
-
-  it('is yes once reads were still refused after five seconds', async () => {
-    noAnswer(true, false);
-    await wait(7_000);
-    noAnswer(true, false);
-    signal = true;
-    await wait(CHECK_AFTER_MS);
-    expect(lost()).toBe(true);
-  });
-
-  it('is yes at once for a read given up on, which is never sent again', async () => {
-    noAnswer(true, true);
+  it('is yes once a read failed for good, however soon', async () => {
+    noAnswer();
+    noAnswer({ failedRead: true });
     signal = true;
     await wait(CHECK_AFTER_MS);
     expect(lost()).toBe(true);
   });
 
   it('is no when only a save failed, and is forgotten once told', async () => {
-    noAnswer(true, true);
+    noAnswer({ failedRead: true });
     signal = true;
     await wait(CHECK_AFTER_MS);
-    noAnswer(false, true);
+    noAnswer({ timedOut: true });
     await wait(60_000);
     expect(back).toHaveBeenCalledTimes(2);
     expect(lost()).toBe(false);

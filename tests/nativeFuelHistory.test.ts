@@ -234,6 +234,22 @@ describe("Fuel's history", () => {
     expect(failed.container.textContent).toContain('Couldn’t load your history. Pull down to try again.');
   });
 
+  it('leaves earlier weeks that are on their way when the signal is back', async () => {
+    const first: Read = { weeklyNutrition: daysBefore(82, (ago) => (ago <= 3 ? 2600 : 0)), loading: false, error: null };
+    const history = await openHistory([first, null], '2025-01-01');
+    await history.press('Show earlier weeks');
+    expect(history.container.textContent).toContain('Couldn’t refresh');
+    const shown = history.rows().length;
+    let answer!: (read: Read) => void;
+    history.fetchWeeklyNutrition.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await history.press('Show earlier weeks');
+    await signalReturns();
+    expect(history.fetchWeeklyNutrition).toHaveBeenCalledTimes(3);
+    await act(async () => answer({ weeklyNutrition: daysEnding('2026-08-23', 84, () => 2000), loading: false, error: null }));
+    expect(history.rows().length).toBeGreaterThan(shown);
+    expect(history.container.textContent).not.toContain('Couldn’t');
+  });
+
   it('loads by itself once the signal is back, without the spinner of a pull', async () => {
     const history = await openHistory([null]);
     expect(history.rows()).toEqual([]);

@@ -5,10 +5,9 @@ import { useAppStore } from '@/stores/appStore';
 import { isSetSaving } from '@/stores/workoutSlice';
 
 /**
- * Picks up the sets that were not saved when the app was last closed. One
- * whose save was still on its way is saved now; one the person was told about
- * is "Not saved" again, with its numbers and Retry. A set the server has
- * logged stays as it is there.
+ * Picks up the sets that were not saved when the app was last closed, and
+ * saves them now, as they were logged: the workout was just read, so there is
+ * a signal. A set the server has logged stays as it is there.
  */
 export function resumeKeptSets() {
   const { currentWorkout, unsavedSets, logSet } = useAppStore.getState();
@@ -27,9 +26,9 @@ export function resumeKeptSets() {
   useAppStore.setState({
     unsavedSets: { ...unsavedSets, ...Object.fromEntries(open.map(([setId, set]) => [setId, { ...set, completed: true, failed: true }])) },
   });
-  for (const [setId, { weight, reps, rpe, failed }] of open) {
+  for (const [setId, { weight, reps, rpe }] of open) {
     // If it fails again it is "Not saved" with Retry, as any other.
-    if (!failed) void logSet(setId, weight, reps, rpe ?? undefined).catch(() => {});
+    void logSet(setId, weight, reps, rpe ?? undefined).catch(() => {});
   }
 }
 

@@ -11,7 +11,7 @@ import { loadHistoryMonth, useHistoryStore } from './history';
 import { saveTargetEdits } from './targetEdits';
 import { refreshTodayPlan } from './today';
 import { loadWeekCheckIn, useWeekCheckInStore } from './weekCheckIn';
-import { loadAgentGrants, loadTargets, loadWeights, loadYouMeals, useAgentGrantsStore, useTargetsStore, useWeightStore, useYouMealsStore } from './you';
+import { loadAgentActions, loadAgentGrants, loadTargets, loadWeights, loadYouMeals, useAgentActionsStore, useAgentGrantsStore, useTargetsStore, useWeightStore, useYouMealsStore } from './you';
 
 /**
  * Asks again for what could not load without a signal. The account load (the
@@ -29,6 +29,7 @@ async function askAgain({ reads }: { reads: boolean }) {
   if (useTargetsStore.getState().status === 'error') void loadTargets();
   if (useWeekCheckInStore.getState().failed) void loadWeekCheckIn(todayKey(new Date()));
   if (useAgentGrantsStore.getState().failed) void loadAgentGrants();
+  if (useAgentActionsStore.getState().failed) void loadAgentActions();
   if (!reads) return;
   refreshTodayPlan();
   void useAppStore.getState().fetchFlexTemplates({ force: true });

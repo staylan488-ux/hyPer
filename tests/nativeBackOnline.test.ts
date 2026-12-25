@@ -19,11 +19,12 @@ const checkIn = create(() => ({ failed: false }));
 const weights = create(() => ({ failed: false, allFailed: false }));
 const meals = create(() => ({ failed: false }));
 const grants = create(() => ({ failed: false }));
+const actions = create(() => ({ failed: false }));
 const targets = create(() => ({ status: 'ready' }));
 const again = {
   account: vi.fn(async () => {}), relearn: vi.fn(), plan: vi.fn(), quickStarts: vi.fn(async () => {}), edits: vi.fn(async () => true),
   month: vi.fn(async () => {}), week: vi.fn(async () => {}), weights: vi.fn(async () => {}), meals: vi.fn(async () => {}),
-  targets: vi.fn(async () => true), grants: vi.fn(async () => {}),
+  targets: vi.fn(async () => true), grants: vi.fn(async () => {}), actions: vi.fn(async () => {}),
 };
 const asked = () => Object.entries(again).filter(([, call]) => call.mock.calls.length > 0).map(([name]) => name).sort();
 const back = async (reads: boolean) => {
@@ -36,7 +37,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   auth.setState({ user: { id: 'user-1' } });
   fuel.setState({ status: 'ready' });
-  for (const store of [history, checkIn, meals, grants]) store.setState({ failed: false });
+  for (const store of [history, checkIn, meals, grants, actions]) store.setState({ failed: false });
   weights.setState({ failed: false, allFailed: false });
   targets.setState({ status: 'ready' });
   const { useReloadWhenBack } = loadNativeModule<{ useReloadWhenBack: () => void }>('lib/backOnline.ts', {
@@ -51,7 +52,7 @@ beforeEach(async () => {
     './today': { refreshTodayPlan: again.plan },
     './weekCheckIn': { loadWeekCheckIn: again.week, useWeekCheckInStore: checkIn },
     './you': {
-      loadAgentGrants: again.grants, loadTargets: again.targets, loadWeights: again.weights, loadYouMeals: again.meals,
+      loadAgentActions: again.actions, useAgentActionsStore: actions, loadAgentGrants: again.grants, loadTargets: again.targets, loadWeights: again.weights, loadYouMeals: again.meals,
       useAgentGrantsStore: grants, useTargetsStore: targets, useWeightStore: weights, useYouMealsStore: meals,
     },
   });
@@ -84,6 +85,7 @@ describe('the signal is back', () => {
     ['targets', () => targets.setState({ status: 'error' })],
     ['week', () => checkIn.setState({ failed: true })],
     ['grants', () => grants.setState({ failed: true })],
+    ['actions', () => actions.setState({ failed: true })],
   ])('loads %s again when it says it failed', async (name, fail) => {
     fail();
     await back(false);

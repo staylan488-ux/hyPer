@@ -20,6 +20,7 @@ import { isBarbellMovement, offersWarmup } from '@/lib/warmupPlates';
 import { hasPendingSetSaves } from '@/lib/workoutFinish';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
+import type { UnsavedSet } from '@/stores/workoutSlice';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { Chip } from '~/components/Chip';
@@ -73,13 +74,13 @@ type Current = NonNullable<SessionModel['current']>;
 type Movement = SessionModel['movements'][number];
 type Draft = SetDraft;
 type SetDrafts = Record<string, Draft | undefined>;
-/** Whether something came after a set was done: another set, or a rest the person started. */
+/** Whether something came after a set was done: another set, or a rest the person started, over or not. */
 function isOvertaken(setId: string): boolean {
-  const rest = useRestStore.getState().session;
+  const { session: rest, lastStartedAt } = useRestStore.getState();
   const sets = useAppStore.getState().currentWorkout?.sets ?? [];
   const doneAt = Date.parse(sets.find((set) => set.id === setId)?.completed_at ?? '');
   return sets.some((set) => set.id !== setId && set.completed && Date.parse(set.completed_at ?? '') > doneAt)
-    || (rest !== null && Date.parse(rest.startedAt) > doneAt);
+    || [rest?.startedAt, lastStartedAt].some((startedAt) => Date.parse(startedAt ?? '') > doneAt);
 }
 
 const draftKey = (set: Current['set']) => `${set.exercise_id}:${set.id}`;
@@ -91,7 +92,16 @@ type SetCardHandle = {
   bump: (field: 'weight' | 'reps', delta: number) => void;
   focusReps: () => void;
   magicLog: () => void;
+  /** Saves the set by itself if it failed and is still as it was logged. Whether it did. */
+  resend: () => boolean;
 };
+
+/** Whether a set's fields still hold the numbers it was logged with. */
+function isAsLogged(draft: Draft | undefined, logged: Pick<UnsavedSet, 'weight' | 'reps' | 'rpe'>, bodyweight: boolean): boolean {
+  if (!draft) return true;
+  const { weight, reps } = setNumbers(draft.weight, draft.reps, bodyweight);
+  return weight === logged.weight && reps !== null && Math.round(reps) === logged.reps && draft.rpe === logged.rpe;
+}
 
 /** Sets, note and swap for one movement. */
 function openMovement(exerciseId: string) {
@@ -239,6 +249,14 @@ function LiveWorkout({ session }: { session: SessionModel }) {
     const timer = setTimeout(() => releaseLogged(held.current.set.id), HOLD_LOGGED_MS);
     return () => clearTimeout(timer);
   }, [held, releaseLogged]);
+  // A set that saved by itself gave no warning, and what follows it has its
+  // buttons where Retry was: a tap already on its way must not reach them.
+  const [settling, setSettling] = useState(false);
+  useEffect(() => {
+    if (!settling || held) return;
+    const timer = setTimeout(() => setSettling(false), DOUBLE_TAP_MS);
+    return () => clearTimeout(timer);
+  }, [settling, held]);
   // The week around this workout, kept ready for the Add list.
   useWeekFitLookup(session);
   const focus = useFocusStore((state) => state.focus);
@@ -357,7 +375,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   // Magic Tap (a two-finger double tap) logs the set that's ready, exactly
   // as Log set does, and otherwise says why it can't.
   const magicLog = () => {
-    if (closing) return;
+    if (closing || (settling && !held)) return;
     if (rest) {
       haptics.tap();
       toggleRest();
@@ -498,28 +516,21 @@ function LiveWorkout({ session }: { session: SessionModel }) {
     });
   });
   // With the signal back they go up by themselves, as they were logged. One
-  // whose numbers are being changed, or were, waits for its own Retry.
-  useRetryWhenBack(!closing && loggedUnsaved.some(({ failed }) => failed), () => loggedUnsaved.forEach(({ set, failed, name }) => {
-    if (!failed || (editing && set.id === onCard?.set.id)) return;
-    const key = draftKey(set);
-    const { weight, reps, rpe, completed_at: doneAt } = unsaved[set.id]!;
-    if (weight === null || reps === null || !doneAt) return;
-    const typed = drafts.getState()[key];
-    if (typed) {
-      const now = setNumbers(typed.weight, typed.reps, isBodyweight(set.exercise));
-      if (now.weight !== weight || now.reps === null || Math.round(now.reps) !== reps || typed.rpe !== rpe) return;
-    }
-    void succeeds(() => logSet(set.id, weight, reps, rpe ?? undefined)).then((saved) => {
-      const latest = useAppStore.getState().currentWorkout;
-      if (!saved || latest?.id !== workoutId) return;
-      drafts.setState({ [key]: undefined });
-      announce(`${name} saved`);
-      // What is left of its rest, from when it was done.
-      if (!editing && afterLoggedSet(session, set, latest.sets).rest && !isOvertaken(set.id)) {
-        startRest(set.exercise_id, adaptive ? set.id : undefined, new Date(doneAt));
-      }
+  // whose numbers were changed since waits for its own Retry.
+  useRetryWhenBack(!closing && loggedUnsaved.some(({ failed }) => failed), () => {
+    // The set that is up may be about to be tapped: its page is held for it.
+    if (setCardRef.current?.resend()) setSettling(true);
+    notSaved.forEach(({ set, name }) => {
+      const key = draftKey(set);
+      const { weight, reps, rpe } = unsaved[set.id]!;
+      if (weight === null || reps === null || !isAsLogged(drafts.getState()[key], unsaved[set.id]!, isBodyweight(set.exercise))) return;
+      void succeeds(() => logSet(set.id, weight, reps, rpe ?? undefined)).then((saved) => {
+        if (!saved) return;
+        drafts.setState({ [key]: undefined });
+        announce(`${name} saved`);
+      });
     });
-  }));
+  });
   const saveNotice = (
     // On the set page, the last set's own line says it is still saving.
     <SetSaveNotice saving={slow && !(adaptive && onCard) ? slow.name : null} failed={notSaved.map(({ name }) => name)} retry={retrySaves} />
@@ -588,7 +599,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
     return (
       <>
         <Stack.Screen options={{ title: dayName, headerShown: false }} />
-        <View style={{ flex: 1 }} pointerEvents={closing || held ? 'none' : 'auto'} accessibilityElementsHidden={closing}>
+        <View style={{ flex: 1 }} pointerEvents={closing || held || settling ? 'none' : 'auto'} accessibilityElementsHidden={closing}>
           <WorkoutStage
             session={shown.session}
             list={list}
@@ -912,13 +923,16 @@ function CurrentSetCard({
   // Why the set can't log yet (a superset's turn), as it appears.
   useAnnounce(failed ? null : blocked);
 
-  const log = async () => {
+  /** Logs the set at a tap, or by itself with the time it was `done`. */
+  const log = async (done?: Date) => {
     const tap = new Date();
     const tappedAt = tap.getTime();
     if (weight === null || reps === null || saving || blocked || tappedAt - loggedAt.current < DOUBLE_TAP_MS) return;
     loggedAt.current = tappedAt;
     Keyboard.dismiss();
     onEditingChange(null);
+    // By itself it saves quietly: nobody touched anything.
+    const feel = (touch: 'beat' | 'success' | 'error') => { if (!done) haptics[touch](); };
     const logged = current.set;
     const loggedReps = Math.round(reps);
     const loggedTarget = setTargetFor(logged, current.movement.sets, targets);
@@ -927,12 +941,12 @@ function CurrentSetCard({
     const save = logSet(logged.id, weight, loggedReps, draft.rpe ?? undefined);
     // One line for VoiceOver per log: focus stays on Log set while the card
     // changes under it, so nothing else says the set saved.
-    const spoken = [`Set ${current.setNumber} of ${current.movement.sets.length} logged`];
+    const spoken = [`Set ${current.setNumber} of ${current.movement.sets.length} ${done ? 'saved' : 'logged'}`];
     const after = afterLoggedSet(session, logged, useAppStore.getState().currentWorkout?.sets ?? []);
     // Its rest is a moment away: this set stays up until then, not the next
     // one. Otherwise the store has its numbers now, and gives back the latest
     // with Retry if it can't save.
-    const stays = adaptive && after.rest;
+    const stays = adaptive && (after.rest || done !== undefined);
     drafts.setState({ [key]: stays ? draft : undefined });
     if (stays) onHold({ session, current, targets });
     // The receipt already gives the result during a rest. Don't repeat
@@ -947,15 +961,15 @@ function CurrentSetCard({
     const moment = loggedTarget ? targetMoment({ weight, reps: loggedReps }, loggedTarget) : null;
     const gain = loggedTarget ? null : gainOnLastTime({ ...logged, weight, reps: loggedReps }, previous, current.movement.sets);
     if (moment) {
-      haptics.beat();
+      feel('beat');
       onBeat({ ...result, text: moment, mark: moment === 'Target hit' ? 'check' : 'up' });
       spoken.push(moment.toLowerCase().replace(' · ', ', '));
     } else if (gain) {
-      haptics.beat();
+      feel('beat');
       onBeat({ ...result, text: `Beat last time · ${gain}`, mark: 'up' });
       spoken.push(`beat last time, ${gain}`);
     } else {
-      haptics.success();
+      feel('success');
       onBeat(null);
     }
     // What comes next: a superset's partner for the same round, else more of
@@ -969,12 +983,12 @@ function CurrentSetCard({
     if (!isCurrentAccount() || useAppStore.getState().currentWorkout?.id !== session.workoutId) return;
     if (!saved) {
       loggedAt.current = 0;
-      haptics.error();
+      feel('error');
       onBeat((latest) => (latest?.id === logged.id ? null : latest));
       // Nothing touched since: back to this set, with its numbers and Retry.
       if (useFocusStore.getState() === movedOnTo) focus(logged.exercise_id);
       onRelease(logged.id);
-      announce(`Set ${current.setNumber} not saved. Your numbers are kept; try again.`);
+      if (!done) announce(`Set ${current.setNumber} not saved. Your numbers are kept; try again.`);
       return;
     }
     // The rest is this set's, counted from its tap, unless something came
@@ -988,7 +1002,7 @@ function CurrentSetCard({
           Keyboard.dismiss();
           onEditingChange(null);
         }
-        startRest(current.movement.exerciseId, adaptive ? logged.id : undefined, tap);
+        startRest(current.movement.exerciseId, adaptive ? logged.id : undefined, done ?? tap);
         spoken.push(`rest ${spokenClock(restSecondsFor(current.movement.exerciseId))}`);
       } else if (useRestStore.getState().session?.workoutId === session.workoutId) {
         // The previous round's countdown no longer applies between A
@@ -1025,6 +1039,12 @@ function CurrentSetCard({
       if (!ready) return announce(weight === null ? (reps === null ? 'Enter the weight and reps first' : 'Enter the weight first') : 'Enter the reps first');
       haptics.tap();
       void log();
+    },
+    resend: () => {
+      // Being typed or rated, or changed since: it waits for its own Retry.
+      if (!failed || saving || editing || ratingFor === key || !ready || blocked || !isAsLogged(edited, unsaved, bodyweight)) return false;
+      void log(new Date(unsaved.completed_at ?? Date.now()));
+      return true;
     },
   }));
 

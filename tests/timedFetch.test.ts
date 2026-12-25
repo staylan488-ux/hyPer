@@ -361,13 +361,34 @@ describe('telling a lost signal', () => {
     await vi.advanceTimersByTimeAsync(2_000);
   }
 
+  const refused = () => vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Network request failed'); }));
+
   it.each<[string, string, RequestInit | undefined, boolean]>([
     ['a refused read, which the client sends again', '/rest/v1/sets', undefined, false],
+    ['a refused read sent for the last time', '/rest/v1/sets', { headers: { 'X-Retry-Count': '3' } }, true],
     ['a refused save', '/rest/v1/sets', { method: 'PATCH' }, false],
+    ['a refused look at the sign-in', '/auth/v1/user', { headers: { 'X-Retry-Count': '3' } }, false],
   ])('hears it in %s', async (_name, path, init, reads) => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Network request failed'); }));
+    refused();
     await lose(path, init, 0);
     expect(back).toHaveBeenCalledExactlyOnceWith({ reads });
+  });
+
+  it('knows a read that failed for good after the signal had flickered back', async () => {
+    stop();
+    let signal = false;
+    stop = watchSignal(async () => { if (!signal) throw new TypeError('Network request failed'); return true; });
+    refused();
+    const read = settled(Promise.resolve(supabase.from('splits').select('*')));
+    await vi.advanceTimersByTimeAsync(3_500);
+    // Back between two of its tries, and gone again before the last.
+    signal = true;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(back).toHaveBeenLastCalledWith({ reads: false });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(read.value).toMatchObject({ error: expect.anything() });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(back).toHaveBeenLastCalledWith({ reads: true });
   });
 
   it.each<[string, RequestInit | undefined, boolean]>([
@@ -392,15 +413,18 @@ describe('telling a lost signal', () => {
     expect(back).toHaveBeenCalledTimes(1);
   });
 
-  it('hears it back in the next answer, before a check gets one', async () => {
+  it('checks at once when a request is answered, and hands over the answer whatever listens', async () => {
     stop();
-    stop = watchSignal(async () => false);
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Network request failed'); }));
+    const check = vi.fn(async () => false);
+    stop = watchSignal(check);
+    refused();
     await lose('/rest/v1/sets', undefined, 0);
-    expect(back).not.toHaveBeenCalled();
+    expect(check).toHaveBeenCalledTimes(1);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('[]')));
-    await timedFetch(`${BASE}/rest/v1/sets`);
-    expect(back).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    check.mockRejectedValueOnce(new Error('refused'));
+    expect((await timedFetch(`${BASE}/rest/v1/sets`)).status).toBe(200);
+    expect(check).toHaveBeenCalledTimes(2);
   });
 
   it('hears nothing in an answer, whatever it says, and still hands it over', async () => {

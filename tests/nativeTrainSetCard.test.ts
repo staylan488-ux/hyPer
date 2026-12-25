@@ -50,7 +50,7 @@ vi.mock('@/lib/saveWorkoutSet', () => ({
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
-const Box = ({ children }: Props) => createElement('div', null, children);
+const Box = ({ children, pointerEvents }: Props) => createElement('div', { 'data-touch': pointerEvents as string | undefined }, children);
 const Empty = () => null;
 const flatten = (style: unknown): Record<string, unknown> =>
   Array.isArray(style) ? Object.assign({}, ...style.map(flatten)) : style && typeof style === 'object' ? (style as Record<string, unknown>) : {};
@@ -1126,16 +1126,22 @@ describe('logging a set before its save has landed', () => {
     let signal: boolean;
     beforeEach(() => {
       signal = false;
-      stop = watchSignal(async () => signal);
+      // With no signal iOS refuses the check at once.
+      stop = watchSignal(async () => { if (!signal) throw new TypeError('Network request failed'); return true; });
     });
     afterEach(() => stop());
     /** A set logged with no signal, a second later. */
     const failed = async (index: number) => {
       await wait(1_000);
-      noAnswer(false, false);
+      noAnswer();
       await answer(index, 'fail');
     };
     const signalReturns = () => { signal = true; return wait(2_000); };
+    /** A finger on Retry, or on whatever has taken its place. */
+    const touchRetry = () => act(async () => {
+      const target = button('Retry') ?? button('Log set');
+      if (!target.closest('[data-touch="none"]')) target.click();
+    });
 
     it('saves the set by itself, as it was logged, and rests for what is left from then', async () => {
       await start();
@@ -1153,6 +1159,82 @@ describe('logging a set before its save has landed', () => {
       await act(async () => rest.stopRest());
       expect(page()[0]).toBe('Set 2 of 3');
       expect(host.textContent).not.toContain('Not saved');
+    });
+
+    it('keeps a tap meant for Retry from logging the next set', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await signalReturns();
+      expect(page()[0]).toBe('Set 1 of 3');
+      expect(button('Log set').getAttribute('aria-busy')).toBe('true');
+      await touchRetry();
+      // A slow one gives the page up after a while, as after any tap.
+      await wait(HOLD);
+      expect(page()[0]).toBe('Set 2 of 3');
+      await touchRetry();
+      await wait(300);
+      await touchRetry();
+      expect(writes.map(({ id }) => id)).toEqual(['s1', 's1']);
+      await wait(400);
+      await touchRetry();
+      expect(writes.map(({ id }) => id)).toEqual(['s1', 's1', 's2']);
+    });
+
+    it('keeps it from finishing the workout after its last set too', async () => {
+      const { currentWorkout } = realAppStore.getState();
+      realAppStore.setState({ currentWorkout: { ...currentWorkout!, sets: currentWorkout!.sets.filter(({ id }) => id === 's1') } });
+      await start();
+      await press('Log set');
+      await failed(0);
+      await signalReturns();
+      expect(page()[0]).toBe('Set 1 of 1');
+      const untouchable = () => Boolean(host.querySelector('[data-touch="none"]'));
+      await answer(1, 'save');
+      expect(host.textContent).toContain('Finish stage');
+      expect(untouchable()).toBe(true);
+      await wait(600);
+      expect(untouchable()).toBe(false);
+    });
+
+    it('leaves a set whose effort is being rated, and one rated since, to their own Retry', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await act(async () => host.querySelector<HTMLElement>('[aria-label="Add reps in reserve"]')!.click());
+      await signalReturns();
+      expect(writes).toHaveLength(1);
+      await press('2 left');
+      signal = false;
+      noAnswer();
+      signal = true;
+      await wait(4_000);
+      expect(writes).toHaveLength(1);
+      await press('Retry');
+      expect(writes[1].values).toMatchObject({ weight: 80, reps: 8, rpe: 8 });
+    });
+
+    it('sends it once when Retry was tapped just before', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await wait(1_000);
+      await press('Retry');
+      await signalReturns();
+      expect(writes).toHaveLength(2);
+    });
+
+    it('does not bring back a rest the person took and ended', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await act(async () => rest.startRest('row'));
+      await wait(20_000);
+      await act(async () => rest.stopRest());
+      await signalReturns();
+      await answer(1, 'save');
+      expect(row('s1').completed).toBe(true);
+      expect(resting()).toBeNull();
     });
 
     it('leaves a rest the person started since', async () => {
@@ -1188,7 +1270,7 @@ describe('logging a set before its save has landed', () => {
       await type('Weight in pounds', '80');
       act(() => host.querySelector<HTMLElement>('[data-field="Weight in pounds"]')!.click());
       signal = false;
-      noAnswer(false, false);
+      noAnswer();
       signal = true;
       await wait(4_000);
       expect(writes).toHaveLength(1);
@@ -1205,7 +1287,7 @@ describe('logging a set before its save has landed', () => {
       await press('Log set');
       await wait(HOLD);
       await type('Weight in pounds', '97.5');
-      noAnswer(false, false);
+      noAnswer();
       await answer(0, 'fail');
       await answer(1, 'fail');
       expect(host.textContent).toContain('2 sets not saved');
@@ -1215,8 +1297,20 @@ describe('logging a set before its save has landed', () => {
       await answer(3, 'save');
       expect([row('s1').completed, row('s2').completed]).toEqual([true, true]);
       expect(host.textContent).not.toContain('not saved');
-      await act(async () => rest.stopRest());
+      expect(resting()).toBeNull();
       expect(page()).toEqual(['Set 3 of 3', '97.5']);
+    });
+
+    it('leaves one whose numbers were changed before another movement was chosen', async () => {
+      await start();
+      await press('Log set');
+      await failed(0);
+      await type('Weight in pounds', '85');
+      await act(async () => (live as unknown as { useFocusStore: { getState: () => { focus: (id: string) => void } } }).useFocusStore.getState().focus('press'));
+      expect(up()).toBe('p1');
+      expect(host.textContent).toContain('not saved');
+      await signalReturns();
+      expect(writes).toHaveLength(1);
     });
 
     it('is back to Retry when it fails again', async () => {
