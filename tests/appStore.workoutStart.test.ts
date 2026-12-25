@@ -63,7 +63,6 @@ describe('all workout Start routes coordinate', () => {
   it('creates one workout for concurrent flexible, quick-start and program starts', async () => {
     const releaseExisting = hold('workouts');
     answer('workouts', workout);
-    answer('workouts', workout);
     answer('workout_day_plans', plan);
     const store = useAppStore.getState();
     const flexible = store.startFlexibleWorkout('Pull');
@@ -79,7 +78,6 @@ describe('all workout Start routes coordinate', () => {
   it('preserves the flexible-start refusal when a program start wins', async () => {
     const releaseExisting = hold('workouts');
     const programWorkout = { ...workout, split_day_id: 'split-day-1' };
-    answer('workouts', programWorkout);
     answer('workouts', programWorkout);
     answer('split_exercises', []);
     const program = useAppStore.getState().startWorkout('split-day-1');
@@ -101,7 +99,6 @@ describe('all workout Start routes coordinate', () => {
     expect((await failed).map((result) => result.status)).toEqual(['rejected', 'rejected']);
     answer('workouts', null);
     answer('workouts', workout);
-    answer('workouts', workout);
     answer('workout_day_plans', plan);
     expect(await useAppStore.getState().startFlexibleWorkout('Pull')).toEqual(workout);
     expect(backend.writes.filter((write) => write === 'workouts.insert')).toHaveLength(1);
@@ -117,7 +114,6 @@ describe('all workout Start routes coordinate', () => {
     backend.client.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-2' } } }, error: null });
     const nextWorkout = { ...workout, id: 'workout-2', user_id: 'user-2' };
     answer('workouts', null);
-    answer('workouts', nextWorkout);
     answer('workouts', nextWorkout);
     answer('workout_day_plans', { ...plan, workout_id: nextWorkout.id });
     expect(await useAppStore.getState().startFlexibleWorkout('New')).toEqual(nextWorkout);

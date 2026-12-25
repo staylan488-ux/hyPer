@@ -243,7 +243,8 @@ describe('shared store reads', () => {
 
   it('shares the templates read and updates locally on delete without a redundant reload', async () => {
     const template = { id: 'template-1', user_id: 'user-1', label: 'Arms', items: [] };
-    answer('flex_day_templates', { data: [template], error: null });
+    const kept = { ...template, id: 'template-2', label: 'Legs' };
+    answer('flex_day_templates', { data: [template, kept], error: null });
     await Promise.all([
       useAppStore.getState().fetchFlexTemplates(),
       useAppStore.getState().fetchFlexTemplates(),
@@ -257,25 +258,12 @@ describe('shared store reads', () => {
     answer('flex_day_templates', { data: null, error: null }); // the delete
     await useAppStore.getState().deleteFlexTemplate('template-1');
 
-    releaseOld({ data: [template], error: null });
+    releaseOld({ data: [template, kept], error: null });
     await staleRead;
 
     expect(callsTo('flex_day_templates')).toBe(3); // initial read, stale in-flight read, delete (no post-delete reload)
-    expect(useAppStore.getState().flexTemplates).toEqual([]);
-  });
-
-  it('drops a deleted quick start even when the read after the delete fails', async () => {
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const kept = { id: 'template-2', user_id: 'user-1', label: 'Legs', items: [] };
-    useAppStore.setState({ flexTemplates: [{ id: 'template-1', user_id: 'user-1', label: 'Arms', items: [] }, kept] });
-
-    answer('flex_day_templates', { data: null, error: null }); // the delete
-    answer('flex_day_templates', { data: null, error: { message: 'offline' } });
-    await useAppStore.getState().deleteFlexTemplate('template-1');
-
-    // Program's swipe reads success from the list: no "Not deleted" for a delete that worked.
+    // Program's swipe reads success from the list. Only the deleted quick start should leave it.
     expect(useAppStore.getState().flexTemplates).toEqual([kept]);
-    quiet.mockRestore();
   });
 
   it('keeps a quick start whose delete failed', async () => {
@@ -340,7 +328,7 @@ describe('hydratedForUserId', () => {
 
     resetAppData();
     releaseSplits({ data: [split('Previous account')], error: null });
-    releaseWorkout({ data: workoutWith(openSet), error: null });
+    releaseWorkout({ data: { ...workoutWith(openSet), workout_day_plans: livePlan }, error: null });
     releaseMode({ data: { workout_mode: 'flexible' }, error: null });
     await stale;
 
@@ -349,6 +337,7 @@ describe('hydratedForUserId', () => {
     expect(state.workoutLoadedForUserId).toBeNull();
     expect(state.splits).toEqual([]);
     expect(state.currentWorkout).toBeNull();
+    expect(state.currentWorkoutDayPlan).toBeNull();
     expect(state.workoutMode).toBe('split');
   });
 });

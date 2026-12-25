@@ -84,7 +84,7 @@ describe('adding workout sets while an insert is pending', () => {
     await flush();
 
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
-      workout_id: 'workout-1', exercise_id: 'exercise-1', set_number: 2,
+      workout_id: 'workout-1', exercise_id: 'exercise-1', set_number: 2, completed: false,
     });
     pending.resolve(responseFor(fetchMock.mock.calls[0][1], 'set-2'));
     await Promise.all([firstAdd, overlappingAdd]);
@@ -95,7 +95,9 @@ describe('adding workout sets while an insert is pending', () => {
     await useAppStore.getState().addWorkoutSet('exercise-1');
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(useAppStore.getState().currentWorkout?.sets.map((set) => set.set_number)).toEqual([1, 2, 3]);
+    expect(useAppStore.getState().currentWorkout?.sets).toMatchObject([
+      firstSet, { id: 'set-2', set_number: 2 }, { id: 'set-3', exercise_id: 'exercise-1', set_number: 3, completed: false },
+    ]);
   });
 
   it.each(['live-first', 'history-first'])('shares additions between live workout and History (%s)', async (order) => {
@@ -121,7 +123,11 @@ describe('adding workout sets while an insert is pending', () => {
     const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
     expect(posts).toHaveLength(1);
     pending.resolve(responseFor(insertInit, 'set-2'));
-    await Promise.all([firstAdd, overlappingAdd]);
+    const [first, overlapping] = await Promise.all([firstAdd, overlappingAdd]);
+    const fromHistory = order === 'history-first' ? first : overlapping;
+    expect(fromHistory).toMatchObject({
+      id: 'set-2', workout_id: 'workout-1', exercise_id: 'exercise-1', set_number: 2, completed: false,
+    });
     expect(useAppStore.getState().currentWorkout?.sets.map((set) => set.id)).toEqual(['set-1', 'set-2']);
   });
 

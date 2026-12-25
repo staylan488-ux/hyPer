@@ -203,18 +203,6 @@ describe('fetchCurrentWorkout against overlapping workout writes', () => {
 
     expect(useAppStore.getState().currentWorkoutDayPlan?.day_label).toBe('Pull');
   });
-
-  it('does not land a read for the previous account after the store was reset', async () => {
-    const releaseRead = hold('workouts');
-    const read = useAppStore.getState().fetchCurrentWorkout();
-    await flush();
-
-    resetAppData();
-    releaseRead({ data: workoutWith(loggedSet), error: null });
-    await read;
-
-    expect(useAppStore.getState().currentWorkout).toBeNull();
-  });
 });
 
 describe('restoring flexible sessions with their required plan', () => {
@@ -367,11 +355,10 @@ describe('workout write sequence across a session started and finished', () => {
     useAppStore.setState({ currentWorkout: null });
     const before = getWorkoutWriteSeq();
 
-    // Train: no open workout, the insert, the re-read, then the finish.
+    // Train: no open workout, the insert, then the finish.
     answer('workouts', { data: null, error: null });
     answer('workouts', { data: { ...workoutWith(openSet), sets: undefined }, error: null });
     answer('workout_day_plans', { data: { id: 'plan-1', workout_id: 'workout-1', day_label: 'Push', items: [] }, error: null });
-    answer('workouts', { data: workoutWith(openSet), error: null });
     await useAppStore.getState().startFlexibleWorkout('Push');
     expect(useAppStore.getState().currentWorkout?.id).toBe('workout-1');
     answer('workouts', { data: null, error: null, status: 204 });

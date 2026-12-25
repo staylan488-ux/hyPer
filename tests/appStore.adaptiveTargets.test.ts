@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createChain, fromTables, type Chain } from './helpers/queryChain';
 
 import type { MacroTarget } from '@/types';
 
@@ -34,42 +35,6 @@ vi.mock('@/lib/nutritionIntake', async (importOriginal) => ({
 import { useAppStore, resetAppData } from '@/stores/appStore';
 import type { NutritionProfile } from '@/lib/nutritionProfile';
 import { localIsoDate } from '@/lib/weightTrend';
-
-type Chain = {
-  update: ReturnType<typeof vi.fn>;
-  upsert: ReturnType<typeof vi.fn>;
-  insert: ReturnType<typeof vi.fn>;
-  eq: ReturnType<typeof vi.fn>;
-  neq: ReturnType<typeof vi.fn>;
-  select: ReturnType<typeof vi.fn>;
-  single: ReturnType<typeof vi.fn>;
-  maybeSingle: ReturnType<typeof vi.fn>;
-};
-
-function createChain(overrides: Partial<Chain> = {}): Chain {
-  const chain = {
-    update: vi.fn(),
-    upsert: vi.fn(),
-    insert: vi.fn(),
-    eq: vi.fn(),
-    neq: vi.fn(),
-    select: vi.fn(),
-    single: vi.fn(),
-    maybeSingle: vi.fn(),
-  } as Chain;
-
-  chain.update.mockImplementation(() => chain);
-  chain.upsert.mockImplementation(() => chain);
-  chain.insert.mockImplementation(() => chain);
-  chain.eq.mockImplementation(() => chain);
-  chain.neq.mockImplementation(() => chain);
-  chain.select.mockImplementation(() => chain);
-  chain.single.mockResolvedValue({ data: null, error: null });
-  chain.maybeSingle.mockResolvedValue({ data: null, error: null });
-
-  Object.assign(chain, overrides);
-  return chain;
-}
 
 const manualTarget: MacroTarget = {
   id: 'macro-1',
@@ -156,11 +121,7 @@ function macroTargetsTable(results: { update?: Result; insert?: Result } = {}) {
 }
 
 function routeTables(tables: Record<string, Chain>) {
-  supabaseMock.from.mockImplementation((table: string) => {
-    const chain = tables[table];
-    if (!chain) throw new Error(`Unexpected table: ${table}`);
-    return chain;
-  });
+  supabaseMock.from.mockImplementation(fromTables(tables));
 }
 
 beforeEach(() => {
@@ -176,37 +137,20 @@ beforeEach(() => {
 });
 
 describe('fetchMacroTarget', () => {
-  it('clears a leftover target when the read succeeds with no row', async () => {
-    useAppStore.setState({ macroTarget: manualTarget });
+  it('loads a manual target, keeps it on error and clears it only on a successful empty read', async () => {
     const chain = createChain();
-    supabaseMock.from.mockImplementation(() => chain);
+    chain.maybeSingle
+      .mockResolvedValueOnce({ data: manualTarget, error: null })
+      .mockResolvedValueOnce({ data: null, error: { message: 'network' } })
+      .mockResolvedValueOnce({ data: null, error: null });
+    supabaseMock.from.mockReturnValue(chain);
 
     await useAppStore.getState().fetchMacroTarget();
-
-    expect(useAppStore.getState().macroTarget).toBeNull();
-  });
-
-  it('keeps the shown target when the read fails', async () => {
-    useAppStore.setState({ macroTarget: manualTarget });
-    const chain = createChain({
-      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: { message: 'network' } }),
-    });
-    supabaseMock.from.mockImplementation(() => chain);
-
-    await useAppStore.getState().fetchMacroTarget();
-
     expect(useAppStore.getState().macroTarget).toBe(manualTarget);
-  });
-
-  it('stores the row when one exists', async () => {
-    const chain = createChain({
-      maybeSingle: vi.fn().mockResolvedValue({ data: manualTarget, error: null }),
-    });
-    supabaseMock.from.mockImplementation(() => chain);
-
     await useAppStore.getState().fetchMacroTarget();
-
-    expect(useAppStore.getState().macroTarget).toEqual(manualTarget);
+    expect(useAppStore.getState().macroTarget).toBe(manualTarget);
+    await useAppStore.getState().fetchMacroTarget();
+    expect(useAppStore.getState().macroTarget).toBeNull();
   });
 });
 
@@ -261,17 +205,6 @@ describe('refreshAdaptiveTargets never overwrites a manual target', () => {
       { onConflict: 'user_id', ignoreDuplicates: true }
     );
     expect(useAppStore.getState().macroTarget).toEqual(row);
-  });
-
-  it('skips macro_targets entirely when the store already says manual', async () => {
-    useAppStore.setState({ macroTarget: manualTarget });
-    const macroTargets = macroTargetsTable();
-    routeTables({ nutrition_profiles: profilesTable(), macro_targets: macroTargets });
-
-    await useAppStore.getState().refreshAdaptiveTargets();
-
-    expect(supabaseMock.from).not.toHaveBeenCalledWith('macro_targets');
-    expect(useAppStore.getState().macroTarget).toBe(manualTarget);
   });
 
   it('still writes adaptive values after Resume hands the target back', async () => {

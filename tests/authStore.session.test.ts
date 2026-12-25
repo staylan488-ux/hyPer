@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createChain } from './helpers/queryChain';
 
 const supabaseMock = vi.hoisted(() => ({
   from: vi.fn(),
@@ -27,19 +28,7 @@ type Profile = {
 };
 
 function createProfilesChain(profile: Profile | null) {
-  const chain = {
-    update: vi.fn(),
-    select: vi.fn(),
-    eq: vi.fn(),
-    single: vi.fn(),
-  };
-
-  chain.update.mockImplementation(() => chain);
-  chain.select.mockImplementation(() => chain);
-  chain.eq.mockImplementation(() => chain);
-  chain.single.mockResolvedValue({ data: profile, error: null });
-
-  return chain;
+  return createChain({ single: vi.fn().mockResolvedValue({ data: profile, error: null }) });
 }
 
 beforeEach(() => {

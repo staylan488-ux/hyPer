@@ -118,6 +118,7 @@ describe('workout set save recovery', () => {
     expect(new URL(String(firstUrl)).searchParams.get('id')).toBe('eq.set-1');
     expect(new URL(String(firstUrl)).searchParams.get('workout_id')).toBe('eq.workout-1');
     expect(retryUrl).toBe(firstUrl);
+    expect(JSON.parse(String(firstInit?.body))).toMatchObject({ weight: 185, reps: 8, rpe: 8.5, completed: true });
     expect(retryInit?.body).toBe(firstInit?.body);
     expect(firstInit?.signal?.aborted).toBe(true);
     expect(retryInit?.signal?.aborted).toBe(false);
@@ -223,11 +224,18 @@ describe('workout set save recovery', () => {
     fetchMock.mockImplementationOnce(async (_url, init) => responseFor(init, secondSet));
     const firstSave = useAppStore.getState().logSet('set-1', 185, 8);
     await vi.advanceTimersByTimeAsync(0);
+    // Another movement arrived while the first save was in flight.
+    const added = { ...firstSet, id: 'set-3', exercise_id: 'exercise-2' };
+    const current = useAppStore.getState().currentWorkout!;
+    useAppStore.setState({ currentWorkout: { ...current, sets: [...current.sets, added] } });
     await useAppStore.getState().logSet('set-2', 195, 6);
     first.resolve(responseFor(fetchMock.mock.calls[0][1]));
     await firstSave;
-    expect(useAppStore.getState().currentWorkout?.sets.map(s => [s.weight, s.reps, s.completed]))
-      .toEqual([[185, 8, true], [195, 6, true]]);
+    expect(useAppStore.getState().currentWorkout?.sets).toMatchObject([
+      { id: 'set-1', weight: 185, reps: 8, completed: true },
+      { id: 'set-2', weight: 195, reps: 6, completed: true },
+      added,
+    ]);
   });
 
   it('does not resurrect a workout completed while a save was pending', async () => {

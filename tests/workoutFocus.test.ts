@@ -37,8 +37,8 @@ describe('Studio workout focus', () => {
     const rows = [row('a', 1, true), row('a', 2)];
     expect(nextWorkoutSet(rows, ['a'], rows[1])).toBeUndefined();
   });
-  it('ignores removed movements while preserving real unfinished sets', () => {
-    expect(nextWorkoutSet([row('a', 2)], ['a'])?.id).toBe('a-2');
+  it('prefers an unfinished movement in the displayed order over a leftover set', () => {
+    expect(nextWorkoutSet([row('removed', 1), row('a', 2)], ['a'])?.id).toBe('a-2');
     expect(nextWorkoutSet([], ['a'])).toBeUndefined();
   });
 });
