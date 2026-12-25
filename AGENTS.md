@@ -66,6 +66,10 @@ Claude's skill entries link to the same files.
 - While still editing, npm run test:changed runs only the tests a change can
   reach. Never `vitest related`: it finds no test for most native screens and
   passes. The full npm run test is still due once, when the work is done.
+- On a pull request, GitHub's Checks run all of the above at once, native types
+  included. Push once the work is done, wait for that result, and don't repeat
+  the full run on the Mac. One test needs a Mac: after a change to
+  native/modules/hyper-launch, npx vitest run tests/nativeLaunchMailbox.test.ts.
 - Changes to native/, or to shared code the app imports: also
   `cd native && npx tsc --noEmit` and the relevant simulator or device checks
   in blanc-native and ship-ios. A type-check alone does not validate native
