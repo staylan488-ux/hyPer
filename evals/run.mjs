@@ -136,7 +136,7 @@ const variants = opt.prompts === 'all' ? ['main', 'fresh'] : [opt.prompts];
 const tasks = [];
 for (let n = 1; n <= Number(opt.runs); n++) for (const c of cases) for (const v of variants) if (c.prompts[v]) tasks.push(job(c, v, n));
 const outcomes = await pool(tasks, Number(opt.jobs));
-const summary = summarize(outcomes, { label: opt.label ?? opt.instructions, instructions: opt.instructions, model: opt.model, prompts: opt.prompts });
+const summary = summarize(outcomes, { label: opt.label ?? opt.instructions, instructions: opt.instructions, model: opt.model, claudeCode: execFileSync('claude', ['--version'], { encoding: 'utf8' }).split(' ')[0], prompts: opt.prompts });
 writeFileSync(path.join(workRoot, 'summary.json'), JSON.stringify(summary, null, 2));
 if (opt.save) {
   mkdirSync(path.join(EVALS, 'results'), { recursive: true });

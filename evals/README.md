@@ -77,6 +77,12 @@ of messages, and a short run does not recreate that. A case that always passes i
 kept as a guard: it shows a change to the instructions did not bring the failure
 back. It does not show the failure is gone from long sessions.
 
+The saved scores start with three: `november` is the instructions and model of
+4 November 2026, cut short after one or two runs a case; `before` and `after` are
+the instructions of 24 December without and with the first fixes made from these
+evals. In `november`, `graded-weeks` fails because the agent stops to ask: the app
+it works on already holds the owner's later decision.
+
 ## Adding a case
 
 `cases/<name>/case.mjs` exports `title`, `history` (how often and when it really
