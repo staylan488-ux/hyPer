@@ -5,6 +5,7 @@ import { parseExerciseSubstitution, withoutSessionMarks } from '@/lib/exerciseSu
 import type {
   Exercise,
   FlexiblePlanItem,
+  SplitExercise,
   Workout,
   WorkoutDayPlan,
   WorkoutSet,
@@ -156,6 +157,56 @@ export function normalizeWorkoutPlanItems(items: FlexiblePlanItem[]): FlexiblePl
     }))
     .sort((a, b) => a.order - b.order)
     .map((item, index) => ({ ...item, order: index }));
+}
+
+export type ProgramDayRow = Pick<SplitExercise, 'exercise_id'> & {
+  target_sets?: number | null;
+  target_reps_min?: number | null;
+  target_reps_max?: number | null;
+  notes?: string | null;
+  superset_group_id?: string | null;
+  exercise?: { name?: string } | null;
+};
+
+/**
+ * A program workout's own plan as it starts out: the program day's movements in
+ * their order, then any movement that only has sets.
+ */
+export function buildDayPlanItems(
+  programDay: readonly ProgramDayRow[],
+  sets: ReadonlyArray<{ exercise_id: string; exercise?: { name?: string } | null }>,
+): FlexiblePlanItem[] {
+  const setCounts = new Map<string, number>();
+  const setNames = new Map<string, string>();
+  for (const { exercise_id: id, exercise } of sets) {
+    setCounts.set(id, (setCounts.get(id) ?? 0) + 1);
+    if (exercise?.name) setNames.set(id, exercise.name);
+  }
+  const planned = new Map(programDay.map((row) => [row.exercise_id, row]));
+  return [...new Set([...programDay, ...sets].map((row) => row.exercise_id))].map((id, order) => {
+    const row = planned.get(id);
+    return {
+      exercise_id: id,
+      exercise_name: row?.exercise?.name || setNames.get(id) || null,
+      order,
+      target_sets: normalizeTargetSets(row?.target_sets ?? setCounts.get(id) ?? 1),
+      target_reps_min: row?.target_reps_min ?? 8,
+      target_reps_max: row?.target_reps_max ?? 12,
+      notes: row?.notes ?? null,
+      hidden: false,
+      superset_group_id: row?.superset_group_id ?? null,
+    };
+  });
+}
+
+/** Adds a workout's own plan. A workout holds one, so a second is refused (`23505`). */
+export async function insertDayPlan(plan: Pick<WorkoutDayPlan, 'workout_id' | 'day_label' | 'items'> & { id?: string }) {
+  const { data, error } = await supabase
+    .from('workout_day_plans')
+    .insert(plan)
+    .select('id, workout_id, day_label, items')
+    .single();
+  return { plan: data ? toDayPlan(data) : null, error, taken: error?.code === '23505' };
 }
 
 export function randomSupersetGroupId(): string {

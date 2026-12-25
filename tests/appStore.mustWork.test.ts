@@ -2728,26 +2728,33 @@ describe('session-only exercise substitution', () => {
     chain.insert.mockResolvedValue({ error: { message: 'offline' } });
     supabaseMock.from.mockReturnValue(chain);
     useAppStore.setState({ currentWorkout: makeWorkoutWithSet(original) });
+    const planBefore = useAppStore.getState().currentWorkoutDayPlan!;
     await expect(useAppStore.getState().substituteWorkoutExercise('original', replacement)).rejects.toThrow('Could not add');
     expect(useAppStore.getState().currentWorkout!.sets).toEqual([original]);
-    expect(chain.delete).not.toHaveBeenCalled();
+    expect(useAppStore.getState().currentWorkoutDayPlan).toBe(planBefore);
+    // Only the new sets are taken back out (their save may have landed), and the plan is put back.
+    const added = (chain.insert.mock.calls[0][0] as { id: string }[]).map((row) => row.id);
+    expect(chain.delete).toHaveBeenCalledOnce();
+    expect(chain.in).toHaveBeenCalledWith('id', added);
+    expect(chain.eq).not.toHaveBeenCalledWith('exercise_id', 'original');
+    expect(lastPlanWrite(chain)).toEqual(planBefore.items);
   });
 
-  it('rolls back replacement rows if removing pending original sets fails', async () => {
+  it('keeps the saved swap if removing the pending original sets fails', async () => {
     const insert = createChain();
-    const removal = createChain();
-    removal.eq.mockReturnValue(removal);
-    Object.assign(removal, { error: { message: 'offline' } });
-    const cleanup = createChain();
-    const rollback = createChain();
-    supabaseMock.from.mockReturnValueOnce(insert).mockReturnValueOnce(createChain()).mockReturnValueOnce(removal).mockReturnValueOnce(cleanup).mockReturnValueOnce(rollback);
-    useAppStore.setState({ currentWorkout: makeWorkoutWithSet(original) });
-    const planBefore = useAppStore.getState().currentWorkoutDayPlan!;
-    await expect(useAppStore.getState().substituteWorkoutExercise('original', replacement)).rejects.toThrow('Please try again');
-    expect(cleanup.delete).toHaveBeenCalled();
-    expect(rollback.update).toHaveBeenCalledWith({ items: planBefore.items });
-    expect(useAppStore.getState().currentWorkout!.sets).toEqual([original]);
-    expect(useAppStore.getState().currentWorkoutDayPlan).toBe(planBefore);
+    const planned = createChain();
+    const removal = createChain({ error: { message: 'refused' } } as unknown as Partial<Chain>);
+    supabaseMock.from.mockReturnValueOnce(insert).mockReturnValueOnce(planned).mockReturnValueOnce(removal);
+    // Its own workout: the next swap in it would first try that delete again.
+    const workout = { ...makeWorkoutWithSet({ ...original, workout_id: 'workout-kept' }), id: 'workout-kept' };
+    useAppStore.setState({ currentWorkout: workout, currentWorkoutDayPlan: { ...useAppStore.getState().currentWorkoutDayPlan!, workout_id: 'workout-kept' } });
+    await useAppStore.getState().substituteWorkoutExercise('original', replacement);
+    await vi.waitFor(() => expect(removal.delete).toHaveBeenCalled());
+    // Nothing is taken back: the delete may have gone through without its answer.
+    expect(supabaseMock.from).toHaveBeenCalledTimes(3);
+    expect(removal.in).toHaveBeenCalledWith('id', ['original-set']);
+    expect(removal.eq).toHaveBeenCalledWith('completed', false);
+    expect(useAppStore.getState().currentWorkout!.sets.map((entry) => entry.exercise_id)).toEqual([replacement.id]);
   });
 
   it('rejects duplicates and finished movements before writing', async () => {
