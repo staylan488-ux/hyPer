@@ -60,7 +60,7 @@ import * as keptSets from '@/lib/keptSets';
 import { SET_SAVE_RETRY_PAUSE_MS, SET_SAVE_TIMEOUT_MS } from '@/lib/saveWorkoutSet';
 import * as workoutFinish from '@/lib/workoutFinish';
 import { resetAppData, useAppStore } from '@/stores/appStore';
-import { SET_SAVE_SLOW_MS } from '@/stores/workoutSlice';
+import { isSetSaving, SET_SAVE_SLOW_MS } from '@/stores/workoutSlice';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
 const { hasPendingSetSaves } = workoutFinish;
@@ -414,7 +414,7 @@ describe('the app closed before a set was saved', () => {
       setItem: (key: string, value: string) => { phone.set(key, value); },
       removeItem: (key: string) => { phone.delete(key); },
     });
-    resume = loadNativeModule('lib/resumeSets.ts', { react: { useEffect: () => {} }, '@/lib/keptSets': keptSets, '@/stores/appStore': { useAppStore } });
+    resume = loadNativeModule('lib/resumeSets.ts', { react: { useEffect: () => {} }, '@/lib/keptSets': keptSets, '@/stores/appStore': { useAppStore }, '@/stores/workoutSlice': { isSetSaving } });
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -438,6 +438,20 @@ describe('the app closed before a set was saved', () => {
     await pass(200);
     expect(stored()).toMatchObject({ weight: 185, reps: 8, rpe: 9, completed: true, completed_at: START.toISOString() });
     expect(app().unsavedSets.a).toBeUndefined();
+    expect(phone.size).toBe(0);
+  });
+
+  it('keeps the copy of a set still being saved when the tabs open a second time', async () => {
+    server.state.fault = () => 'hang';
+    void outcome(app().logSet('a', 185, 8, 9));
+    await pass(1_000);
+    resume.resumeKeptSets();
+    expect(kept()).toEqual(['a']);
+    closeApp();
+    server.state.fault = () => null;
+    await openApp();
+    await pass(200);
+    expect(stored()).toMatchObject({ weight: 185, reps: 8, completed: true });
     expect(phone.size).toBe(0);
   });
 

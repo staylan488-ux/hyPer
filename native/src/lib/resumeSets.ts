@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 
 import { forgetSet, readKeptSets } from '@/lib/keptSets';
 import { useAppStore } from '@/stores/appStore';
+import { isSetSaving } from '@/stores/workoutSlice';
 
 /**
  * Picks up the sets that were not saved when the app was last closed. One
@@ -14,6 +15,8 @@ export function resumeKeptSets() {
   if (!currentWorkout) return;
   const { id: workoutId, user_id: userId, sets } = currentWorkout;
   const open = Object.entries(readKeptSets(userId, workoutId)).filter(([setId]) => {
+    // Shown as logged, but by its own save: nothing the server has said yet.
+    if (isSetSaving(setId)) return false;
     const row = sets.find(({ id }) => id === setId);
     if (row && !row.completed) return !unsavedSets[setId];
     forgetSet(userId, workoutId, setId);

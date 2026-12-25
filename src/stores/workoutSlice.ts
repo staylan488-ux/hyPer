@@ -87,6 +87,9 @@ type SetSave = {
 };
 const setSaves = new Map<string, SetSave>();
 
+/** Whether a logged set is still on its way to the server. */
+export const isSetSaving = (setId: string): boolean => setSaves.has(setId);
+
 const setLogOf = ({ weight, reps, rpe, completed, completed_at }: SetLog): SetLog => ({ weight, reps, rpe, completed, completed_at });
 
 /** Rows read while a set is saving may predate it: what was logged stays shown. */
