@@ -56,6 +56,7 @@ const server = vi.hoisted(() => {
 vi.mock('@/lib/supabase', () => ({ supabase: server.client }));
 
 import { invalidateAccountScope } from '@/lib/accountScope';
+import * as keptSets from '@/lib/keptSets';
 import { SET_SAVE_RETRY_PAUSE_MS, SET_SAVE_TIMEOUT_MS } from '@/lib/saveWorkoutSet';
 import * as workoutFinish from '@/lib/workoutFinish';
 import { resetAppData, useAppStore } from '@/stores/appStore';
@@ -63,6 +64,7 @@ import { SET_SAVE_SLOW_MS } from '@/stores/workoutSlice';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
 const { hasPendingSetSaves } = workoutFinish;
+const { readKeptSets } = keptSets;
 const START = new Date('2026-12-24T18:00:00.000Z');
 const NOT_LOGGED = { weight: null, reps: null, rpe: null, completed: false, completed_at: null };
 const app = () => useAppStore.getState();
@@ -385,5 +387,150 @@ describe('many sets, corrections and reads on a bad signal', () => {
     // It only proves something if saves really overlapped and failed.
     expect(seen.taps).toBeGreaterThan(300);
     expect(seen.failedSaves).toBeGreaterThan(10);
+  });
+});
+
+describe('the app closed before a set was saved', () => {
+  let phone: Map<string, string>;
+  let resume: { resumeKeptSets: () => void };
+  /** Everything in memory is gone, with whatever was still waiting; the phone keeps its storage. */
+  const closeApp = () => {
+    vi.clearAllTimers();
+    invalidateAccountScope();
+    resetAppData();
+  };
+  const openApp = async () => {
+    const read = app().fetchCurrentWorkout();
+    await pass(200);
+    await read;
+    resume.resumeKeptSets();
+  };
+  const kept = () => Object.keys(readKeptSets('user-1', 'workout-1'));
+
+  beforeEach(() => {
+    phone = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => phone.get(key) ?? null,
+      setItem: (key: string, value: string) => { phone.set(key, value); },
+      removeItem: (key: string) => { phone.delete(key); },
+    });
+    resume = loadNativeModule('lib/resumeSets.ts', { react: { useEffect: () => {} }, '@/lib/keptSets': keptSets, '@/stores/appStore': { useAppStore } });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps a set on the phone from the tap until the server has it', async () => {
+    const save = outcome(app().logSet('a', 185, 8, 9));
+    expect(kept()).toEqual(['a']);
+    await pass(60);
+    expect(await save).toBe('saved');
+    expect(phone.size).toBe(0);
+  });
+
+  it('saves it when the app is opened again, with the time of the tap', async () => {
+    server.state.fault = () => 'hang';
+    void outcome(app().logSet('a', 185, 8, 9));
+    await pass(3_000);
+    closeApp();
+    server.state.fault = () => null;
+    await pass(600_000);
+    await openApp();
+    expect(shown()).toMatchObject({ weight: 185, reps: 8, rpe: 9, completed: true, completed_at: START.toISOString() });
+    await pass(200);
+    expect(stored()).toMatchObject({ weight: 185, reps: 8, rpe: 9, completed: true, completed_at: START.toISOString() });
+    expect(app().unsavedSets.a).toBeUndefined();
+    expect(phone.size).toBe(0);
+  });
+
+  it('brings back one that failed as not saved, and leaves saving it to the person', async () => {
+    server.state.fault = () => 'refuse';
+    const save = outcome(app().logSet('a', 185, 8));
+    await pass(5_000);
+    expect(await save).toBe('failed');
+    closeApp();
+    server.state.fault = () => null;
+    await openApp();
+    await pass(1_000);
+    expect(shown().completed).toBe(false);
+    expect(app().unsavedSets.a).toMatchObject({ weight: 185, reps: 8, completed_at: START.toISOString(), failed: true });
+    expect(server.state.writes).toEqual([]);
+    const retry = outcome(app().logSet('a', 185, 8));
+    await pass(200);
+    expect(await retry).toBe('saved');
+    expect(stored().completed_at).toBe(START.toISOString());
+    expect(phone.size).toBe(0);
+  });
+
+  it('leaves the server its own numbers when only the answer was lost, or the set changed since', async () => {
+    void outcome(app().logSet('a', 185, 8));
+    await pass(40);
+    expect(stored().completed).toBe(true);
+    closeApp();
+    Object.assign(stored(), { weight: 190 });
+    server.state.writes = [];
+    await openApp();
+    await pass(200);
+    expect(shown()).toMatchObject({ weight: 190, completed: true });
+    expect(server.state.writes).toEqual([]);
+    expect(phone.size).toBe(0);
+  });
+
+  it('forgets a failed correction: the set itself was saved', async () => {
+    const save = outcome(app().logSet('a', 185, 8));
+    await pass(20);
+    const correction = outcome(app().logSet('a', 190, 8));
+    server.state.fault = () => 'refuse';
+    await pass(5_000);
+    expect([await save, await correction]).toEqual(['saved', 'failed']);
+    expect(shown()).toMatchObject({ weight: 185, completed: true });
+    expect(phone.size).toBe(0);
+  });
+
+  it('keeps nothing for another workout or account, and survives a damaged copy', async () => {
+    keptSets.keepSet('user-1', 'workout-0', 'a', { weight: 1, reps: 1, rpe: null, completed_at: START.toISOString(), failed: false });
+    keptSets.keepSet('user-2', 'workout-1', 'a', { weight: 2, reps: 2, rpe: null, completed_at: START.toISOString(), failed: false });
+    resume.resumeKeptSets();
+    expect(shown().completed).toBe(false);
+    for (const damaged of ['{', '[]', '{"workoutId":"workout-1","sets":{"a":{"weight":"185"},"b":null}}']) {
+      phone.set('hyper:unsaved-sets:user-1', damaged);
+      expect(kept()).toEqual([]);
+      resume.resumeKeptSets();
+    }
+    expect(server.state.writes).toEqual([]);
+  });
+
+  it('never loses a logged set without saying so, whenever the app is closed', async () => {
+    let seed = 7;
+    const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const seen = { closed: 0, inFlight: 0, lost: 0, wrong: 0, told: 0 };
+    for (let round = 0; round < 150; round += 1) {
+      freshWorkout();
+      phone.clear();
+      server.state.travel = () => 20 + random() * 400;
+      server.state.fault = () => (random() < 0.25 ? 'refuse' : random() < 0.3 ? 'hang' : null);
+      const tapped = new Map<string, number>();
+      for (const id of 'abcd'.slice(0, 1 + Math.floor(random() * 4))) {
+        const weight = 50 + Math.floor(random() * 100);
+        tapped.set(id, weight);
+        void outcome(app().logSet(id, weight, 8));
+        await pass(random() * 3_000);
+      }
+      seen.closed += 1;
+      if (hasPendingSetSaves('workout-1')) seen.inFlight += 1;
+      closeApp();
+      server.state.fault = () => null;
+      server.state.travel = () => 30;
+      await openApp();
+      await pass(1_000);
+      for (const [id, weight] of tapped) {
+        const row = stored(id);
+        const told = app().unsavedSets[id];
+        if (row.completed) { if (row.weight !== weight || shown(id).weight !== weight) seen.wrong += 1; } else if (told?.failed && told.weight === weight) seen.told += 1;
+        else seen.lost += 1;
+      }
+    }
+    expect(seen).toMatchObject({ closed: 150, lost: 0, wrong: 0 });
+    // It only proves something if the app was often closed mid-save, and some saves had failed.
+    expect(seen.inFlight).toBeGreaterThan(50);
+    expect(seen.told).toBeGreaterThan(5);
   });
 });

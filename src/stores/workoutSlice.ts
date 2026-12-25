@@ -8,6 +8,7 @@ import type { FinishedRun } from '@/lib/runTracker';
 import { canResumeWorkout, isAbandonedSplitStart, uniqueWorkoutMovements } from '@/lib/workoutSessions';
 import { runSaveWithRetry, saveWorkoutSet } from '@/lib/saveWorkoutSet';
 import { trackWorkoutSetSave, waitForWorkoutSetSaves } from '@/lib/workoutFinish';
+import { forgetSet, keepSet } from '@/lib/keptSets';
 import { computeWeeklyVolume, trainingWeekRange, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
 import { planSetCountChange } from '@/lib/workoutPlanOps';
 import { planExerciseSubstitution } from '@/lib/exerciseSubstitution';
@@ -63,7 +64,7 @@ import type { AppState, HydrationPart } from '@/stores/appStore';
 // state, and the next screen mount reads again.
 let workoutMutationSeq = 0;
 
-/** How long a set may save before it says so: closing the app then would lose it. */
+/** How long a set may save before it says so. */
 export const SET_SAVE_SLOW_MS = 2_000;
 
 /**
@@ -1041,10 +1042,18 @@ export function createWorkoutSlice(
       save.slow ??= setTimeout(() => show(save.shown, { ...save.shown, failed: false }), SET_SAVE_SLOW_MS);
       save.shown = shown;
       const turn = (save.turn += 1);
+      // On the phone until the server has it, in case the app is closed first.
+      const { id: workoutId, user_id: userId } = currentWorkout;
+      const keep = (failed: boolean) => {
+        if (save.saved.completed) forgetSet(userId, workoutId, setId);
+        else keepSet(userId, workoutId, setId, { ...values, completed_at: shown.completed_at!, failed });
+      };
+      keep(false);
       show(shown, unsaved && !unsaved.failed ? { ...shown, failed: false } : undefined);
       const settle = (failed: boolean) => {
         clearTimeout(save.slow);
         if (setSaves.get(setId) === save) setSaves.delete(setId);
+        keep(failed);
         // A failed correction leaves the set logged as it was, and its editor open to try again.
         show(save.saved, failed && !save.saved.completed ? { ...shown, failed: true } : undefined);
       };
