@@ -111,6 +111,26 @@ final class ScratchBuffer {
   }
 }
 
+/// Glass that comes to rest when nobody has touched the screen for a while.
+protocol RestingGlass: UIView {
+  /// The screen was touched: glass at rest moves again.
+  func touched()
+}
+
+/// When glass comes to rest, and what wakes it. A phone left open, or a simulator left running,
+/// then costs what a still page costs.
+enum GlassRest {
+  /// Seconds without a touch or any movement of its own.
+  static let after = 180.0
+  private static let all = NSHashTable<UIView>.weakObjects()
+
+  static func add(_ view: RestingGlass) { all.add(view) }
+  static func attach(to window: UIWindow) { WakeRecognizer.attach(to: window) }
+  fileprivate static func touched() {
+    for view in all.allObjects { (view as? RestingGlass)?.touched() }
+  }
+}
+
 /// Notices any touch on the window without claiming or delaying it, so resting glass wakes up.
 private final class WakeRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private static var attached = NSMapTable<UIWindow, WakeRecognizer>(keyOptions: .weakMemory, valueOptions: .weakMemory)
@@ -128,7 +148,7 @@ private final class WakeRecognizer: UIGestureRecognizer, UIGestureRecognizerDele
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     super.touchesBegan(touches, with: event)
-    LiveGlassView.wakeAll()
+    GlassRest.touched()
     state = .failed
   }
 
@@ -140,21 +160,7 @@ private final class WakeRecognizer: UIGestureRecognizer, UIGestureRecognizerDele
 /// Glass on a page that answers at the display's full rate and then wanders slowly, as Tide does at
 /// rest. It holds still with Reduce Motion, rests after three minutes idle, and stops off screen,
 /// behind another page or in the background.
-class LiveGlassView: ExpoView {
-  private static let all = NSHashTable<LiveGlassView>.weakObjects()
-  /// Rest after three minutes without interaction or animation, matching HyperPourView.
-  private static let restAfter = 180.0
-
-  static func wakeAll() {
-    for view in all.allObjects {
-      view.idleSince = nil
-      if view.sleeping {
-        view.sleeping = false
-        view.update()
-      }
-    }
-  }
-
+class LiveGlassView: ExpoView, RestingGlass {
   var active = false, light = false, contrast = false
   /// Seconds it has been moving.
   private(set) var clock = 14.0
@@ -202,7 +208,7 @@ class LiveGlassView: ExpoView {
     metal.isOpaque = false
     metal.pixelFormat = .bgra8Unorm
     metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-    Self.all.add(self)
+    GlassRest.add(self)
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -236,7 +242,7 @@ class LiveGlassView: ExpoView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if let window { WakeRecognizer.attach(to: window) }
+    if let window { GlassRest.attach(to: window) }
     update()
   }
 
@@ -265,6 +271,11 @@ class LiveGlassView: ExpoView {
     link = nil
     previous = 0
     rate = 0
+  }
+
+  func touched() {
+    idleSince = nil
+    if sleeping { update() }
   }
 
   /// Wakes the view (e.g. after async texture preparation completes).
@@ -310,7 +321,7 @@ class LiveGlassView: ExpoView {
       pace(10)
       if idleSince == nil {
         idleSince = now
-      } else if now - idleSince! >= Self.restAfter {
+      } else if now - idleSince! >= GlassRest.after {
         sleeping = true
         stop()
       }
@@ -343,7 +354,7 @@ class LiveGlassView: ExpoView {
       if !reduced {
         if idleSince == nil {
           idleSince = now
-        } else if now - idleSince! >= Self.restAfter {
+        } else if now - idleSince! >= GlassRest.after {
           sleeping = true
           stop()
         }

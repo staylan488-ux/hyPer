@@ -29,7 +29,7 @@ throughout.
   still that day's. When the sets can't be read, nothing is marked.
 - **Logging never waits for the glass**, and coming back never pours a set twice.
 - **It stops when it can.** Glass slows once touches end and draws nothing out of
-  sight. The finished block's light rests after three minutes, because the
+  sight. Every piece rests after three minutes without a touch, because the
   screen stays on during a workout. Reduce Motion keeps the light still. New
   still-life glass starts from
   [LiveGlassView](../native/modules/hyper-glass-field/ios/LiveGlassView.swift).
