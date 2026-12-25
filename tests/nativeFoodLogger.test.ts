@@ -24,9 +24,11 @@ import * as photoReview from '@/lib/photoReview';
 import * as requestGate from '@/lib/requestGate';
 import { assertComposedMealOptions } from '@/lib/saveMealComposition';
 import { filterSavedMeals, foodValuesMatch, savedMealSuggestions } from '@/lib/savedMeals';
+import * as savedEntries from '@/lib/savedEntry';
 import * as timeout from '@/lib/withTimeout';
 import * as groupRules from '@/lib/nutritionGroups';
 import type { Food, NutritionGroup } from '@/types';
+import type { FoodLog } from '../native/src/lib/fuel';
 import type * as LaunchActions from '../native/src/lib/launchActions';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { nativeFuelStore } from './helpers/nativeFuelStore';
@@ -166,7 +168,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   compile?: boolean;
   /** Omits ~/fuel/PhotoTab from module imports to prove default Gemini mode never requires it. */
   omitPhotoTab?: boolean;
-  fuelActions?: { refresh: () => Promise<void>; refreshAfterWrite: () => Promise<void>; invalidateTotals: () => void; deleteEntry?: (id: string) => Promise<boolean> };
+  fuelActions?: { refresh: () => Promise<void>; refreshAfterWrite: () => Promise<void>; invalidateTotals: () => void; showSaved: (entry: FoodLog, edited?: boolean) => void; deleteEntry?: (id: string) => Promise<boolean> };
   /** The day's meals as Fuel's store holds them. */
   dayGroups?: NutritionGroup[];
   /** The day Fuel shows, where its addGroup makes a meal. */
@@ -317,7 +319,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     fuel.groups = [...fuel.groups, group];
     return group;
   });
-  const fuel = { selected: fuelDay, loadedMonth: fuelDay.slice(0, 7), logs: [entry], groups: dayGroups, refresh: noop, refreshAfterWrite: noop, invalidateTotals: noop, deleteEntry: vi.fn<(id: string) => Promise<boolean>>(async () => true), addGroup, ...fuelActions };
+  const fuel = { selected: fuelDay, loadedMonth: fuelDay.slice(0, 7), logs: [entry], groups: dayGroups, refresh: noop, refreshAfterWrite: noop, invalidateTotals: noop, showSaved: noop, deleteEntry: vi.fn<(id: string) => Promise<boolean>>(async () => true), addGroup, ...fuelActions };
   const useFuelStore = Object.assign((select: (state: typeof fuel) => unknown) => select(fuel), { getState: () => fuel });
   const captureInput = (props: Input) => { if (props.accessibilityLabel) captured.inputs[props.accessibilityLabel] = props; return null; };
   const imports: Record<string, unknown> = {
@@ -413,6 +415,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     '@/lib/photoReview': { ...photoReview, groundPhotoItems: ground },
     '@/lib/mealDestination': { resolveMealDestination: resolveDestination },
     '@/lib/saveMealComposition': { assertComposedMealOptions, saveComposedMeal: saveMeal },
+    '@/lib/savedEntry': savedEntries,
     '../../modules/hyper-barcode': { HyperBarcode: { getAvailability: barcodeAvailable, scanBarcode } },
     '~/components/BlancText': { BlancText: Wrap, blancTextStyle: () => ({}), textSizing: () => ({}) },
     '~/components/Capsule': { Capsule: (props: Button) => { captured.buttons[props.title] = props; return createElement('i', { 'data-part': 'capsule', 'data-title': props.title }); } },

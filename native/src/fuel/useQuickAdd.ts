@@ -34,7 +34,7 @@ export async function saveQuickAdd(food: Food, entry: Omit<Parameters<typeof sav
     // names), never a portion it did not show.
     const foodId = await ensureFoodRow(food);
     if (!foodId) return false;
-    await saveFoodEntry({ ...entry, foodId });
+    await saveFoodEntry({ ...entry, foodId, food });
     return true;
   } catch {
     return false;

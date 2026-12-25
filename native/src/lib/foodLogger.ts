@@ -7,7 +7,9 @@ import { toLocalTimeInput } from '@/lib/foodLoggerUtils';
 import { entryWriteId, type PendingEntryId } from '@/lib/pendingEntryId';
 import { buildEntryPayload, persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { supabase } from '@/lib/supabase';
-import type { NutritionGroup } from '@/types';
+import { savedEntry } from '@/lib/savedEntry';
+import { useAuthStore } from '@/stores/authStore';
+import type { Food, NutritionGroup } from '@/types';
 
 import { useFuelStore, type FoodLog } from './fuel';
 import { usesLiveClockForDay } from './meals';
@@ -57,6 +59,8 @@ export function usesDayGroups(when: When, selectedKey: string): boolean {
  */
 export async function saveFoodEntry(input: {
   foodId: string;
+  /** The food logged, so Fuel can show the entry once it is saved; without it, once the month is read again. */
+  food?: Food;
   servings: number;
   source: string;
   when: When;
@@ -66,14 +70,17 @@ export async function saveFoodEntry(input: {
   retryId?: string;
 }): Promise<void> {
   const group = input.groups.find((candidate) => candidate.id === input.when.groupId) ?? null;
-  const payloadFor = (target: NutritionGroup | null) => buildEntryPayload({
+  const userId = useAuthStore.getState().user?.id;
+  // The last one built is the one that was saved.
+  let payload!: ReturnType<typeof buildEntryPayload>;
+  const payloadFor = (target: NutritionGroup | null) => (payload = buildEntryPayload({
     foodId: input.foodId,
     servings: input.servings,
     source: input.source,
     entryDate: input.when.date,
     time: input.when.time,
     group: target,
-  });
+  }));
   const writeId = entryWriteId(Boolean(input.editingId), input.retryId, input.pending);
   try {
     await persistNutritionEntry(payloadFor(group), input.editingId, writeId);
@@ -87,6 +94,11 @@ export async function saveFoodEntry(input: {
   // Multi-item logging can stop after this item; its old reminder must go
   // even if a later item fails before the sheet's completion refresh.
   useFuelStore.getState().invalidateTotals();
+  const savedId = input.editingId ?? writeId;
+  // Not on another account's day, if that changed meanwhile.
+  if (input.food && savedId && userId && userId === useAuthStore.getState().user?.id) {
+    useFuelStore.getState().showSaved(savedEntry(userId, savedId, payload, input.food), Boolean(input.editingId));
+  }
   if (!input.retryId) input.pending.clear();
 }
 

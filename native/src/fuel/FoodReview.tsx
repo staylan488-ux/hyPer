@@ -84,6 +84,7 @@ async function persistFoodReview({
     if (!foodId) return false;
     await saveFoodEntry({
       foodId,
+      food,
       servings,
       source: original?.source ?? chosenFoodLogSource(food, meta?.provider ?? null),
       when: destination.when,

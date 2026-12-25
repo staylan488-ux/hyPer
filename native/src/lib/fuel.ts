@@ -72,6 +72,8 @@ type FuelState = {
   invalidateTotals: () => void;
   /** Invalidate totals after a confirmed nutrition write, then reconcile them. */
   refreshAfterWrite: () => Promise<void>;
+  /** Shows an entry whose save (or, with `edited`, whose edit) the server has confirmed, until the month is read again. */
+  showSaved: (entry: FoodLog, edited?: boolean) => void;
   /** The account load: today's totals; Fuel left on the old today moves on. */
   loadToday: (key?: string) => Promise<void>;
   /** Creates a day's missing Breakfast, Lunch and Dinner (a failed day is not retried this session). */
@@ -106,6 +108,8 @@ export const todayTotalsShown = (state: Pick<FuelState, 'todayKey' | 'todayLoade
 // The latest month request wins; an older answer is dropped.
 let monthRequest = 0;
 let todayRequest = 0;
+// Entries moved to another meal here: a month read that left before a move would put its entry back.
+let entryMoves = 0;
 const defaultsFailed = new Set<string>();
 // A second caller waits for the same creation instead of reading before it lands.
 const defaultsInFlight = new Map<string, Promise<void>>();
@@ -118,9 +122,10 @@ const deletedEntries = new Map<string, Promise<boolean>>();
 const restoringEntries = new Map<string, Promise<boolean>>();
 
 export const useFuelStore = create<FuelState>((set, get) => {
-  const loadMonth = async (month: string) => {
+  const loadMonth = async (month: string): Promise<void> => {
     const isCurrent = captureAccountScope();
     const request = ++monthRequest;
+    const movesBefore = entryMoves;
     const userId = await getSessionUserId();
     if (!userId || request !== monthRequest || !isCurrent()) return;
     const { loadedMonth, logs: shown } = get();
@@ -141,6 +146,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
         .order('sort_order', { ascending: true }),
     ]);
     if (request !== monthRequest || !isCurrent()) return;
+    if (movesBefore !== entryMoves) return loadMonth(month);
     if (logsResult.error || !logsResult.data || groupsResult.error) {
       // a month already on screen keeps what it shows
       set({ status: get().loadedMonth === month ? 'ready' : 'error' });
@@ -224,6 +230,25 @@ export const useFuelStore = create<FuelState>((set, get) => {
       // The write is already confirmed. A read failure must not turn it into
       // a failed save (and invite a duplicate); the next refresh retries it.
       await get().refresh().catch(() => {});
+    },
+
+    showSaved: (entry, edited = false) => {
+      const { loadedMonth, logs, groups } = get();
+      const shown = logs.find((log) => log.id === entry.id);
+      const inMonth = loadedMonth === monthOf(entry.date);
+      // The read behind the save decides instead for a new entry a read has
+      // already brought (it may have been changed since), an edited one no
+      // longer here, and one whose meal or month is not loaded.
+      if (edited !== Boolean(shown) || deletedEntries.has(entry.id) || (!inMonth && !shown)) return;
+      if (inMonth && entry.group_id && !groups.some((group) => group.id === entry.group_id)) return;
+      // Entries of the same minute show newest first, by when they were made.
+      const row: FoodLog = { created_at: new Date().toISOString(), ...shown, ...entry };
+      set({
+        logs: !shown ? [...logs, row]
+          : inMonth ? logs.map((log) => (log.id === entry.id ? row : log))
+          : logs.filter((log) => log.id !== entry.id),
+      });
+      syncTodayTotals();
     },
 
     loadToday: async (key = today()) => {
@@ -351,6 +376,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
       // a dropped connection reports a failure instead of nothing at all
       const patch = await moveEntryToGroup(id, groupId, dayGroups(), dayLogs()).catch(() => null);
       if (!patch) return false;
+      entryMoves += 1;
       set({ logs: get().logs.map((log) => (log.id === id ? { ...log, ...patch } : log)) });
       return true;
     }),
