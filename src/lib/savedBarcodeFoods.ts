@@ -1,7 +1,7 @@
 import { supabase } from '@/lib/supabase';
-import { getSessionUserId } from '@/lib/sessionUser';
 import type { Food } from '@/types';
 import { barcodeLookupCandidates } from '@/lib/barcodes';
+import { forgetKeptBarcode } from '@/lib/keptBarcodes';
 import {
   PERSONAL_BARCODE_SOURCE,
   RESOLVABLE_EXTERNAL_SOURCES,
@@ -15,12 +15,11 @@ export { PERSONAL_BARCODE_SOURCE };
 /**
  * Owner-scoped exact-barcode lookup against the user's saved foods. Runs
  * before any external provider so a previously scanned or label-captured
- * product resolves instantly and offline-safely.
+ * product resolves from what the person saved. Null means they have none; a
+ * read that got no answer throws, because only an answer may let a catalog's
+ * numbers stand in for the person's own.
  */
-export async function findSavedFoodByBarcode(barcode: string): Promise<Food | null> {
-  const userId = await getSessionUserId();
-  if (!userId) return null;
-
+export async function findSavedFoodByBarcode(barcode: string, userId: string): Promise<Food | null> {
   // Match any equivalent GTIN representation (a US product scanned as 12-digit
   // UPC-A on the retired web detector but 13-digit EAN-13 via the native
   // scanner), so a food saved under either form still resolves.
@@ -34,12 +33,14 @@ export async function findSavedFoodByBarcode(barcode: string): Promise<Food | nu
     .in('external_id', lookupValues)
     .in('external_source', RESOLVABLE_EXTERNAL_SOURCES)
     .order('created_at', { ascending: false })
-    .limit(5);
+    .limit(5)
+    // With no signal the client's own retries hold a scan for 7 s before it
+    // can say so. lookupBarcode reads again once the connection works.
+    .retry(false);
 
   if (error) {
-    // a saved-catalog failure must not block the external providers
     console.error('Saved barcode lookup failed:', error);
-    return null;
+    throw new Error(`Saved barcode lookup failed: ${error.message}`);
   }
 
   const row = pickSavedBarcodeFood((data || []) as SavedBarcodeFoodRow[]);
@@ -51,6 +52,8 @@ export async function findSavedFoodByBarcode(barcode: string): Promise<Food | nu
  * code resolves from the personal catalog.
  */
 export async function bindFoodToBarcode(userId: string, foodId: string, barcode: string): Promise<boolean> {
+  // Whatever the answer below: a write whose answer is lost may still have landed.
+  forgetKeptBarcode(userId, barcode);
   const { error } = await supabase
     .from('foods')
     .update({ external_source: PERSONAL_BARCODE_SOURCE, external_id: barcode })

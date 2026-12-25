@@ -9,7 +9,9 @@
     "lint": "npm run check:instructions && eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ && npm run typecheck:tests",
     "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
+    "test:changed": "node scripts/test-changed.mjs",
     "test:watch": "vitest",
+    "leftovers": "node scripts/leftovers.mjs",
     "evidence:import": "node scripts/import-evidence.mjs",
     "photo-worker": "node scripts/photo-food-worker.mjs"
   },

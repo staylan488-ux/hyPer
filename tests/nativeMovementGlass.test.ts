@@ -22,7 +22,7 @@ const TODAY = '2026-12-23';
 const sessions = (...list: Array<[day: number, weight: number, reps: number]>) =>
   buildMovementHistory(list.map(([day, weight, reps], index): MovementSetRow => {
     const date = format(addDays(START, day), 'yyyy-MM-dd');
-    return { id: `s${index}`, workout_id: `w${index}`, exercise_id: 'incline', set_number: 1, weight, reps, completed: true, workout: { date, created_at: `${date}T18:00:00`, completed: true } };
+    return { workout_id: `w${index}`, exercise_id: 'incline', set_number: 1, weight, reps, completed: true, workout: { date, created_at: `${date}T18:00:00`, completed: true } };
   }), { now: new Date(2026, 11, 23) });
 const highest = (line: number[]) => line.indexOf(Math.max(...line));
 

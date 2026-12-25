@@ -721,8 +721,10 @@ describe('confirmed food writes with a failed refresh', () => {
       'date-fns': dates,
       '@/lib/foodLoggerUtils': {},
       '@/lib/pendingEntryId': pending,
+      '@/lib/savedEntry': {},
       '@/lib/saveNutritionEntry': { ...entry, persistNutritionEntry: persist },
       '@/lib/supabase': {},
+      '@/stores/authStore': { useAuthStore: auth },
       './fuel': real,
       './meals': meals,
     });

@@ -9,7 +9,7 @@ import { ReducedMotionConfig, ReduceMotion, useReducedMotion } from 'react-nativ
 
 import { useAuthStore } from '@/stores/authStore';
 import { BrandIntro } from '~/components/BrandIntro';
-import { DevLaunchRunner } from '~/components/DevLaunchRunner';
+import { DevLaunchRunner, DevScreenFollower } from '~/components/DevLaunchRunner';
 import { adaptive } from '~/lib/adaptive';
 import { EditorPage, isEditorPage } from '~/components/EditorPage';
 import { GlassDemo } from '~/components/GlassDemo';
@@ -206,6 +206,7 @@ function RootShell() {
         <ReduceMotionSync />
         <SwipeRowDismissSync />
         {__DEV__ ? <DevLaunchRunner /> : null}
+        {__DEV__ ? <DevScreenFollower ready={introDone && screen !== 'boot'} /> : null}
         {__DEV__ ? <GlassDemo /> : null}
       </ThemeProvider>
       </KeyboardProvider>

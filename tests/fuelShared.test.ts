@@ -26,6 +26,7 @@ vi.mock('@/lib/usdaClient', () => ({
   searchUsdaFoodsSecure: vi.fn(async () => []),
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
+vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'u1' }));
 
 import { lookupBarcode } from '@/lib/barcodeLookup';
 import { amountError, amountForUnit, formatMacroInput, servingsForAmount } from '@/lib/foodUnits';
@@ -34,7 +35,7 @@ import { resolveManualFood } from '@/lib/manualFood';
 import { buildCalendarDays, getDateKey, weekDays } from '@/lib/nutritionCalendar';
 import { offersMoveToPreviousDay } from '@/lib/nutritionDay';
 import { servingLabel, sortLedgerEntries, sourceLabel } from '@/lib/nutritionLedger';
-import { buildPhotoHint, groundPhotoItems, logPhotoItems, photoItemStatus, photoItemTotals, photoLogsOneEntry, type PhotoReviewItem } from '@/lib/photoReview';
+import { buildPhotoHint, groundPhotoItems, photoItemStatus, photoItemTotals, photoLogsOneEntry, photoMealFoods, type PhotoReviewItem } from '@/lib/photoReview';
 import { buildEntryPayload, chosenFoodLogSource } from '@/lib/saveNutritionEntry';
 import { trialIngredientFood, trialItemFood, trialLogSource } from '@/lib/foodTrial';
 import { filterSavedMeals, foodValuesMatch, savedMealSuggestions } from '@/lib/savedMeals';
@@ -298,7 +299,6 @@ describe('photo review', () => {
     const items = await groundPhotoItems(
       [{ name: 'Rice', search_query: 'rice', estimated_grams: 150, calories: 200, protein_g: 4, carbs_g: 44, fat_g: 0.4, confidence: 0.9, notes: '' }],
       async () => [grams('1'), food({ id: 'ml', serving_unit: 'ml' }), grams('2'), grams('3'), grams('4')],
-      1,
     );
     expect(items[0].groundingCandidates.map((candidate) => candidate.id)).toEqual(['1', '2', '3']);
     const failed = await groundPhotoItems([{ name: 'X', search_query: 'x', estimated_grams: 1, calories: 1, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 1, notes: '' }], async () => {
@@ -307,44 +307,36 @@ describe('photo review', () => {
     expect(failed[0].groundingCandidates).toEqual([]);
   });
 
-  it('logs one combined meal, or each item with a retry-the-rest message on failure', async () => {
-    const ensureFood = vi.fn(async (row: Food) => `food-${row.name}`);
-    const saveEntry = vi.fn(async () => true);
-    await logPhotoItems({ items: [item(), item({ id: 'i2', name: 'Chicken' })], combine: true, summary: 'Plate', provider: 'anthropic', ensureFood, saveEntry });
-    expect(saveEntry).toHaveBeenCalledTimes(1);
-    expect(saveEntry).toHaveBeenCalledWith('food-Rice and Chicken', 1, 'photo_anthropic');
+  it('logs one combined meal under the plate’s id, or each item under its own', () => {
+    const usda = food({ source: 'usda', name: 'Chicken, roasted', serving_size: 100, serving_unit: 'g' });
+    const plate = { items: [item(), item({ id: 'i2', name: ' Chicken ', groundedFood: usda, amountGrams: 150 })], mealId: 'plate', summary: 'Plate' };
+    const together = photoMealFoods({ ...plate, combine: true, provider: 'anthropic' });
+    expect(together).toMatchObject([{ id: 'plate', servings: 1, source: 'photo_anthropic', food: { name: 'Rice and Chicken', source: 'custom', serving_unit: 'g', description: 'Plate' } }]);
 
-    const logged: string[] = [];
-    saveEntry.mockReset();
-    saveEntry.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    await expect(
-      logPhotoItems({
-        items: [item(), item({ id: 'i2', name: 'Chicken' })],
-        combine: false,
-        summary: '',
-        provider: 'openai',
-        ensureFood,
-        saveEntry,
-        onItemLogged: (id) => logged.push(id),
-      }),
-    ).rejects.toThrow('Could not log Chicken. 1 already logged item was removed from this review. Retry only the remaining items.');
-    expect(logged).toEqual(['i1']);
+    const apart = photoMealFoods({ ...plate, combine: false, provider: 'openai' });
+    expect(apart).toMatchObject([
+      { id: 'i1', servings: 1, source: 'photo_openai', food: { name: 'Rice', calories: 260, serving_size: 200, source: 'custom' } },
+      { id: 'i2', servings: 1.5, source: 'photo_openai', food: usda },
+    ]);
+    // One item is itself, whether or not plates log as one meal.
+    expect(photoMealFoods({ ...plate, items: [item()], combine: true, provider: 'openai' })).toMatchObject([{ id: 'i1', food: { name: 'Rice' } }]);
   });
 
-  it('replaces an edited entry with one entry only, never one per item onto the same entry', async () => {
-    const ensureFood = vi.fn(async (row: Food) => `food-${row.name}`);
-    const saveEntry = vi.fn(async () => true);
-    const plate = [item(), item({ id: 'i2', name: 'Chicken' })];
-    await expect(
-      logPhotoItems({ items: plate, combine: false, summary: '', provider: 'openai', replacing: true, ensureFood, saveEntry }),
-    ).rejects.toThrow('Keep one food to replace this entry. Add other foods separately.');
-    expect(saveEntry).not.toHaveBeenCalled();
-    expect(photoLogsOneEntry(plate, false)).toBe(false);
-    expect(photoLogsOneEntry(plate, true)).toBe(true);
-    expect(photoLogsOneEntry([item()], false)).toBe(true);
+  it('gives each item its own id, kept through the review', async () => {
+    const rice = { name: 'Rice', search_query: 'rice', estimated_grams: 150, calories: 200, protein_g: 4, carbs_g: 44, fat_g: 0.4, confidence: 0.9, notes: '' };
+    const items = await groundPhotoItems([rice, rice], async () => []);
+    const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+    expect(items.every(({ id }) => uuid.test(id))).toBe(true);
+    expect(items[0].id).not.toBe(items[1].id);
+  });
 
-    await logPhotoItems({ items: plate, combine: true, summary: 'Plate', provider: 'openai', replacing: true, ensureFood, saveEntry });
-    expect(saveEntry).toHaveBeenCalledTimes(1);
+  it('replaces an edited entry with one food only, never one per item onto the same entry', () => {
+    const plate = { items: [item(), item({ id: 'i2', name: 'Chicken' })], mealId: 'plate', summary: 'Plate', provider: 'openai' as const, replacing: true };
+    expect(() => photoMealFoods({ ...plate, combine: false })).toThrow('Keep one food to replace this entry. Add other foods separately.');
+    expect(photoLogsOneEntry(plate.items, false)).toBe(false);
+    expect(photoLogsOneEntry(plate.items, true)).toBe(true);
+    expect(photoLogsOneEntry([item()], false)).toBe(true);
+    expect(photoMealFoods({ ...plate, combine: true })).toHaveLength(1);
   });
 });
 

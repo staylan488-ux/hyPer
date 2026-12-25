@@ -5,10 +5,8 @@ import { memo, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, Image as RNImage, TextInput, View } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
-import { ensureFoodRow } from '@/lib/foodPersistence';
 import { formatMeasurementAmount } from '@/lib/foodUnits';
 import { createMealIngredient } from '@/lib/mealComposition';
-import { createPendingEntryId } from '@/lib/pendingEntryId';
 import { createRequestGate } from '@/lib/requestGate';
 import { analyzeFoodPhoto, getPhotoWorkerSettings, type PhotoAnalysisAngle, type PhotoAnalysisProvider } from '@/lib/photoAnalysis';
 import {
@@ -16,15 +14,17 @@ import {
   COMBINE_MEAL_KEY,
   groundPhotoItems,
   KEEP_ONE_FOOD,
-  logPhotoItems,
   photoItemsInvalid,
   photoItemStatus,
   photoItemTotals,
   photoLogsOneEntry,
+  photoMealFoods,
   providerFallbackNote,
   providerName,
   type PhotoReviewItem,
 } from '@/lib/photoReview';
+import { mealFoodsUnconfirmed, saveMealFoods } from '@/lib/saveMealFoods';
+import type { NutritionGroup } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FieldRow, FormNote, NumericInput, ToggleRow, useDecimalText } from '~/components/Form';
@@ -35,7 +35,7 @@ import { Section } from '~/components/Section';
 import { SwipeRow } from '~/components/SwipeRow';
 import { announce, speak, useLargeText } from '~/lib/accessibility';
 import { formatWhole } from '~/lib/format';
-import { saveFoodEntry, workerAccessToken } from '~/lib/foodLogger';
+import { SAVE_FAILED, showSavedEntries, workerAccessToken, type When } from '~/lib/foodLogger';
 import { haptics } from '~/lib/haptics';
 import { figureLayout, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { isPreviewActive } from '~/platform/previewFlag';
@@ -174,42 +174,26 @@ function tryAddPhotoIngredients(
 async function runPhotoSave({
   items,
   combine,
+  mealId,
   draft,
   editingId,
   destination,
-  pending,
-  onFoodPersisted,
-  onItemLogged,
+  unconfirmed,
 }: {
   items: PhotoReviewItem[];
   combine: boolean;
+  mealId: string;
   draft: PhotoDraft;
   editingId?: string;
-  destination: { when: Parameters<typeof saveFoodEntry>[0]['when']; groups: Parameters<typeof saveFoodEntry>[0]['groups'] };
-  pending: ReturnType<typeof createPendingEntryId>;
-  onFoodPersisted: (itemId: string, foodId: string) => void;
-  onItemLogged: (itemId: string) => void;
+  destination: { when: When; groups: NutritionGroup[] };
+  unconfirmed: Set<string>;
 }): Promise<string | null> {
   try {
-    await logPhotoItems({
-      items,
-      combine,
-      summary: draft.summary,
-      provider: draft.provider,
-      replacing: Boolean(editingId),
-      ensureFood: ensureFoodRow,
-      saveEntry: async (foodId, servings, source) => {
-        try {
-          await saveFoodEntry({ foodId, servings, source, when: destination.when, groups: destination.groups, editingId, pending });
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      onFoodPersisted,
-      onItemLogged,
-    });
-    return null;
+    const foods = photoMealFoods({ items, combine, mealId, summary: draft.summary, provider: draft.provider, replacing: Boolean(editingId) });
+    if (await saveMealFoods({ foods, ...destination, editingId, unconfirmed, onSaved: showSavedEntries })) return null;
+    if (editingId) return SAVE_FAILED;
+    for (const { id } of foods) unconfirmed.add(id);
+    return mealFoodsUnconfirmed(foods);
   } catch (cause) {
     return cause instanceof Error ? cause.message : 'Could not save the photo items.';
   }
@@ -436,7 +420,11 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [combine, setCombine] = useState(readCombinePreference);
-  const [pending] = useState(createPendingEntryId);
+  // One plate logged as one meal keeps this id for every try.
+  const [mealId] = useState(() => crypto.randomUUID());
+  // What a try that was not confirmed may have logged: a food removed, or
+  // combined, since then is taken back out by the next try.
+  const unconfirmed = useRef(new Set<string>());
   const items = draft.items;
   const total = Math.round(items.reduce((sum, item) => sum + photoItemTotals(item).calories, 0));
   // An edited entry is replaced by one entry: several foods only as one meal.
@@ -460,7 +448,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
     presentChoices({ title: `Match ${item.name}`, options: labels, cancelButtonIndex: labels.length - 1 }, (index) => {
       if (index === labels.length - 1) return;
       haptics.select();
-      updateItem(item.id, { groundedFood: index === 0 ? null : item.groundingCandidates[index - 1], persistedFoodId: undefined });
+      updateItem(item.id, { groundedFood: index === 0 ? null : item.groundingCandidates[index - 1] });
     });
   };
 
@@ -489,12 +477,11 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
     const failure = await runPhotoSave({
       items,
       combine,
+      mealId,
       draft,
       editingId: editing?.id,
       destination: actions.getDestination(),
-      pending,
-      onFoodPersisted: (itemId, foodId) => updateItem(itemId, { persistedFoodId: foodId }),
-      onItemLogged: (itemId) => setDraft((current) => ({ ...current, items: current.items.filter((item) => item.id !== itemId) })),
+      unconfirmed: unconfirmed.current,
     });
     if (failure) {
       haptics.error();
@@ -541,7 +528,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
                     <TextInput
                       selectionColor={c.ink}
                       value={item.name}
-                      onChangeText={(name) => updateItem(item.id, { name, groundedFood: null, persistedFoodId: undefined })}
+                      onChangeText={(name) => updateItem(item.id, { name, groundedFood: null })}
                       accessibilityLabel="Food"
                       lineBreakModeIOS="tail"
                       style={[typeScale.field, { color: c.ink, fontWeight: '500', padding: 0, minHeight: 44 }, large ? { flexBasis: '100%' } : { flex: 1 }]}
@@ -549,7 +536,7 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
                     <GramsInput
                       grams={item.amountGrams}
                       label={`Grams of ${item.name}`}
-                      onChange={(amountGrams) => updateItem(item.id, { amountGrams, persistedFoodId: undefined })}
+                      onChange={(amountGrams) => updateItem(item.id, { amountGrams })}
                     />
                     {/* The grams field's name says the unit. */}
                     <BlancText variant="body" tone="graphite" accessibilityElementsHidden importantForAccessibility="no">

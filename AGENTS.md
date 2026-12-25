@@ -42,10 +42,12 @@ work and other agents. Sessions that overlapped them have pushed its load past
 - Before the final reply, stop what you started: Metro, the simulator you booted,
   recordings. Leave alone what you did not start, and say it is running.
 - With less than 10 GB of disk free, start no build or simulator; say what
-  holds the space.
+  holds the space. `npm run leftovers` lists it in seconds; don't sweep the
+  home folder with du.
 - A recursive delete asks the owner first, and may wait hours for an answer. Never
-  chain one to work or to stopping a server. Put scratch files in `mktemp -d` and
-  leave them; do any delete that is needed last, in one command.
+  chain one to work or to stopping a server, and never let one hold up the final
+  reply. Put scratch files in `mktemp -d` and leave them. If something should go,
+  finish, then ask in the reply, with the command `npm run leftovers` prints.
 
 ## Guides
 
@@ -64,6 +66,9 @@ Claude's skill entries link to the same files.
 
 - Application code (src or native/) or dependency changes: npm run test,
   npm run lint and npm run build.
+- While still editing, npm run test:changed runs only the tests a change can
+  reach. Never `vitest related`: it finds no test for most native screens and
+  passes. The full npm run test is still due once, when the work is done.
 - Changes to native/, or to shared code the app imports: also
   `cd native && npx tsc --noEmit` and the relevant simulator or device checks
   in blanc-native and ship-ios. A type-check alone does not validate native

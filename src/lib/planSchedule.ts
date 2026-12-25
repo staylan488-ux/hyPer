@@ -420,6 +420,15 @@ export function buildScheduleCycle(splitDays: SplitDay[], schedule: PlanSchedule
   return cycle;
 }
 
+/** A saved day (yyyy-MM-dd) as a count of days, so two subtract to the days between them. */
+function dayNumber(day: string): number {
+  const midnight = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8)));
+  // parseISO is far slower and there is a day per past workout, so it reads only what is not a real day.
+  return midnight.toJSON()?.slice(0, 10) === day
+    ? midnight.getTime() / 86_400_000
+    : differenceInCalendarDays(parseISO(day), new Date(1970, 0, 1));
+}
+
 /** Index of the last sorted item with `date <= dateKey`, or -1 if none. */
 function lastIndexOnOrBefore<T extends { date: string }>(items: readonly T[], dateKey: string): number {
   let low = 0;
@@ -490,7 +499,7 @@ export function createScheduleResolver(
     }
   }
 
-  relevant.sort((a, b) => a.date.localeCompare(b.date)
+  relevant.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
     || (a.createdAtMs - b.createdAtMs)
     || a.workout.id.localeCompare(b.workout.id));
 
@@ -544,18 +553,15 @@ export function createScheduleResolver(
 
   const start = parseISO(schedule.startDate);
   // Day 1 is the first saved weekday on/before the plan's start date.
-  const baseAnchorDate = addDays(start, -normalizeBySize(start.getDay() - schedule.weekdays[0], 7));
-  const anchors: Array<{ date: string; anchorDate: Date; anchorIndex: number }> = [];
+  const baseAnchorDay = dayNumber(schedule.startDate) - normalizeBySize(start.getDay() - schedule.weekdays[0], 7);
+  const anchors: Array<{ date: string; anchorDay: number; anchorIndex: number }> = [];
 
   if (adaptiveEnabled && relevant.length > 0) {
-    let anchorDate = baseAnchorDate;
+    let anchorDay = baseAnchorDay;
     let anchorIndex = 0;
     for (const { workout } of relevant) {
-      const performedDate = parseISO(workout.date);
-      const expectedIndex = normalizeBySize(
-        anchorIndex + differenceInCalendarDays(performedDate, anchorDate),
-        cycle.length,
-      );
+      const performedDay = dayNumber(workout.date);
+      const expectedIndex = normalizeBySize(anchorIndex + performedDay - anchorDay, cycle.length);
       const candidates = cycleIndicesByDayId.get(workout.split_day_id!) ?? [];
       // A split day can occur more than once in a multiweek cycle. Choose the
       // nearest occurrence; prefer forward on ties, without reordering the split.
@@ -573,8 +579,8 @@ export function createScheduleResolver(
         }
       }
       anchorIndex = bestIndex;
-      anchorDate = performedDate;
-      anchors.push({ date: workout.date, anchorDate, anchorIndex });
+      anchorDay = performedDay;
+      anchors.push({ date: workout.date, anchorDay, anchorIndex });
     }
   }
 
@@ -583,9 +589,9 @@ export function createScheduleResolver(
     if (dateKey < schedule.startDate) return null;
     const checkpointIndex = anchors.length > 0 ? lastIndexOnOrBefore(anchors, dateKey) : -1;
     const anchor = checkpointIndex >= 0 ? anchors[checkpointIndex] : null;
-    const anchorDate = anchor ? anchor.anchorDate : baseAnchorDate;
+    const anchorDay = anchor ? anchor.anchorDay : baseAnchorDay;
     const anchorIndex = anchor ? anchor.anchorIndex : 0;
-    return cycle[normalizeBySize(anchorIndex + differenceInCalendarDays(date, anchorDate), cycle.length)];
+    return cycle[normalizeBySize(anchorIndex + dayNumber(dateKey) - anchorDay, cycle.length)];
   };
 }
 

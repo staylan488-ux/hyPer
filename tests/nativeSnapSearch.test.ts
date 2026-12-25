@@ -4,9 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 
+import * as keptSearches from '@/lib/keptSearches';
 import type { Food } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
+import { memoryStorage } from './memoryStorage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,7 +28,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// Search keeps results and portions for the session, so each case looks up a food of its own.
+// Search keeps results on the phone and portions for the session, so each case looks up a food of its own.
 let serial = 0;
 let milk: Food;
 
@@ -64,6 +66,7 @@ const useQuickAddModule = loadNativeModule<Record<string, unknown>>('fuel/useQui
   '@/lib/foodPersistence': { ensureFoodRow: vi.fn() },
   '@/lib/mealComposition': { createMealIngredient: noop },
   '@/lib/pendingEntryId': { createPendingEntryId: noop },
+  '@/lib/saveMealFoods': {},
   '@/lib/saveNutritionEntry': { chosenFoodLogSource: noop },
   '~/lib/accessibility': silentAccessibility,
   '~/lib/foodLogger': { saveFoodEntry: vi.fn() },
@@ -73,7 +76,9 @@ const useQuickAddModule = loadNativeModule<Record<string, unknown>>('fuel/useQui
   './quickAddStore': quickAddStore,
 }, { compile: true });
 
-const { SearchTab } = loadNativeModule<{ SearchTab: ComponentType<{ query: string }> }>('fuel/FoodLists.tsx', {
+/** Who is signed in on this phone. */
+let user: { id: string } | null = { id: 'user-a' };
+const loadLists = () => loadNativeModule<{ SearchTab: ComponentType<{ query: string }> }>('fuel/FoodLists.tsx', {
   'expo-symbols': { SymbolView: Empty },
   'react-native': {
     // drawn as a marker, so a case can see the spinner in place of results
@@ -91,6 +96,7 @@ const { SearchTab } = loadNativeModule<{ SearchTab: ComponentType<{ query: strin
   'react-native-reanimated': { default: { View: Wrap }, LayoutAnimationConfig: Wrap },
   '@/lib/foodUnits': { foodMacroLine: () => '', formatMeasurementAmount: String },
   '@/lib/genericFoods': { prepareGenericFoods: () => {}, searchGenericFoods: (query: string) => listed(query) },
+  '@/lib/keptSearches': keptSearches,
   '@/lib/mealComposition': { decodeMealComposition: () => null },
   '@/lib/nutritionLedger': { servingLabel: () => '' },
   '@/lib/savedMeals': {
@@ -105,6 +111,7 @@ const { SearchTab } = loadNativeModule<{ SearchTab: ComponentType<{ query: strin
     searchUsdaFoodsSecureStrict: (query: string) => usda(query),
     withUsdaPortion: () => detail.promise,
   },
+  '@/stores/authStore': { useAuthStore: { getState: () => ({ user }) } },
   '~/components/BlancText': { BlancText: ({ children }: PropsWithChildren) => createElement('span', null, children) },
   // Retry, kept so a case can press it
   '~/components/Capsule': { Capsule: (props: { title: string; onPress: () => void }) => {
@@ -125,6 +132,7 @@ const { SearchTab } = loadNativeModule<{ SearchTab: ComponentType<{ query: strin
   './quickAddStore': quickAddStore,
   './useQuickAdd': useQuickAddModule,
 }, { compile: true });
+const { SearchTab } = loadLists();
 
 let root: Root;
 beforeEach(() => {
@@ -140,6 +148,7 @@ beforeEach(() => {
   usda = async () => [milk];
   listed = () => [];
   brandSearch = async () => { throw new Error('no answer'); };
+  user = { id: 'user-a' };
   retry = undefined;
   showMore = undefined;
   release.mockClear();
@@ -191,7 +200,7 @@ describe('Search: a result being opened claims the sheet', () => {
 });
 
 describe('Search: one field for saved meals and USDA', () => {
-  // Search keeps results for the session, so each case types its own milk.
+  // Search keeps results on the phone, so each case types its own milk.
   const shakeFor = (name: string): Food => ({
     id: 'saved-shake', user_id: 'user-a', name: `${name} shake, mine`, calories: 410, protein: 40, carbs: 30, fat: 12,
     serving_size: 1, serving_unit: 'serving', source: 'custom', fdc_id: null,
@@ -514,5 +523,134 @@ describe('Search: results belong to the words in the field', () => {
     expect(limited).toContain('Too many searches for now.');
     expect(limited).not.toContain('connection');
     expect(retry).toBeDefined();
+  });
+});
+
+describe('Search: words answered before show their foods from the phone', () => {
+  const brand = (query: string): Food => ({
+    id: `fatsecret:${serial}:1`, user_id: null, name: `${query} brand`, calories: 190, protein: 21, carbs: 21, fat: 9,
+    serving_size: 60, serving_unit: 'g', serving_label: '1 bar', source: 'fatsecret', fdc_id: null,
+    external_source: 'fatsecret', external_id: `${serial}:1`,
+  });
+  const askBrands = vi.fn(async (query: string): Promise<Food[] | null> => [brand(query)]);
+  const askUsda = vi.fn(async (): Promise<Food[]> => [milk]);
+  let words: string;
+  let phone: Storage;
+  beforeEach(() => {
+    phone = memoryStorage();
+    vi.stubGlobal('localStorage', phone);
+    askBrands.mockReset().mockImplementation(async (query) => [brand(query)]);
+    askUsda.mockReset().mockImplementation(async () => [milk]);
+    brandSearch = askBrands;
+    usda = askUsda;
+    words = `quest ${serial}`;
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  /** Opens the app afresh (nothing in memory) and types the words; `settle` lets typing stop and answers land. */
+  const search = async (query: string, settle = true) => {
+    const Fresh = loadLists().SearchTab;
+    const host = document.createElement('div');
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(Fresh, { query })); });
+    if (settle) await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    return host;
+  };
+
+  it('shows the whole list at once after a restart, with no pause, spinner or request, and nothing moving after', async () => {
+    const first = (await search(words)).innerHTML;
+    expect(first).toContain('brand');
+    const host = await search(words, false);
+    expect(host.innerHTML).toBe(first);
+    expect(host.querySelector('progress')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(host.innerHTML).toBe(first);
+    expect(askBrands).toHaveBeenCalledOnce();
+    expect(askUsda).toHaveBeenCalledOnce();
+  });
+
+  it('opens a kept brand with the same serving and numbers', async () => {
+    await search(words);
+    await search(words, false);
+    const row = [...pressables].reverse().find((props) => props.accessibilityLabel?.startsWith(`${words} brand, `));
+    await act(async () => { row!.onPress!(); });
+    expect(chooseFood).toHaveBeenCalledWith(brand(words));
+  });
+
+  it('waits for typing to stop before asking for other words', async () => {
+    await search(words);
+    await search(`${words} bar`, false);
+    expect(askBrands).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    expect(askBrands).toHaveBeenLastCalledWith(`${words} bar`);
+  });
+
+  it('asks again for another account, and never shows it the first one’s searches', async () => {
+    await search(words);
+    user = { id: 'user-b' };
+    const host = await search(words, false);
+    expect(host.textContent).not.toContain('brand');
+    await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    expect(askBrands).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an answer for the account that asked, also when another signed in meanwhile', async () => {
+    const answer = deferred<Food[] | null>();
+    askBrands.mockImplementationOnce(() => answer.promise);
+    await search(words);
+    user = { id: 'user-b' };
+    await act(async () => { answer.resolve([brand(words)]); });
+    expect(keptSearches.readKeptSearch('user-b', 'fatsecret', words)).toBeNull();
+    expect(keptSearches.readKeptSearch('user-a', 'fatsecret', words)).toEqual([brand(words)]);
+  });
+
+  it.each([
+    ['empty', async () => []],
+    ['failed', async () => { throw new Error('no answer'); }],
+  ])('never keeps an %s answer: the next search asks again', async (_, answer: () => Promise<Food[]>) => {
+    askBrands.mockImplementationOnce(answer);
+    askUsda.mockImplementationOnce(answer);
+    expect((await search(words)).textContent).not.toContain('brand');
+    expect((await search(words)).textContent).toContain('brand');
+    expect(askBrands).toHaveBeenCalledTimes(2);
+    expect(askUsda).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows no kept brands once FatSecret has said it is off, also when it said so for words since changed', async () => {
+    await search(words);
+    const Fresh = loadLists().SearchTab;
+    const host = document.createElement('div');
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    const type = async (query: string) => {
+      await act(async () => { root.render(createElement(Fresh, { query })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    };
+    const answer = deferred<Food[] | null>();
+    askBrands.mockImplementationOnce(() => answer.promise);
+    await type(`${words} b`);
+    await act(async () => { root.render(createElement(Fresh, { query: 'q' })); });
+    await act(async () => { answer.resolve(null); });
+    await type(words);
+    expect(host.textContent).toContain(milk.name);
+    expect(host.textContent).not.toContain('brand');
+    expect(askBrands).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads nothing from the phone when the app starts, only once words are typed', async () => {
+    const read = vi.spyOn(phone, 'getItem');
+    await search('');
+    await search('q');
+    expect(read).not.toHaveBeenCalled();
+    await search(words, false);
+    expect(read).toHaveBeenCalled();
+  });
+
+  it('still finds foods when the phone’s storage is full', async () => {
+    vi.spyOn(phone, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    expect((await search(words)).textContent).toContain('brand');
+    expect((await search(words)).textContent).toContain('brand');
+    expect(askBrands).toHaveBeenCalledTimes(2);
   });
 });

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/supabase', () => ({ supabase: { functions: { invoke: mocks.invoke } } }));
 vi.mock('@/lib/savedBarcodeFoods', () => ({ findSavedFoodByBarcode: mocks.findSavedFoodByBarcode }));
+vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'user-a' }));
 
 import { lookupBarcode } from '@/lib/barcodeLookup';
 
@@ -138,14 +139,15 @@ describe('composite barcode lookup client (resolve-barcode)', () => {
   });
 
   it('does not spam fallback calls on 429 rate-limit, 5xx, offline, or invalid barcode errors', async () => {
-    for (const error of [
-      { name: 'FunctionsFetchError', message: 'offline', context: new TypeError('Network failed') },
-      { name: 'FunctionsHttpError', message: 'limited', context: { status: 429 } },
-      { name: 'FunctionsHttpError', message: 'invalid', context: new Response(JSON.stringify({ error: 'Invalid barcode' }), { status: 400 }) },
-    ]) {
+    for (const [error, answer] of [
+      [{ name: 'FunctionsFetchError', message: 'offline', context: new TypeError('Network failed') }, { status: 'failed', reason: 'offline' }],
+      [{ name: 'FunctionsHttpError', message: 'limited', context: { status: 429 } }, { status: 'failed', reason: 'limited' }],
+      [{ name: 'FunctionsHttpError', message: 'down', context: { status: 503 } }, { status: 'failed', reason: 'unavailable' }],
+      [{ name: 'FunctionsHttpError', message: 'invalid', context: new Response(JSON.stringify({ error: 'Invalid barcode' }), { status: 400 }) }, { status: 'miss' }],
+    ] as const) {
       mocks.invoke.mockReset();
       mocks.invoke.mockResolvedValueOnce({ data: null, error });
-      expect(await lookupBarcode(BARCODE)).toEqual({ status: 'miss' });
+      expect(await lookupBarcode(BARCODE)).toEqual(answer);
       expect(mocks.invoke).toHaveBeenCalledTimes(1);
     }
   });

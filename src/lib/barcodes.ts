@@ -102,5 +102,9 @@ export const BARCODE_MESSAGES = {
   found: 'Product found. Review the details below.',
   miss: 'Barcode read, but USDA and Open Food Facts had no product record. Use Describe with AI or add it manually.',
   timeout: 'The lookup took too long. Check your connection and scan again.',
+  // No answer, by FoodLookupFailure: nothing is known about the product, so never a miss.
+  offline: 'Couldn’t look up the barcode. Check your connection and try again.',
+  unavailable: 'The food database didn’t answer. Try again.',
+  limited: 'Too many lookups for now. Try again in a minute.',
   failed: 'Food lookup failed. Try again.',
 } as const;

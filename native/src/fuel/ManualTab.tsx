@@ -181,8 +181,12 @@ async function runManualSubmit({
     const binding = draft.barcodeBinding;
     // the next scan of this code then resolves from the saved catalog
     if (binding && (await bindFoodToBarcode(userId, choice.foodId, binding))) onBarcodeBound();
+    // A row that was here already, or the one just made from these values.
+    const food = [editing?.food, ...savedMeals].find((known) => known?.id === choice.foodId)
+      ?? { ...values, id: choice.foodId, user_id: userId, serving_size: 1, serving_unit: 'serving', source: choice.createdSavedMeal ? 'saved_meal' as const : 'manual_entry' as const, fdc_id: null };
     await saveFoodEntry({
       foodId: choice.foodId,
+      food,
       servings: servingsValue,
       source: binding ? 'barcode_saved' : editing?.source || 'manual',
       when: destination.when,

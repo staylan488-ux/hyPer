@@ -275,15 +275,14 @@ function GapSheetForDay({ userId, day }: { userId: string; day: string }) {
     };
   }, [day]);
 
-  const { add: quickAdd, takeOut: quickTakeOut } = useQuickAddMachine({
+  const { add: quickAdd, addAll, takeOut: quickTakeOut } = useQuickAddMachine({
     getStorage,
     resolveInitial,
     onBeforeAdd: hold,
   });
 
-  /** Logs a pick at its usual amount. `quiet`: one of several, so the caller speaks for them all. */
-  const add = (pick: GapPick, quiet = false): Promise<boolean> =>
-    quickAdd(pick.key, pick.food, { servings: pick.servings, source: pick.source, quiet });
+  /** Logs a pick at its usual amount. */
+  const add = (pick: GapPick): Promise<boolean> => quickAdd(pick.key, pick.food, { servings: pick.servings, source: pick.source });
 
   // A mis-tapped +: the tick takes the entry back out, and the + comes back.
   const takeOut = (pick: GapPick) => quickTakeOut(pick.key);
@@ -306,7 +305,7 @@ function GapSheetForDay({ userId, day }: { userId: string; day: string }) {
   // A single + still on its way: the button waits for it rather than counting it as unconfirmed.
   const oneSaving = !loggingAll && picks.some((pick) => states[pick.key] === 'saving');
 
-  // The main button: every pick not logged yet, one after another; the sheet closes once they are all in.
+  // The main button: every pick not logged yet, in one save; the sheet closes once they are all in.
   const logAll = async () => {
     if (loggingAll) return;
     if (left === 0) {
@@ -314,10 +313,7 @@ function GapSheetForDay({ userId, day }: { userId: string; day: string }) {
       return;
     }
     setLoggingAll(true);
-    let confirmed = true;
-    for (const pick of picks) {
-      if (!(await add(pick, true))) confirmed = false;
-    }
+    const confirmed = await addAll(picks);
     setLoggingAll(false);
     if (!confirmed) {
       haptics.error();

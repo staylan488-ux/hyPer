@@ -112,7 +112,7 @@ type WeightState = {
   /** The last full read failed: only the recent weigh-ins can be shown. */
   allFailed: boolean;
   /**
-   * Counts the weigh-ins logged here, each once it is saved and read back. A
+   * Counts the weigh-ins logged here, each once it is saved and on show. A
    * delete, a sync or a refresh leaves it alone: only a new one is news.
    */
   loggedRevision: number;
@@ -151,6 +151,10 @@ const readsRunning = new Map<number, { isCurrent: () => boolean; all: boolean }>
 const removedWeighIns = new Set<string>();
 const withoutRemoved = (list: BodyWeightMeasurement[]) =>
   removedWeighIns.size === 0 ? list : list.filter((entry) => !removedWeighIns.has(entry.id));
+
+/** The weigh-in in its place, newest first, instead of any earlier version of it. */
+const withWeighIn = (list: BodyWeightMeasurement[], entry: BodyWeightMeasurement) =>
+  [entry, ...list.filter((other) => other.id !== entry.id)].sort((a, b) => Date.parse(b.measured_at) - Date.parse(a.measured_at));
 
 /**
  * Reads the weigh-ins of the last WEIGHT_TREND_WINDOW_DAYS days, newest
@@ -229,8 +233,10 @@ export function weighInTime(day: string, today: string, now = new Date()): Date 
 }
 
 /**
- * Records a typed weigh-in, now or on an earlier day, then reloads the
- * history. Returns an error message or null. With every weigh-in on show
+ * Records a typed weigh-in, now or on an earlier day, and shows it in the
+ * history already read; then reloads the history, holding the caller only when
+ * none was read yet.
+ * Returns an error message or null. With every weigh-in on show
  * (the weigh-ins list), or a read of them all still on its way (You's first
  * load), it reads them all again, so one dated before the recent window is
  * listed too: the read on its way may have left before this weigh-in.
@@ -252,12 +258,29 @@ export async function logWeighIn(kilograms: number, measuredAt: Date = new Date(
   const wasCorrection = Boolean(
     saved && (existingIds.has(saved.id) || (saved.external_id != null && existingExternalIds.has(saved.external_id))),
   );
-  const allWanted = useWeightStore.getState().all !== null || [...readsRunning.values()].some((running) => running.all && running.isCurrent());
-  await loadWeights({ all: allWanted });
-  // Only celebrate a genuinely new weigh-in whose reload landed cleanly; same-minute corrections stay quiet.
-  if (isCurrent() && !wasCorrection && !useWeightStore.getState().failed) {
-    useWeightStore.setState((state) => ({ loggedRevision: state.loggedRevision + 1 }));
+  if (!isCurrent()) return null;
+  const { all, historySince } = useWeightStore.getState();
+  const allWanted = all !== null || [...readsRunning.values()].some((running) => running.all && running.isCurrent());
+  // Before any history is read, one weigh-in would pass for all of it: it waits for the reload.
+  const entry = historySince !== null && saved && !removedWeighIns.has(saved.id) ? saved : null;
+  if (entry) {
+    // It counts as a read, so one that left before the save can't hide it.
+    recentShown = ++readsStarted;
+    if (all) allShown = recentShown;
+    useWeightStore.setState(({ history }) => ({
+      ...(Date.parse(entry.measured_at) >= Date.parse(historySince ?? '') ? { history: withWeighIn(history, entry) } : null),
+      ...(all ? { all: withWeighIn(all, entry) } : null),
+    }));
   }
+  const reload = loadWeights({ all: allWanted });
+  // Only celebrate a genuinely new weigh-in, once it is on show; same-minute corrections stay quiet.
+  const celebrate = () => useWeightStore.setState((state) => ({ loggedRevision: state.loggedRevision + 1 }));
+  if (entry) {
+    if (!wasCorrection) celebrate();
+    return null;
+  }
+  await reload;
+  if (isCurrent() && !wasCorrection && !useWeightStore.getState().failed) celebrate();
   return null;
 }
 
@@ -737,12 +760,10 @@ export async function deleteWeighIn(measurement: BodyWeightMeasurement): Promise
   } catch {
     removedWeighIns.delete(measurement.id);
     // Back where it was, in each list it was in.
-    const putBack = (list: BodyWeightMeasurement[]) =>
-      [...without(list), measurement].sort((a, b) => Date.parse(b.measured_at) - Date.parse(a.measured_at));
     if (isCurrent()) {
       useWeightStore.setState((state) => ({
-        history: wasRecent ? putBack(state.history) : state.history,
-        all: wasInAll && state.all ? putBack(state.all) : state.all,
+        history: wasRecent ? withWeighIn(state.history, measurement) : state.history,
+        all: wasInAll && state.all ? withWeighIn(state.all, measurement) : state.all,
       }));
     }
     return false;

@@ -1,9 +1,12 @@
 import { format } from 'date-fns';
+import { captureAccountScope } from '@/lib/accountScope';
 import { buildLoggedAt } from '@/lib/foodLoggerUtils';
 import { servingsToLog } from '@/lib/foodUnits';
 import { legacyMealTypeForGroup } from '@/lib/nutritionGroups';
+import { runSaveWithRetry, SET_SAVE_TIMEOUT_MS } from '@/lib/saveWorkoutSet';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
+import { REQUEST_TIMEOUT_MS } from '@/lib/timedFetch';
 import type { Food, NutritionGroup } from '@/types';
 
 export type NutritionEntryPayload = {
@@ -16,18 +19,59 @@ export type NutritionEntryPayload = {
   logged_at: string;
 };
 
+const SAVE_TIMED_OUT = 'Could not save this entry.';
+
 async function validatedUserId(): Promise<string | null> {
   const { data: { user } } = await supabase.auth.getUser();
   return user?.id ?? null;
 }
 
-/** Save the complete entry, or fail without silently discarding its fields. */
+/**
+ * Writes a new entry under its phone-made id, trying once more after a dropped
+ * connection. Both tries write the same row, so a lost answer can't log it twice.
+ */
+async function upsertWithRetry(
+  row: NutritionEntryPayload & { id: string; user_id: string },
+  isAccountCurrent: () => boolean,
+  alreadySaved?: () => boolean,
+): Promise<{ error: unknown }> {
+  const startedAt = Date.now();
+  let tries = 0;
+  let lastTry: AbortSignal | undefined;
+  try {
+    return await runSaveWithRetry<{ error: unknown; status: number }>((signal) => {
+      lastTry = signal;
+      tries += 1;
+      if (!isAccountCurrent()) throw new Error('Your account changed. Reopen this entry before saving.');
+      if (tries > 1) {
+        if (alreadySaved?.()) return Promise.resolve({ error: null, status: 201 });
+        // The wait for a token refresh comes on top of both tries: skip one
+        // that could end later than a single request's own deadline.
+        if (Date.now() - startedAt > REQUEST_TIMEOUT_MS - SET_SAVE_TIMEOUT_MS) throw new Error(SAVE_TIMED_OUT);
+      }
+      return supabase.from('nutrition_logs').upsert(row, { onConflict: 'id' }).abortSignal(signal);
+    });
+  } catch (failure) {
+    // The helper's own timeout names a set, and the meal builder shows the message.
+    throw lastTry?.aborted ? new Error(SAVE_TIMED_OUT) : failure;
+  }
+}
+
+/**
+ * Save the complete entry, or fail without silently discarding its fields.
+ * Only a new entry with a phone-made id (`retryEntryId`) is tried again by
+ * itself: an insert without one would double, and a late second edit could
+ * undo a newer one. `alreadySaved` says the entry was seen in the log since,
+ * so that second try is not needed.
+ */
 export async function persistNutritionEntry(
   payload: NutritionEntryPayload,
   entryId?: string,
   retryEntryId?: string,
   expectedUserId?: string,
+  alreadySaved?: () => boolean,
 ): Promise<void> {
+  const isAccountCurrent = captureAccountScope();
   // A plain save only needs the id, from the stored session (RLS checks the
   // owner); the meal builder's account-changed check asks Supabase Auth.
   const userId = expectedUserId === undefined ? await getSessionUserId() : await validatedUserId();
@@ -42,8 +86,7 @@ export async function persistNutritionEntry(
       .eq('id', entryId)
       .eq('user_id', userId)
     : retryEntryId
-      ? await supabase.from('nutrition_logs')
-        .upsert({ id: retryEntryId, user_id: userId, ...payload }, { onConflict: 'id' })
+      ? await upsertWithRetry({ id: retryEntryId, user_id: userId, ...payload }, isAccountCurrent, alreadySaved)
       : await supabase.from('nutrition_logs')
         .insert({ user_id: userId, ...payload });
 

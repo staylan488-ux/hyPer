@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useEffect } from 'react';
+import { router, useNavigationContainerRef, usePathname } from 'expo-router';
+import { useEffect, useRef } from 'react';
 
 import { buildPlanSchedule, savePlanSchedule } from '@/lib/planSchedule';
 import { supabase } from '@/lib/supabase';
@@ -17,6 +17,7 @@ import { buildSessionModel } from '~/lib/sessionModel';
 import { useScheduleRevision } from '~/lib/today';
 import { useTargetsStore } from '~/lib/you';
 import { devScrollTrace, readDevLaunch } from '~/platform/devLaunch';
+import { followDevScreens } from '~/platform/devScreen';
 import { isPreviewActive } from '~/platform/previewFlag';
 
 /**
@@ -253,6 +254,35 @@ export function DevLaunchRunner() {
 
     return () => timers.forEach(clearTimeout);
   }, []);
+
+  return null;
+}
+
+/**
+ * Debug builds only: opens the screens asked for from the command line
+ * (`curl 'localhost:8081/hyper/go?route=/train'`), once the app is past its
+ * launch. See scripts/dev-screen.cjs.
+ */
+export function DevScreenFollower({ ready }: { ready: boolean }) {
+  const navigation = useNavigationContainerRef();
+  const pathname = usePathname();
+  const shown = useRef(pathname);
+  useEffect(() => {
+    shown.current = pathname;
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!__DEV__ || !ready) return;
+    let navigatedAt = Date.now();
+    const unlisten = navigation.addListener('state', () => {
+      navigatedAt = Date.now();
+    });
+    const stop = followDevScreens(() => navigatedAt, () => shown.current);
+    return () => {
+      unlisten();
+      stop();
+    };
+  }, [ready, navigation]);
 
   return null;
 }

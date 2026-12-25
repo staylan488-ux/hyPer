@@ -7,7 +7,6 @@ import * as analysisProgress from '@/lib/analysisProgress';
 import * as foodAnalysisActivitySync from '@/lib/foodAnalysisActivitySync';
 import * as foodTrialReview from '@/lib/foodTrialReview';
 import * as foodUnits from '@/lib/foodUnits';
-import * as pendingEntry from '@/lib/pendingEntryId';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
@@ -108,7 +107,6 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
   '@/lib/foodAnalysisActivitySync': foodAnalysisActivitySync,
   '@/lib/foodTrialReview': foodTrialReview,
   '@/lib/foodUnits': foodUnits,
-  '@/lib/foodPersistence': {},
   '@/lib/foodTrial': {
     aiLimitOf: (error: unknown) => (error instanceof Refusal ? error.limit : null),
     analyzeFoodTrial: analyze,
@@ -119,7 +117,7 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
   },
   '@/lib/foodTrialUsage': { usageResetLabel: () => 'at 5 PM' },
   '@/lib/mealComposition': { createMealIngredient: noop },
-  '@/lib/pendingEntryId': pendingEntry,
+  '@/lib/saveMealFoods': {},
   '~/components/BlancText': { BlancText: Wrap },
   '~/components/Capsule': {
     Capsule: (props: Button) => {
@@ -152,7 +150,7 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
     waitForAppForeground: waitForForeground,
   },
   '~/lib/format': { formatWhole: String },
-  '~/lib/foodLogger': { saveFoodEntry: vi.fn(), workerAccessToken: async () => 'token' },
+  '~/lib/foodLogger': { workerAccessToken: async () => 'token' },
   '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
   '~/lib/motion': { figureLayout: {}, rowEnter: {}, rowExit: {}, rowLayout: {} },
   '~/platform/previewFlag': { isPreviewActive: () => false },

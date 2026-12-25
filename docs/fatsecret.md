@@ -12,6 +12,9 @@ never in this repository, a pull request, a chat or the app.
   app's own cleaned USDA list first, then packaged and restaurant food from
   FatSecret under "Brands". FatSecret is asked for brands only: its plain
   foods are USDA's, which the app already carries.
+  The phone keeps each account's last 50 answered searches for 30 days
+  (`src/lib/keptSearches.ts`), so the same words show their foods at once. A
+  phone that has not yet been told FatSecret is off still shows those.
 - **Barcodes.** The scanner asks FatSecret first, then USDA's branded records,
   then Open Food Facts.
 - Not used yet: autocomplete and food categories.
@@ -40,6 +43,10 @@ nutritional values locally on the user's device inside the app indefinitely."
   server.
 - `food-lookup` stores nothing FatSecret says about a food. It caches only
   which food ID a barcode belongs to.
+- A barcode's catalog answer (FatSecret, USDA or Open Food Facts) is kept on
+  the phone, per account, for 30 days (`src/lib/keptBarcodes.ts`), so a rescan
+  asks no catalog. It is used only after the person's own saved products have
+  been read and hold none for that code.
 - `mcp` (Remote MCP server) hydrates FatSecret stubs live per request via
   `food.get.v6` (`supabase/functions/_shared/fatsecret.ts`) so connected AI
   assistants see accurate brand names and daily totals without storing or
@@ -80,5 +87,6 @@ It is on in production (brand foods are being logged as stubs, checked
 
 Setting `FATSECRET_ENABLED` to anything but `1` switches FatSecret off without
 a deploy: brand results disappear from Search, the scanner falls through to
-the other providers, and brand foods already logged keep showing from the
-phone.
+the other providers (a product a phone scanned in the last 30 days keeps its
+FatSecret answer there until then), and brand foods already logged keep showing
+from the phone.
