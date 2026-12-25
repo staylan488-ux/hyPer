@@ -9,6 +9,7 @@ import * as analysisProgress from '@/lib/analysisProgress';
 import * as barcodes from '@/lib/barcodes';
 import * as decimalText from '@/lib/decimalText';
 import * as foodTrial from '@/lib/foodTrial';
+import * as keptEstimates from '@/lib/keptEstimates';
 import * as foodTrialReview from '@/lib/foodTrialReview';
 import * as foodUnits from '@/lib/foodUnits';
 import * as loggerUtils from '@/lib/foodLoggerUtils';
@@ -614,6 +615,8 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
       '@/lib/foodTrial': { ...foodTrial, getFoodAnalysisMode: () => 'gemini' },
       '@/lib/foodTrialReview': foodTrialReview,
       '@/lib/foodTrialUsage': { usageResetLabel: () => 'at 5 PM' },
+      '@/lib/keptEstimates': keptEstimates,
+      '@/stores/authStore': { useAuthStore: { getState: () => ({ user: { id: 'user-a' } }) } },
       '~/lib/aiConsent': { askAiConsent: async () => true },
       '~/lib/appConfig': { useAiPaused: () => false },
       '@/lib/analysisProgress': analysisProgress,
@@ -3769,6 +3772,8 @@ describe('Log food P2 decomposition: render isolation, lazy PhotoTab, and React 
       '@/lib/foodTrial': { ...foodTrial, getFoodAnalysisMode: () => 'gemini' },
       '@/lib/foodTrialReview': foodTrialReview,
       '@/lib/foodTrialUsage': { usageResetLabel: () => 'at 5 PM' },
+      '@/lib/keptEstimates': keptEstimates,
+      '@/stores/authStore': { useAuthStore: { getState: () => ({ user: { id: 'user-a' } }) } },
       '~/lib/aiConsent': { askAiConsent: async () => true },
       '~/lib/appConfig': { useAiPaused: () => false },
       '@/lib/analysisProgress': analysisProgress,
