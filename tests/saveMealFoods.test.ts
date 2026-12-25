@@ -6,7 +6,6 @@ import * as pendingIds from '@/lib/pendingEntryId';
 import { buildEntryPayload } from '@/lib/saveNutritionEntry';
 import { mealFoodsUnconfirmed, saveMealFoods, type MealFood } from '@/lib/saveMealFoods';
 import type { Food, NutritionGroup } from '@/types';
-import type { executeQuickAddAll as ExecuteQuickAddAll } from '../native/src/fuel/useQuickAdd';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
 // An AI estimate, a photo plate or Close the gap's picks, logged together:
@@ -234,22 +233,27 @@ describe('Log all in Close the gap, left while its answer is out', () => {
   const picks = ['yogurt', 'eggs', 'whey'].map((id) => ({
     key: id, food: { ...estimate(id), id, user_id: 'user-1', source: 'custom' as const }, servings: 1, source: 'manual',
   }));
+  type LogAll = (input: {
+    picks: typeof picks;
+    storage: Record<string, (key: string, value?: unknown) => unknown>;
+    resolveInitial: () => Promise<{ when: typeof tonight; groups: NutritionGroup[] }>;
+  }) => Promise<boolean>;
   const fuel = zustand.create(() => ({ logs: [] as Log[], refreshAfterWrite: async () => {} }));
-  const { executeQuickAddAll } = loadNativeModule<{ executeQuickAddAll: typeof ExecuteQuickAddAll }>('fuel/useQuickAdd.ts', {
+  const { executeQuickAddAll } = loadNativeModule<{ executeQuickAddAll: LogAll }>('fuel/useQuickAdd.ts', {
     '@/lib/foodPersistence': {}, '@/lib/mealComposition': {}, '@/lib/saveNutritionEntry': {},
     '@/lib/pendingEntryId': pendingIds, '@/lib/saveMealFoods': { saveMealFoods },
     '~/lib/accessibility': { announce: () => {} }, '~/lib/foodLogger': {}, '~/lib/haptics': { haptics: {} },
     '~/lib/fuel': { useFuelStore: fuel }, './context': {}, './quickAddStore': { quickAddStore: zustand.create(() => ({})) },
   });
   const logAll = () => {
-    const pending = new Map(), added = new Map();
+    const pending = new Map<string, unknown>(), added = new Map<string, unknown>();
     return executeQuickAddAll({
       picks,
       storage: {
         getPending: (key) => pending.get(key), setPending: (key, value) => pending.set(key, value), deletePending: (key) => pending.delete(key),
         getAdded: (key) => added.get(key), setAdded: (key, value) => added.set(key, value), deleteAdded: (key) => added.delete(key),
         setState: () => {},
-      } as Parameters<typeof ExecuteQuickAddAll>[0]['storage'],
+      },
       resolveInitial: async () => ({ when: tonight, groups: [dinner] }),
     });
   };
