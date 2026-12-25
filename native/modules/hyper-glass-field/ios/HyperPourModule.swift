@@ -90,7 +90,7 @@ private final class PourRenderer {
 
 /// The workout as a block of glass: a layer for each logged set, the last one
 /// cooling with the rest after it.
-final class HyperPourView: ExpoView {
+final class HyperPourView: ExpoView, RestingGlass {
   var tones: [UInt8] = [], total = 1.0, from = 0.0
   /// The layers that broke a record. They keep some of their fire once the block is finished.
   var lit: [Int] = []
@@ -119,6 +119,8 @@ final class HyperPourView: ExpoView {
   private var drift = 0.0, driftFrom: Double?
   private var kept = 0.0
   private var drawing = false
+  private var hiddenSince: Double?
+  private var sleeping = false
   private var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
   private var hasDrawableSize: Bool {
     let size = surface.metalLayer.drawableSize
@@ -135,6 +137,7 @@ final class HyperPourView: ExpoView {
     metal.isOpaque = false
     metal.pixelFormat = .bgra8Unorm
     metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+    GlassRest.add(self)
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -165,6 +168,7 @@ final class HyperPourView: ExpoView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    if let window { GlassRest.attach(to: window) }
     update()
   }
 
@@ -179,7 +183,15 @@ final class HyperPourView: ExpoView {
     rate = 0
   }
 
+  /// Asleep only while scrolled out of sight, and it takes a touch to scroll back.
+  func touched() {
+    hiddenSince = nil
+    if sleeping { update() }
+  }
+
   @objc func update() {
+    hiddenSince = nil
+    sleeping = false
     guard active, foreground, window != nil, renderer != nil, !bounds.isEmpty, hasDrawableSize else {
       driftFrom = nil
       stop()
@@ -230,8 +242,15 @@ final class HyperPourView: ExpoView {
     guard let window, convert(bounds, to: window).intersects(window.bounds.inset(by: UIEdgeInsets(top: window.safeAreaInsets.top, left: 0, bottom: 0, right: 0))) else {
       previous = 0
       paceOffscreen()
+      let since = hiddenSince ?? display.targetTimestamp
+      hiddenSince = since
+      if display.targetTimestamp - since >= GlassRest.after {
+        sleeping = true
+        stop()
+      }
       return
     }
+    hiddenSince = nil
     render(display.targetTimestamp)
   }
 

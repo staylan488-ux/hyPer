@@ -62,7 +62,7 @@ private final class TideRenderer {
   }
 }
 
-final class HyperTideView: ExpoView {
+final class HyperTideView: ExpoView, RestingGlass {
   var amount = 0.0, active = false, light = false, contrast = false, expanded = false
   var scope = "", revision = 0
 
@@ -78,6 +78,9 @@ final class HyperTideView: ExpoView {
   private var wasActive = false, wasExpanded = false
   private var rate: Float = 0
   private var drawing = false
+  private var onscreen = true
+  private var idleSince: Double?
+  private var sleeping = false
   private var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
   private var hasDrawableSize: Bool {
     let size = surface.metalLayer.drawableSize
@@ -94,6 +97,7 @@ final class HyperTideView: ExpoView {
     metal.isOpaque = false
     metal.pixelFormat = .bgra8Unorm
     metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+    GlassRest.add(self)
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -123,6 +127,7 @@ final class HyperTideView: ExpoView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    if let window { GlassRest.attach(to: window) }
     update()
   }
 
@@ -137,9 +142,16 @@ final class HyperTideView: ExpoView {
     rate = 0
   }
 
+  func touched() {
+    idleSince = nil
+    if sleeping { update() }
+  }
+
   // Keep the prior level under the logger. Only a changed log on this same
   // account/day/target can trigger Afterglow, never data hydration or navigation.
   @objc func update() {
+    idleSince = nil
+    sleeping = false
     guard active, foreground, window != nil, renderer != nil, !bounds.isEmpty, hasDrawableSize else {
       wasActive = false
       stop()
@@ -189,18 +201,37 @@ final class HyperTideView: ExpoView {
     link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, next), maximum: next, preferred: next)
   }
 
+  /// The food just logged is still rising, or the liquid still rocks from being opened.
+  private var stirred: Bool { rise != nil || touchTime != nil }
+
   private func setRate() {
-    pace(rise != nil || touchTime != nil ? 120 : 60)
+    pace(stirred ? 120 : 30)
+  }
+
+  /// Settled and left alone, the liquid comes to rest until the next touch.
+  private func restIfIdle(_ now: Double) {
+    guard let since = idleSince else { idleSince = now; return }
+    guard now - since >= GlassRest.after else { return }
+    sleeping = true
+    stop()
   }
 
   @objc private func tick(_ display: CADisplayLink) {
+    let now = display.targetTimestamp
     guard let window, convert(bounds, to: window).intersects(window.bounds.inset(by: UIEdgeInsets(top: window.safeAreaInsets.top, left: 0, bottom: 0, right: 0))) else {
+      onscreen = false
       previous = 0
       pace(10)
+      restIfIdle(now)
       return
     }
+    if !onscreen {
+      onscreen = true
+      idleSince = nil
+    }
     setRate()
-    render(display.targetTimestamp)
+    render(now)
+    if stirred { idleSince = nil } else { restIfIdle(now) }
   }
 
   private func render(_ now: Double) {
