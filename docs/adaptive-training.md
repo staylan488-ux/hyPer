@@ -54,7 +54,9 @@ After changing a muscle's shape in [anatomy](../native/src/lib/anatomy.ts), run
   see it. Start begins acquiring GPS. The run clock and the first split start at GPS lock.
 - Changes made to a workout before it starts are kept on this phone for under a
   week, saved with the workout, and dropped if the day is edited in Program.
-- A failed set save keeps the draft and never starts the rest.
+- A set shows as logged at the tap and saves behind it. The rest starts only
+  once the save is confirmed, counted from the tap. A failed set save puts the
+  set back, keeps the draft and never starts the rest.
 
 ## Decisions
 

@@ -17,7 +17,7 @@ vi.mock('@/lib/supabase', async () => {
 
 import { AUTH_REFRESH_TIMEOUT_MS } from '@/lib/authResume';
 import { supabase } from '@/lib/supabase';
-import { SET_SAVE_TIMEOUT_MS } from '@/lib/saveWorkoutSet';
+import { SET_SAVE_RETRY_PAUSE_MS, SET_SAVE_TIMEOUT_MS } from '@/lib/saveWorkoutSet';
 import { clearAuthDiagnostics, readAuthDiagnostics } from '@/lib/authDiagnostics';
 import { useAppStore } from '@/stores/appStore';
 
@@ -180,7 +180,12 @@ describe('workout set save recovery', () => {
     });
     fetchMock.mockImplementationOnce(async (_url, init) => responseFor(init));
 
-    await useAppStore.getState().logSet('set-1', 185, 8);
+    const save = useAppStore.getState().logSet('set-1', 185, 8);
+    // Not in the same instant: that would spend both attempts on one short gap.
+    await vi.advanceTimersByTimeAsync(SET_SAVE_RETRY_PAUSE_MS - 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await save;
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(useAppStore.getState().currentWorkout?.sets[0]).toMatchObject({ completed: true, rpe: null });
   });
@@ -317,7 +322,9 @@ describe('auth recovery after a set save timeout', () => {
     const auth = spyAuth();
     fetchMock.mockImplementationOnce(async () => { throw new TypeError('Failed to fetch'); });
     fetchMock.mockImplementationOnce(async (_url, init) => responseFor(init));
-    await useAppStore.getState().logSet('set-1', 185, 8);
+    const save = useAppStore.getState().logSet('set-1', 185, 8);
+    await vi.advanceTimersByTimeAsync(SET_SAVE_RETRY_PAUSE_MS);
+    await save;
     expect(auth.refresh).not.toHaveBeenCalled();
   });
 });

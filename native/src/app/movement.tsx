@@ -148,7 +148,7 @@ function MovementDetail({
   const c = useBlanc();
   const large = useLargeText();
   const screenReader = useScreenReader();
-  const [editing, setEditing] = useState<string | null>(() => movement.sets.find((set) => set.id === initialEdit && set.completed)?.id ?? null);
+  const [editing, setEditing] = useState<string | null>(() => movement.sets.find((set) => set.id === initialEdit)?.id ?? null);
   const [changing, setChanging] = useState<'add' | 'remove' | null>(null);
   const [switching, setSwitching] = useState(false);
   const [editingPlan, setEditingPlan] = useState<'unlink' | 'remove' | null>(null);
@@ -162,6 +162,7 @@ function MovementDetail({
   const bestBefore = usePriorRecordsStore((state) => (state.workoutId === workoutId ? state.records[movement.exerciseId]?.estMax : undefined));
   // Logged sets that beat the same set last time carry an up mark.
   const previous = usePreviousTargets(workoutId);
+  const unsaved = useAppStore((state) => state.unsavedSets);
   const hasUnfinished = inWorkout && movement.sets.some((set) => !set.completed);
   // One set with an RPE keeps the column on every row, so the numbers line up.
   const rpeColumn = movement.sets.some((set) => set.completed && set.rpe);
@@ -179,15 +180,17 @@ function MovementDetail({
     if (changing) return;
     setChanging(change);
     const count = movement.sets.length + (change === 'add' ? 1 : -1);
-    const changed = await changeSetCount(workoutId, movement.exerciseId, change).catch(() => false);
+    const offline = 'Check your connection and try again.';
+    const problem = await changeSetCount(workoutId, movement.exerciseId, change)
+      .then((changed) => (changed ? null : offline), (error: unknown) => errorMessage(error, offline));
     setChanging(null);
-    if (changed) {
+    if (!problem) {
       haptics.success();
       // VoiceOver read the count before the change saved.
       announce(`${count} ${count === 1 ? 'set' : 'sets'}`);
     } else {
       haptics.error();
-      Alert.alert(change === 'add' ? 'Set not added' : 'Set not removed', 'Check your connection and try again.');
+      Alert.alert(change === 'add' ? 'Set not added' : 'Set not removed', problem);
     }
   };
 
@@ -252,25 +255,31 @@ function MovementDetail({
       <Section title="Sets" style={how ? undefined : { marginTop: 14 }}>
         <Label>
           {/* Logged sets, to correct one; the count row below covers the rest. */}
-          {movement.sets.map((set, index) =>
-            set.completed ? (
+          {movement.sets.map((set, index) => {
+            // A failed save unlogs the set, but its numbers are kept: to save
+            // again from here, or to go on correcting if it was being edited.
+            const late = unsaved[set.id];
+            const failed = late?.failed === true && !set.completed;
+            const shown = failed ? { ...set, ...late } : set;
+            return shown.completed || editing === set.id ? (
               <View key={set.id} onLayout={editing === set.id ? onEditorLayout : undefined}>
                 {editing === set.id ? (
-                  <SetEditor set={set} number={index + 1} onClose={() => setEditing(null)} />
+                  <SetEditor set={shown} number={index + 1} onClose={() => setEditing(null)} />
                 ) : (
                   <LoggedSetRow
-                    set={set}
+                    set={shown}
                     number={index + 1}
                     gain={gainOnLastTime(set, previous, movement.sets)}
                     rpeColumn={rpeColumn}
+                    unsaved={failed ? 'failed' : late?.failed === false ? 'saving' : undefined}
                     disabled={editing !== null}
                     onPress={() => setEditing(set.id)}
                   />
                 )}
                 <Hairline />
               </View>
-            ) : null,
-          )}
+            ) : null;
+          })}
           {/* With VoiceOver, one adjustable stop: swipe up or down for a set more or
               less. Voice Control, Switch Control and keyboards keep the − and + buttons. */}
           <View
@@ -483,7 +492,7 @@ function HowLine({ label, text, quiet }: { label: string; text: string; quiet?: 
   );
 }
 
-/** Corrects a logged set. Saving never starts rest. */
+/** Corrects a logged set, or saves one whose save failed. Saving never starts rest. */
 function SetEditor({ set, number, onClose }: { set: WorkoutSet; number: number; onClose: () => void }) {
   const logSet = useAppStore((state) => state.logSet);
   const bodyweight = isBodyweight(set.exercise);
@@ -500,7 +509,8 @@ function SetEditor({ set, number, onClose }: { set: WorkoutSet; number: number; 
   // Closing the sheet with a correction typed asks first; Save or Cancel closes the editor.
   const dirty =
     weight !== originalWeight || reps !== (set.reps === null ? '' : String(set.reps)) || rpe !== set.rpe;
-  useLeaveGuard(dirty, { title: 'Discard this correction?' }, { busy: saving });
+  // While it saves, the workout already shows the new numbers, so nothing reads as changed.
+  useLeaveGuard(dirty || saving, { title: 'Discard this correction?' }, { busy: saving });
 
   const save = async () => {
     if (!ready || saving) return;

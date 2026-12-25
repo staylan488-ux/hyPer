@@ -79,8 +79,10 @@ export const WORKING_HEIGHT = 640;
 const TOOL_HEIGHT = 52;
 const PadProgress = createContext<SharedValue<number> | null>(null);
 
-export function WorkoutStage({ session, header, list, resting, editing, showList, magic, next, cancel, children }: {
+export function WorkoutStage({ session, unsaved, header, list, resting, editing, showList, magic, next, cancel, children }: {
   session: SessionModel;
+  /** Logged sets whose save is slow or failed, by id. */
+  unsaved: Readonly<Record<string, { failed: boolean } | undefined>>;
   header: ReactNode;
   list: boolean;
   resting: boolean;
@@ -123,6 +125,7 @@ export function WorkoutStage({ session, header, list, resting, editing, showList
   const active = session.current;
   const previous = session.sets.reduce<(typeof session.sets)[number] | null>((latest, set) =>
     set.completed && (!latest || (set.completed_at ?? '') >= (latest.completed_at ?? '')) ? set : latest, null);
+  const previousSaving = previous !== null && unsaved[previous.id]?.failed === false;
   const previousName = previous && previous.exercise_id !== active?.movement.exerciseId
     ? session.movements.find((movement) => movement.exerciseId === previous.exercise_id)?.name : null;
   // Reuse the actual logging order, including supersets and skips. A
@@ -183,12 +186,14 @@ export function WorkoutStage({ session, header, list, resting, editing, showList
                     <Rule />
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={'Edit last set, ' + (previousName ?? active.movement.name) + ', ' + formatSet(previous.weight, previous.reps)}
+                      accessibilityLabel={'Edit last set, ' + (previousName ?? active.movement.name) + ', ' + formatSet(previous.weight, previous.reps) + (previousSaving ? ', still saving' : '')}
                       onPress={() => tap(() => router.push({ pathname: '/movement', params: { id: previous.exercise_id, edit: previous.id } }))}
                       style={({ pressed }) => [between, { minHeight: 60, opacity: pressed ? 0.6 : 1 }, large && { flexWrap: 'wrap' }]}>
                       <BlancText variant="secondary" tone="graphite" style={{ flexShrink: 1 }}>{previousName ?? 'Last set'}</BlancText>
                       <View style={[row, { flexShrink: 1 }]}>
-                        <SymbolView name="checkmark" size={14} tintColor={c.graphite} />
+                        {previousSaving
+                          ? <BlancText variant="secondary" tone="graphite">Saving</BlancText>
+                          : <SymbolView name="checkmark" size={14} tintColor={c.graphite} />}
                         <BlancText variant="secondary" style={{ flexShrink: 1 }}>{formatSet(previous.weight, previous.reps)}</BlancText>
                         <SymbolView name="chevron.right" size={12} tintColor={c.graphite} />
                       </View>

@@ -117,6 +117,7 @@ beforeEach(() => {
     currentWorkout: null,
     workoutMode: 'split',
     currentWorkoutDayPlan: null,
+    unsavedSets: {},
     flexTemplates: [],
     macroTarget: null,
     weeklyVolume: [],

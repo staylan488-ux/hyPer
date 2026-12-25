@@ -188,6 +188,24 @@ describe('sessionModelCache', () => {
   });
 });
 
+describe('a set already being worked on', () => {
+  const sets = [set(bench, 1, false), set(bench, 2, false), set(row, 1, false)];
+  const upNow = (rows: WorkoutSet[], held: string | null, focused: string | null = null) =>
+    buildSessionModel(workout(rows), { split, held }, focused)?.current?.set.id;
+
+  it('stays up when an earlier set turns out not to have saved, until it is logged itself', () => {
+    expect(upNow(sets, null)).toBe('bench-1');
+    expect(upNow(sets, 'bench-2')).toBe('bench-2');
+    expect(upNow(sets, 'row-1', 'bench')).toBe('row-1');
+    expect(upNow([sets[0], set(bench, 2, true), sets[2]], 'bench-2')).toBe('bench-1');
+    expect(upNow(sets, 'not-in-this-workout')).toBe('bench-1');
+  });
+
+  it('gives way when its movement is skipped', () => {
+    expect(buildSessionModel(workout(sets), { split, held: 'bench-2', skips: { bench: true } }, null)?.current?.set.id).toBe('row-1');
+  });
+});
+
 describe('buildSessionModel with the session plan', () => {
   const pulldown = exercise('pulldown', 'Lat Pulldown');
   const item = (exerciseRow: Exercise, order: number, extra: Partial<FlexiblePlanItem> = {}): FlexiblePlanItem => ({

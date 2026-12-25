@@ -114,11 +114,16 @@ export function relabelRest(label: string) {
   if (session && session.status !== 'completed' && session.nextUpLabel !== label) commit({ ...session, nextUpLabel: label });
 }
 
-/** Starts a rest at the movement's length, replacing any rest in progress. */
-export function startRest(exerciseId: string | null, loggedSetId?: string) {
+/**
+ * Starts a rest at the movement's length, replacing any rest in progress. After
+ * a set it counts from the tap that logged it (`from`), however long the save
+ * took; one that is already over by then doesn't start.
+ */
+export function startRest(exerciseId: string | null, loggedSetId?: string, from = new Date()) {
   const workoutId = useAppStore.getState().currentWorkout?.id;
   if (!workoutId) return;
-  commit(createRestTimerSession(workoutId, restSecondsFor(exerciseId), new Date(), { exerciseId, loggedSetId, nextUpLabel: nextUpLabel() }));
+  const rest = createRestTimerSession(workoutId, restSecondsFor(exerciseId), from, { exerciseId, loggedSetId, nextUpLabel: nextUpLabel() });
+  commit(getRestTimerRemainingSeconds(rest) > 0 ? rest : null);
 }
 
 export function pauseRest() {

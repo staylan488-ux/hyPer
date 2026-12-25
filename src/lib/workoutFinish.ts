@@ -3,19 +3,32 @@
 // the question is on screen or notes are being saved.
 const pending = new Map<string, Set<Promise<boolean>>>();
 
+// How the app keeps running while a set saves; what it returns lets go again.
+let keepRunning = (): (() => void) => () => {};
+export function keepRunningWhileSetsSave(hold: () => () => void) {
+  keepRunning = hold;
+}
+
 export function trackWorkoutSetSave<T>(workoutId: string, save: Promise<T>): Promise<T> {
   const saves = pending.get(workoutId) ?? new Set<Promise<boolean>>();
   pending.set(workoutId, saves);
   const outcome = save.then(() => true, () => false);
   saves.add(outcome);
+  const letGo = keepRunning();
   void outcome.then(() => {
+    letGo();
     saves.delete(outcome);
     if (saves.size === 0 && pending.get(workoutId) === saves) pending.delete(workoutId);
   });
   return save;
 }
 
-/** A movement swap counts unfinished sets only after in-flight saves settle. */
+/** Whether any set of this workout is shown as logged before its save has landed. */
+export function hasPendingSetSaves(workoutId: string): boolean {
+  return pending.has(workoutId);
+}
+
+/** A movement swap or removal counts unfinished sets only after in-flight saves settle. */
 export async function waitForWorkoutSetSaves(workoutId: string): Promise<boolean> {
   while (pending.get(workoutId)?.size) {
     if ((await Promise.all(pending.get(workoutId)!)).some((saved) => !saved)) return false;

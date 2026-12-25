@@ -543,6 +543,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
         '~/lib/launch': { useLaunchActionRunner: noop },
         '~/lib/notes': { useNotesStore: dummyStore },
         '~/lib/records': { resetLiftsSummary: noop, usePriorRecordsLookup: noop, usePriorRecordsStore: dummyStore },
+        '~/lib/resumeSets': { useResumeKeptSets: noop },
         '~/lib/rest': { useRestFinish: noop, useRestLifecycle: noop, useRestPreferences: noop, useRestStore: restStore },
         '~/lib/session': {
           resetUpcomingTraining: noop,
@@ -559,6 +560,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
           useWorkoutDayPlan: noop,
         },
         '~/lib/sessionModel': { isLiveWorkout: sessionModel.isLiveWorkout },
+        '~/lib/setSaveBackground': {},
         '~/lib/targetEdits': { useTargetEditSync },
         '~/lib/today': { resetTodayPlan, useTodayPlan: noop },
         '~/lib/trainingHours': { resetTrainingHours },

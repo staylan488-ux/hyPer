@@ -23,6 +23,7 @@ import { resetHistory } from '~/lib/history';
 import { useLaunchActionRunner } from '~/lib/launch';
 import { useNotesStore } from '~/lib/notes';
 import { resetLiftsSummary, usePriorRecordsLookup, usePriorRecordsStore } from '~/lib/records';
+import { useResumeKeptSets } from '~/lib/resumeSets';
 import { useRestFinish, useRestLifecycle, useRestPreferences, useRestStore } from '~/lib/rest';
 import {
   useFocusStore,
@@ -35,6 +36,7 @@ import {
   useWorkoutDayPlan,
 } from '~/lib/session';
 import { isLiveWorkout } from '~/lib/sessionModel';
+import '~/lib/setSaveBackground';
 import { useTargetEditSync } from '~/lib/targetEdits';
 import { resetTodayPlan, useTodayPlan } from '~/lib/today';
 import { resetTrainingHours } from '~/lib/trainingHours';
@@ -157,6 +159,8 @@ function WorkoutEffects() {
 function WorkoutSessionEffects() {
   const session = useSessionModel();
   useWorkoutDayPlan();
+  // Sets the app was closed on before they were saved.
+  useResumeKeptSets();
   // Last time's numbers, for Train, the movement sheet and Finish wherever it is tapped.
   usePreviousTargetsLookup(session);
   // Each movement's records before this workout, so Session complete can name new ones.

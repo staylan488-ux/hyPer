@@ -23,10 +23,21 @@ import { sessionModelCache, type SessionModel } from './sessionModel';
 
 export { isLiveWorkout, type Movement, type SessionModel } from './sessionModel';
 
-/** The movement the person chose to work on next, if not the first unfinished one. */
-export const useFocusStore = create<{ exerciseId: string | null; focus: (id: string | null) => void }>((set) => ({
+/**
+ * The movement the person chose to work on next, if not the first unfinished
+ * one. `heldSetId`: a set they started on while an earlier one was still
+ * saving; it stays up until it is logged, even if that save fails.
+ */
+export const useFocusStore = create<{
+  exerciseId: string | null;
+  heldSetId: string | null;
+  focus: (id: string | null) => void;
+  hold: (setId: string) => void;
+}>((set) => ({
   exerciseId: null,
-  focus: (exerciseId) => set({ exerciseId }),
+  heldSetId: null,
+  focus: (exerciseId) => set({ exerciseId, heldSetId: null }),
+  hold: (heldSetId) => set({ heldSetId }),
 }));
 
 // A choice belongs to one workout: the next workout (or another account's)
@@ -62,18 +73,20 @@ export function useSessionModel(): SessionModel | null {
   const splits = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.splits : NO_SPLITS));
   const plan = useAppStore((state) => (isActiveWorkout(state.currentWorkout) ? state.currentWorkoutDayPlan : null));
   const focused = useFocusStore((state) => (workout ? state.exerciseId : null));
+  const held = useFocusStore((state) => (workout ? state.heldSetId : null));
   const skips = usePendingSkips((state) => (workout && state.workoutId === workout.id ? state.skips : NO_SKIPS));
-  return sharedSessionModel(workout, { split, splits, plan, skips }, focused);
+  return sharedSessionModel(workout, { split, splits, plan, skips, held }, focused);
 }
 
 /** The same, outside a component. */
 export function liveSessionModel(): SessionModel | null {
   const { currentWorkout, activeSplit, splits, currentWorkoutDayPlan } = useAppStore.getState();
   const pending = usePendingSkips.getState();
+  const { exerciseId, heldSetId } = useFocusStore.getState();
   return sharedSessionModel(
     currentWorkout,
-    { split: activeSplit, splits, plan: currentWorkoutDayPlan, skips: currentWorkout && pending.workoutId === currentWorkout.id ? pending.skips : NO_SKIPS },
-    useFocusStore.getState().exerciseId,
+    { split: activeSplit, splits, plan: currentWorkoutDayPlan, skips: currentWorkout && pending.workoutId === currentWorkout.id ? pending.skips : NO_SKIPS, held: heldSetId },
+    exerciseId,
   );
 }
 

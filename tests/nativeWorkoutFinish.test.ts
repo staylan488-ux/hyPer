@@ -13,7 +13,7 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 type Button = { text: string; onPress?: () => void };
 const session = (workoutId: string) => ({
   workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{ completed: true, exercise_id: 'row' }],
-  movements: [{ exerciseId: 'row', skipped: false }],
+  movements: [{ exerciseId: 'row', skipped: false, sets: [] }],
 }) as unknown as SessionModel;
 function deferred() {
   let resolve!: () => void;
@@ -27,6 +27,7 @@ let resetLeaving: () => void;
 let root: Root;
 let host: HTMLDivElement;
 let buttons: Button[];
+let question: string;
 let currentSession: SessionModel | null;
 let useFinishWorkout: (value: SessionModel | null) => { finish: () => void; closing: boolean };
 let leaving: () => { session: SessionModel; rest: unknown } | null;
@@ -42,6 +43,7 @@ const store = {
   historyRevision: 0,
   currentWorkout: { id: 'workout-A' } as { id: string; user_id?: string } | null,
   currentWorkoutDayPlan: { day_label: 'Pull' },
+  unsavedSets: {} as Record<string, { failed: boolean }>,
   flexTemplates: [],
   saveFlexibleTemplateFromCurrentWorkout: vi.fn<() => Promise<void>>(),
   completeWorkout: vi.fn<() => Promise<void>>(),
@@ -79,7 +81,7 @@ describe('Finish keeps the confirmed workout and account', () => {
     keepGlassPlace.mockClear();
     const module = loadNativeModule<{ resetLeaving: () => void; useFinishWorkout: typeof useFinishWorkout; useLeaving: { getState: () => { page: ReturnType<typeof leaving> } } }>('lib/finishWorkout.ts', {
       'expo-router': { router: { push } },
-      'react-native': { Keyboard: { dismiss: vi.fn() }, Alert: { alert: (_title: string, _message: string, next: Button[]) => { buttons = next; } } },
+      'react-native': { Keyboard: { dismiss: vi.fn() }, Alert: { alert: (_title: string, message: string, next: Button[]) => { question = message; buttons = next; } } },
       zustand: { create },
       '@/lib/accountScope': { captureAccountScope },
       '@/stores/authStore': { useAuthStore: auth },
@@ -193,6 +195,20 @@ describe('Finish keeps the confirmed workout and account', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it('says which logged sets would be left out, and offers no discard over them', async () => {
+    const unsaved = { id: 'row-2', completed: false, exercise_id: 'row' };
+    store.unsavedSets = { 'row-2': { failed: true }, 'another-workout': { failed: true } };
+    try {
+      currentSession = { ...session('workout-A'), sets: [unsaved], doneCount: 0, movements: [{ exerciseId: 'row', skipped: true, sets: [unsaved] }] } as unknown as SessionModel;
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => host.querySelector('button')!.click());
+      expect(question).toBe('0 of 1 sets logged. 1 set is not saved and would be left out.');
+      expect(buttons.some((button) => button.text === 'Discard workout')).toBe(false);
+    } finally {
+      store.unsavedSets = {};
+    }
+  });
+
   it('will not discard when the first set lands while the question is up', async () => {
     currentSession = { ...session('workout-A'), doneCount: 0 };
     await act(async () => root.render(createElement(Probe)));
@@ -209,7 +225,7 @@ describe('Finish keeps the confirmed workout and account', () => {
   });
 
   it('takes out the skipped movements’ unlogged sets before closing, and stays open to try again when that fails', async () => {
-    currentSession = { ...session('workout-A'), movements: [{ exerciseId: 'row', skipped: false }, { exerciseId: 'curl', skipped: true }] } as unknown as SessionModel;
+    currentSession = { ...session('workout-A'), movements: [{ exerciseId: 'row', skipped: false, sets: [] }, { exerciseId: 'curl', skipped: true, sets: [] }] } as unknown as SessionModel;
     store.removeUnloggedSets.mockRejectedValueOnce(new Error('Could not save that change.'));
     await confirm(false);
     expect(store.removeUnloggedSets).toHaveBeenCalledWith('workout-A', ['curl']);
