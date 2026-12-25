@@ -64,6 +64,7 @@ const useQuickAddModule = loadNativeModule<Record<string, unknown>>('fuel/useQui
   '@/lib/foodPersistence': { ensureFoodRow: vi.fn() },
   '@/lib/mealComposition': { createMealIngredient: noop },
   '@/lib/pendingEntryId': { createPendingEntryId: noop },
+  '@/lib/saveMealFoods': {},
   '@/lib/saveNutritionEntry': { chosenFoodLogSource: noop },
   '~/lib/accessibility': silentAccessibility,
   '~/lib/foodLogger': { saveFoodEntry: vi.fn() },
