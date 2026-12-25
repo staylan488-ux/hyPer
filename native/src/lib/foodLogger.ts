@@ -5,7 +5,7 @@ import { format, isSameDay, startOfDay } from 'date-fns';
 
 import { toLocalTimeInput } from '@/lib/foodLoggerUtils';
 import { entryWriteId, type PendingEntryId } from '@/lib/pendingEntryId';
-import { buildEntryPayload, persistNutritionEntry } from '@/lib/saveNutritionEntry';
+import { buildEntryPayload, persistNutritionEntry, type NutritionEntryPayload } from '@/lib/saveNutritionEntry';
 import { supabase } from '@/lib/supabase';
 import { savedEntry } from '@/lib/savedEntry';
 import { useAuthStore } from '@/stores/authStore';
@@ -54,6 +54,26 @@ export function usesDayGroups(when: When, selectedKey: string): boolean {
 }
 
 /**
+ * Watches the food log for the entry being saved. A read can show it before
+ * its save is answered, and Close the gap can be left mid-save: from then on
+ * the person may edit or delete it, which a second try would undo.
+ */
+function watchForEntry(id: string, payload: NutritionEntryPayload) {
+  let seen = false;
+  const look = ({ logs }: { logs: FoodLog[] }) => {
+    // An earlier save of this entry with other values is not this one.
+    seen ||= logs.some((log) => log.id === id
+      && log.food_id === payload.food_id
+      && Number(log.servings) === payload.servings
+      && log.date === payload.date
+      && (log.group_id ?? null) === payload.group_id
+      && log.logged_at != null && Date.parse(log.logged_at) === Date.parse(payload.logged_at));
+  };
+  look(useFuelStore.getState());
+  return { seen: () => seen, stop: useFuelStore.subscribe(look) };
+}
+
+/**
  * Saves one entry: an update by id when editing, else an upsert under the
  * retry-safe id (an explicit retry id wins, as for meal and photo items).
  */
@@ -82,13 +102,22 @@ export async function saveFoodEntry(input: {
     group: target,
   }));
   const writeId = entryWriteId(Boolean(input.editingId), input.retryId, input.pending);
+  const save = async (payload: NutritionEntryPayload) => {
+    if (input.editingId || !writeId) return persistNutritionEntry(payload, input.editingId, writeId);
+    const watch = watchForEntry(writeId, payload);
+    try {
+      await persistNutritionEntry(payload, undefined, writeId, undefined, watch.seen);
+    } finally {
+      watch.stop();
+    }
+  };
   try {
-    await persistNutritionEntry(payloadFor(group), input.editingId, writeId);
+    await save(payloadFor(group));
   } catch (failure) {
     // The meal was deleted on another device (its foreign key is gone): save
     // the entry Unassigned instead of failing on every retry.
     if (!group || (failure as { code?: string } | null)?.code !== '23503') throw failure;
-    await persistNutritionEntry(payloadFor(null), input.editingId, writeId);
+    await save(payloadFor(null));
   }
   // confirmed: the next save is a new entry
   // Multi-item logging can stop after this item; its old reminder must go

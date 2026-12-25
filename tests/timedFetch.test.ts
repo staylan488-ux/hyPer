@@ -297,18 +297,20 @@ describe('timedFetch', () => {
 
   it('retries a timed-out food save under the same id, so it lands once', async () => {
     const rows = new Map<string, unknown>();
-    let stallNextLog = true;
+    // both of the save's own tries, so the person taps again
+    let stalledLogs = 2;
     const logWrites: Array<{ method: string; url: string; body: { id: string } }> = [];
     vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
       const url = new URL(String(input));
       if (url.pathname === '/auth/v1/user') return Promise.resolve(Response.json(backend.user));
+      if (url.pathname === '/auth/v1/token') return Promise.resolve(Response.json(backend.session));
       if (url.pathname === '/rest/v1/nutrition_logs') {
         const body = JSON.parse(String(init?.body));
         logWrites.push({ method: String(init?.method), url: url.href, body });
         // the first write commits on the server but its response is lost
         rows.set(body.id, body);
-        if (stallNextLog) {
-          stallNextLog = false;
+        if (stalledLogs > 0) {
+          stalledLogs -= 1;
           return stalledFetch()(input, init);
         }
         return Promise.resolve(new Response(null, { status: 201 }));
@@ -325,13 +327,13 @@ describe('timedFetch', () => {
     const first = settled(save());
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
     expect(first.done).toBe(true);
-    expect(first.error).toMatchObject({ message: expect.stringContaining('AbortError') });
+    expect(first.error).toMatchObject({ message: 'Could not save this entry.' });
 
     await expect(save()).resolves.toBeUndefined();
 
-    expect(logWrites).toHaveLength(2);
+    expect(logWrites).toHaveLength(3);
     expect(logWrites.every((write) => write.method === 'POST' && write.url.includes('on_conflict=id'))).toBe(true);
-    expect(logWrites[1].body.id).toBe(logWrites[0].body.id);
+    expect(logWrites.map((write) => write.body)).toEqual([logWrites[0].body, logWrites[0].body, logWrites[0].body]);
     expect(rows.size).toBe(1);
   });
 });
