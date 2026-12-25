@@ -7,7 +7,9 @@ import type { PendingEntryId } from '@/lib/pendingEntryId';
 import type { NutritionGroup } from '@/types';
 import type { When } from '~/lib/foodLogger';
 
-export type QuickAddState = 'saving' | 'done' | 'error';
+/** `error` may be in the log; `unsent` is not: the day's meals could not be read, so nothing was sent. */
+export type QuickAddState = 'saving' | 'done' | 'error' | 'unsent';
+const isFailed = (state: QuickAddState) => state === 'error' || state === 'unsent';
 
 /**
  * A quick add not confirmed yet: its retry-safe id, and the time, meal and
@@ -39,7 +41,7 @@ type QuickAddStoreState = {
   states: Record<string, QuickAddState>;
   /** Food keys currently awaiting day-group resolution before their destination key is known. */
   resolving: Record<string, true>;
-  /** True while at least one quick add in this session is unconfirmed ('error'). */
+  /** True while at least one quick add in this session is unconfirmed or unsent. */
   hasError: boolean;
 };
 
@@ -102,20 +104,26 @@ export function setQuickAddState(key: string, next: QuickAddState | null, expect
       if (!(key in current.states)) return current;
       const states = { ...current.states };
       delete states[key];
-      const hasError = current.hasError ? Object.values(states).some((value) => value === 'error') : false;
+      const hasError = current.hasError ? Object.values(states).some(isFailed) : false;
       return { ...current, states, hasError };
     }
     if (current.states[key] === next) return current;
     const states = { ...current.states, [key]: next };
-    const hasError = next === 'error' ? true : current.hasError ? Object.values(states).some((value) => value === 'error') : false;
+    const hasError = isFailed(next) ? true : current.hasError ? Object.values(states).some(isFailed) : false;
     return { ...current, states, hasError };
   });
 }
 
-/** The day's meals are known now: a + that failed for want of them sent nothing, so there is nothing to confirm. */
-export function dropUnsentQuickAdds(): void {
-  for (const [key, state] of Object.entries(useQuickAddStore.getState().states)) {
-    if (state === 'error' && !pendingQuickAdds.has(key)) setQuickAddState(key, null);
+/** The day's meals are known now, and the food goes to `to`: what a + could not send for want of them waits there. */
+export function moveUnsentQuickAdds(from: When, to: When): void {
+  const [before, after] = [quickAddDestinationPrefix(from), quickAddDestinationPrefix(to)];
+  if (before === after) return;
+  const { states } = useQuickAddStore.getState();
+  for (const [key, state] of Object.entries(states)) {
+    if (state !== 'unsent' || !key.startsWith(before)) continue;
+    const there = after + key.slice(before.length);
+    if (!states[there]) setQuickAddState(there, 'unsent');
+    setQuickAddState(key, null);
   }
 }
 
@@ -176,12 +184,18 @@ export function useQuickAddRowState(
 ): QuickAddState | undefined {
   return useQuickAddStore((state) => {
     if (purpose !== 'log') return undefined;
-    return state.states[`${destinationPrefix}${foodKey}`] ?? (state.resolving[foodKey] ? 'saving' : undefined);
+    const known = state.states[`${destinationPrefix}${foodKey}`];
+    return state.resolving[foodKey] && known !== 'done' ? 'saving' : known;
   });
 }
 
 export function useQuickAddHasError(): boolean {
   return useQuickAddStore((state) => state.hasError);
+}
+
+/** Whether every failed quick add is one that was never sent. */
+export function useQuickAddOnlyUnsent(): boolean {
+  return useQuickAddStore((state) => state.hasError && !Object.values(state.states).includes('error'));
 }
 
 export function hasQuickAddError(): boolean {

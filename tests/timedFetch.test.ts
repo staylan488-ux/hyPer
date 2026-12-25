@@ -511,6 +511,20 @@ describe('with no signal', () => {
     expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
   });
 
+  it('keeps trying a load refused again when the server answered something else within the moment', async () => {
+    await goneFor(10_000);
+    const load = ask();
+    await wait(50);
+    signal = true;
+    await timedFetch(`${BASE}/rest/v1/sets`, { method: 'DELETE' });
+    signal = false;
+    await wait(NO_SIGNAL_PAUSE_MS);
+    expect(load.done).toBe(false);
+    signal = true;
+    await wait(1_000);
+    expect(load.value).toMatchObject({ data: [{ id: 'split' }], error: null });
+  });
+
   it('does not send a load its screen has left once more', async () => {
     await goneFor(10_000);
     const left = new AbortController();
@@ -520,6 +534,44 @@ describe('with no signal', () => {
     await wait(NO_SIGNAL_PAUSE_MS);
     expect(load.done).toBe(true);
     expect(phone).toHaveBeenCalledTimes(1);
+    // Nor is it one that failed: nobody waits for it.
+    signal = true;
+    await wait(2_000);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: false });
+  });
+
+  it('counts a load its screen left during its last try as no failure', async () => {
+    await goneFor(10_000);
+    const left = new AbortController();
+    const load = settled(timedFetch(`${BASE}/rest/v1/splits`, { signal: left.signal }));
+    phone.mockImplementationOnce(() => new Promise(() => {}));
+    await wait(NO_SIGNAL_PAUSE_MS + 100);
+    left.abort();
+    await wait(0);
+    expect(load.done).toBe(true);
+    signal = true;
+    await wait(2_000);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: false });
+  });
+
+  it('looks for the signal every couple of seconds after a load failed at once, however far apart the checks had got', async () => {
+    // A signal that goes again as soon as it is back: the checks are up to a minute apart.
+    for (let time = 0; time < 6; time += 1) {
+      signal = false;
+      void timedFetch(`${BASE}/rest/v1/foods`, { method: 'POST' }).catch(() => {});
+      signal = true;
+      const before = back.mock.calls.length;
+      while (back.mock.calls.length === before) await wait(500);
+    }
+    signal = false;
+    await goneFor(60_000);
+    back.mockClear();
+    const load = ask();
+    await wait(NO_SIGNAL_PAUSE_MS);
+    expect(load.value).toEqual(failed);
+    signal = true;
+    await wait(2_000);
+    expect(back).toHaveBeenCalledExactlyOnceWith({ reads: true });
   });
 
   it('leaves saves, the sign-in and other servers as they are', async () => {

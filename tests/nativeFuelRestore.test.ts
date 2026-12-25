@@ -431,6 +431,54 @@ describe('while Fuel shows the copy', () => {
   });
 });
 
+describe('a new day whose meals can’t be made', () => {
+  const made = [group('t-breakfast', DAY, 'breakfast', 0), todayLunch, group('t-dinner', DAY, 'dinner', 2)];
+  beforeEach(() => {
+    useFuelStore.setState({ selected: DAY, loadedMonth: '2026-11', status: 'ready', logs: [], groups: [group('n-snack', DAY, null)] });
+    reads.ensureDefaultGroups.mockResolvedValue({ ok: false, inserted: false });
+    reads.food.mockResolvedValue({ data: null, error: { message: 'offline' } });
+  });
+
+  it('is not a day without any: they are made on the next look, once they can be', async () => {
+    expect(await loadDayGroups(DAY)).toBeNull();
+    expect(await loadDayGroups(DAY)).toBeNull();
+    reads.ensureDefaultGroups.mockResolvedValue({ ok: true, groups: made });
+    expect((await loadDayGroups(DAY))?.map((entry) => entry.label).filter(Boolean)).toEqual(['breakfast', 'lunch', 'dinner']);
+    expect(reads.ensureDefaultGroups).toHaveBeenCalledTimes(3);
+  });
+
+  it('tries once a look, though the month can be read', async () => {
+    reads.food.mockResolvedValue({ data: [], error: null });
+    expect(await loadDayGroups(DAY)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reads.ensureDefaultGroups).toHaveBeenCalledTimes(1);
+    expect(reads.food).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the meals another phone made meanwhile', async () => {
+    reads.food.mockResolvedValue({ data: [], error: null });
+    reads.monthGroups = { data: made, error: null };
+    expect(await loadDayGroups(DAY)).toEqual(made);
+  });
+
+  it('makes them once the month can be read again', async () => {
+    expect(await loadDayGroups(DAY)).toBeNull();
+    // Another look at the day in Fuel changes nothing by itself.
+    useFuelStore.getState().select(DAY);
+    await useFuelStore.getState().ensureDayGroups(DAY);
+    expect(reads.ensureDefaultGroups).toHaveBeenCalledTimes(1);
+    reads.food.mockResolvedValue({ data: [], error: null });
+    reads.ensureDefaultGroups.mockResolvedValue({ ok: true, groups: made });
+    await useFuelStore.getState().refresh();
+    await vi.waitFor(() => expect(useFuelStore.getState().groups.map((entry) => entry.label)).toEqual(expect.arrayContaining(['breakfast', 'lunch', 'dinner'])));
+  });
+
+  it('says so for a day outside Fuel’s month too', async () => {
+    useFuelStore.setState({ selected: '2026-10-07', loadedMonth: '2026-10', groups: [] });
+    expect(await loadDayGroups(DAY)).toBeNull();
+  });
+});
+
 describe('when today’s meals can’t be read and none are known', () => {
   beforeEach(() => {
     useFuelStore.setState({ selected: '2026-10-07', loadedMonth: '2026-10', status: 'ready', logs: [log('old', '2026-10-07', 700, 'old-lunch')], groups: [group('old-lunch', '2026-10-07', 'lunch')] });
@@ -440,8 +488,8 @@ describe('when today’s meals can’t be read and none are known', () => {
 
   it('says so, rather than that there are none', async () => {
     expect(await loadDayGroups(DAY)).toBeNull();
-    reads.dayGroups = { data: [], error: null };
-    expect(await loadDayGroups(DAY)).toEqual([]);
+    reads.dayGroups = { data: [todayLunch], error: null };
+    expect(await loadDayGroups(DAY)).toEqual([todayLunch]);
   });
 
   it('copies no meal into Unassigned, and copies it once they can', async () => {

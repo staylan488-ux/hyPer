@@ -64,14 +64,15 @@ import {
   beginLoggerSession,
   beginReadClaim,
   beginSaveClaim,
-  dropUnsentQuickAdds,
   endLoggerSession,
   getLoggerClaims,
   hasQuickAddError,
   isLoggerSaving,
+  moveUnsentQuickAdds,
   useLoggerBusy,
   useLoggerSaving,
   useQuickAddHasError,
+  useQuickAddOnlyUnsent,
 } from '~/fuel/quickAddStore';
 import { RecentTab } from '~/fuel/RecentTab';
 import { ScanTab } from '~/fuel/ScanTab';
@@ -226,6 +227,13 @@ function useLoggerDestinationState({
   const [groupsFailed, setGroupsFailed] = useState(false);
   const addingGroup = useRef(false);
 
+  // A + that was not sent waits wherever the food goes now.
+  const place = useCallback((next: When) => {
+    moveUnsentQuickAdds(whenRef.current, next);
+    whenRef.current = next;
+    setWhenState(next);
+  }, []);
+
   const setWhen = useCallback(
     (next: When, options?: { keepAutoGroup?: boolean }) => {
       let resolved = next;
@@ -241,10 +249,9 @@ function useLoggerDestinationState({
         groupTouched.current = true;
         setGroupLocked(true);
       }
-      whenRef.current = resolved;
-      setWhenState(resolved);
+      place(resolved);
     },
-    [selectedKey],
+    [selectedKey, place],
   );
 
   // Consolidates initial loadDayGroups and late-arriving Fuel store group updates
@@ -264,10 +271,7 @@ function useLoggerDestinationState({
         return { when: whenRef.current, groups: groupsRef.current };
       }
       const nextWhen = whenRef.current.groupId === nextGroupId ? whenRef.current : { ...whenRef.current, groupId: nextGroupId };
-      if (nextWhen !== whenRef.current) {
-        whenRef.current = nextWhen;
-        setWhenState(nextWhen);
-      }
+      if (nextWhen !== whenRef.current) place(nextWhen);
       return { when: nextWhen, groups: groupsRef.current };
     };
 
@@ -284,7 +288,6 @@ function useLoggerDestinationState({
             dayGroupsPromise.current = null;
             return { when: whenRef.current, groups: groupsRef.current, unread: !groupTouched.current };
           }
-          dropUnsentQuickAdds();
           return applyLoaded(loaded, false);
         });
       dayGroupsPromise.current = reading;
@@ -306,7 +309,7 @@ function useLoggerDestinationState({
       current = false;
       unsubscribe?.();
     };
-  }, [selectedKey, snapAt]);
+  }, [selectedKey, snapAt, place]);
   useRetryWhenBack(groupsFailed, () => dayGroupsPromise.current ?? readGroups.current?.());
 
   const getDestination = useCallback((): QuickAddDestination => ({ when: whenRef.current, groups: groupsRef.current }), []);
@@ -324,10 +327,9 @@ function useLoggerDestinationState({
     (at: Date) => {
       timeTouched.current = false;
       const next = initialWhen(null, selectedKey, groupsRef.current, suggestFor(selectedKey, groupsRef.current, at), at);
-      whenRef.current = next;
-      setWhenState(next);
+      place(next);
     },
-    [selectedKey],
+    [selectedKey, place],
   );
 
   // A new meal or snack, made as Fuel makes one, becomes the destination,
@@ -353,13 +355,11 @@ function useLoggerDestinationState({
       setGroupsState(list);
       const now = whenRef.current;
       if (created.date !== selectedKey || now.groupId !== before.groupId || format(now.date, 'yyyy-MM-dd') !== format(before.date, 'yyyy-MM-dd')) return;
-      const next = { ...now, groupId: created.id };
-      whenRef.current = next;
-      setWhenState(next);
+      place({ ...now, groupId: created.id });
       // The line changes under VoiceOver's focus without a word: say where food now goes.
       announce(`${editing ? 'In' : 'Adds to'} ${nutritionGroupTitle(created, list)}`);
     },
-    [selectedKey, editing],
+    [selectedKey, editing, place],
   );
 
   const isDestinationUntouched = useCallback(() => !groupTouched.current && !timeTouched.current, []);
@@ -439,11 +439,14 @@ function LoggerLeaveGuard({
   const saving = useLoggerSaving();
   const busy = useLoggerBusy();
   const quickAddFailed = useQuickAddHasError();
+  const onlyUnsent = useQuickAddOnlyUnsent();
   const unsaved = baseUnsaved || busy || quickAddFailed;
 
   useLeaveGuard(
     (unsaved || saving) && !closing,
-    quickAddFailed
+    onlyUnsent
+      ? { title: 'Leave without logging?', message: "A food isn't in your log yet. Tap its + to try again." }
+      : quickAddFailed
       ? { title: 'Leave without confirming?', message: "A food couldn't be confirmed and may already be in your log. Tap its + to try again." }
       : busy
         ? { title: 'Stop the analysis?', message: 'The result is lost if you close now.' }

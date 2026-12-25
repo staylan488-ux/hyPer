@@ -106,7 +106,7 @@ export function createTimedFetch(spare?: typeof fetch): typeof fetch {
     } catch (error) {
       if (!isRead(input, init) || !noSignal()) throw error;
       await new Promise((resolve) => setTimeout(resolve, NO_SIGNAL_PAUSE_MS));
-      return onceMore(send);
+      return onceMore(send, init?.signal);
     }
   };
 }
@@ -117,11 +117,11 @@ export function createTimedFetch(spare?: typeof fetch): typeof fetch {
  * say what is already known; it leaves an AbortError at that. What failed loads
  * by itself once the signal is back.
  */
-async function onceMore(send: () => Promise<Response>): Promise<Response> {
+async function onceMore(send: () => Promise<Response>, left?: AbortSignal | null): Promise<Response> {
   try {
     return await send();
   } catch (error) {
-    if (!noSignal()) throw error;
+    if (!noSignal() || left?.aborted) throw error;
     gaveUpAtOnce();
     throw new DOMException('Network request failed', 'AbortError');
   }

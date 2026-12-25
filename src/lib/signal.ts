@@ -41,8 +41,8 @@ let backAt = -Infinity;
 let refusedAt = -Infinity;
 let answeredAt = -Infinity;
 let lookUntil = -Infinity;
-let resumeAt = -Infinity;
 let wait = CHECK_AFTER_MS;
+let dueAt = -Infinity;
 let nextAt = -Infinity;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let checking = false;
@@ -56,7 +56,6 @@ function back() {
   backAt = Date.now();
   refusedAt = -Infinity;
   lookUntil = -Infinity;
-  resumeAt = -Infinity;
   for (const listener of [...listeners]) listener({ reads });
 }
 
@@ -77,7 +76,6 @@ async function ask() {
   if (outcome === 'unanswered') {
     wait = Math.max(wait, Math.min(wait * 2, CHECK_AFTER_UNANSWERED_MS));
     lookUntil = -Infinity;
-    resumeAt = -Infinity;
   }
   checkLater();
 }
@@ -85,11 +83,10 @@ async function ask() {
 function checkLater() {
   clearTimeout(timer);
   const now = Date.now();
-  // Looking changes nothing about when the checks further apart go out.
-  const apart = resumeAt > now ? Math.max(resumeAt - now, CHECK_AFTER_MS) : wait;
-  const pause = now < lookUntil ? CHECK_AFTER_MS : apart;
-  nextAt = now + pause;
-  timer = setTimeout(() => void ask(), pause);
+  // A check that went out sooner changes nothing about when this one is due.
+  if (dueAt <= now) dueAt = now + wait;
+  nextAt = now < lookUntil ? Math.min(dueAt, now + CHECK_AFTER_MS) : dueAt;
+  timer = setTimeout(() => void ask(), nextAt - now);
 }
 
 /** Turns it on, with a small request that says whether requests work again. Returns what turns it off. */
@@ -106,7 +103,6 @@ export function watchSignal(answers: () => Promise<boolean>): () => void {
     refusedAt = -Infinity;
     answeredAt = -Infinity;
     lookUntil = -Infinity;
-    resumeAt = -Infinity;
     wait = CHECK_AFTER_MS;
   };
 }
@@ -118,6 +114,7 @@ export function noAnswer({ failedRead = false, timedOut = false } = {}): void {
     lostAt = Date.now();
     const { within, most } = failedRead && timedOut ? TIMED_OUT_AGAIN : REFUSED_AGAIN;
     wait = lostAt - backAt < within ? Math.min(wait * 2, most) : CHECK_AFTER_MS;
+    dueAt = -Infinity;
     checkLater();
   }
   lostReads ||= failedRead;
@@ -131,10 +128,8 @@ export function noAnswer({ failedRead = false, timedOut = false } = {}): void {
 export function gaveUpAtOnce(): void {
   noAnswer({ failedRead: true });
   if (lostAt === null) return;
-  const now = Date.now();
-  if (resumeAt <= now) resumeAt = nextAt > now ? nextAt : now + wait;
-  lookUntil = now + LOOK_FOR_MS;
-  if (!checking && nextAt - now > CHECK_AFTER_MS) checkLater();
+  lookUntil = Date.now() + LOOK_FOR_MS;
+  if (!checking && nextAt - Date.now() > CHECK_AFTER_MS) checkLater();
 }
 
 /** The server answered a request: no need to wait for the next check. */

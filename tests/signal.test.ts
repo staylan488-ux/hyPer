@@ -309,6 +309,15 @@ describe('once a load was given up on at once', () => {
     expect(check).toHaveBeenCalledTimes(1);
   });
 
+  it('is not kept from looking by one load after another', async () => {
+    await patchy();
+    for (let load = 0; load < 3; load += 1) {
+      gaveUpAtOnce();
+      await wait(CHECK_AFTER_MS / 2);
+    }
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
   it('looks again after a check that was out meanwhile', async () => {
     await patchy();
     let refuse!: (error: Error) => void;
@@ -325,8 +334,11 @@ describe('once a load was given up on at once', () => {
     await patchy();
     gaveUpAtOnce();
     check.mockImplementation(async () => false);
-    await wait(REFUSED_AGAIN.most);
+    await wait(REFUSED_AGAIN.most - 1);
     expect(check).toHaveBeenCalledTimes(1);
+    // That check puts off none: the next goes out when it would have without it.
+    await wait(1);
+    expect(check).toHaveBeenCalledTimes(2);
   });
 
   it('says so all the same when the signal is already back', async () => {

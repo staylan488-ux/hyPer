@@ -497,7 +497,7 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     setDraft((current) => ({ ...current, saveStarted: true }));
     const release = actions.beginSave();
     const foods = items.map((item) => ({ id: item.key, food: trialItemFood(item, draft.saveAsReusable), servings: 1, source: trialLogSource(item) }));
-    const saved = await saveMealFoods({ foods, ...actions.getDestination(), editingId: editingEntry?.id, onSaved: showSavedEntries });
+    const saved = await saveMealFoods({ foods, ...(await (actions.resolveQuickAddDestination ?? actions.getDestination)()), editingId: editingEntry?.id, onSaved: showSavedEntries });
     if (!saved) {
       haptics.error();
       setError(editing ? SAVE_FAILED : mealFoodsUnconfirmed(foods));

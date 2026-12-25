@@ -442,9 +442,9 @@ describe('logging a pick', () => {
     dayMeals = null;
     await openSheet();
     await act(async () => { rows['Protein shake'].onAdd!(); });
-    expect(rows['Protein shake'].state).toBe('error');
+    expect(rows['Protein shake'].state).toBe('unsent');
     await act(async () => { button.props!.onPress(); });
-    expect(Object.values(rows).map(({ state }) => state)).toEqual(['error', 'error', 'error']);
+    expect(Object.values(rows).map(({ state }) => state)).toEqual(['unsent', 'unsent', 'unsent']);
     expect([saveQuickAdd, saveTogether, refreshAfterWrite, back].flatMap((call) => call.mock.calls)).toEqual([]);
     dayMeals = [dinner];
     await act(async () => { rows['Protein shake'].onAdd!(); });
@@ -463,7 +463,7 @@ describe('logging a pick', () => {
     dayMeals = null;
     await act(async () => { button.props!.onPress(); });
     expect(saved(0)).toEqual(['Protein shake']);
-    expect(Object.fromEntries(Object.entries(rows).map(([name, { state }]) => [name, state]))).toEqual({ 'Protein shake': 'done', 'Peanut butter toast': 'error', 'Greek yogurt': 'error' });
+    expect(Object.fromEntries(Object.entries(rows).map(([name, { state }]) => [name, state]))).toEqual({ 'Protein shake': 'done', 'Peanut butter toast': 'unsent', 'Greek yogurt': 'unsent' });
     expect(refreshAfterWrite).toHaveBeenCalledTimes(1);
     expect(back).not.toHaveBeenCalled();
   });

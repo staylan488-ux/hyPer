@@ -113,6 +113,7 @@ let monthRequest = 0;
 let todayRequest = 0;
 // Entries moved to another meal here: a month read that left before a move would put its entry back.
 let entryMoves = 0;
+// Days whose meals could not be made: tried again once the month can be read, or Log food asks for them.
 const defaultsFailed = new Set<string>();
 // A second caller waits for the same creation instead of reading before it lands.
 const defaultsInFlight = new Map<string, Promise<void>>();
@@ -213,6 +214,7 @@ export const useFuelStore = create<FuelState>((set, get) => {
         totalsNeedRefresh: false,
       } : {}),
     });
+    defaultsFailed.clear();
     void get().ensureDayGroups(get().selected);
   };
 
@@ -581,26 +583,26 @@ async function readDayGroups(userId: string, key: string): Promise<NutritionGrou
  * A day's meal groups for the Log food sheet and Copy to today, with the day's
  * Breakfast, Lunch and Dinner made if missing: from the loaded month, else
  * read directly (Log food from Today while Fuel shows another month). When they
- * can't be read, the phone's copy of them, or null without one: that is not a
- * day without meals.
+ * can't be read or made, the phone's copy of them, or null without one: every
+ * day has its meals, so none means they are not known.
  */
 export async function loadDayGroups(key: string): Promise<NutritionGroup[] | null> {
   const store = useFuelStore.getState();
   if (store.loadedMonth === monthOf(key) && !monthFromCopy) {
+    defaultsFailed.delete(key);
     await store.ensureDayGroups(key);
-    return groupsForDay(key);
+    return orUnknown(groupsForDay(key));
   }
   const userId = await getSessionUserId();
   const groups = userId ? await readDayGroups(userId, key) : null;
-  if (!userId || !groups) {
-    const kept = groupsForDay(key);
-    return kept.length > 0 ? kept : null;
-  }
+  if (!userId || !groups) return orUnknown(groupsForDay(key));
   const made = await ensureDefaultGroups(userId, key, groups).catch(() => null);
   if (made?.ok) return sortNutritionGroups(made.groups);
   // made by another save meanwhile (one Breakfast a day), or made but not put in order
-  return made ? (await readDayGroups(userId, key)) ?? groups : groups;
+  return orUnknown(made ? (await readDayGroups(userId, key)) ?? groups : groups);
 }
+
+const orUnknown = (groups: NutritionGroup[]) => (groups.some((group) => group.label) ? groups : null);
 
 /** The day's named meal that fits the time (breakfast, lunch or dinner), or null in small hours / if missing. */
 export function suggestedGroup(groups: NutritionGroup[], at = new Date()): NutritionGroup | null {

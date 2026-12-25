@@ -79,11 +79,11 @@ function tryAddIngredient(addIngredients: (ingredients: MealIngredient[]) => voi
   }
 }
 
-function unconfirmed(storage: QuickAddStorage, key: string, food: Food, release: (() => void) | null): void {
+function failed(state: 'error' | 'unsent', storage: QuickAddStorage, key: string, food: Food, release: (() => void) | null): void {
   haptics.error();
-  storage.setState(key, 'error');
+  storage.setState(key, state);
   release?.();
-  announce(`Couldn't confirm ${food.name}`);
+  announce(state === 'unsent' ? `${food.name} not logged` : `Couldn't confirm ${food.name}`);
 }
 
 /**
@@ -140,7 +140,7 @@ export async function executeQuickAdd({
       return true;
     }
     if (target.unread) {
-      unconfirmed(storage, key, food, releaseResolve);
+      failed('unsent', storage, key, food, releaseResolve);
       return false;
     }
     // A retry after an unconfirmed save writes that same entry: its id (the
@@ -165,7 +165,7 @@ export async function executeQuickAdd({
       const initial = await resolve.resolveInitial();
       if (initial.unread) {
         storage.deletePending(key);
-        unconfirmed(storage, key, food, null);
+        failed('unsent', storage, key, food, null);
         return false;
       }
       attempt.when = initial.when;
@@ -186,7 +186,7 @@ export async function executeQuickAdd({
   });
   attempt.inFlight = false;
   if (!saved) {
-    unconfirmed(storage, key, food, release);
+    failed('error', storage, key, food, release);
     return false;
   }
   storage.deletePending(key);
@@ -243,7 +243,8 @@ export async function executeQuickAddAll({
 }): Promise<boolean> {
   let confirmed = true;
   let attempts: { pick: QuickAddPick; attempt: PendingQuickAdd }[] = [];
-  const failed: string[] = [];
+  const unconfirmed: string[] = [];
+  const unsent: string[] = [];
   const first: PendingQuickAdd[] = [];
   for (const pick of picks) {
     if (storage.getAdded(pick.key)) continue;
@@ -265,13 +266,13 @@ export async function executeQuickAddAll({
     const { when, groups, unread } = await resolveInitial();
     for (const attempt of first) Object.assign(attempt, { when, groups });
     if (unread) {
-      const unsent = attempts.filter(({ attempt }) => first.includes(attempt));
-      attempts = attempts.filter(({ attempt }) => !first.includes(attempt));
-      for (const { pick } of unsent) {
+      for (const { pick, attempt } of attempts) {
+        if (!first.includes(attempt)) continue;
         storage.deletePending(pick.key);
-        storage.setState(pick.key, 'error');
-        failed.push(pick.food.name);
+        storage.setState(pick.key, 'unsent');
+        unsent.push(pick.food.name);
       }
+      attempts = attempts.filter(({ attempt }) => !first.includes(attempt));
     }
   }
 
@@ -295,14 +296,16 @@ export async function executeQuickAddAll({
         storage.setAdded(pick.key, { id: attempt.pending.take(), name: pick.food.name, removing: false });
         storage.setState(pick.key, 'done');
       } else {
-        failed.push(pick.food.name);
+        unconfirmed.push(pick.food.name);
         storage.setState(pick.key, 'error');
       }
     }
   }
-  if (failed.length > 0) announce(`Couldn't confirm ${failed.length === 1 ? failed[0] : `${failed.length} foods`}`);
+  const named = (foods: string[]) => (foods.length === 1 ? foods[0] : `${foods.length} foods`);
+  if (unconfirmed.length > 0) announce(`Couldn't confirm ${named(unconfirmed)}`);
+  else if (unsent.length > 0) announce(`${named(unsent)} not logged`);
   if (logged) void useFuelStore.getState().refreshAfterWrite();
-  return confirmed && failed.length === 0;
+  return confirmed && unconfirmed.length + unsent.length === 0;
 }
 
 /** Takes back what a quick add logged (a mis-tapped +), and the + comes back. */
