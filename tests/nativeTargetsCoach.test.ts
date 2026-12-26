@@ -38,6 +38,8 @@ const app = create(() => ({ nutritionProfile: { goal: 'maintain' } as { goal: st
 const auth = create<{ user: { id: string } | null }>(() => ({ user: { id: 'sample' } }));
 let unsaved: { calories: number; protein: number } | null = null;
 const buildCoachContext = vi.fn<(...args: unknown[]) => object>(() => ({}));
+const loadWeights = vi.fn();
+const weights = create(() => ({ latest: { kilograms: 95 } as { kilograms: number } | null, loading: false, failed: false }));
 
 const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnType<typeof createElement> }>('app/targets-coach.tsx', {
   'expo-router': { router: { back: () => {}, replace: () => {} } },
@@ -64,7 +66,7 @@ const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnT
   '~/lib/leaveGuard': { useLeaveGuard: () => {} },
   '~/lib/targetEdits': { pendingTargets: () => unsaved },
   '~/platform/previewFlag': { isPreviewActive: () => false },
-  '~/lib/you': { useWeightStore: create(() => ({ history: [] })) },
+  '~/lib/you': { useLatestWeighIn: weights, loadWeights },
   '~/components/TargetsEditor': {
     TargetsEditor: ({ review }: { review: { draft: { calories: number }; coach: { rationale: string } } }) =>
       createElement('p', null, review.draft.calories, ' ', review.coach.rationale),
@@ -86,6 +88,7 @@ let host: HTMLDivElement;
     announce.mockClear();
     suggest.mockClear();
     buildCoachContext.mockClear();
+    weights.setState({ latest: { kilograms: 95 }, failed: false });
     getBodyWeightHistorySince.mockReset().mockResolvedValue([]);
     app.setState({ nutritionProfile: { goal: 'maintain' }, macroTarget: { calories: 2600, protein: 160 } });
     auth.setState({ user: { id: 'sample' } });
@@ -124,6 +127,24 @@ describe('Suggest targets', () => {
     await act(async () => { root.render(createElement(TargetsCoachSheet)); });
     await act(async () => host.querySelector('button')!.click());
     expect(host.textContent).toBe('2160 Sample rationale');
+  });
+
+  it('includes the last known weight even without enough recent measurements for a trend', async () => {
+    getSession.mockResolvedValue({ data: { session: { access_token: 'test', user: { id: 'sample' } } } });
+    suggest.mockResolvedValue({ calories: 2160, protein: 150, carbs: 255, fat: 60, rationale: 'Sample rationale' });
+    await act(async () => { root.render(createElement(TargetsCoachSheet)); });
+    await act(async () => host.querySelector('button')!.click());
+    expect(buildCoachContext.mock.lastCall![1]).toBe(95);
+    expect(buildCoachContext.mock.lastCall![3]).toMatchObject({ trendKgPerWeek: null });
+  });
+
+  it('warns when the last weight is unavailable and offers a retry without sending the goal', async () => {
+    weights.setState({ latest: null, failed: true });
+    await act(async () => { root.render(createElement(TargetsCoachSheet)); });
+    expect(host.textContent).toContain('last weigh-in');
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry weigh-in')!.click());
+    expect(loadWeights).toHaveBeenCalledWith({ all: true });
+    expect(suggest).not.toHaveBeenCalled();
   });
 
   it('starts from the targets on Targets, with a change there that is not saved yet', async () => {

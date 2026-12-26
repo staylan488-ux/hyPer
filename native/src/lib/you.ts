@@ -217,6 +217,24 @@ export function useAllWeighIns(): BodyWeightMeasurement[] | null {
   return useMemo(() => (all ? mergeWeightHistory(history, since, all) : allFailed ? history : null), [history, since, all, allFailed]);
 }
 
+/** The latest measurement has no age limit. A screen opened outside You
+ * may only have the trend window, or still be waiting for its first read. */
+export function useLatestWeighIn() {
+  const recent = useWeightStore((state) => state.history[0]);
+  const all = useAllWeighIns();
+  const loading = useWeightStore((state) => state.loading);
+  const failed = useWeightStore((state) => state.failed || olderWeighInsMissing(state));
+  const needsHistory = !recent && all === null;
+  useEffect(() => {
+    // Share a read already underway. If it was recent-only and came back
+    // empty, try the full history when it finishes.
+    if (needsHistory && ![...readsRunning.values()].some((read) => read.isCurrent())) {
+      void loadWeights({ all: true });
+    }
+  }, [needsHistory, loading]);
+  return { latest: recent ?? all?.[0] ?? null, loading: loading || needsHistory, failed };
+}
+
 export function setWeightUnit(unit: WeightUnit) {
   setPreferredWeightUnit(unit);
   useWeightStore.setState({ unit });
