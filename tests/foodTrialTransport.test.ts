@@ -102,7 +102,7 @@ describe('hosted food trial transport', () => {
     const fetcher = vi.fn<FetchStub>(async () => new Response('{}'));
     vi.stubGlobal('fetch', fetcher);
     await getFoodTrialStatus('token');
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ action: 'status' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ action: 'status', summaryOnly: true });
   });
 });
 

@@ -211,7 +211,7 @@ async function post(
 
 export async function getFoodTrialStatus(accessToken: string): Promise<Record<string, unknown>> {
   if (isPreviewActive()) return { preview: true, maxAttempts: 24, attemptsUsed: 0, message: 'Preview fixture only; no API usage.' };
-  return post({ action: 'status' }, accessToken);
+  return post({ action: 'status', summaryOnly: true }, accessToken);
 }
 
 export const previewFoodTrialResult: FoodTrialResult = {
