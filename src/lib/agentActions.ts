@@ -5,6 +5,7 @@
 // empty list quietly instead of surfacing an error.
 import { format } from 'date-fns';
 
+import { findSavedFoodByBarcode } from '@/lib/savedBarcodeFoods';
 import { supabase } from '@/lib/supabase';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
 
@@ -412,16 +413,37 @@ async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, {
   const previous = data?.find(row => row.id === edit.old_food_id);
   const holds = (row: { external_source: string | null; external_id: string | null }) =>
     row.external_source === barcode.external_source && row.external_id === barcode.external_id;
+  const retired = !current || (current.source === 'manual_entry' && !current.external_source && !current.external_id);
+  const changed = 'This product has changed. Scan the barcode to review the current product.';
   // Retry after the move succeeded but marking the action undone failed.
-  if (previous && holds(previous) && current?.source === 'manual_entry' && !current.external_id) return;
-  if (!current || !holds(current) || current.source !== 'saved_meal' || !previous || previous.external_id || previous.source !== 'manual_entry') {
-    throw new Error('This food changed since. Undo the newer correction first.');
+  if (previous && holds(previous) && previous.source === edit.old_source && retired) return;
+  if (!previous || previous.external_id || previous.external_source || previous.source !== 'manual_entry') {
+    throw new Error(changed);
   }
+  if (retired) {
+    // Deleting a product leaves old logs intact but releases its barcode.
+    // An edit looks the same on this row. Check for a newer holder first,
+    // including equivalent UPC and EAN forms, just as a fresh scan would.
+    const holder = await findSavedFoodByBarcode(barcode.external_id, userId).catch(() => {
+      throw new Error('Couldn’t check this barcode. Check your connection and try again.');
+    });
+    if (holder) throw new Error(changed);
+    const { data: restored, error: restoreError } = await supabase.from('foods')
+      .update({ source: edit.old_source, ...barcode })
+      .eq('id', previous.id).eq('user_id', userId).eq('source', 'manual_entry')
+      .is('external_source', null).is('external_id', null).select('id').maybeSingle();
+    if (errorCode(restoreError) === '23505') throw new Error(changed);
+    if (restoreError) throw restoreError;
+    if (!restored) throw new Error(changed);
+    return;
+  }
+  if (!current || !holds(current) || current.source !== 'saved_meal') throw new Error(changed);
   // As on edit, the two versions move together or neither changes.
   const { error: moveError } = await supabase.from('foods').upsert([
     { ...current, source: 'manual_entry', external_source: null, external_id: null },
     { ...previous, source: edit.old_source, ...barcode },
   ], { onConflict: 'id' });
+  if (errorCode(moveError) === '23505') throw new Error(changed);
   if (moveError) throw moveError;
 }
 

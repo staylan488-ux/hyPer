@@ -24,7 +24,7 @@ const USER_ID = '11111111-1111-4111-8111-111111111111';
 
 function chain(result: unknown) {
   const api: Record<string, unknown> = {};
-  for (const method of ['select', 'eq', 'in', 'order', 'limit', 'update', 'delete', 'insert', 'upsert', 'maybeSingle']) {
+  for (const method of ['select', 'eq', 'in', 'is', 'retry', 'order', 'limit', 'update', 'delete', 'insert', 'upsert', 'maybeSingle']) {
     api[method] = vi.fn(() => api);
   }
   api.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
@@ -339,7 +339,7 @@ describe('listAgentActions and undoAgentAction', () => {
     expect(fromMock).not.toHaveBeenCalled();
   });
 
-  it('puts a barcode back on Undo and refuses to displace a later correction', async () => {
+  function correctedProduct() {
     const barcode = { external_source: 'barcode', external_id: '0012345678905' };
     const snap = normalizeAgentAction({
       id: 'change', user_id: USER_ID, created_at: '2026-11-23T12:00:00Z', tool_name: 'update_food', summary: 'Corrected yogurt',
@@ -347,19 +347,70 @@ describe('listAgentActions and undoAgentAction', () => {
     })!;
     const old = { id: 'old', user_id: USER_ID, name: 'Yogurt', calories: 130, protein: 15, carbs: 10, fat: 3, source: 'manual_entry', external_source: null, external_id: null };
     const corrected = { ...old, id: 'new', calories: 155, source: 'saved_meal', ...barcode };
-    const changedAgain = chain({ data: [old, { ...old, id: 'new' }], error: null });
-    fromMock.mockReturnValue(changedAgain);
-    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow(/newer|changed/i);
-    expect(changedAgain.upsert).not.toHaveBeenCalled();
-    expect(changedAgain.update).not.toHaveBeenCalled();
+    return { barcode, snap, old, corrected };
+  }
 
+  it.each([true, false])('restores an unclaimed barcode after the corrected product was deleted (retained for old logs %s)', async (retained) => {
+    const { barcode, snap, old } = correctedProduct();
+    const read = chain({ data: retained ? [old, { ...old, id: 'new' }] : [old], error: null });
+    const free = chain({ data: [], error: null });
+    const restore = chain({ data: { id: old.id }, error: null });
+    const mark = chain({ error: null });
+    fromMock.mockReturnValueOnce(read).mockReturnValueOnce(free).mockReturnValueOnce(restore).mockReturnValueOnce(mark);
+    await expect(undoAgentAction(USER_ID, snap)).resolves.toMatchObject({ affected: 'meals' });
+    expect(free.eq).toHaveBeenCalledWith('user_id', USER_ID);
+    expect(free.in).toHaveBeenCalledWith('external_id', expect.arrayContaining([barcode.external_id]));
+    expect(restore.update).toHaveBeenCalledWith({ source: 'saved_meal', ...barcode });
+    expect(restore.eq).toHaveBeenCalledWith('id', 'old');
+    expect(restore.eq).toHaveBeenCalledWith('user_id', USER_ID);
+    expect(restore.is).toHaveBeenCalledWith('external_id', null);
+    expect(mark.update).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a barcode on its newer product and explains how to review it', async () => {
+    const { snap, old, corrected } = correctedProduct();
+    const changedAgain = chain({ data: [old, { ...old, id: 'new' }], error: null });
+    const taken = chain({ data: [{ ...corrected, id: 'newest' }], error: null });
+    fromMock.mockReturnValueOnce(changedAgain).mockReturnValueOnce(taken);
+    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow(/scan.*barcode/i);
+    expect(fromMock).toHaveBeenCalledTimes(2);
+    expect(taken.update).not.toHaveBeenCalled();
+  });
+
+  it('does not report success if a product claims the barcode just before Undo', async () => {
+    const { snap, old } = correctedProduct();
+    const read = chain({ data: [old], error: null });
+    const free = chain({ data: [], error: null });
+    const conflict = chain({ data: null, error: { code: '23505' } });
+    fromMock.mockReturnValueOnce(read).mockReturnValueOnce(free).mockReturnValueOnce(conflict);
+    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow(/scan.*barcode/i);
+    expect(fromMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('never treats an unsuccessful barcode lookup as an unclaimed product', async () => {
+    const { snap, old } = correctedProduct();
+    const read = chain({ data: [old], error: null });
+    const offline = chain({ data: null, error: { message: 'offline' } });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      fromMock.mockReturnValueOnce(read).mockReturnValueOnce(offline);
+      await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow(/connection/);
+      expect(fromMock).toHaveBeenCalledTimes(2);
+      expect(offline.update).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('puts a barcode back on Undo and can retry after a lost confirmation', async () => {
+    const { barcode, snap, old, corrected } = correctedProduct();
     const read = chain({ data: [old, corrected], error: null });
     const move = chain({ error: null });
     const mark = chain({ error: null });
     const refused = chain({ error: new Error('Barcode in use') });
     fromMock.mockReturnValueOnce(read).mockReturnValueOnce(refused);
     await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow('Barcode in use');
-    expect(changedAgain.update).not.toHaveBeenCalled();
+    expect(fromMock).toHaveBeenCalledTimes(2);
 
     fromMock.mockReturnValueOnce(read).mockReturnValueOnce(move).mockReturnValueOnce(mark);
     await expect(undoAgentAction(USER_ID, snap)).resolves.toMatchObject({ affected: 'meals' });
