@@ -132,9 +132,6 @@ afterEach(async () => {
 });
 
 /** Real sheet, Manual, Scan, Photo and meal-review components; only view/device/data boundaries are mocked. */
-/** What Fuel's close-the-gap card hands Log food to review (context.ts offerReview). */
-let reviewHandoff: { food: Food; servings: number } | null = null;
-
 function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, worker = false, savedMeal = false, params = {}, device = true, clockGroup = null, realReview = false, realAi = false, realLists = false, realClock = false, realWhen = false, compile = false, omitPhotoTab = false, fuelActions, readRecent, keptRecent = null, readDayGroups, dayGroups = [], fuelDay = '2026-11-03', sameDay = true, large = false, height = 874, rowActions = false }: {
   adaptive?: boolean;
   editing?: boolean;
@@ -230,15 +227,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     },
   });
   const quickAddStore = loadNativeModule<Record<string, unknown>>('fuel/quickAddStore.ts', { zustand });
-  const realContext = loadNativeModule<Record<string, unknown> & { useLogger: () => Record<string, unknown> }>('fuel/context.ts', {});
-  const contextModule = {
-    ...realContext,
-    takeReview: () => {
-      const taken = reviewHandoff;
-      reviewHandoff = null;
-      return taken;
-    },
-  };
+  const contextModule = loadNativeModule<typeof import('../native/src/fuel/context')>('fuel/context.ts', {});
   const useLogger = contextModule.useLogger;
   const Probe = () => {
     const context = useLogger();
@@ -812,7 +801,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   // Snap a meal pressed while this sheet is on top (lib/launch.ts hands it over).
   const ask = (atMs?: number) => act(async () => { launchActions.askLoggerCamera(atMs); });
   return {
-    captured, imports, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
+    captured, imports, contextModule, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
     token, ground, alert, tap, success, error, saveMeal, resolveDestination, saveFood, saveTogether, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
     refusePress, announce, when, addGroup, dismissKeyboard, warmGenericFoods, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
   };
@@ -906,22 +895,14 @@ describe('editing measured food entries', () => {
     }));
   });
 
-  it('disables saving while an invalid calorie target is typed', async () => {
-    const trailMix = { ...milk, name: 'Trail Mix', calories: 160, protein: 5, serving_size: 30, serving_unit: 'g' };
-    const h = loggerHarness({ editing: true, realReview: true, entry: { ...loggedMilk, food: trailMix, servings: 1 } });
-    await h.render();
-    const calorieKey = Object.keys(h.captured.pressables).find((label) => label.includes('This entry'));
-    await act(async () => { h.captured.pressables[calorieKey!].onPress?.(); });
-    await act(async () => { h.captured.fields['Target calories'].onChangeText('0'); });
-    expect(h.captured.buttons['Save changes'].disabled).toBe(true);
-    expect(h.text()).toContain('Enter a valid calorie target greater than zero.');
-  });
-
   it('never logs a partial calorie target after an invalid edit loses focus', async () => {
     const h = loggerHarness({ editing: true, realReview: true });
     await h.render();
     const target = Object.keys(h.captured.pressables).find((label) => label.includes('This entry'))!;
     await h.press(target);
+    await act(async () => { h.captured.fields['Target calories'].onChangeText('0'); });
+    expect(h.captured.buttons['Save changes'].disabled).toBe(true);
+    expect(h.text()).toContain('Enter a valid calorie target greater than zero.');
     await act(async () => { h.captured.fields['Target calories'].onChangeText('20445'); });
     await act(async () => { h.captured.fields['Target calories'].onChangeText('204450'); });
     await act(async () => { h.captured.fields['Target calories'].onBlur?.(); });
@@ -1323,14 +1304,6 @@ describe('native food logger transitions', () => {
     expect(composition.loadMealDraft('user-a', 'saved:recipe')).toBeNull();
   });
 
-  it('still opens a saved recipe from You and saves only that recipe', async () => {
-    const h = loggerHarness({ savedMeal: true });
-    await h.render();
-    await h.click('Save changes');
-    expect(h.saveMeal).toHaveBeenCalledWith(expect.anything(), 'user-a', expect.objectContaining({ editSavedMealId: recipe.id, editEntryId: undefined }));
-    expect(h.back).toHaveBeenCalledOnce();
-  });
-
   it('has the saved meals once the signal is back, when they could not load without one', async () => {
     const h = loggerHarness({});
     h.loadSaved.mockResolvedValueOnce({ meals: [], error: new Error('offline') });
@@ -1390,26 +1363,26 @@ describe('native food logger transitions', () => {
   });
 
   it('opens on a close-the-gap pick from Fuel: its review at the usual amount, or a built meal’s builder', async () => {
-    reviewHandoff = { food: milk, servings: 2 };
     const h = loggerHarness({ params: { day: '2026-11-03', review: '1' } });
+    h.contextModule.offerReview(milk, 2);
     await h.render();
     expect(h.captured.foodReview).toMatchObject({ food: milk, servings: 2 });
-    expect(reviewHandoff).toBeNull();
+    expect(h.contextModule.takeReview()).toBeNull();
     // Opened from the Close the gap sheet: ✕ goes back to the sheet, Change food to the lists.
     expect(h.captured.buttons.Close).toBeDefined();
     expect(h.captured.buttons.Back).toBeUndefined();
     expect(h.captured.foodReview?.onChangeFood).toBeDefined();
 
-    reviewHandoff = { food: recipe, servings: 1 };
     const built = loggerHarness({ params: { day: '2026-11-03', review: '1' } });
+    built.contextModule.offerReview(recipe, 1);
     await built.render();
     expect(built.captured.review!.draft).toMatchObject({ name: recipe.name, method: 'saved' });
     // only reviewed: nothing is kept for the next Log food
     expect(composition.loadMealDraft('user-a', 'new')).toBeNull();
 
     // its usual amount, as a food's
-    reviewHandoff = { food: recipe, servings: 0.5 };
     const half = loggerHarness({ params: { day: '2026-11-03', review: '1' } });
+    half.contextModule.offerReview(recipe, 0.5);
     await half.render();
     expect(half.captured.review!.draft).toMatchObject({ amount: 0.5, ingredients: [{ servings: 0.5 }] });
   });
@@ -2403,10 +2376,14 @@ describe('native food logger: Snap a meal', () => {
     await h.press('Add photo');
     expect(h.captured.choices).toBeUndefined();
     expect(h.cameraUp()).toBe(true);
+    await act(async () => { h.captured.viewfinder!.onCameraReady!(); });
     h.library.mockResolvedValueOnce({ canceled: true, assets: [] });
     await h.press('Photo library');
     await h.flush();
     expect(h.cameraUp()).toBe(true);
+    expect(h.cameraText()).not.toContain('Opening photo…');
+    expect(h.captured.viewfinder).toMatchObject({ active: true });
+    expect(h.captured.pressables['Take photo'].disabled).toBe(false);
     await h.press('Photo library');
     await h.flush();
     expect(h.cameraUp()).toBe(false);
@@ -2471,22 +2448,6 @@ describe('native food logger: Snap a meal', () => {
     expect(h.captured.ai!.draft.photos).toEqual([{ uri: 'lib', width: 12, height: 9 }]);
   });
 
-  it('takes the words away again when the library is cancelled', async () => {
-    const h = loggerHarness({ realAi: true });
-    await h.render();
-    await h.appear();
-    await h.tab('photo');
-    await h.press('Add photo');
-    await act(async () => { h.captured.viewfinder!.onCameraReady!(); });
-    h.library.mockResolvedValueOnce({ canceled: true, assets: [] });
-    await h.press('Photo library');
-    await h.flush();
-    expect(h.cameraUp()).toBe(true);
-    expect(h.cameraText()).not.toContain('Opening photo…');
-    expect(h.captured.viewfinder).toMatchObject({ active: true });
-    expect(h.captured.pressables['Take photo'].disabled).toBe(false);
-  });
-
   it('switches the flash for the shot', async () => {
     const h = loggerHarness({ worker: true, params: { start: 'camera' } });
     await h.render();
@@ -2519,26 +2480,16 @@ describe('native food logger: Snap a meal', () => {
     expect(h.analyze).not.toHaveBeenCalled();
   });
 
-  it('puts Choose from library right under the words when there is no camera, beside the library button', async () => {
+  it.each(['Photo library', 'Choose from library'])('opens %s when there is no camera and analyzes the picked photo once', async (button) => {
     const h = loggerHarness({ worker: true, device: false, params: { start: 'camera' } });
     await h.render();
     await h.appear();
     await settle();
     expect(h.captured.pressables['Photo library']).toBeDefined();
-    await h.press('Choose from library');
+    await h.press(button);
     await h.flush();
     expect(h.library).toHaveBeenCalledOnce();
     expect(h.cameraUp()).toBe(false);
-    expect(h.captured.photo!.draft.photos).toEqual({ top: { uri: 'lib', width: 12, height: 9 } });
-  });
-
-  it('picks from the library on the simulator, and analyzes that photo', async () => {
-    const h = loggerHarness({ worker: true, device: false, params: { start: 'camera' } });
-    await h.render();
-    await h.appear();
-    await settle();
-    await h.press('Photo library');
-    await h.flush();
     expect(h.captured.photo!.draft.photos).toEqual({ top: { uri: 'lib', width: 12, height: 9 } });
     expect(h.analyze).toHaveBeenCalledOnce();
   });
@@ -2992,12 +2943,13 @@ describe('native food logger holds the sheet while a save runs', () => {
     expect(h.back).toHaveBeenCalledOnce();
   });
 
-  it('holds the sheet while a built meal saves', async () => {
+  it('holds the sheet while editing only the saved recipe opened from You', async () => {
     const h = loggerHarness({ savedMeal: true });
     const write = deferred<void>();
     h.saveMeal.mockReturnValueOnce(write.promise);
     await h.render();
     await h.click('Save changes');
+    expect(h.saveMeal).toHaveBeenCalledWith(expect.anything(), 'user-a', expect.objectContaining({ editSavedMealId: recipe.id, editEntryId: undefined }));
     expect(h.captured.guard).toMatchObject({ on: true, busy: true });
     await act(async () => { write.resolve(); });
     expect(h.back).toHaveBeenCalledOnce();

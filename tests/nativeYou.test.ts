@@ -318,43 +318,27 @@ describe('Edit targets opened before the targets are read', () => {
     );
   });
 
-  it('lets a cleared field stay empty while a new number is typed, and saves only with a number in it', async () => {
-    const { Sheet, reads, fields, buttons, useAppStore } = sheetHarness();
-    await mount(createElement(Sheet));
-    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
-
-    await act(async () => { fields.Calories.onChangeText(''); });
-    expect(fields.Calories.value).toBe('');
-    expect(buttons['Save targets'].disabled).toBe(true);
-    await act(async () => { buttons['Save targets'].onPress(); });
-    expect(useAppStore.getState().updateMacroTarget).not.toHaveBeenCalled();
-
-    await act(async () => { fields.Calories.onChangeText('2'); });
-    expect(fields.Calories.value).toBe('2');
-    await act(async () => { fields.Calories.onChangeText('2300'); });
-    expect(buttons['Save targets'].disabled).toBe(false);
-    await act(async () => { buttons['Save targets'].onPress(); });
-    expect(useAppStore.getState().updateMacroTarget).toHaveBeenCalledWith(expect.objectContaining({ calories: 2300 }));
-  });
-
   it('keeps the last split while calories are incomplete and holds invalid edits until corrected', async () => {
     const { Sheet, reads, fields, buttons, useAppStore } = sheetHarness();
     const page = await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
-    for (const text of ['', '24g50', '2,4', '999999', '0']) {
+    for (const text of ['24g50', '2,4', '999999', '0', '']) {
       await act(async () => { fields.Calories.onChangeText(text); });
       expect(fields.Calories.value).toBe(text);
       expect([fields.Carbs.value, fields.Fat.value]).toEqual(['250', '70']);
       expect(buttons['Save targets'].disabled).toBe(true);
       await act(async () => { buttons['Save targets'].onPress(); });
       expect(useAppStore.getState().updateMacroTarget).not.toHaveBeenCalled();
+      if (text === '0') expect(page.textContent).toContain('above zero');
     }
-    expect(page.textContent).toContain('above zero');
     await act(async () => { fields.Calories.onChangeText('2'); });
+    expect(fields.Calories.value).toBe('2');
     expect([fields.Carbs.value, fields.Fat.value]).toEqual(['250', '70']);
     await act(async () => { fields.Calories.onChangeText('2800'); });
     expect([fields.Carbs.value, fields.Fat.value]).toEqual(['319', '89']);
     expect(buttons['Save targets'].disabled).toBe(false);
+    await act(async () => { buttons['Save targets'].onPress(); });
+    expect(useAppStore.getState().updateMacroTarget).toHaveBeenCalledWith(expect.objectContaining({ calories: 2800 }));
   });
 
   it('keeps Save disabled while the calorie field is hiding its mismatch warning', async () => {
@@ -716,27 +700,6 @@ describe('Logging a missed weigh-in', () => {
     expect(getAllBodyWeights).toHaveBeenCalledTimes(1);
     expect(getBodyWeightHistorySince).not.toHaveBeenCalled();
   });
-
-  it('reads every weigh-in again when You’s first full read is still on its way', async () => {
-    const { you, getAllBodyWeights } = youHarness();
-    const weighIns = you as unknown as WeighIns & {
-      loadWeights: (options?: { all?: boolean }) => Promise<void>;
-      useWeightStore: { getState: () => { all: { id: string }[] | null } };
-    };
-    const july = new Date(2026, 6, 15, 18, 45);
-    const logged = { id: 'w-july', kilograms: 76.2, measured_at: july.toISOString(), source: 'manual' };
-    let answerFirst!: (list: unknown[]) => void;
-    getAllBodyWeights.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }));
-    getAllBodyWeights.mockResolvedValueOnce([logged]);
-    const first = weighIns.loadWeights({ all: true });
-
-    await expect(weighIns.logWeighIn(76.2, july)).resolves.toBeNull();
-    expect(getAllBodyWeights).toHaveBeenCalledTimes(2);
-    // The first read left before the weigh-in and answers without it, last.
-    answerFirst([]);
-    await first;
-    expect(weighIns.useWeightStore.getState().all?.map((entry) => entry.id)).toEqual(['w-july']);
-  });
 });
 
 describe('Connecting WHOOP', () => {
@@ -876,7 +839,7 @@ type Seen = {
 };
 type YouWeights = YouModule & {
   loadWeights: (options?: { all?: boolean }) => Promise<void>;
-  logWeighIn: (kilograms: number) => Promise<string | null>;
+  logWeighIn: (kilograms: number, measuredAt?: Date) => Promise<string | null>;
   deleteWeighIn: (entry: unknown) => Promise<boolean>;
   useWeightStore: { getState: () => { history: Array<{ id: string }>; all: Array<{ id: string }> | null; allFailed: boolean; failed: boolean; loading: boolean; loggedRevision: number } };
   resetYou: () => void;
@@ -1175,21 +1138,6 @@ describe('Body weight chart', () => {
 describe('All weigh-ins', () => {
   afterEach(() => { clock.key = ''; });
 
-  it('leads from Recent once there are more weigh-ins than it lists', async () => {
-    clock.key = '2026-11-05';
-    const { harness, you } = youWeights();
-    harness.getAllBodyWeights.mockResolvedValue(
-      Array.from({ length: 9 }, (_, index) => weighIn(`w${index}`, 80 - index * 0.1, `2026-11-0${5 - Math.min(index, 4)}T1${index}:00:00Z`)),
-    );
-    const rows: RowSeen[] = [];
-    await mount(createElement(loadWeightScreen(you, { rows })));
-    const all = rows.filter((row) => row.title === 'All weigh-ins').at(-1);
-    // The row leads on; its count would only repeat the list it opens.
-    expect(all).toBeDefined();
-    expect(all?.value).toBeUndefined();
-    expect(rows.filter((row) => row.accessibilityLabel?.includes(' lb, ')).length).toBeGreaterThan(0);
-  });
-
   it('lists every weigh-in by month, newest first, with each month’s average', async () => {
     clock.key = '2026-11-05';
     const { harness, you } = youWeights();
@@ -1263,22 +1211,23 @@ describe('All weigh-ins with a long history', () => {
 });
 
 describe('Reading every weigh-in', () => {
-  it('keeps a weigh-in just logged when an older full read lands after it', async () => {
+  it.each(['current', 'backdated'])('keeps a %s weigh-in logged while the first full list is on its way', async (when) => {
     const { harness, you } = youWeights();
     const slow = deferred<unknown[]>();
-    harness.getAllBodyWeights.mockReturnValueOnce(slow.promise);
+    const measuredAt = when === 'backdated' ? dateFns.subDays(new Date(), 120) : new Date();
+    const added = weighIn('new', 82, measuredAt.toISOString());
+    const old = weighIn('old', 79, dateFns.subDays(measuredAt, 180).toISOString());
+    const existing = when === 'backdated' ? [] : [old];
+    harness.getAllBodyWeights.mockReturnValueOnce(slow.promise).mockResolvedValueOnce([added, ...existing]);
     const full = you.loadWeights({ all: true });
-    // A weigh-in is logged while the full read is out; its own read (of every
-    // weigh-in, as one is on its way) lands first.
-    harness.getBodyWeightHistorySince.mockResolvedValue([weighIn('new', 82, new Date().toISOString())]);
-    harness.getAllBodyWeights.mockResolvedValueOnce([weighIn('new', 82, new Date().toISOString()), weighIn('old', 79, '2026-01-01T15:00:00Z')]);
-    expect(await you.logWeighIn(82)).toBeNull();
-    slow.resolve([weighIn('old', 79, '2026-01-01T15:00:00Z')]);
+    expect(await you.logWeighIn(82, when === 'backdated' ? measuredAt : undefined)).toBeNull();
+    expect(harness.getAllBodyWeights).toHaveBeenCalledTimes(2);
+    // Only the older request lacks the new entry. It finishes last.
+    slow.resolve(existing);
     await full;
-
     const state = you.useWeightStore.getState();
-    expect(state.history.map((entry) => entry.id)).toEqual(['new']);
-    expect(state.all?.map((entry) => entry.id)).toEqual(['new', 'old']);
+    expect(state.history.map((entry) => entry.id)).toEqual(when === 'backdated' ? [] : ['new']);
+    expect(state.all?.map((entry) => entry.id)).toEqual(when === 'backdated' ? ['new'] : ['new', 'old']);
     expect(state.loading).toBe(false);
   });
 
@@ -1565,6 +1514,15 @@ describe("Body weight's Recent", () => {
     expect(sections.map((section) => section.title)).toContain('Recent');
     // Everything fits in Recent, but the latest weigh-in's row (and its Delete) is in All weigh-ins.
     expect(rows.some((row) => row.title === 'All weigh-ins')).toBe(true);
+  });
+
+  it('shows the six previous weigh-ins and a link to the full list without repeating the count', async () => {
+    const entries = Array.from({ length: 9 }, (_, index) => weighIn(String(index), 80 - index, at(5 - index, 8)));
+    const { rows } = await open(entries);
+    expect(listed(rows)).toHaveLength(6);
+    const all = rows.find((row) => row.title === 'All weigh-ins');
+    expect(all).toBeDefined();
+    expect(all?.value).toBeUndefined();
   });
 
   it('is left to All weigh-ins in the Adaptive layout, where the chart already shows the recent ones', async () => {
@@ -2043,32 +2001,21 @@ describe('AI agents in Connections', () => {
     expect(copyText).toHaveBeenCalledWith(agentGrants.MCP_SETUP_PROMPT);
     expect(announcements).toContain('Setup prompt copied. Paste it into your agent.');
     expect(prompt().value).toBe('Copied');
-    expect(row('Server address').value).toBe('Copy');
+    expect(row('Server address')).toMatchObject({ detail: 'https://mcp.thehyper.app', value: 'Copy' });
     await act(async () => { row('Server address').onPress?.(); });
     expect(prompt().value).toBe('Copy');
     expect(row('Server address').value).toBe('Copied');
+    expect(copyText).toHaveBeenLastCalledWith('https://mcp.thehyper.app');
+    expect(announcements).toContain('Server address copied');
 
     copyText.mockResolvedValueOnce(false);
     await act(async () => { menu('Copy prompt'); });
     expect(share).toHaveBeenCalledWith({ message: agentGrants.MCP_SETUP_PROMPT });
     expect(prompt().value).toBe('Copy');
-  });
-
-  it('copies the server address on tap and falls back to Share when copyText is unavailable', async () => {
-    clock.key = '2026-11-23';
-    const { Screen, rows, announcements, copyText, share } = connectionsHarness();
-    await mount(createElement(Screen));
-    const address = () => rows.filter((row) => row.title === 'Server address').at(-1)!;
-    expect(address()).toMatchObject({ detail: 'https://mcp.thehyper.app', value: 'Copy' });
-
-    await act(async () => { address().onPress?.(); });
-    expect(copyText).toHaveBeenCalledWith('https://mcp.thehyper.app');
-    expect(address().value).toBe('Copied');
-    expect(announcements).toContain('Server address copied');
 
     copyText.mockResolvedValueOnce(false);
-    await act(async () => { address().onPress?.(); });
-    expect(share).toHaveBeenCalledWith({ message: 'https://mcp.thehyper.app' });
+    await act(async () => { row('Server address').onPress?.(); });
+    expect(share).toHaveBeenLastCalledWith({ message: 'https://mcp.thehyper.app' });
   });
 
   it('opens per-agent permissions and keeps the last confirmed setting when a save fails', async () => {

@@ -143,16 +143,14 @@ describe('Session complete\'s title and line', () => {
     expect(spans().indexOf(line)).toBe(1);
   });
 
-  it('never calls a session left short complete: it says how much was logged', async () => {
-    summary = finished(5, 0);
+  it.each([0, 2])('names a short session by its logged sets on screen and to VoiceOver, with %i sets beating last time', async (beats) => {
+    summary = finished(5, beats);
     await open();
-    expect(spanNamed('5 of 9 sets · Friday, November 6 · 1:17 AM')).toBeDefined();
     expect(host.textContent).not.toContain('complete');
-  });
-
-  it('announces the outcome first: the day, how it ended and when, as the screen\'s heading', async () => {
-    summary = finished(5, 0);
-    await open();
+    const rows = spans().filter((span) => span.dataset.tone === 'graphite' && span.dataset.variant === 'secondary').map((span) => span.textContent);
+    expect(rows).toEqual(['5 of 9 sets · Friday, November 6 · 1:17 AM', 'Volume', 'Time', 'Best set']);
+    expect(spanNamed('Sets')).toBeUndefined();
+    expect(spanNamed('Beat last time')).toBeUndefined();
     const heading = host.querySelector<HTMLElement>('[data-role="header"]')!;
     expect(heading.getAttribute('aria-label')).toBe('Upper A. 5 of 9 sets, Friday, November 6, 1:17 AM');
     expect(voiceOver()[0]).toBe('Upper A. 5 of 9 sets, Friday, November 6, 1:17 AM');
@@ -204,15 +202,6 @@ describe('Session complete\'s card', () => {
     summary = { ...finished(9, 4), targets: { hit: 0, total: 0 } };
     await open();
     expect(spanNamed('4 sets beat last time')).toBeDefined();
-  });
-
-  it('drops the Sets and Beat last time rows: the tally, the line and the lead say them', async () => {
-    summary = finished(5, 2);
-    await open();
-    const rows = spans().filter((span) => span.dataset.tone === 'graphite' && span.dataset.variant === 'secondary').map((span) => span.textContent);
-    expect(rows).toEqual(['5 of 9 sets · Friday, November 6 · 1:17 AM', 'Volume', 'Time', 'Best set']);
-    expect(spanNamed('Sets')).toBeUndefined();
-    expect(spanNamed('Beat last time')).toBeUndefined();
   });
 });
 

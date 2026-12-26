@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DailyNutrition } from '@/hooks/useWeeklyNutrition';
 import { averageLoggedDays } from '@/hooks/useWeeklyNutrition';
 import * as fuelHistory from '../native/src/lib/fuelHistory';
+import { deferred } from './helpers/deferred';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import { signalReturns } from './helpers/signalReturns';
@@ -83,7 +84,7 @@ function MockSectionList<T, S extends { data: T[] }>({
   );
 }
 
-async function openHistory(reads: Read[], firstLogged: string | null | undefined = '2026-10-20', options: { compile?: boolean; last?: Read; lastFirstLogged?: string | null } = {}) {
+async function openHistory(reads: (Read | Promise<Read>)[], firstLogged: string | null | Promise<string | null> | undefined = '2026-10-20', options: { compile?: boolean; last?: Read; lastFirstLogged?: string | null } = {}) {
   // Each read is answered in turn; what it asked for is checked by its arguments.
   const fetchWeeklyNutrition = vi.fn<(last?: string, days?: number) => Promise<Read>>(async () => reads.shift() ?? null);
   const lastNutritionDays = vi.fn(() => options.last ?? null);
@@ -137,19 +138,19 @@ async function openHistory(reads: Read[], firstLogged: string | null | undefined
   root = createRoot(container);
   await act(async () => { root!.render(createElement(Screen)); });
   const settle = async () => { await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); }); };
-  await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
+  await settle();
   const headings = () => [...container.querySelectorAll('h2')].map((heading) => heading.textContent);
   const rows = () => [...container.querySelectorAll('[data-row]')].map((row) => row.textContent);
   const press = async (text: string) => {
     const button = [...container.querySelectorAll('button')].find((candidate) => candidate.getAttribute('data-row') === text || candidate.textContent === text);
     expect(button, text).toBeDefined();
     await act(async () => { button!.click(); });
-    await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
+    await settle();
   };
   const pullRefresh = async () => {
     expect(triggerRefresh).toBeDefined();
     await act(async () => { triggerRefresh!(); });
-    await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
+    await settle();
   };
   return { container, headings, rows, press, pullRefresh, settle, fetchWeeklyNutrition, lastNutritionDays, fuel, back };
 }
@@ -226,16 +227,15 @@ describe("Fuel's history", () => {
   });
 
   it('opens on the weeks it last read, then shows what the new read finds', async () => {
-    let land!: (read: Read) => void;
-    const reading = new Promise<Read>((resolve) => { land = resolve; });
+    const reading = deferred<Read>();
     const last: Read = { weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2400 : 0)), firstKey: '2026-08-24', loading: false, error: null };
-    const history = await openHistory([reading as unknown as Read], new Promise(() => {}) as never, { last, lastFirstLogged: '2026-11-01', compile: true });
+    const history = await openHistory([reading.promise], new Promise<never>(() => {}), { last, lastFirstLogged: '2026-11-01', compile: true });
     expect(history.lastNutritionDays).toHaveBeenCalledWith('2026-11-13', 82);
     expect(history.rows()).toEqual(['Thu, Nov 12 2,400 kcal · 120 g']);
     expect(history.container.querySelector('progress')).toBeNull();
     // The logging began inside these weeks, known from last time too.
     expect(history.container.textContent).not.toContain('Show earlier weeks');
-    land({ weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2500 : 0)), loading: false, error: null });
+    reading.resolve({ weeklyNutrition: daysBefore(82, (ago) => (ago === 2 ? 2500 : 0)), loading: false, error: null });
     await history.settle();
     expect(history.rows()).toEqual(['Thu, Nov 12 2,500 kcal · 125 g']);
   });
@@ -262,12 +262,12 @@ describe("Fuel's history", () => {
     await history.press('Show earlier weeks');
     expect(history.container.textContent).toContain('Couldn’t refresh');
     const shown = history.rows().length;
-    let answer!: (read: Read) => void;
-    history.fetchWeeklyNutrition.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const answer = deferred<Read>();
+    history.fetchWeeklyNutrition.mockReturnValueOnce(answer.promise);
     await history.press('Show earlier weeks');
     await signalReturns();
     expect(history.fetchWeeklyNutrition).toHaveBeenCalledTimes(3);
-    await act(async () => answer({ weeklyNutrition: daysEnding('2026-08-23', 84, () => 2000), loading: false, error: null }));
+    await act(async () => answer.resolve({ weeklyNutrition: daysEnding('2026-08-23', 84, () => 2000), loading: false, error: null }));
     expect(history.rows().length).toBeGreaterThan(shown);
     expect(history.container.textContent).not.toContain('Couldn’t');
   });
@@ -275,12 +275,12 @@ describe("Fuel's history", () => {
   it('loads by itself once the signal is back, without the spinner of a pull', async () => {
     const history = await openHistory([null]);
     expect(history.rows()).toEqual([]);
-    let answer!: (read: Read) => void;
-    history.fetchWeeklyNutrition.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const answer = deferred<Read>();
+    history.fetchWeeklyNutrition.mockReturnValueOnce(answer.promise);
     await signalReturns();
     expect(history.fetchWeeklyNutrition).toHaveBeenLastCalledWith('2026-11-13', 82);
     expect(pulled).toBe(false);
-    await act(async () => answer({ weeklyNutrition: daysBefore(82, (ago) => (ago <= 3 ? 2600 : 0)), loading: false, error: null }));
+    await act(async () => answer.resolve({ weeklyNutrition: daysBefore(82, (ago) => (ago <= 3 ? 2600 : 0)), loading: false, error: null }));
     expect(history.container.textContent).not.toContain('Couldn’t load');
     expect(history.rows().length).toBeGreaterThan(0);
   });

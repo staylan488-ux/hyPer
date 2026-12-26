@@ -596,19 +596,6 @@ describe('createNativeRunSource resume cursors', () => {
 });
 
 describe('createNativeRunSource drain loop termination', () => {
-  it('pages a full native page and then the remainder', async () => {
-    fake.state.samples = range(1, 1_005).map((seq) => nativeSample(seq));
-
-    const { delivered } = startSource(createNativeRunSource('run-a', true));
-    await settle();
-
-    expect(afterSequences(fake.NativeRun.drainSamples).slice(0, 2)).toEqual([0, 1_000]);
-    expect(delivered).toHaveLength(1_005);
-    expect(new Set(delivered.map(seqOf)).size).toBe(1_005);
-    const times = delivered.map((sample) => sample.t);
-    expect(times).toEqual([...times].sort((a, b) => a - b));
-  });
-
   it('stops draining when native keeps reporting more without advancing', async () => {
     const source = createNativeRunSource('run-a', true);
     startSource(source);
@@ -684,8 +671,7 @@ describe('createNativeRunSource live cursor', () => {
     await settle();
 
     expect(afterSequences(fake.NativeRun.drainSamples)).toEqual([0, 1_000, 1_500]);
-    expect(delivered).toHaveLength(1_500);
-    expect(new Set(delivered.map(seqOf)).size).toBe(1_500);
+    expect(delivered.map((sample) => sample.t)).toEqual(range(1, 1_500).map((seq) => T0 + seq * 1_000));
 
     source.resync();
     await settle();

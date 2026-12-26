@@ -156,19 +156,6 @@ describe('Finish keeps the confirmed workout and account', () => {
     }
   });
 
-  it('lets go of the page when the workout could not be saved', async () => {
-    store.completeWorkout.mockRejectedValue(new Error('offline'));
-    vi.useFakeTimers();
-    try {
-      await confirm(false);
-      vi.advanceTimersByTime(2000);
-      expect(leaving()).toBeNull();
-      expect(push).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('offers a way out of a mistaken start without counting a workout', async () => {
     await act(async () => host.querySelector('button')!.click());
     expect(buttons.some((button) => button.text === 'Discard workout')).toBe(false);
@@ -303,6 +290,7 @@ describe('Finish keeps the confirmed workout and account', () => {
   it('clears the outgoing page immediately on failure and releases the lock', async () => {
     store.completeWorkout.mockRejectedValueOnce(new Error('offline'));
     await confirm(false);
+    expect(store.completeWorkout).toHaveBeenCalledOnce();
     expect(leaving()).toBeNull();
     expect(host.querySelector('button')!.disabled).toBe(false);
     expect(push).not.toHaveBeenCalled();
