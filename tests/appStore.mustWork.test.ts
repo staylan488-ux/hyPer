@@ -2792,6 +2792,25 @@ describe('saveTrackedRun WHOOP absorb failures', () => {
       return respond(q);
     });
 
+  it.each([30, 36, 60])('saves a %i-minute run without moving or deleting an hour of strength or a dismissed run', async (minutes) => {
+    const endedAtMs = run.startedAtMs + minutes * 60_000;
+    const gps = { ...gpsSession, ended_at: new Date(endedAtMs).toISOString(), duration_seconds: minutes * 60 };
+    useAppStore.setState({ createActivitySession: vi.fn().mockResolvedValue(gps) });
+    const strength = {
+      ...whoopCopy, activity_type: 'other', custom_type: 'Strength training',
+      started_at: gps.started_at, ended_at: '2026-07-12T15:00:00.000Z', duration_seconds: 3600,
+    };
+    const dismissed = { ...whoopCopy, id: 'dismissed', dismissed_at: '2026-07-13T10:00:00.000Z' };
+    const db = installAbsorbSupabase((q) => {
+      if (isAbsorbWindowRead(q)) return { data: [gps, strength, dismissed], error: null };
+      return undefined;
+    });
+
+    expect(await useAppStore.getState().saveTrackedRun({ ...run, endedAtMs, elapsedS: minutes * 60 })).toEqual(gps);
+    expect(db.writes().filter(isAbsorbRelink)).toEqual([]);
+    expect(db.writes().filter((q) => q.table === 'activity_sessions')).toEqual([]);
+  });
+
   it('keeps the saved run and skips the absorb when the window read fails', async () => {
     const db = installAbsorbSupabase((q) => {
       if (isAbsorbWindowRead(q)) return { data: null, error: { message: 'timeout' } };
