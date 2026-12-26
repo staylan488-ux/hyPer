@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -12,8 +12,6 @@ import * as programSummary from '@/lib/programSummary';
 import * as volumeSuggestions from '@/lib/volumeSuggestions';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The new-program chooser (native/src/app/program-edit/index.tsx): an unsaved
 // program can be resumed, or a guided plan started, but not both at once.
@@ -31,7 +29,7 @@ const restoreDraft = vi.fn();
 const splitEdit = create(() => ({ draft: null, startNew, restoreDraft }));
 const auth = create(() => ({ user: { id: 'user-1' } }));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function open() {
@@ -82,15 +80,10 @@ beforeEach(() => {
   seedGuidedDraft.mockClear();
   startNew.mockClear();
   restoreDraft.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('new program chooser', () => {
   it('holds Resume and Discard while a guided plan loads, so the plan cannot replace a resumed program', async () => {

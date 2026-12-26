@@ -17,20 +17,13 @@ describe('shiftDayKey', () => {
 });
 
 describe('planEntryDayMove', () => {
-  it('moves the entry to the previous day', () => {
-    const patch = planEntryDayMove(
-      { date: '2026-08-01', logged_at: '2026-08-01T01:30:00.000Z' },
-      -1,
-    )!;
-    expect(patch.date).toBe('2026-07-31');
-  });
-
-  it('keeps the time of day so the entry stays in order', () => {
+  it('moves to the previous day without changing the time of day', () => {
     // a 01:30 entry moved back should read 01:30, not jump to noon
     const patch = planEntryDayMove(
       { date: '2026-08-01', logged_at: '2026-08-01T01:30:00.000Z' },
       -1,
     )!;
+    expect(patch.date).toBe('2026-07-31');
     expect(patch.logged_at).toBe('2026-07-31T01:30:00.000Z');
   });
 

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 import { create } from 'zustand';
@@ -12,8 +12,6 @@ import type { Split, Workout, WorkoutMode } from '@/types';
 import * as launchSnapshot from '../native/src/lib/launchSnapshot';
 import type { TodaySeed } from '../native/src/lib/launchSnapshot';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const DAY = '2026-11-04';
 const USER = 'user-1';
@@ -72,8 +70,7 @@ function Probe({ onPlan }: { onPlan: (plan: Plan) => void }) {
   return null;
 }
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 const render = async () => {
   await act(async () => { root.render(createElement(Probe, { onPlan: record })); });
 };
@@ -120,14 +117,9 @@ beforeEach(() => {
     '@/lib/workoutSessions': {},
     './history': {},
   }));
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('today’s plan from the phone’s copy', () => {
   it('shows the seeded planned day from the live program while the reads load', async () => {

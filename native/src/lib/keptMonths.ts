@@ -45,9 +45,11 @@ export function createKeptMonths<T>(stamp: () => string) {
       lastAhead.clear();
     },
     /** Reads a month quietly before it is asked for, once in a few minutes. A failed read is only a month not kept. */
-    prepare: (month: string, read: () => Promise<T | null>) => {
+    prepare: (month: string, read: () => Promise<T | null>, visible = false) => {
       const at = now();
-      if (get(month) || ahead.get(month)?.at === at || Date.now() - (lastAhead.get(month) ?? -AHEAD_EVERY_MS) < AHEAD_EVERY_MS) return;
+      if (get(month) || ahead.get(month)?.at === at) return;
+      // Only speculative reads can wait. A visible week may need fresh marks after an edit.
+      if (!visible && Date.now() - (lastAhead.get(month) ?? -AHEAD_EVERY_MS) < AHEAD_EVERY_MS) return;
       lastAhead.set(month, Date.now());
       const entry = {
         at,

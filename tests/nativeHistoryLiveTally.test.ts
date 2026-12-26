@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -15,8 +15,6 @@ import type { WorkoutSet } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // History's day list (native/src/app/(tabs)/train/history.tsx, in the old
 // layout and in a binary without the shelves' glass) draws a
@@ -85,7 +83,7 @@ const accountData = loadNativeModule<{ useAccountDay: { setState: (state: { dayK
 
 let large = false;
 let params: { tab?: string } = {};
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function open() {
@@ -177,15 +175,10 @@ const time = activitySessions.formatActivityStartTime(startedAt.toISOString());
 beforeEach(() => {
   large = false;
   params = {};
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Days and lifts, in a build without the shelves', () => {
   it('opens on the days, and the switch lists the lifts instead', async () => {

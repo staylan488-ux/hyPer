@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -9,8 +9,6 @@ import * as splitDraft from '@/lib/splitDraft';
 import type { Exercise } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type PickerProps = {
   allowCustom?: boolean;
@@ -109,8 +107,7 @@ const { default: PickExerciseSheet } = loadNativeModule<{ default: () => ReactNo
   { compile: true },
 );
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 
 beforeEach(() => {
   params = { mode: 'add' };
@@ -122,15 +119,10 @@ beforeEach(() => {
   addExerciseToProgramDay.mockClear();
   invalidateExerciseLibrary.mockClear();
   back.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Workout exercise picker custom exercises', () => {
   it('enables allowCustom in live workouts and saves a custom exercise to the library before adding it', async () => {

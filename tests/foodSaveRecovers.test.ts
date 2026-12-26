@@ -14,7 +14,7 @@ const backend = vi.hoisted(() => {
     access_token: 'test-only-access-token', refresh_token: 'test-only-refresh-token',
     token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 360_000, user,
   };
-  return { session, fetchMock: vi.fn<typeof fetch>() };
+  return { session };
 });
 
 vi.mock('@/lib/supabase', async () => {
@@ -66,7 +66,7 @@ const DAY = '2026-11-04';
 const lunch: NutritionGroup = { id: 'lunch', user_id: 'user-1', date: DAY, kind: 'meal', label: 'lunch', sort_order: 1 };
 let rows: Map<string, Row>;
 let drops: Drop[];
-let writes: Array<{ method: string; body: Row }>;
+let writes: Array<{ method: string; onConflict: string | null; body: Row }>;
 
 const fuel = loadNativeModule<typeof import('../native/src/lib/fuel')>('lib/fuel.ts', {
   './keptMonths': keptMonths,
@@ -109,7 +109,7 @@ function answer(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise
     return Promise.resolve(new Response(null, { status: 204 }));
   }
   const body = JSON.parse(String(init?.body)) as Row;
-  writes.push({ method, body });
+  writes.push({ method, onConflict: url.searchParams.get('on_conflict'), body });
   const land = () => {
     if (method === 'PATCH') {
       const row = rows.get(target);
@@ -178,17 +178,21 @@ describe('logging a new food when the signal drops', () => {
     });
   });
 
-  it('fails sooner when the signal stays away, and another tap writes the same entry', async () => {
-    drops = ['answer lost', 'lost'];
-    const pending = pendingIds.createPendingEntryId();
-    const save = saving(saveFoodEntry(newEntry(pending)));
+  it.each(['lost', 'answer lost'] as const)('reuses one entry after two timeouts and another tap (second %s)', async (second) => {
+    drops = ['answer lost', second];
+    const input = newEntry(undefined, second === 'answer lost' ? { groups: [] } : {});
+    const save = saving(saveFoodEntry(input));
     await vi.advanceTimersByTimeAsync(2 * SET_SAVE_TIMEOUT_MS + 100);
     expect(save.done).toBe('failed');
-    // The meal builder shows this message; it must not speak of a set.
+    // The meal builder shows this message. It must not speak of a set.
     expect(save.error).toMatchObject({ message: 'Could not save this entry.' });
-    await saveFoodEntry(newEntry(pending));
-    expect(writes).toHaveLength(3);
-    only();
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toMatchObject({ method: 'POST', onConflict: 'id', body: { id: expect.any(String) } });
+    expect(only().id).toBe(writes[0].body.id);
+
+    await saveFoodEntry(input);
+    expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+    expect(only().id).toBe(writes[0].body.id);
   });
 
   it('logs one entry when the person taps again during the second try', async () => {

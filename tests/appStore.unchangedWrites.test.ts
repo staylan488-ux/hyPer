@@ -2,77 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FlexDayTemplate, MacroTarget, WhoopConnection, Workout } from '@/types';
 
-type Result = { data: unknown; error: unknown };
-type Write = { table: string; op: string; payload: unknown; filters: unknown[][] };
+import { answer, backend, flush, hold, reject } from './helpers/queuedSupabase';
 
-// Every builder method chains; the terminal call (single, maybeSingle or
-// awaiting the builder) sends the request, logs it and answers with the next
-// result queued for its table.
-const backend = vi.hoisted(() => {
-  const queues = new Map<string, Array<() => Promise<Result>>>();
-  const sent: string[] = [];
-  const writes: Write[] = [];
-  const from = (table: string) => {
-    let op = 'select';
-    let payload: unknown;
-    const filters: unknown[][] = [];
-    let answer: Promise<Result> | undefined;
-    const settle = () => {
-      if (!answer) {
-        sent.push(`${table}.${op}`);
-        if (op !== 'select') writes.push({ table, op, payload, filters });
-        answer = queues.get(table)?.shift()?.() ?? Promise.resolve({ data: null, error: null });
-      }
-      return answer;
-    };
-    const query: Record<string, unknown> = {};
-    for (const method of ['select', 'neq', 'gte', 'lte', 'order', 'limit']) query[method] = () => query;
-    query.eq = (...args: unknown[]) => { filters.push(args); return query; };
-    for (const method of ['insert', 'update', 'upsert', 'delete']) {
-      query[method] = (value?: unknown) => { op = method; payload = value; return query; };
-    }
-    query.single = settle;
-    query.maybeSingle = settle;
-    query.then = (resolve: (value: Result) => unknown, reject: (error: unknown) => unknown) => settle().then(resolve, reject);
-    return query;
-  };
-  return {
-    queues,
-    sent,
-    writes,
-    client: {
-      from,
-      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: 'user-1' } } }, error: null })) },
-    },
-  };
-});
-
-vi.mock('@/lib/supabase', () => ({ supabase: backend.client }));
+vi.mock('@/lib/supabase', () => import('./helpers/queuedSupabase'));
 
 import { resetAppData, useAppStore } from '@/stores/appStore';
 
-function answer(table: string, data: unknown, error: unknown = null) {
-  const queue = backend.queues.get(table) ?? [];
-  queue.push(() => Promise.resolve({ data, error }));
-  backend.queues.set(table, queue);
-}
-
-function reject(table: string, reason: unknown) {
-  const queue = backend.queues.get(table) ?? [];
-  queue.push(() => Promise.reject(reason));
-  backend.queues.set(table, queue);
-}
-
-function hold(table: string) {
-  let release!: (result: Result) => void;
-  const promise = new Promise<Result>((resolve) => { release = resolve; });
-  const queue = backend.queues.get(table) ?? [];
-  queue.push(() => promise);
-  backend.queues.set(table, queue);
-  return release;
-}
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const clone = <T>(value: T): T => structuredClone(value);
 
 const unhandled: unknown[] = [];
@@ -81,10 +16,7 @@ const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-04T12:00:00'));
-  backend.client.auth.getSession.mockReset().mockResolvedValue({ data: { session: { user: { id: 'user-1' } } }, error: null });
-  backend.queues.clear();
-  backend.sent.length = 0;
-  backend.writes.length = 0;
+  backend.reset();
   unhandled.length = 0;
   process.on('unhandledRejection', onUnhandled);
   resetAppData();
@@ -257,14 +189,20 @@ describe('startWorkout reads the day while checking for a workout to resume', ()
     quiet.mockRestore();
   });
 
-  it('rejects with a thrown day read after the workout is saved, as before', async () => {
+  it('never opens an incomplete workout if loading the day unexpectedly throws', async () => {
     answer('workouts', null);
     answer('workouts', inserted);
     const thrown = new Error('socket closed');
     reject('split_exercises', thrown);
 
     await expect(useAppStore.getState().startWorkout('day-1')).rejects.toBe(thrown);
-    expect(backend.writes.map(({ table, op }) => `${table}.${op}`)).toEqual(['workouts.insert']);
+    expect(useAppStore.getState().currentWorkout).toBeNull();
+    const [create, ...cleanup] = backend.writes;
+    expect(create).toMatchObject({ table: 'workouts', op: 'insert' });
+    // Allow a repair of the unfinished start, but no writes to any other workout.
+    if (cleanup.length) expect(cleanup).toEqual([
+      { table: 'workouts', op: 'delete', payload: undefined, filters: [['id', 'workout-new']] },
+    ]);
   });
 
   it('resumes a workout without using the day read, and an unused failed read stays handled', async () => {

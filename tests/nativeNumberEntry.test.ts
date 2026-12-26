@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, useLayoutEffect, useState } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { scrubNumber, scrubTicks } from '../native/src/lib/numberEntry';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('adjusting a workout figure', () => {
   it('ignores tap drift, then steps equally in either direction', () => {

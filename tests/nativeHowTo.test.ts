@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { create } from 'zustand';
 
@@ -11,8 +11,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 // The movement sheet's "How to do it" row: which movements have one, and
 // when it starts open (docs/movement-how-to.md).
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 type Fold = { open: boolean; toggle: () => void };
 type Module = {
   howToFor: (movement: { name: string; sets: Array<{ exercise?: { name: string; equipment: string | null } }> }) => HowTo | null;
@@ -21,8 +19,7 @@ type Module = {
 };
 type Lookup = { workoutId: string | null; history: Record<string, unknown[]> };
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 let howTo: Module;
 let fold: Fold;
 const lookup = create<Lookup>(() => ({ workoutId: null, history: {} }));
@@ -41,14 +38,9 @@ describe('the How to do it row', () => {
       '@/lib/movementHowTo': howToLines,
       './session': { usePreviousTargetsStore: lookup },
     });
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('reads the lines from the exercise the sets hold, else from the name', () => {
     expect(howTo.howToFor({ name: 'Curl', sets: [{}, { exercise: { name: 'Seated Leg Curl', equipment: 'machine' } }] })?.study).toBe('maeo2021');

@@ -204,18 +204,12 @@ describe('groupSegments clustering', () => {
     expect(groupSegments([morning, later], []).creates).toHaveLength(2);
   });
 
-  it('classifies both fast and slow rep clusters as interval runs', () => {
-    const fastReps = makeLaps(6, { activeS: 58, gapS: 150, distanceM: 330 }); // 5.7 m/s
-    const slowReps = makeLaps(6, { activeS: 80, gapS: 150, distanceM: 300 }); // 3.75 m/s
-
-    expect(groupSegments(fastReps, []).creates[0].session.activity_type).toBe('interval_run');
-    expect(groupSegments(slowReps, []).creates[0].session.activity_type).toBe('interval_run');
-  });
-
-  it('classifies rep clusters without distance data as interval_run, not sprints', () => {
-    const noDistance = makeLaps(6, { activeS: 58, gapS: 150, distanceM: null });
-
-    expect(groupSegments(noDistance, []).creates[0].session.activity_type).toBe('interval_run');
+  it('groups intervals regardless of speed or missing distance', () => {
+    for (const lap of [{ activeS: 58, distanceM: 330 }, { activeS: 80, distanceM: 300 }, { activeS: 58, distanceM: null }]) {
+      const plan = groupSegments(makeLaps(6, { gapS: 150, ...lap }), []);
+      expect(plan.creates).toHaveLength(1);
+      expect(plan.creates[0].session.activity_type).toBe('interval_run');
+    }
   });
 
   it('ignores non-whoop segments', () => {
@@ -624,26 +618,14 @@ describe('a user merge survives re-sync', () => {
     return { segments: [morning, evening], sessions: [merged] };
   }
 
-  it('does not recreate the absorbed activity', () => {
-    const { segments, sessions } = mergedState();
-    const plan = groupSegments(segments, sessions);
-    expect(plan.creates).toHaveLength(0);
-  });
-
-  it('does not delete or rewrite the survivor', () => {
-    const { segments, sessions } = mergedState();
-    const plan = groupSegments(segments, sessions);
-    expect(plan.deletes).toEqual([]);
-    expect(plan.updates).toEqual([]);
-    expect(plan.skippedUserEdited).toBe(2);
-  });
-
-  it('is stable across repeated syncs', () => {
+  it('neither recreates the absorbed activity nor rewrites or deletes the survivor on repeat syncs', () => {
     const { segments, sessions } = mergedState();
     for (let i = 0; i < 3; i += 1) {
       const plan = groupSegments(segments, sessions);
       expect(plan.creates).toHaveLength(0);
       expect(plan.deletes).toEqual([]);
+      expect(plan.updates).toEqual([]);
+      expect(plan.skippedUserEdited).toBe(2);
     }
   });
 
@@ -659,7 +641,7 @@ describe('a user merge survives re-sync', () => {
     const shared = segments.map((segment) => ({ ...segment, session_id: 'plain' }));
     const plain = makeSession({ id: 'plain', user_edited: false, auto_grouped: true });
     const plan = groupSegments(shared, [plain]);
-    const writes = plan.updates.filter((update) => update.sessionId === 'plain');
-    expect(writes.length).toBeLessThanOrEqual(1);
+    expect(plan.updates).toMatchObject([{ sessionId: 'plain' }]);
+    expect(plan.creates).toHaveLength(1);
   });
 });

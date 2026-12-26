@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { parseISO, startOfMonth } from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as activitySessions from '@/lib/activitySessions';
@@ -11,8 +11,6 @@ import * as runTracker from '@/lib/runTracker';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as launchLink from '../native/src/lib/launchLink';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Start asks for location on the run screen. Without Precise Location every
 // fix is a kilometre or more out and the run never locks, so Start says so

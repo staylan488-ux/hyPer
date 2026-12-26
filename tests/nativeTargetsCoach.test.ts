@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { act, createElement, useEffect, useRef, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -9,8 +9,6 @@ import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope'
 import { noSignInMessage } from '@/lib/sessionUser';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Suggest targets (native/src/app/targets-coach.tsx): a failed request shows
 // its error in an alert note, which VoiceOver hears once.
@@ -81,7 +79,7 @@ const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnT
   '~/theme/blanc': { space: { gutter: 16 }, type: { fieldLines: {} }, useBlanc: () => ({ ink: '#000', upcoming: '#777', ground: '#fff' }) },
 });
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
   beforeEach(() => {
@@ -100,14 +98,11 @@ let host: HTMLDivElement;
     setItem: (key: string, value: string) => { data.set(key, value); },
     removeItem: (key: string) => { data.delete(key); },
   });
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.unstubAllGlobals();
 });
 

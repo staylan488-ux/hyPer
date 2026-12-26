@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, useEffect, type ComponentType, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 
@@ -29,8 +29,6 @@ import { signalReturns } from './helpers/signalReturns';
 // the sheet holds still until it is left, and an add that was not confirmed
 // is still there to retry after the sheet was closed. Run as the app
 // compiles it.
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const TODAY = '2026-11-08';
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
