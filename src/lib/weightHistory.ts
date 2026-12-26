@@ -4,7 +4,7 @@
 import { addDays, addMonths, differenceInCalendarDays, differenceInCalendarMonths, format, startOfMonth, startOfWeek } from 'date-fns';
 
 import { kgToUnit, type WeightUnit } from '@/lib/weightDisplayCore';
-import { buildWeightTrend, dailyMedianWeights, type WeightSampleLike, type WeightTrend, type WeightTrendPoint } from '@/lib/weightTrend';
+import { buildWeightTrend, dailyMedianWeights, parseLocalIsoDate as day, type WeightSampleLike, type WeightTrend, type WeightTrendPoint } from '@/lib/weightTrend';
 
 export type WeightRangeKey = '1m' | '3m' | '6m' | '1y' | 'all';
 
@@ -47,12 +47,6 @@ export const WEIGHT_TREND_RESTART_DAYS = 28;
  */
 export function weightHistoryTrend(entries: WeightSampleLike[]): WeightTrend {
   return buildWeightTrend(entries, { restartAfterGapDays: WEIGHT_TREND_RESTART_DAYS });
-}
-
-/** A local calendar day (yyyy-MM-dd) as a local midnight. */
-function day(key: string): Date {
-  const [year, month, date] = key.split('-').map(Number);
-  return new Date(year, month - 1, date);
 }
 
 const dayKeyOf = (date: Date) => format(date, 'yyyy-MM-dd');

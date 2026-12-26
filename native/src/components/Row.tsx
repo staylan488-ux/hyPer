@@ -45,8 +45,6 @@ type RowProps = {
    * also a VoiceOver action on the row.
    */
   menu?: MenuAction[];
-  /** A single action under a long press (no menu), offered to VoiceOver as a custom action. */
-  onLongPress?: { label: string; run: () => void };
   /** Shown but not usable for now (a save is running): dimmed and inert. */
   disabled?: boolean;
   /** A row that opens in place: whether it is open, for VoiceOver. Its chevron goes in `trailing`. */
@@ -61,7 +59,7 @@ type RowProps = {
  * the accessibility text sizes its words wrap and the value moves under the
  * title, as in iOS's own lists, instead of being cut short.
  */
-export function Row({ title, detail: given, detailMark, value, leading, trailing, chevron, quiet, destructive, form, onPress, menu, onLongPress, disabled, expanded, actions: extra = [], accessibilityLabel }: RowProps) {
+export function Row({ title, detail: given, detailMark, value, leading, trailing, chevron, quiet, destructive, form, onPress, menu, disabled, expanded, actions: extra = [], accessibilityLabel }: RowProps) {
   const c = useBlanc();
   const large = useLargeText();
   const detail = detailLine(given);
@@ -72,7 +70,7 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
   const shownDetail = large && detail ? detail.split(' · ').join('\n') : detail;
   // In parts on one line, the first gives way; at the large sizes the line wraps whole.
   const parts = typeof given !== 'string' && given && given.length > 1 && given[0] && !large ? given : null;
-  // VoiceOver offers the menu's items (or the long-press action) and any
+  // VoiceOver offers the menu's items and any
   // swipe actions around the row. A swipe action the menu covers (Delete in
   // both, Remove where the menu says from what, or More, which opens the same
   // items) is left out.
@@ -80,27 +78,22 @@ export function Row({ title, detail: given, detailMark, value, leading, trailing
   const heldLabels = held ? ['More', ...held.actions.map((action) => action.label)] : [];
   const swipe = (useSwipeActions() ?? []).filter((action) => !heldLabels.some((label) => label === action.label || label.startsWith(`${action.label} `)));
   const actions = [
-    ...(held ? held.actions : onLongPress ? [{ name: 'longpress', label: onLongPress.label }] : []),
+    ...(held?.actions ?? []),
     ...swipe.map((action) => ({ name: `swipe:${action.label}`, label: action.label })),
     ...extra.map((action) => ({ name: `extra:${action.label}`, label: action.label })),
   ];
   const onAction = (name: string) => {
     if (held?.run(name)) return;
-    if (name === 'longpress') onLongPress?.run();
-    else if (name.startsWith('extra:')) extra.find((action) => `extra:${action.label}` === name)?.run();
+    if (name.startsWith('extra:')) extra.find((action) => `extra:${action.label}` === name)?.run();
     else swipe.find((action) => `swipe:${action.label}` === name)?.onPress();
   };
   // With iOS's context menu the hold is the menu's own; an older build
   // shows the same actions as a sheet.
-  const longPress = held
-    ? hasHoldMenu
-      ? undefined
-      : () => showActionSheet(title, menu ?? [])
-    : onLongPress?.run;
+  const longPress = held && !hasHoldMenu ? () => showActionSheet(title, menu ?? []) : undefined;
   // When the row itself is the accessible container, its label speaks every line
   // once so inner BlancText nodes skip redundant shorthand work; a non-pressable
   // row with a trailing control leaves VoiceOver to visit each child text.
-  const parentSpeaks = Boolean(onPress || longPress || held || !trailing);
+  const parentSpeaks = Boolean(onPress || held || !trailing);
   // Spoken as its words only: icons such as the chevron add nothing, and
   // shorthand reads as words ("3 × 8–12 · last 135 lb" as "3 × 8 to 12,
   // last 135 pounds").
@@ -250,4 +243,3 @@ export function Hairline({ inset = 18, end = HAIRLINE_END }: { inset?: number; e
   const c = useBlanc();
   return <View style={{ height: StyleSheet.hairlineWidth, marginLeft: inset, marginRight: end, backgroundColor: c.hairline }} />;
 }
-

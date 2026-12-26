@@ -195,10 +195,6 @@ function hasOwnServingBasis(food: Food): boolean {
   return Boolean((unit && unit !== 'serving') || Number(food.serving_size) !== 1 || food.serving_label?.trim());
 }
 
-/**
- * Owns the sheet's day groups, auto-slotted meal destination, and quick-add
- * destination readiness in one consolidated effect with zero dep-less ref mirrors.
- */
 function useLoggerDestinationState({
   editing,
   selectedKey,
@@ -255,8 +251,6 @@ function useLoggerDestinationState({
     [selectedKey, place],
   );
 
-  // Consolidates initial loadDayGroups and late-arriving Fuel store group updates
-  // into a single subscription/effect without re-rendering on unrelated store changes.
   useEffect(() => {
     let current = true;
     dayGroupsSettled.current = false;

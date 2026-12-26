@@ -8,6 +8,7 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import { JsxEmit, ModuleKind, ScriptTarget, transpileModule } from 'typescript';
 
 import * as retryWhenBack from '@/hooks/useRetryWhenBack';
+import * as pullRefresh from '@/hooks/usePullRefresh';
 
 const nativeRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../native');
 
@@ -67,7 +68,14 @@ function moduleBody(path: string, compile: boolean): ModuleBody {
 export function loadNativeModule<Exports>(file: string, imports: Record<string, unknown>, options: { compile?: boolean } = {}): Exports {
   const body = moduleBody(resolve(nativeRoot, 'src', file), options.compile ?? false);
   // Every page that can fail to load uses this one; it does nothing until a test turns the signal on (watchSignal).
-  const dependencies = { '@/hooks/useRetryWhenBack': retryWhenBack, ...imports, react: React, 'react/jsx-runtime': jsxRuntime, 'react/compiler-runtime': compilerRuntime };
+  const dependencies = {
+    '@/hooks/useRetryWhenBack': retryWhenBack,
+    '@/hooks/usePullRefresh': pullRefresh,
+    ...imports,
+    react: React,
+    'react/jsx-runtime': jsxRuntime,
+    'react/compiler-runtime': compilerRuntime,
+  };
   const require = (name: string) => {
     if (!(name in dependencies)) throw new Error(`Test must supply ${name} for ${file}`);
     return dependencies[name as keyof typeof dependencies];

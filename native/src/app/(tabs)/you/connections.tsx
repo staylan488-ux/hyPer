@@ -302,7 +302,6 @@ const INITIAL_ACTIVITY_LIMIT = 5;
 function RecentAgentActivity() {
   const actions = useAgentActionsStore((state) => state.actions);
   const failed = useAgentActionsStore((state) => state.failed);
-  const tableMissing = useAgentActionsStore((state) => state.tableMissing);
   const undoingIds = useAgentActionsStore((state) => state.undoingIds);
   const grants = useAgentGrantsStore((state) => state.grants);
   const unit = useWeightStore((state) => state.unit);
@@ -325,7 +324,6 @@ function RecentAgentActivity() {
     [grants],
   );
 
-  if (tableMissing) return null;
   const list = actions ?? [];
   if (!failed && list.length === 0) return null;
 

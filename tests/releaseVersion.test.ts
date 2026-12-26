@@ -137,7 +137,7 @@ describe('native app config version', () => {
       ],
     });
     const links = fs.readFileSync(new URL('../native/src/lib/links.ts', import.meta.url), 'utf8');
-    expect(links).toContain("export const APP_STORE_ID: string | null = '6792985997';");
+    expect(links).toContain("export const APP_STORE_ID = '6792985997';");
   });
 
   it.each(['2.0', '2.0.1-beta', 'latest', '02.0.1'])('refuses HYPER_APP_VERSION=%j', (version) => {

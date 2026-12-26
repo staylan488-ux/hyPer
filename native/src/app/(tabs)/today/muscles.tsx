@@ -4,10 +4,11 @@ import { useState } from 'react';
 import { ActivityIndicator, RefreshControl, View } from 'react-native';
 import Animated, { LinearTransition } from 'react-native-reanimated';
 
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { usualWeekLine } from '@/lib/muscleProgress';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { BlancText } from '~/components/BlancText';
-import { Capsule } from '~/components/Capsule';
+import { LoadFailure } from '~/components/ProgressCharts';
 import { Label } from '~/components/Label';
 import { MuscleRow } from '~/components/MuscleRow';
 import { Hairline } from '~/components/Row';
@@ -22,14 +23,8 @@ export default function MusclesScreen() {
   const { muscle } = useLocalSearchParams<{ muscle?: string }>();
   const week = useWeekMuscles({ includeUsual: true });
   const [open, setOpen] = useState<string | null>(muscle ?? null);
-  const [refreshing, setRefreshing] = useState(false);
+  const { refreshing, refresh } = usePullRefresh(week.read);
   useAnnounce(week.failed ? 'Muscles couldn’t load.' : null);
-
-  const refresh = async () => {
-    setRefreshing(true);
-    await week.read();
-    setRefreshing(false);
-  };
 
   return (
     <>
@@ -37,10 +32,7 @@ export default function MusclesScreen() {
       <TabScroll restoreTabsOnExit refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         <Section title="Sets" note={`Week of ${format(startOfWeek(parseISO(week.dayKey), TRAINING_WEEK), 'MMMM d')}`} style={{ marginTop: 6 }}>
           {week.failed ? (
-            <View style={{ minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-              <BlancText variant="secondary" tone="graphite">Muscles couldn’t load.</BlancText>
-              <Capsule title="Retry" variant="quiet" onPress={week.retry} />
-            </View>
+            <LoadFailure size={{ minHeight: 150 }} message="Muscles couldn’t load." onRetry={week.retry} />
           ) : !week.loaded ? (
             <View style={{ minHeight: 150, alignItems: 'center', justifyContent: 'center' }}>
               <ActivityIndicator accessibilityLabel="Loading muscles" />

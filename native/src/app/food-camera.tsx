@@ -12,7 +12,7 @@ import { blancTextStyle, textSizing } from '~/components/BlancText';
 import { CAMERA_OFF, CAMERA_UNAVAILABLE, choosePhotoFromLibrary, settleFoodCamera, type CameraOutcome, type PickedPhoto } from '~/fuel/foodCamera';
 import { announce, useIncreaseContrast } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
-import { paletteFor, space, type Palette } from '~/theme/blanc';
+import { space, themeFor, type Palette } from '~/theme/blanc';
 
 /**
  * Log food's camera (opened by `openFoodCamera`): full screen, as iOS's own
@@ -27,7 +27,7 @@ import { paletteFor, space, type Palette } from '~/theme/blanc';
 export default function FoodCamera() {
   const insets = useSafeAreaInsets();
   // Camera chrome is black in either appearance, so its words and fills are the dark palette's.
-  const c = paletteFor(true, useIncreaseContrast());
+  const c = themeFor(true, useIncreaseContrast()).c;
   const [permission, requestPermission, getPermission] = useCameraPermissions();
   const [mountFailed, setMountFailed] = useState(false);
   const [ready, setReady] = useState(false);

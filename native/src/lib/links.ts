@@ -14,12 +14,10 @@ export const SUPPORT_URL = `${SITE}/support/`;
  * The App Store's Apple ID for hyPer (App Store Connect › App Information).
  * Used by the Update hyPer screen to open the App Store listing directly.
  */
-export const APP_STORE_ID: string | null = '6792985997';
+export const APP_STORE_ID = '6792985997';
 
 export function appStoreUrl(): string {
-  return APP_STORE_ID
-    ? `itms-apps://apps.apple.com/app/id${APP_STORE_ID}`
-    : 'itms-apps://search.itunes.apple.com/WebObjects/MZSearch.woa/wa/search?media=software&term=hyPer';
+  return `itms-apps://apps.apple.com/app/id${APP_STORE_ID}`;
 }
 
 /** A page of ours, in Safari's sheet over the app, so closing it comes straight back. */

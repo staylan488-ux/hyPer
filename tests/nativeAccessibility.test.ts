@@ -124,6 +124,8 @@ describe('VoiceOver words for Blanc shorthand', () => {
     expect(spokenUnit('kcal')).toBe('calories');
     expect(spokenUnit('g')).toBe('grams');
     expect(spokenUnit('%')).toBe('percent');
+    expect(spokenUnit('m')).toBe('meters');
+    expect(spokenUnit('s')).toBe('seconds');
     expect(spokenUnit('reps')).toBe('reps');
     expect(fieldLabel('Protein', 'g')).toBe('Protein, grams');
     expect(fieldLabel('Calories', 'kcal')).toBe('Calories');

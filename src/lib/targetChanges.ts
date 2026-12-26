@@ -1,9 +1,5 @@
 // Calorie target changes made by the adaptive loop: the record kept for each
 // one (macro_target_changes), and the words the app says about it.
-//
-// The table is new. Until it exists on a backend, every read and write here
-// fails, and the callers treat that as "no change to show": the app behaves
-// exactly as it did before the table.
 
 import { supabase } from './supabase';
 import { startOfLocalWeek, MIN_LOGGED_DAYS, MIN_WEIGH_IN_DAYS } from './adaptiveExpenditure';

@@ -17,7 +17,7 @@ type AggregatableSegment = Pick<
   'started_at' | 'ended_at' | 'duration_seconds' | 'strain' | 'avg_hr' | 'max_hr' | 'energy_kcal' | 'distance_m'
 >;
 
-function segmentDurationSeconds(segment: AggregatableSegment): number | null {
+export function segmentDurationSeconds(segment: AggregatableSegment): number | null {
   if (segment.duration_seconds != null && segment.duration_seconds >= 0) return segment.duration_seconds;
 
   const start = Date.parse(segment.started_at);

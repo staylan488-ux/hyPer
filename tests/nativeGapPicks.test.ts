@@ -205,7 +205,6 @@ const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
     },
     foodLine: (_food: Food, _servings: number, amount: string) => amount,
     quickAddMenu: () => [],
-    saveQuickAdd,
   },
   './recent': {
     hideRecentFood,
@@ -219,7 +218,7 @@ const { GapRow, GapSheet, forgetGapSessions } = loadNativeModule<{
     },
     subscribeRecentCache: () => noop,
   },
-  './useQuickAdd': useQuickAddModule,
+  './useQuickAdd': { ...useQuickAddModule, saveQuickAdd },
 }, { compile: true });
 
 const target = { calories: 2800, protein: 160 };

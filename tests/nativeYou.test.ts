@@ -72,9 +72,7 @@ function youHarness() {
   const setAgentAccess = vi.fn(async () => {});
   const listAgentGrants = vi.fn<() => Promise<agentGrants.AgentGrant[]>>(async () => []);
   const revokeAgentGrant = vi.fn<(clientId: string) => Promise<void>>(async () => {});
-  const listAgentActions = vi.fn<(userId: string) => Promise<{ actions: agentActions.AgentAction[]; tableMissing: boolean }>>(
-    async () => ({ actions: [], tableMissing: false }),
-  );
+  const listAgentActions = vi.fn<(userId: string) => Promise<agentActions.AgentAction[]>>(async () => []);
   const undoAgentAction = vi.fn<(userId: string, action: agentActions.AgentAction) => Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'program' }>>(
     async (_userId, action) => ({
       undoneAt: '2026-11-23T18:00:00.000Z',
@@ -1936,7 +1934,7 @@ describe('AI agents in Connections', () => {
     undoRecentAgentAction: (action: agentActions.AgentAction) => Promise<{ ok: boolean; error?: string }>;
     resetYou: () => void;
     useAgentGrantsStore: { getState: () => { grants: agentGrants.AgentGrant[] | null; loading: boolean; failed: boolean } };
-    useAgentActionsStore: { getState: () => { actions: agentActions.AgentAction[] | null; loading: boolean; failed: boolean; tableMissing: boolean; undoingIds: string[] } };
+    useAgentActionsStore: { getState: () => { actions: agentActions.AgentAction[] | null; failed: boolean; undoingIds: string[] } };
   };
 
   function connectionsHarness() {
@@ -2232,7 +2230,7 @@ describe('AI agents in Connections', () => {
     expect(connectionsRow?.value).toBe('Claude');
   });
 
-  it('shows Recent activity with 1-tap Undo, refreshes Fuel or Weight, and hides when table is missing', async () => {
+  it('shows Recent activity with 1-tap Undo, refreshes Fuel or Weight, and hides an empty list', async () => {
     clock.key = '2026-11-23';
     const loggedAt = new Date(2026, 10, 23, 15, 12).toISOString();
     const foodAction: agentActions.AgentAction = {
@@ -2270,7 +2268,7 @@ describe('AI agents in Connections', () => {
     harness.listAgentGrants.mockResolvedValue([
       { clientId: 'client-claude', name: 'Claude', host: 'claude.ai', grantedAt: loggedAt },
     ]);
-    harness.listAgentActions.mockResolvedValue({ actions: [foodAction, weightAction], tableMissing: false });
+    harness.listAgentActions.mockResolvedValue([foodAction, weightAction]);
 
     const page = await mount(createElement(Screen));
     expect(sections.map((section) => section.title)).toContain('Recent activity');
@@ -2311,9 +2309,8 @@ describe('AI agents in Connections', () => {
     await act(async () => { you.resetYou(); });
     expect(you.useAgentActionsStore.getState().actions).toBeNull();
 
-    // Pre-migration backend (tableMissing: true) hides Recent activity completely.
     sections.length = 0;
-    harness.listAgentActions.mockResolvedValueOnce({ actions: [], tableMissing: true });
+    harness.listAgentActions.mockResolvedValueOnce([]);
     await act(async () => { await you.loadAgentActions(); });
     expect(sections.some((section) => section.title === 'Recent activity')).toBe(false);
   });

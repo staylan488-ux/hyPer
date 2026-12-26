@@ -779,7 +779,6 @@ const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five'];
 const count = (value: number, noun: string, digits = false) => `${digits ? value : (NUMBER_WORDS[value] ?? value)} ${noun}${value === 1 ? '' : 's'}`;
 const pounds = (value: number) => `${round2(value)} lb`;
 
-/** The one quiet line under the set: "one more rep than last time". */
 export type EffortWords = 'rir' | 'rpe';
 
 /** A rating as a line gives it: "3 in reserve", or "RPE 7". */

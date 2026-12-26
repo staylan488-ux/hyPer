@@ -7,7 +7,7 @@
 // session of 8 fast laps arrives as 8 separate records. Consecutive short
 // running records with small gaps are clustered into ONE hyPer split session;
 // everything else maps 1:1.
-import { aggregateSegments } from '@/lib/activityMetrics';
+import { aggregateSegments, segmentDurationSeconds } from '@/lib/activityMetrics';
 import type {
   ActivitySegment,
   ActivitySegmentInput,
@@ -153,14 +153,8 @@ export interface GroupingPlan {
   skippedUserEdited: number;
 }
 
-function segmentDuration(segment: ActivitySegment): number {
-  if (segment.duration_seconds != null) return segment.duration_seconds;
-  const ms = Date.parse(segment.ended_at) - Date.parse(segment.started_at);
-  return Number.isNaN(ms) ? 0 : Math.max(0, Math.round(ms / 1000));
-}
-
 function isLapLike(segment: ActivitySegment): boolean {
-  return mapWhoopSport(segment.sport) === 'run' && segmentDuration(segment) <= LAP_MAX_DURATION_S;
+  return mapWhoopSport(segment.sport) === 'run' && (segmentDurationSeconds(segment) ?? 0) <= LAP_MAX_DURATION_S;
 }
 
 function clusterSegments(segments: ActivitySegment[]): ActivitySegment[][] {

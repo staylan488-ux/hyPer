@@ -1113,5 +1113,3 @@ function MacroColumn({ macro, value, target, loaded, goal, place }: {
     </Pressable>
   );
 }
-
-/** A meal's name on Fuel: "Snack" while it is the day's only snack, "Snack 2" once there are more. */

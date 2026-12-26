@@ -14,7 +14,7 @@ import { DailyLink } from '~/components/DailyPage';
 import { Label } from '~/components/Label';
 import { MuscleFigure } from '~/components/MuscleFigure';
 import { inWords, MuscleRow } from '~/components/MuscleRow';
-import { HoursSection, NutritionSection, Waiting } from '~/components/ProgressCharts';
+import { HoursSection, LoadFailure, NutritionSection, Waiting } from '~/components/ProgressCharts';
 import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { TabScroll } from '~/components/TabScroll';
@@ -106,12 +106,7 @@ export default function ProgressScreen() {
             // In the figure card's place, with its padding: a spinner while the week is read, or what happened and a way to try again.
             <Label style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 15 }}>
               {musclesFailed ? (
-                <View style={{ minHeight: FIGURE_SPACE, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-                  <BlancText variant="secondary" tone="graphite">
-                    Muscles couldn’t load.
-                  </BlancText>
-                  <Capsule title="Retry" variant="quiet" onPress={retryVolume} />
-                </View>
+                <LoadFailure size={{ minHeight: FIGURE_SPACE }} message="Muscles couldn’t load." onRetry={retryVolume} />
               ) : (
                 <Waiting height={FIGURE_SPACE} label="Loading muscles" />
               )}

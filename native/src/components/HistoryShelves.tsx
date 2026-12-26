@@ -7,13 +7,14 @@ import Animated, { cancelAnimation, FadeIn, ReduceMotion, useAnimatedProps, useA
 import { scheduleOnRN } from 'react-native-worklets';
 import { useShallow } from 'zustand/react/shallow';
 
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { historyWorkoutTitle } from '@/lib/historyMonth';
 import { useAppStore } from '@/stores/appStore';
 import { announce, useAnnounce, useReduceMotion } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
 import { followToday, historyActivityName, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, prepareHistoryNeighbours, selectHistoryDay, useHistoryStore } from '~/lib/history';
-import { activityActions, useWhoopSync, workoutActions } from '~/lib/historyActions';
+import { activityActions, useWhoopSyncMenu, workoutActions } from '~/lib/historyActions';
 import { useHistoryBase } from '~/lib/historyRoutes';
 import { FALL, FLICK, letGo, RISE, SLIDE, step, type ShelfMotion } from '~/lib/historyMotion';
 import {
@@ -25,7 +26,6 @@ import { openTrain } from '~/lib/openTrain';
 import { useLiftsSummary } from '~/lib/records';
 import { useNow, useSessionModel } from '~/lib/session';
 import { useWorkoutBarShown } from '~/lib/workoutBar';
-import { isPreviewActive } from '~/platform/previewFlag';
 import { useBlancTheme } from '~/theme/blanc';
 
 import { HyperShelfView } from '../../modules/hyper-glass-field';
@@ -69,11 +69,10 @@ export function HistoryShelves({ tab = 'days', onTab = () => {} }: { tab?: Histo
   const { month, workouts, activities, loaded, loading, failed, bests, joined } = useHistoryStore(useShallow(
     ({ month, workouts, activities, loaded, loading, failed, bests, joined }) => ({ month, workouts, activities, loaded, loading, failed, bests, joined }),
   ));
-  const whoop = useAppStore((state) => state.whoopConnection);
-  const { syncing, sync } = useWhoopSync();
+  const syncMenu = useWhoopSyncMenu();
   const live = useSessionModel();
   const covered = tabBarCover(useWorkoutBarShown((state) => state.shown));
-  const [refreshing, setRefreshing] = useState(false);
+  const { refreshing, refresh } = usePullRefresh(loadHistoryMonth);
   const [close, setClose] = useState<Close>(SHUT);
   const home = useHistoryBase();
   const byLift = tab === 'lifts';
@@ -279,11 +278,6 @@ export function HistoryShelves({ tab = 'days', onTab = () => {} }: { tab?: Histo
   };
   const addActivity = (day: string) => router.push({ pathname: '/activity', params: { day } });
 
-  const refresh = async () => {
-    setRefreshing(true);
-    await loadHistoryMonth();
-    setRefreshing(false);
-  };
   const show = (next: HistoryTab) => {
     // The month comes back as it does when one is turned to.
     if (next === 'days') {
@@ -315,7 +309,6 @@ export function HistoryShelves({ tab = 'days', onTab = () => {} }: { tab?: Histo
     });
 
   const count = loading ? 'Loading…' : monthCount(stops);
-  const syncAvailable = isPreviewActive() || Boolean(whoop);
   return (
     <View style={{ flex: 1 }} onAccessibilityEscape={opened ? shut : undefined}>
       <Stack.Screen
@@ -340,22 +333,7 @@ export function HistoryShelves({ tab = 'days', onTab = () => {} }: { tab?: Histo
               icon: { type: 'sfSymbol' as const, name: 'plus' as const },
               onPress: () => { haptics.tap(); addActivity(frontDay ?? today); },
             },
-            ...(syncAvailable
-              ? [{
-                  type: 'menu' as const,
-                  label: 'History options',
-                  icon: { type: 'sfSymbol' as const, name: 'ellipsis' as const },
-                  menu: {
-                    items: [{
-                      type: 'action' as const,
-                      label: syncing ? 'Syncing…' : 'Sync WHOOP',
-                      icon: { type: 'sfSymbol' as const, name: 'arrow.triangle.2.circlepath' as const },
-                      disabled: syncing,
-                      onPress: () => { haptics.tap(); void sync(); },
-                    }],
-                  },
-                }]
-              : []),
+            ...syncMenu,
           ],
         }}
       />
