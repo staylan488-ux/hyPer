@@ -53,14 +53,13 @@ function movementTargets(movement: Movement, date: string, history: MovementHist
   const min = movement.plan?.target_reps_min;
   const max = movement.plan?.target_reps_max;
   const range = typeof min === 'number' && typeof max === 'number' && min > 0 && max >= min ? { min, max } : null;
-  const equipment = movement.sets.find((set) => set.exercise)?.exercise?.equipment ?? null;
   const setCount = setPositions(movement.sets).length;
   try {
     if (first) {
       const start = starts[movement.exerciseId];
-      return planFirstTime({ setCount, range, equipment, start, step: start?.step });
+      return planFirstTime({ setCount, range, start, step: start?.step });
     }
-    return planMovementTargets({ history: past, today: date, setCount, range, equipment });
+    return planMovementTargets({ history: past, today: date, setCount, range });
   } catch {
     return null;
   }

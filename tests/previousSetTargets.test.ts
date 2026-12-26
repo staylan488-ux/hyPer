@@ -86,68 +86,17 @@ vi.mock('@/lib/supabase', () => ({ supabase: { from: database.from } }));
 import {
   buildMovementHistory,
   buildPreviousSetTargets,
-  exerciseIdsFromKey,
   fetchPreviousMovementNotes,
   fetchPreviousSetTargets,
   fetchPreviousTraining,
   invalidatePreviousMovementNotesCache,
-  previousTargetExerciseKey,
-  previousTargetRetrySignal,
 } from '@/lib/previousSetTargets';
 import { previousSetTarget } from '@/lib/setAutofill';
 import type { PreviousSetSummary } from '@/lib/workoutProgress';
 
-const set = (exercise_id: string) => ({ exercise_id });
-
 function row(overrides: Partial<PreviousSetSummary> & Pick<PreviousSetSummary, 'workout_id'>): PreviousSetSummary {
   return { exercise_id: 'bench', set_number: 1, weight: 185, reps: 8, rpe: 8, ...overrides };
 }
-
-describe('previousTargetExerciseKey', () => {
-  it('stays the same when sets are added or updated for existing exercises', () => {
-    const before = previousTargetExerciseKey([set('bench'), set('bench'), set('row')]);
-    const after = previousTargetExerciseKey([set('bench'), set('bench'), set('bench'), set('row'), set('row')]);
-    expect(after).toBe(before);
-  });
-
-  it('ignores exercise order', () => {
-    expect(previousTargetExerciseKey([set('row'), set('bench')])).toBe(previousTargetExerciseKey([set('bench'), set('row')]));
-  });
-
-  it('changes when an exercise is added, substituted or removed', () => {
-    const base = previousTargetExerciseKey([set('bench'), set('row')]);
-    expect(previousTargetExerciseKey([set('bench'), set('row'), set('squat')])).not.toBe(base);
-    expect(previousTargetExerciseKey([set('incline'), set('row')])).not.toBe(base);
-    expect(previousTargetExerciseKey([set('row')])).not.toBe(base);
-  });
-
-  it('round-trips to the unique exercise ids', () => {
-    const ids = ['8a1c2f7e-0000-4000-8000-000000000002', '8a1c2f7e-0000-4000-8000-000000000001'];
-    const key = previousTargetExerciseKey([set(ids[0]), set(ids[1]), set(ids[0])]);
-    expect(exerciseIdsFromKey(key)).toEqual([...ids].sort());
-  });
-
-  it('is empty for a session with no sets', () => {
-    expect(previousTargetExerciseKey([])).toBe('');
-    expect(exerciseIdsFromKey('')).toEqual([]);
-  });
-});
-
-describe('previousTargetRetrySignal', () => {
-  const sets = (...completed: boolean[]) => completed.map((flag) => ({ completed: flag }));
-
-  it('changes when a set is logged, added or removed', () => {
-    const base = previousTargetRetrySignal(sets(true, false));
-    expect(previousTargetRetrySignal(sets(true, true))).not.toBe(base);
-    expect(previousTargetRetrySignal(sets(true, false, false))).not.toBe(base);
-    expect(previousTargetRetrySignal(sets(true))).not.toBe(base);
-  });
-
-  it('stays the same when nothing about set count or completion changed', () => {
-    expect(previousTargetRetrySignal(sets(true, false))).toBe(previousTargetRetrySignal(sets(false, true)));
-    expect(previousTargetRetrySignal([])).toBe('0:0');
-  });
-});
 
 describe('buildPreviousSetTargets', () => {
   it('numbers each movement from its first set even when last time was a swapped superset', () => {

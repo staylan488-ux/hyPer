@@ -146,7 +146,7 @@ export function replaySetTargets(input: ReplayInput, options: Partial<TargetOpti
       const range = rangeFor(workout, exerciseId);
       const exercise = exercises.get(exerciseId);
       const past = history[exerciseId] ?? [];
-      const targets = planMovementTargets({ history: past, today: workout.date, setCount: slots.length, range, equipment: exercise?.equipment ?? null, options });
+      const targets = planMovementTargets({ history: past, today: workout.date, setCount: slots.length, range, options });
       if (!targets) continue;
       const lastSession = past[0];
       const seenBefore = new Set<number>();

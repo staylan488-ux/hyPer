@@ -32,7 +32,7 @@ function workout(date: string, index: number, overrides: Partial<ScheduleWorkout
 }
 function projection(start: string, count: number, history: ScheduleWorkout[], enabled?: boolean, schedule = fixed, splitDays = days) {
   return Array.from({ length: count }, (_, offset) => plannedDayForDate(
-    addDays(localDate(start), offset), splitDays, schedule, 0, history, enabled,
+    addDays(localDate(start), offset), splitDays, schedule, history, enabled,
   )?.day_name ?? 'Rest');
 }
 function user(metadata: Record<string, unknown> = {}, id = 'user-a'): User {

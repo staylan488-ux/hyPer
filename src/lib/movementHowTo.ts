@@ -14,7 +14,7 @@
  * naming no study. The references, what each study found and its limits are
  * in docs/movement-how-to.md.
  */
-import { movementProfile, type EquipmentKind, type MovementPattern } from '@/lib/movementProfiles';
+import { movementProfile, plainMovementName, type EquipmentKind, type MovementPattern } from '@/lib/movementProfiles';
 import type { Exercise } from '@/types';
 
 /** The studies a "why" may name. `label` is how the app shows it. */
@@ -831,14 +831,6 @@ const NOT_COVERED = /\b(pistol|shrimp|skater|cossack|sissy|reverse nordic|muscle
 /** Patterns whose lines describe both legs working at once: a one-leg version is a different movement. */
 const TWO_SIDED_ONLY: ReadonlySet<MovementPattern> = new Set(['squat', 'leg_press', 'hinge', 'deadlift', 'hip_thrust']);
 
-function plain(name: string): string {
-  return name
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
 function fits(variant: Variant, name: string, equipment: EquipmentKind): boolean {
   if (variant.name && !variant.name.test(name)) return false;
   if (variant.equipment === undefined) return true;
@@ -849,7 +841,7 @@ function fits(variant: Variant, name: string, equipment: EquipmentKind): boolean
 export function movementHowTo(exercise: Pick<Exercise, 'name' | 'equipment'>): HowTo | null {
   const profile = movementProfile(exercise);
   if (!profile) return null;
-  const name = plain(exercise.name);
+  const name = plainMovementName(exercise.name);
   if (NOT_COVERED.test(name)) return null;
   if (profile.unilateral && TWO_SIDED_ONLY.has(profile.pattern)) return null;
   const found = HOW_TO[profile.pattern].find((variant) => fits(variant, name, profile.equipment));

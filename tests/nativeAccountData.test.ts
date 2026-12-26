@@ -28,7 +28,7 @@ const fuel = create(() => ({ loadToday: async () => {} }));
 
 let loaded: Promise<unknown> = Promise.resolve();
 // The shared refresh hook, reduced to one load on mount.
-function useTodayRefresh(load: (day: string) => Promise<string>) {
+function useTodayRefresh(load: (day: string) => Promise<void>) {
   useEffect(() => {
     loaded = load(DAY);
   }, [load]);

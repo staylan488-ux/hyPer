@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { trainingWeekRange } from '@/lib/weeklyVolume';
+import { trainingWeekRange } from '@/lib/dates';
 import type { PlanSchedule, ScheduleWorkout } from '@/lib/planSchedule';
-import { nextPlannedSession, plannedDaysAfter, todayHero, type HeroState } from '@/lib/todayModel';
+import { nextPlannedDay, plannedDaysAfter, todayHero, type HeroState } from '@/lib/todayModel';
 import type { Split } from '@/types';
 import {
   CLOCK_SLACK_MS,
@@ -116,14 +116,14 @@ describe('program, quick starts, volume and targets', () => {
 
   it('keeps volume only within the same training week', () => {
     const body = (weekStart: string) => ({ weekStart, weeklyVolume: [{ muscle_group: 'chest', weekly_sets: 8 }] });
-    expect(plan({ volume: envelope('volume', body(trainingWeekRange(NOW).weekStart)) }).volume?.weeklyVolume).toHaveLength(1);
+    expect(plan({ volume: envelope('volume', body(trainingWeekRange(NOW).start)) }).volume?.weeklyVolume).toHaveLength(1);
     const sunday = new Date(2026, 10, 8, 23, 59);
     const monday = new Date(2026, 10, 9, 0, 1);
-    const copy = envelope('volume', body(trainingWeekRange(sunday).weekStart), { savedAt: sunday.getTime() });
+    const copy = envelope('volume', body(trainingWeekRange(sunday).start), { savedAt: sunday.getTime() });
     expect(plan({ volume: copy }, sunday).volume).not.toBeNull();
     expect(plan({ volume: copy }, monday).volume).toBeNull();
     // Counts that are not counts are not restored.
-    expect(plan({ volume: envelope('volume', { weekStart: trainingWeekRange(NOW).weekStart, weeklyVolume: [{ muscle_group: 'chest' }] }) }).volume).toBeNull();
+    expect(plan({ volume: envelope('volume', { weekStart: trainingWeekRange(NOW).start, weeklyVolume: [{ muscle_group: 'chest' }] }) }).volume).toBeNull();
   });
 
   it('names a week only once a read could not have counted the last one', () => {
@@ -335,8 +335,8 @@ describe('launch copy helpers', () => {
       });
       const input = { activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled: random() < 0.7 };
       const fresh = (dayKey: string) => todayHero({
-        ...input, dayKey, heroLoading: false, currentWorkout: null, currentWorkoutDayPlan: null, todayDone: null, workoutMode: 'split',
-        scheduleLoading: false, scheduleWorkoutsLoading: false, scheduleError: false, retrySchedule: () => {}, refreshedAt: 0,
+        ...input, dayKey, heroLoading: false, currentWorkout: null, todayDone: null, workoutMode: 'split',
+        scheduleLoading: false, scheduleWorkoutsLoading: false, scheduleError: false, retrySchedule: () => {},
       });
       const basis = planBasis(input);
       const dayKey = key(decidedOn);
@@ -347,7 +347,7 @@ describe('launch copy helpers', () => {
         const hero = fresh(then);
         kinds.add(hero.kind);
         expect(heroFromSeed(kept, { dayKey: then, activeSplit, workoutMode: 'split', basis })).toEqual(hero);
-        expect(kept?.next).toBe(hero.kind === 'rest' ? nextPlannedSession({ ...input, dayKey: then }) : null);
+        expect(kept?.next).toBe(hero.kind === 'rest' ? nextPlannedDay({ ...input, dayKey: then })?.label ?? null : null);
         // Carried a day further, it still says the same.
         const further = key(decidedOn + later + 1);
         if (kept && later < SEED_LATER_DAYS) expect(seedForDay(kept, further, activeSplit)).toEqual(seedForDay(decided, further, activeSplit));

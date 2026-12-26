@@ -25,8 +25,6 @@ export type PlanRow = {
 /** A day of the program, or a quick start. */
 export type PlanStop = { id: string; name: string; rows: PlanRow[]; sets: number };
 
-export { targetWords };
-
 /** A movement is in a day once. An old program that has it twice keeps both apart. */
 function keysOf(ids: readonly string[]): string[] {
   const seen = new Map<string, number>();

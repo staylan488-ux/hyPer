@@ -17,8 +17,6 @@ import {
   createScheduleResolver,
   plannedDayForDate,
   savePlanSchedule,
-  defaultStartDate,
-  defaultWeekdays,
   orderTrainingWeekdays,
   type PlanSchedule,
 } from '../src/lib/planSchedule';
@@ -46,70 +44,22 @@ describe('planSchedule', () => {
   });
 
   describe('buildFixedWeekdays', () => {
-    it('builds correct weekdays for anchor day 0 (Sunday)', () => {
-      expect(buildFixedWeekdays(0, 3)).toEqual([0, 2, 4]);
-      expect(buildFixedWeekdays(0, 4)).toEqual([0, 1, 3, 4]);
-      expect(buildFixedWeekdays(0, 5)).toEqual([0, 1, 2, 4, 5]);
-      expect(buildFixedWeekdays(0, 6)).toEqual([0, 1, 2, 3, 4, 5]);
-      expect(buildFixedWeekdays(0, 7)).toEqual([0, 1, 2, 3, 4, 5, 6]);
-    });
-
-    it('builds correct weekdays for anchor day 1 (Monday)', () => {
-      expect(buildFixedWeekdays(1, 3)).toEqual([1, 3, 5]);
-      expect(buildFixedWeekdays(1, 4)).toEqual([1, 2, 4, 5]);
-      expect(buildFixedWeekdays(1, 5)).toEqual([1, 2, 3, 5, 6]);
-      expect(buildFixedWeekdays(1, 6)).toEqual([1, 2, 3, 4, 5, 6]);
-      expect(buildFixedWeekdays(1, 7)).toEqual([1, 2, 3, 4, 5, 6, 0]);
-    });
-
-    it('builds correct weekdays for anchor day 2 (Tuesday)', () => {
-      expect(buildFixedWeekdays(2, 3)).toEqual([2, 4, 6]);
-      expect(buildFixedWeekdays(2, 4)).toEqual([2, 3, 5, 6]);
-      expect(buildFixedWeekdays(2, 5)).toEqual([2, 3, 4, 6, 0]);
-    });
-
-    it('builds correct weekdays for anchor day 3 (Wednesday)', () => {
-      expect(buildFixedWeekdays(3, 3)).toEqual([3, 5, 0]);
-      expect(buildFixedWeekdays(3, 4)).toEqual([3, 4, 6, 0]);
-      expect(buildFixedWeekdays(3, 5)).toEqual([3, 4, 5, 0, 1]);
-    });
-
-    it('builds correct weekdays for anchor day 4 (Thursday)', () => {
-      expect(buildFixedWeekdays(4, 3)).toEqual([4, 6, 1]);
-      expect(buildFixedWeekdays(4, 4)).toEqual([4, 5, 0, 1]);
-      expect(buildFixedWeekdays(4, 5)).toEqual([4, 5, 6, 1, 2]);
-    });
-
-    it('builds correct weekdays for anchor day 5 (Friday)', () => {
-      expect(buildFixedWeekdays(5, 3)).toEqual([5, 0, 2]);
-      expect(buildFixedWeekdays(5, 4)).toEqual([5, 6, 1, 2]);
-      expect(buildFixedWeekdays(5, 5)).toEqual([5, 6, 0, 2, 3]);
-    });
-
-    it('builds correct weekdays for anchor day 6 (Saturday)', () => {
-      expect(buildFixedWeekdays(6, 3)).toEqual([6, 1, 3]);
-      expect(buildFixedWeekdays(6, 4)).toEqual([6, 0, 2, 3]);
-      expect(buildFixedWeekdays(6, 5)).toEqual([6, 0, 1, 3, 4]);
-    });
-
-    it('handles negative anchor days by normalizing', () => {
-      expect(buildFixedWeekdays(-1, 3)).toEqual([6, 1, 3]);
-      expect(buildFixedWeekdays(-7, 3)).toEqual([0, 2, 4]);
-    });
-
-    it('handles anchor days > 6 by normalizing', () => {
-      expect(buildFixedWeekdays(7, 3)).toEqual([0, 2, 4]);
-      expect(buildFixedWeekdays(10, 3)).toEqual([3, 5, 0]);
+    it('suggests training days starting on Monday', () => {
+      expect(buildFixedWeekdays(3)).toEqual([1, 3, 5]);
+      expect(buildFixedWeekdays(4)).toEqual([1, 2, 4, 5]);
+      expect(buildFixedWeekdays(5)).toEqual([1, 2, 3, 5, 6]);
+      expect(buildFixedWeekdays(6)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(buildFixedWeekdays(7)).toEqual([1, 2, 3, 4, 5, 6, 0]);
     });
 
     it('clamps days per week to valid range', () => {
-      expect(buildFixedWeekdays(1, 1)).toEqual([1, 4]);
-      expect(buildFixedWeekdays(1, 8)).toEqual([1, 2, 3, 4, 5, 6, 0]);
-      expect(buildFixedWeekdays(1, -5)).toEqual([1, 4]);
+      expect(buildFixedWeekdays(1)).toEqual([1, 4]);
+      expect(buildFixedWeekdays(8)).toEqual([1, 2, 3, 4, 5, 6, 0]);
+      expect(buildFixedWeekdays(-5)).toEqual([1, 4]);
     });
 
     it('spaces two days three days apart', () => {
-      expect(buildFixedWeekdays(1, 2)).toEqual([1, 4]);
+      expect(buildFixedWeekdays(2)).toEqual([1, 4]);
     });
   });
 
@@ -230,22 +180,22 @@ describe('planSchedule', () => {
 
     it('returns null for empty splitDays', () => {
       const schedule = sampleSchedule();
-      const result = plannedDayForDate(localDate('2024-01-01'), [], schedule, 0);
+      const result = plannedDayForDate(localDate('2024-01-01'), [], schedule);
       expect(result).toBeNull();
     });
 
     describe('fixed mode', () => {
       it('returns correct split day for matching weekday', () => {
         const schedule = sampleSchedule();
-        expect(plannedDayForDate(localDate('2024-01-01'), mockSplitDays, schedule, 0)?.day_name).toBe('Day A');
-        expect(plannedDayForDate(localDate('2024-01-03'), mockSplitDays, schedule, 0)?.day_name).toBe('Day B');
-        expect(plannedDayForDate(localDate('2024-01-05'), mockSplitDays, schedule, 0)?.day_name).toBe('Day C');
+        expect(plannedDayForDate(localDate('2024-01-01'), mockSplitDays, schedule)?.day_name).toBe('Day A');
+        expect(plannedDayForDate(localDate('2024-01-03'), mockSplitDays, schedule)?.day_name).toBe('Day B');
+        expect(plannedDayForDate(localDate('2024-01-05'), mockSplitDays, schedule)?.day_name).toBe('Day C');
       });
 
       it('returns null for non-scheduled weekday', () => {
         const schedule = sampleSchedule();
-        expect(plannedDayForDate(localDate('2024-01-02'), mockSplitDays, schedule, 0)).toBeNull();
-        expect(plannedDayForDate(localDate('2024-01-07'), mockSplitDays, schedule, 0)).toBeNull();
+        expect(plannedDayForDate(localDate('2024-01-02'), mockSplitDays, schedule)).toBeNull();
+        expect(plannedDayForDate(localDate('2024-01-07'), mockSplitDays, schedule)).toBeNull();
       });
 
       it('cycles through split days when weekdays > splitDays', () => {
@@ -254,99 +204,44 @@ describe('planSchedule', () => {
           { id: 'day-1', split_id: 'test', day_name: 'Upper', day_order: 0, exercises: [] },
           { id: 'day-2', split_id: 'test', day_name: 'Lower', day_order: 1, exercises: [] },
         ];
-        expect(plannedDayForDate(localDate('2024-01-01'), twoDays, schedule, 0)?.day_name).toBe('Upper');
-        expect(plannedDayForDate(localDate('2024-01-02'), twoDays, schedule, 0)?.day_name).toBe('Lower');
-        expect(plannedDayForDate(localDate('2024-01-03'), twoDays, schedule, 0)?.day_name).toBe('Upper');
-        expect(plannedDayForDate(localDate('2024-01-04'), twoDays, schedule, 0)?.day_name).toBe('Lower');
-        expect(plannedDayForDate(localDate('2024-01-05'), twoDays, schedule, 0)?.day_name).toBe('Upper');
-        expect(plannedDayForDate(localDate('2024-01-06'), twoDays, schedule, 0)?.day_name).toBe('Lower');
+        expect(plannedDayForDate(localDate('2024-01-01'), twoDays, schedule)?.day_name).toBe('Upper');
+        expect(plannedDayForDate(localDate('2024-01-02'), twoDays, schedule)?.day_name).toBe('Lower');
+        expect(plannedDayForDate(localDate('2024-01-03'), twoDays, schedule)?.day_name).toBe('Upper');
+        expect(plannedDayForDate(localDate('2024-01-04'), twoDays, schedule)?.day_name).toBe('Lower');
+        expect(plannedDayForDate(localDate('2024-01-05'), twoDays, schedule)?.day_name).toBe('Upper');
+        expect(plannedDayForDate(localDate('2024-01-06'), twoDays, schedule)?.day_name).toBe('Lower');
       });
 
       it('handles week boundaries correctly', () => {
         const schedule = sampleSchedule({ weekdays: [0, 6] });
-        expect(plannedDayForDate(localDate('2024-01-06'), mockSplitDays, schedule, 0)?.day_name).toBe('Day B');
+        expect(plannedDayForDate(localDate('2024-01-06'), mockSplitDays, schedule)?.day_name).toBe('Day B');
         // Three split days across two weekly slots must continue to Day C.
-        expect(plannedDayForDate(localDate('2024-01-07'), mockSplitDays, schedule, 0)?.day_name).toBe('Day C');
+        expect(plannedDayForDate(localDate('2024-01-07'), mockSplitDays, schedule)?.day_name).toBe('Day C');
       });
     });
 
     describe('flex mode', () => {
-      it('returns correct split day based on completed workouts', () => {
+      it('starts on the first day without history', () => {
         const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
         const date = localDate('2024-01-15');
 
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 0)?.day_name).toBe('Day A');
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 1)?.day_name).toBe('Day B');
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 2)?.day_name).toBe('Day C');
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 3)?.day_name).toBe('Day A');
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 4)?.day_name).toBe('Day B');
+        expect(plannedDayForDate(date, mockSplitDays, schedule)?.day_name).toBe('Day A');
       });
 
       it('respects anchorDay offset when in flex mode', () => {
         const schedule = sampleSchedule({ mode: 'flex', weekdays: [], anchorDay: 2 });
         const date = localDate('2024-01-15');
 
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 0)?.day_name).toBe('Day C');
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 1)?.day_name).toBe('Day A');
-        expect(plannedDayForDate(date, mockSplitDays, schedule, 2)?.day_name).toBe('Day B');
+        expect(plannedDayForDate(date, mockSplitDays, schedule)?.day_name).toBe('Day C');
       });
 
-      it('cycles correctly with 2-day split', () => {
+      it('wraps to the first day after completing the rotation', () => {
         const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
-        const twoDays: SplitDay[] = [
-          { id: 'day-1', split_id: 'test', day_name: 'Upper', day_order: 0, exercises: [] },
-          { id: 'day-2', split_id: 'test', day_name: 'Lower', day_order: 1, exercises: [] },
-        ];
-        const date = localDate('2024-01-15');
-
-        expect(plannedDayForDate(date, twoDays, schedule, 0)?.day_name).toBe('Upper');
-        expect(plannedDayForDate(date, twoDays, schedule, 1)?.day_name).toBe('Lower');
-        expect(plannedDayForDate(date, twoDays, schedule, 2)?.day_name).toBe('Upper');
-        expect(plannedDayForDate(date, twoDays, schedule, 99)?.day_name).toBe('Lower');
-        expect(plannedDayForDate(date, twoDays, schedule, 100)?.day_name).toBe('Upper');
+        const history = mockSplitDays.map(({ id }, i) => ({
+          id, split_day_id: id, completed: true, date: `2024-01-0${i + 1}`, created_at: `2024-01-0${i + 1}T12:00:00Z`,
+        }));
+        expect(plannedDayForDate(localDate('2024-01-04'), mockSplitDays, schedule, history)?.day_name).toBe('Day A');
       });
-
-      it('handles zero completed workouts', () => {
-        const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
-        expect(plannedDayForDate(new Date(), mockSplitDays, schedule, 0)?.day_name).toBe('Day A');
-      });
-
-      it('handles large completed workout counts', () => {
-        const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
-        expect(plannedDayForDate(new Date(), mockSplitDays, schedule, 10000)?.day_name).toBe('Day B');
-      });
-    });
-  });
-
-  it.each([
-    ['12:00:00', '2024-01-15'],
-    ['19:59:59', '2024-01-15'],
-    ['20:00:00', '2024-01-16'],
-    ['20:00:01', '2024-01-16'],
-  ])('chooses the default start date at %s local time', (time, expected) => {
-    vi.setSystemTime(new Date('2024-01-15T' + time));
-    expect(defaultStartDate()).toBe(expected);
-  });
-
-  describe('defaultWeekdays', () => {
-    it('returns MWF for <= 3 days', () => {
-      expect(defaultWeekdays(1)).toEqual([1, 3, 5]);
-      expect(defaultWeekdays(2)).toEqual([1, 3, 5]);
-      expect(defaultWeekdays(3)).toEqual([1, 3, 5]);
-    });
-
-    it('returns MTThF for 4 days', () => {
-      expect(defaultWeekdays(4)).toEqual([1, 2, 4, 5]);
-    });
-
-    it('returns MTWF for 5 days', () => {
-      expect(defaultWeekdays(5)).toEqual([1, 2, 3, 5, 6]);
-    });
-
-    it('returns MTWThFS for 6+ days', () => {
-      expect(defaultWeekdays(6)).toEqual([1, 2, 3, 4, 5, 6]);
-      expect(defaultWeekdays(7)).toEqual([1, 2, 3, 4, 5, 6]);
-      expect(defaultWeekdays(10)).toEqual([1, 2, 3, 4, 5, 6]);
     });
   });
 
@@ -483,7 +378,7 @@ describe('exact weekdays plan the days picked and rest the others', () => {
   })) as SplitDay[];
   // Monday 2026-11-02 to Sunday 2026-11-08.
   const week = (schedule: PlanSchedule, program = days) => Array.from({ length: 14 }, (_, offset) =>
-    plannedDayForDate(new Date(2026, 10, 2 + offset), program, schedule, 0, [], false)?.day_name ?? 'rest');
+    plannedDayForDate(new Date(2026, 10, 2 + offset), program, schedule, [], false)?.day_name ?? 'rest');
 
   it('trains Tuesday, Thursday and Saturday in program order each week', () => {
     const schedule = buildPlanSchedule({ id: 'split-1', days }, { startDate: '2026-11-02', mode: 'fixed', weekdays: [6, 2, 4], flexDayIndex: 0 });
@@ -511,7 +406,7 @@ describe('exact weekdays plan the days picked and rest the others', () => {
     const flex = buildPlanSchedule({ id: 'split-1', days }, { startDate: '2026-11-02', mode: 'flex', weekdays: [], flexDayIndex: 0 });
 
     const calendar = (schedule: PlanSchedule, adaptive: boolean) => {
-      const resolve = createScheduleResolver(days, schedule, 0, history, adaptive);
+      const resolve = createScheduleResolver(days, schedule, history, adaptive);
       return Array.from({ length: 15 }, (_, i) => resolve(new Date(2026, 10, 1 + i))?.day_name ?? 'rest');
     };
 

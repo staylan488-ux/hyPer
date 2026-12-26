@@ -1,4 +1,3 @@
-import { buildCalendarDays } from '@/lib/dates';
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
@@ -7,8 +6,6 @@ import { useAppStore } from '@/stores/appStore';
 import type { ActivitySession, ExerciseSubstitution, FlexiblePlanItem, Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
 
 // History's rules, used by the History screens.
-
-export { buildCalendarDays };
 
 /** A month's workout with the names History titles it by. */
 export interface HistoryWorkout extends Workout {
@@ -35,9 +32,8 @@ export function groupSetsByExercise(sets: WorkoutSet[]): Record<string, WorkoutS
 export function progressFromSets(sets: WorkoutSet[]) {
   const totalSets = sets.length;
   const completedSets = sets.filter((set) => set.completed).length;
-  const percent = totalSets > 0 ? Math.round((completedSets / totalSets) * 100) : 0;
   const completed = totalSets > 0 && completedSets === totalSets;
-  return { totalSets, completedSets, percent, completed };
+  return { totalSets, completedSets, completed };
 }
 
 export function historyWorkoutTitle(workout: HistoryWorkout, plan?: WorkoutDayPlan | null): string {
@@ -46,14 +42,6 @@ export function historyWorkoutTitle(workout: HistoryWorkout, plan?: WorkoutDayPl
     dayLabel: workout.day_label || plan?.day_label || null,
     exerciseNames: workout.sets.map((set) => set.exercise?.name || null),
   });
-}
-
-/** "1 lift · 2 activities", or "0 sessions" for an empty day. */
-export function summarizeHistoryDay(lifts: number, activities: number): string {
-  const parts: string[] = [];
-  if (lifts > 0) parts.push(`${lifts} lift${lifts !== 1 ? 's' : ''}`);
-  if (activities > 0) parts.push(`${activities} activit${activities !== 1 ? 'ies' : 'y'}`);
-  return parts.length > 0 ? parts.join(' · ') : '0 sessions';
 }
 
 export interface HistoryMovement {
@@ -65,7 +53,6 @@ export interface HistoryMovement {
   targetSets: number;
   substitutesFor: ExerciseSubstitution | null;
   supersetGroupId: string | null;
-  partnerId: string | null;
   partnerName: string | null;
   /** The plan's note with its set-range tag removed. */
   planNote: string;
@@ -114,7 +101,6 @@ export function orderHistoryMovements(sets: WorkoutSet[], plan: WorkoutDayPlan |
       targetSets: Math.max(1, Math.min(12, planItem?.target_sets || movementSets.length || 1)),
       substitutesFor: planItem?.substitutes_for ?? null,
       supersetGroupId: planItem?.superset_group_id ?? null,
-      partnerId,
       partnerName: partnerId ? nameOf(partnerId, 'Exercise') : null,
       planNote: parseSetRangeNotes(planItem?.notes, 1).baseNotes || '',
     };

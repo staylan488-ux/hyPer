@@ -83,8 +83,6 @@ type PickerProps = {
   /** The row being saved, with a spinner; the others dim. */
   busyId?: string | null;
   onPick: (exercise: Exercise) => void;
-  /** Offers to make an exercise from the search text when the library has none by that name. */
-  allowCustom?: boolean;
   /** A button in the top-right corner, such as "Add 3" for a several-at-once pick. */
   action?: { title: string; accessibilityLabel: string; onPress: () => void } | null;
   /** A choice that applies to the pick, in its own label above the list (it scrolls away with it). */
@@ -97,7 +95,7 @@ type PickerProps = {
  * matches for the movement it replaces, and an add with what fits, until a
  * search or another muscle asks for something else.
  */
-export function ExercisePicker({ title, subtitle, initialMuscle, replacing = null, lead = null, exclude, extras = [], selected, busyId = null, onPick, allowCustom, action, accessory }: PickerProps) {
+export function ExercisePicker({ title, subtitle, initialMuscle, replacing = null, lead = null, exclude, extras = [], selected, busyId = null, onPick, action, accessory }: PickerProps) {
   const c = useBlanc();
   const large = useLargeText();
   const [library, setLibrary] = useState<Exercise[] | null>(() => peekExerciseLibrary());
@@ -204,11 +202,11 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   // "Create …" only when nothing in the library (or this edit) has that name.
   // The names are worked out once per library, not on every keystroke.
   const takenNames = useMemo(
-    () => (allowCustom && library !== null ? new Set([...extras, ...library].map((exercise) => normalizeExerciseName(exercise.name))) : null),
-    [allowCustom, extras, library],
+    () => (library !== null ? new Set([...extras, ...library].map((exercise) => normalizeExerciseName(exercise.name))) : null),
+    [extras, library],
   );
   const typed = query.trim().replace(/\s+/g, ' ');
-  const canCreate = allowCustom && query === search && typed.length > 0 && takenNames !== null && !takenNames.has(normalizeExerciseName(typed));
+  const canCreate = query === search && typed.length > 0 && takenNames !== null && !takenNames.has(normalizeExerciseName(typed));
   const empty = library !== null && matches.length === 0 && rest.length === 0 && skills.length === 0 && !canCreate;
   const emptyLine = searching ? 'Nothing matches.' : 'No other movements for this muscle.';
   // Silent while a pick saves or the sheet closes: the picked exercise leaves

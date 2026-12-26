@@ -151,7 +151,7 @@ describe('preview uses real program and workout store paths', () => {
     useSplitEditStore.getState().removeDay(removedDay.id);
     useSplitEditStore.getState().addDay('New studio day');
     const newDay = useSplitEditStore.getState().draft!.days.at(-1)!;
-    useSplitEditStore.getState().addExercise(newDay.id, removedExercise.exercise);
+    useSplitEditStore.getState().addExercises(newDay.id, [removedExercise.exercise]);
     expect(await useSplitEditStore.getState().saveEdit()).toEqual({ id: original.id, name: 'Upper / Lower Studio', created: false });
     await useAppStore.getState().fetchSplits();
     const updated = useAppStore.getState().activeSplit!;

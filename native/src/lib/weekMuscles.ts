@@ -22,7 +22,6 @@ type WeekMusclesCache = {
   volumeWeekKey: string | null;
   volumeRef: MuscleVolume[] | null;
   usual: UsualWeek | null;
-  usualDayKey: string | null;
 };
 
 const EMPTY_CACHE: WeekMusclesCache = {
@@ -30,7 +29,6 @@ const EMPTY_CACHE: WeekMusclesCache = {
   volumeWeekKey: null,
   volumeRef: null,
   usual: null,
-  usualDayKey: null,
 };
 const EMPTY_VOLUME: MuscleVolume[] = [];
 
@@ -52,7 +50,6 @@ async function fetchAndStoreUsualWeek(userId: string, dayKey: string): Promise<v
       ...(state.userId === userId ? state : EMPTY_CACHE),
       userId,
       usual: read,
-      usualDayKey: dayKey,
     }));
   }
 }
@@ -179,7 +176,6 @@ export function useWeekMuscles({ includeUsual = true }: { includeUsual?: boolean
 
   return {
     dayKey,
-    weekKey: currentWeekKey,
     plan,
     volume,
     loaded,

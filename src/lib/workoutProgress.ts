@@ -46,20 +46,6 @@ function toComparableSet(input: SetPerformanceInput): { weight: number; reps: nu
   return { weight, reps };
 }
 
-/**
- * Whether typed set fields can be saved: weight and reps may be 0 (a
- * bodyweight movement, or an attempt that failed on the first rep); RPE is
- * optional.
- */
-export function isLoggableSetEntry(weight: string, reps: string, rpe: string): boolean {
-  const weightValue = Number(weight);
-  const repsValue = Number(reps);
-  const rpeValue = Number(rpe);
-  return weight.trim() !== '' && Number.isFinite(weightValue) && weightValue >= 0
-    && reps.trim() !== '' && Number.isInteger(repsValue) && repsValue >= 0
-    && (rpe.trim() === '' || (Number.isFinite(rpeValue) && rpeValue >= 1 && rpeValue <= 10));
-}
-
 function approximatelyEqual(a: number, b: number, tolerance: number): boolean {
   return Math.abs(a - b) <= tolerance;
 }
@@ -107,21 +93,6 @@ export function compareSetPerformance(current: SetPerformanceInput, previous: Se
   if (currentE1RM > previousE1RM + E1RM_TOLERANCE) return 'beat';
   if (currentE1RM < previousE1RM - E1RM_TOLERANCE) return 'below';
   return 'matched';
-}
-
-export function formatSetPerformanceTarget(input: SetPerformanceInput): string {
-  const comparable = toComparableSet(input);
-  if (!comparable) return '';
-
-  const formattedWeight = Number.isInteger(comparable.weight)
-    ? String(comparable.weight)
-    : comparable.weight.toFixed(1);
-
-  const formattedReps = Number.isInteger(comparable.reps)
-    ? String(comparable.reps)
-    : comparable.reps.toFixed(1);
-
-  return `${formattedWeight} × ${formattedReps}`;
 }
 
 function formatAmount(value: number): string {

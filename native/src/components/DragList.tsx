@@ -33,6 +33,8 @@ const FALLBACK_HEIGHT = 64;
 const SETTLE = { duration: 200 };
 /** Where the rule between rows stops: the right gutter, as Hairline's. */
 const RULE_END = 16;
+// Start at the text, past each row's 16 pt mark.
+const RULE_START = 18;
 
 // A page's groups (`cards`): while one is held, every group is a glass card.
 /** A card's corners: the tab bar's roundness, scaled to a block. */
@@ -56,8 +58,6 @@ const glassAvailable = (() => {
 })();
 
 type Shared = {
-  /** Where the rule between rows starts: the rows' text edge. */
-  ruleInset: number;
   rules: boolean;
   /** Space between one row and the next. */
   gap: number;
@@ -113,7 +113,7 @@ function totalOf(order: string[], heights: Record<string, number>, gap: number):
  * card in behind every group, the held one lifts, and once it is set down
  * the cards fade slowly until they are gone.
  */
-export function DragList({ items, enabled, onMove, onHold, onDragging, revision = 0, ruleInset = 18, gap = 0, cards = false, rules = true }: {
+export function DragList({ items, enabled, onMove, onHold, onDragging, revision = 0, gap = 0, cards = false, rules = true }: {
   items: DragItem[];
   /** Space between one row and the next (a page's groups: `space.group`). */
   gap?: number;
@@ -123,8 +123,6 @@ export function DragList({ items, enabled, onMove, onHold, onDragging, revision 
   rules?: boolean;
   /** Bump to put the rows back in the items' order (a move that did not save). */
   revision?: number;
-  /** Where the rule between rows starts, as Hairline's inset: the rows' text edge. */
-  ruleInset?: number;
   /** False while a move saves: rows don't lift. */
   enabled: boolean;
   /** A row was set down in a new place: its key and its index there. */
@@ -148,8 +146,8 @@ export function DragList({ items, enabled, onMove, onHold, onDragging, revision 
   const [glass, setGlass] = useState(false);
   const shrink = useReduceMotion() ? 0 : CARD_SHRINK;
   const shared = useMemo<Shared>(
-    () => ({ ruleInset, rules, gap, cards, shown, glass, shrink, order, pending, heights, active, startTop, dragY, lift }),
-    [ruleInset, rules, gap, cards, shown, glass, shrink, order, pending, heights, active, startTop, dragY, lift],
+    () => ({ rules, gap, cards, shown, glass, shrink, order, pending, heights, active, startTop, dragY, lift }),
+    [rules, gap, cards, shown, glass, shrink, order, pending, heights, active, startTop, dragY, lift],
   );
 
   // Follow the items' own order whenever it changes. Not mid-drag; one that
@@ -436,7 +434,7 @@ function ListDragRow({ id, shared, enabled, onMove, onHold, onDragging, children
         onLayout={(event) => measure(event.nativeEvent.layout.height)}
         style={[{ position: 'absolute', left: 0, right: 0, top: 0, overflow: 'hidden', borderCurve: 'continuous' }, place]}>
         <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: c.label }, surface]} />
-        {shared.rules ? <Animated.View style={[{ height: StyleSheet.hairlineWidth, marginLeft: shared.ruleInset, marginRight: RULE_END, backgroundColor: c.hairline }, rule]} /> : null}
+        {shared.rules ? <Animated.View style={[{ height: StyleSheet.hairlineWidth, marginLeft: RULE_START, marginRight: RULE_END, backgroundColor: c.hairline }, rule]} /> : null}
         <View>{children}</View>
       </Animated.View>
     </GestureDetector>

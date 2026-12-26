@@ -85,7 +85,7 @@ it('fits the measured recommendation above All muscles and pauses the small body
   let head = 0;
   const week = { line: '3 days', link: 'All muscles', small, body: (props: { head: number }) => {
     head = props.head;
-    return createElement(ProgramWeek, { ...props, width: 375, program: { days: [] } });
+    return createElement(ProgramWeek, { ...props, program: { days: [] } });
   } };
   const show = (chosen: string | null) => act(async () => root.render(createElement(PlanPage, { place: { front: 0, last: 0 }, week, stops: [], chosen })));
   try {
@@ -107,7 +107,7 @@ it('fits the measured recommendation above All muscles and pauses the small body
 it('suggests a movement to add once the signal is back, when the library could not load without one', async () => {
   let library: object[] | null = null;
   const { ProgramWeek } = loadNativeModule<{ ProgramWeek: Component }>('components/ProgramWeek.tsx', {
-    ...shared, 'react-native': { View: Wrap, ScrollView: Wrap, Pressable: Wrap }, '../../modules/hyper-glass-field': { HyperPlanView: null, HyperBodyView: Empty },
+    ...shared, 'react-native': { View: Wrap, ScrollView: Wrap, Pressable: Wrap, useWindowDimensions: () => ({ width: 375 }) }, '../../modules/hyper-glass-field': { HyperPlanView: null, HyperBodyView: Empty },
     '@/lib/exerciseLibrary': { getExerciseLibrary: async () => { if (!library) throw new Error('offline'); return library; }, peekExerciseLibrary: () => null },
     '@/lib/muscleProgress': { programVolumeLine: () => 'Chest is low' }, '@/lib/muscleVolume': { programVolume: () => new Map(), lowMainMuscles: () => [], volumeRows: () => [] },
     '@/lib/volumeSuggestions': { volumeSuggestions: (_program: object, rows: object[]) => (rows.length > 0 ? [{ label: 'Chest', title: 'Add Chest Press' }] : []) },
@@ -119,7 +119,7 @@ it('suggests a movement to add once the signal is back, when the library could n
   const root = createRoot(host);
   const program = { days: [] };
   try {
-    await act(async () => root.render(createElement(ProgramWeek, { program, width: 375, head: 0, foot: 600, wordsHeight: 80, measureWords: Empty, active: true, onFix: Empty })));
+    await act(async () => root.render(createElement(ProgramWeek, { program, head: 0, foot: 600, wordsHeight: 80, measureWords: Empty, active: true, onFix: Empty })));
     expect(host.querySelector('button')).toBeNull();
     library = [{ id: 'chest-press' }];
     await signalReturns({ reads: true });

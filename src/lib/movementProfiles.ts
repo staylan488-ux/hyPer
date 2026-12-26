@@ -329,7 +329,7 @@ const RULES: readonly Rule[] = [
   [/\bcurls?\b/, 'curl'],
 ];
 
-function plain(name: string): string {
+export function plainMovementName(name: string): string {
   return name
     .toLowerCase()
     .normalize('NFKD')
@@ -417,7 +417,7 @@ function loadsLowerBack(pattern: MovementPattern, equipment: EquipmentKind, name
  * a perfect match for its twin.
  */
 export function movementProfile(exercise: Pick<Exercise, 'name' | 'equipment'>): MovementProfile | null {
-  const name = plain(exercise.name);
+  const name = plainMovementName(exercise.name);
   const pattern = patternOf(name);
   if (!pattern) return null;
   const equipment = equipmentOf(name, exercise.equipment);

@@ -185,7 +185,7 @@ export function MuscleFigure({ done, planned, muscles, selected, onPick, height 
   const body = tones.body;
   const seam = dark ? DARK_SEAM : SEAM;
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const stateOf = (muscle: MuscleGroup): MuscleProgressState => shades.get(muscle)?.state ?? 'untouched';
+  const stateOf = (muscle: MuscleGroup): MuscleProgressState => shades.get(muscle) ?? 'untouched';
 
   const { touch, element } = choosing({ done, planned, muscles, selected, onPick });
 

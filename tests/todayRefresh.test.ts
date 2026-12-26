@@ -5,7 +5,7 @@ import { msUntilNextLocalDay, shouldRefreshToday, TODAY_REFRESH_INTERVAL_MS, tod
 import { useTodayRefresh, type TodayRefreshState } from '@/hooks/useTodayRefresh';
 
 // Drive the hook without a DOM: slots keep state across explicit renders, and
-// effects run once on commit (the hook's deps are stable in Dashboard).
+// effects run once on commit (the hook's deps are stable in the app).
 const hooks = vi.hoisted(() => {
   const state = { slots: [] as unknown[], cursor: 0, cleanups: [] as Array<() => void>, pending: [] as Array<() => void | (() => void)> };
   return {
@@ -29,12 +29,12 @@ const hooks = vi.hoisted(() => {
 
 vi.mock('react', () => ({ useState: hooks.useState, useEffect: hooks.useEffect }));
 
-function mount<T>(load: (day: string) => Promise<T>, onNewDay: () => void, seed?: (day: string) => T | null) {
+function mount(load: (day: string) => Promise<void>) {
   hooks.reset();
-  const render = (): TodayRefreshState<T> => {
+  const render = (): TodayRefreshState => {
     hooks.state.cursor = 0;
     // eslint-disable-next-line react-hooks/rules-of-hooks -- renders the hook against the mocked React above
-    return useTodayRefresh(load, onNewDay, seed);
+    return useTodayRefresh(load);
   };
   const first = render();
   hooks.commit();
@@ -76,8 +76,7 @@ describe('todayRefresh helpers', () => {
 describe('useTodayRefresh', () => {
   it('reloads for the new date on return the next morning, without going back to loading', async () => {
     const load = vi.fn(async () => undefined);
-    const onNewDay = vi.fn();
-    const today = mount(load, onNewDay);
+    const today = mount(load);
     expect(today.first).toMatchObject({ loading: true, dayKey: '2026-09-29' });
 
     await vi.advanceTimersByTimeAsync(0);
@@ -97,14 +96,12 @@ describe('useTodayRefresh', () => {
     const after = today.render();
     expect(after).toMatchObject({ loading: false, dayKey: '2026-09-30' });
     expect(after.refreshedAt).toBe(new Date(2026, 8, 30, 7, 0, 0).getTime());
-    expect(onNewDay).toHaveBeenCalledTimes(1);
   });
 
   it('does not refetch on a quick return within five minutes', async () => {
     const load = vi.fn(async () => undefined);
-    const onNewDay = vi.fn();
     vi.setSystemTime(new Date(2026, 8, 29, 12, 0, 0));
-    mount(load, onNewDay);
+    mount(load);
     await vi.advanceTimersByTimeAsync(0);
 
     page.hide();
@@ -113,14 +110,12 @@ describe('useTodayRefresh', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(load).toHaveBeenCalledTimes(1);
-    expect(onNewDay).not.toHaveBeenCalled();
   });
 
-  it('refreshes the elapsed-time anchor after five minutes away, same day', async () => {
+  it('refreshes the refresh time after five minutes away, same day', async () => {
     const load = vi.fn(async () => undefined);
-    const onNewDay = vi.fn();
     vi.setSystemTime(new Date(2026, 8, 29, 12, 0, 0));
-    const today = mount(load, onNewDay);
+    const today = mount(load);
     await vi.advanceTimersByTimeAsync(0);
 
     const back = new Date(2026, 8, 29, 12, 6, 0);
@@ -130,15 +125,13 @@ describe('useTodayRefresh', () => {
 
     expect(load).toHaveBeenCalledTimes(2);
     expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29', refreshedAt: back.getTime() });
-    expect(onNewDay).not.toHaveBeenCalled();
   });
 
   it('starts only one load for back-to-back foreground events', async () => {
     let pending = deferred();
     const load = vi.fn(() => pending.promise);
-    const onNewDay = vi.fn();
     vi.setSystemTime(new Date(2026, 8, 29, 12, 0, 0));
-    mount(load, onNewDay);
+    mount(load);
     await vi.advanceTimersByTimeAsync(0);
     pending.resolve();
     await vi.advanceTimersByTimeAsync(0);
@@ -160,7 +153,7 @@ describe('useTodayRefresh', () => {
 
   it('ignores the event when the app goes to the background', async () => {
     const load = vi.fn(async () => undefined);
-    mount(load, vi.fn());
+    mount(load);
     await vi.advanceTimersByTimeAsync(0);
 
     vi.setSystemTime(new Date(2026, 8, 30, 7, 0, 0));
@@ -171,8 +164,7 @@ describe('useTodayRefresh', () => {
 
   it('rolls over at midnight while the screen stays open', async () => {
     const load = vi.fn(async () => undefined);
-    const onNewDay = vi.fn();
-    const today = mount(load, onNewDay);
+    const today = mount(load);
     await vi.advanceTimersByTimeAsync(0);
 
     await vi.advanceTimersByTimeAsync(61_000);
@@ -180,59 +172,52 @@ describe('useTodayRefresh', () => {
     expect(load).toHaveBeenCalledTimes(2);
     expect(load).toHaveBeenLastCalledWith('2026-09-30');
     expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-30' });
-    expect(onNewDay).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the old day and its data together when a refresh fails, and retries on the next return', async () => {
+  it('keeps the old day when a refresh fails, and retries on the next return', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const load = vi.fn(async (day: string) => ({ kcal: day === '2026-09-29' ? 1_800 : 0 }));
-    const onNewDay = vi.fn();
-    const today = mount(load, onNewDay);
+    const load = vi.fn(async () => undefined);
+    const today = mount(load);
     await vi.advanceTimersByTimeAsync(0);
-    expect(today.render()).toMatchObject({ dayKey: '2026-09-29', data: { kcal: 1_800 } });
+    expect(today.render()).toMatchObject({ dayKey: '2026-09-29' });
 
     load.mockRejectedValueOnce(new Error('offline'));
     vi.setSystemTime(new Date(2026, 8, 30, 7, 0, 0));
     page.show();
     await vi.advanceTimersByTimeAsync(0);
     // Yesterday's date stays above yesterday's numbers, never a mix.
-    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29', data: { kcal: 1_800 } });
-    expect(onNewDay).not.toHaveBeenCalled();
+    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29' });
 
     vi.setSystemTime(new Date(2026, 8, 30, 7, 0, 10));
     page.show();
     await vi.advanceTimersByTimeAsync(0);
     expect(load).toHaveBeenCalledTimes(3);
-    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-30', data: { kcal: 0 } });
-    expect(onNewDay).toHaveBeenCalledTimes(1);
+    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-30' });
     errorSpy.mockRestore();
   });
 
   it('ends the first-load shimmer even when it fails, and loads on the next return', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const load = vi.fn(async () => ({ kcal: 500 }));
+    const load = vi.fn(async () => undefined);
     load.mockRejectedValueOnce(new Error('offline'));
-    const onNewDay = vi.fn();
     vi.setSystemTime(new Date(2026, 8, 29, 12, 0, 0));
-    const today = mount(load, onNewDay);
+    const today = mount(load);
     await vi.advanceTimersByTimeAsync(0);
-    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29', data: null });
+    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29' });
 
     vi.setSystemTime(new Date(2026, 8, 29, 12, 0, 20));
     page.show();
     await vi.advanceTimersByTimeAsync(0);
     expect(load).toHaveBeenCalledTimes(2);
-    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29', data: { kcal: 500 } });
-    expect(onNewDay).not.toHaveBeenCalled();
+    expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29' });
     errorSpy.mockRestore();
   });
 
-  it('still re-reads the schedule when the first successful load is on a later day', async () => {
+  it('moves to the new day if the first load failed before midnight', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const load = vi.fn(async () => undefined);
     load.mockRejectedValueOnce(new Error('offline'));
-    const onNewDay = vi.fn();
-    const today = mount(load, onNewDay);
+    const today = mount(load);
     await vi.advanceTimersByTimeAsync(0);
     expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-29' });
 
@@ -240,14 +225,13 @@ describe('useTodayRefresh', () => {
     page.show();
     await vi.advanceTimersByTimeAsync(0);
     expect(today.render()).toMatchObject({ dayKey: '2026-09-30' });
-    expect(onNewDay).toHaveBeenCalledTimes(1);
     errorSpy.mockRestore();
   });
 
   it('does not retry a failed refresh on its own', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const load = vi.fn(async () => undefined);
-    mount(load, vi.fn());
+    mount(load);
     await vi.advanceTimersByTimeAsync(0);
 
     load.mockRejectedValue(new Error('offline'));
@@ -261,9 +245,8 @@ describe('useTodayRefresh', () => {
   it('runs the midnight rollover that fired while a load was in flight', async () => {
     let pending = deferred();
     const load = vi.fn(() => pending.promise);
-    const onNewDay = vi.fn();
     vi.setSystemTime(new Date(2026, 8, 29, 23, 50, 0));
-    const today = mount(load, onNewDay);
+    const today = mount(load);
     await vi.advanceTimersByTimeAsync(0);
     pending.resolve();
     await vi.advanceTimersByTimeAsync(0);
@@ -289,14 +272,12 @@ describe('useTodayRefresh', () => {
     pending.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(today.render()).toMatchObject({ loading: false, dayKey: '2026-09-30' });
-    expect(onNewDay).toHaveBeenCalledTimes(1);
   });
 
   it('reloads for the new day when a load straddles midnight with nothing else pending', async () => {
     let pending = deferred();
     const load = vi.fn(() => pending.promise);
-    const onNewDay = vi.fn();
-    const today = mount(load, onNewDay);
+    const today = mount(load);
     await vi.advanceTimersByTimeAsync(0);
     expect(load).toHaveBeenLastCalledWith('2026-09-29');
 
@@ -311,12 +292,11 @@ describe('useTodayRefresh', () => {
     pending.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(today.render()).toMatchObject({ dayKey: '2026-09-30' });
-    expect(onNewDay).toHaveBeenCalledTimes(1);
   });
 
   it('stops listening after unmount', async () => {
     const load = vi.fn(async () => undefined);
-    mount(load, vi.fn());
+    mount(load);
     await vi.advanceTimersByTimeAsync(0);
     hooks.unmount();
 
@@ -324,33 +304,5 @@ describe('useTodayRefresh', () => {
     page.show();
     await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1_000);
     expect(load).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows the seed for the mount day until the first load replaces it', async () => {
-    vi.setSystemTime(new Date(2026, 8, 29, 12, 0, 0));
-    const gate = deferred();
-    const load = vi.fn(async () => { await gate.promise; return 'fresh'; });
-    const seed = vi.fn((day: string) => (day === '2026-09-29' ? 'remembered' : null));
-    const today = mount(load, vi.fn(), seed);
-
-    expect(seed).toHaveBeenCalledWith('2026-09-29');
-    expect(today.first).toMatchObject({ loading: true, data: 'remembered' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(today.render()).toMatchObject({ loading: true, data: 'remembered' });
-
-    gate.resolve();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(today.render()).toMatchObject({ loading: false, data: 'fresh' });
-    expect(seed).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the seed when the first load fails', async () => {
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const load = vi.fn(async () => { throw new Error('offline'); });
-    const today = mount(load, vi.fn(), () => 'remembered');
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(today.render()).toMatchObject({ loading: false, data: 'remembered' });
-    quiet.mockRestore();
   });
 });

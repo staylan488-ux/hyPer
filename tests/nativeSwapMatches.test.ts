@@ -42,7 +42,6 @@ let readLibrary = libraryRead();
 
 type PickerProps = {
   title: string;
-  allowCustom?: boolean;
   initialMuscle?: MuscleGroup;
   replacing?: Exercise | null;
   lead?: { title: string; pick: (offered: Exercise[]) => Array<{ exercise: Exercise; line: string }> } | null;
@@ -221,11 +220,11 @@ describe('closest matches on a swap', () => {
     await open();
     await act(async () => { typeSearch('leg'); });
     expect(headers()).toEqual(['Swap for this workout']);
-    expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps']);
+    expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps', 'Create leg']);
   });
 
   it('searches beyond the starting muscle on a swap or superset and honors a filter picked by hand', async () => {
-    await open({ allowCustom: true });
+    await open();
     await act(async () => { typeSearch('bench'); });
     expect(rows()).toEqual(['Flat Barbell Bench Press, Chest', 'Create bench']);
     await act(async () => { typeSearch(''); });
@@ -266,7 +265,7 @@ describe('what fits on an add', () => {
   const add = (props: Partial<PickerProps> = {}) => open({ title: 'Add a movement', initialMuscle: undefined, replacing: null, lead, ...props });
 
   it('places creation after matching movements and keeps it available for a new name', async () => {
-    await add({ allowCustom: true });
+    await add();
     await act(async () => { typeSearch('leg'); });
     expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps', 'Create leg']);
     await act(async () => { typeSearch('Leg Press'); });
@@ -295,7 +294,7 @@ describe('what fits on an add', () => {
     await add();
     await act(async () => { typeSearch('leg'); });
     expect(headers()).toEqual(['Add a movement']);
-    expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps']);
+    expect(rows()).toEqual(['Leg Extension, Quadriceps', 'Leg Press, Quadriceps', 'Create leg']);
     await act(async () => { typeSearch(''); });
     expect(headers()).toContain('Fits today');
     await act(async () => { host.querySelector<HTMLElement>('[data-chip="Chest"]')!.click(); });

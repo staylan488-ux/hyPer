@@ -7,7 +7,7 @@ import { createReadFlight } from '@/lib/singleFlight';
 import { parseWorkoutNotes } from '@/lib/workoutNotes';
 import { withoutSessionMarks } from '@/lib/exerciseSubstitution';
 import { deepEqual, normalizeFlexiblePlanItems } from '@/lib/workoutMutations';
-import type { FlexDayTemplate, Split, SplitDay, Workout, WorkoutMode } from '@/types';
+import type { FlexDayTemplate, Split, SplitDay, WorkoutMode } from '@/types';
 import type { AppState, HydrationPart } from '@/stores/appStore';
 
 const WORKOUT_MODE_STORAGE_KEY = 'program:workout-mode';
@@ -130,7 +130,7 @@ export type CreateSplitInput = Omit<Split, 'id' | 'user_id' | 'days'> & {
   days: {
     day_name: string;
     day_order: number;
-    exercises?: {
+    exercises: {
       exercise_id: string;
       target_sets: number;
       target_reps_min: number;
@@ -166,7 +166,6 @@ export interface ProgramSlice {
   setWorkoutMode: (mode: WorkoutMode) => Promise<{ ok: boolean; reason?: string }>;
   /** force: read again even if a read is running; pass it after a write. */
   fetchFlexTemplates: (options?: { force?: boolean }) => Promise<void>;
-  startFlexibleWorkoutFromTemplate: (label: string) => Promise<Workout | null>;
   renameFlexTemplate: (
     templateId: string,
     nextLabel: string,
@@ -270,7 +269,7 @@ export function createProgramSlice(
         p_days: splitData.days.map((day, i) => ({
           day_name: day.day_name,
           day_order: i,
-          exercises: (day.exercises ?? []).map((ex, j) => ({
+          exercises: day.exercises.map((ex, j) => ({
             exercise_id: ex.exercise_id,
             target_sets: ex.target_sets,
             target_reps_min: ex.target_reps_min,
@@ -469,13 +468,6 @@ export function createProgramSlice(
 
         if (!deepEqual(get().flexTemplates, templates)) set({ flexTemplates: templates });
       });
-    },
-
-    startFlexibleWorkoutFromTemplate: async (label) => {
-      const trimmed = label.trim();
-      if (!trimmed) return null;
-
-      return get().startFlexibleWorkout(trimmed, trimmed);
     },
 
     renameFlexTemplate: async (templateId, nextLabel, allowOverwrite = false) => {

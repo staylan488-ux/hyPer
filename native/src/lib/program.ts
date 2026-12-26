@@ -81,11 +81,6 @@ export function editProgram(split: Split, dayId?: string) {
   router.push({ pathname: '/program-edit', params: dayId ? { mode: 'edit', day: dayId } : { mode: 'edit' } });
 }
 
-/** Opens the editor on one day; the program stays under it to go back to and save from. */
-export function editProgramDay(split: Split, dayId: string) {
-  editProgram(split, dayId);
-}
-
 /** Opens the new-program chooser. */
 export function newProgram() {
   if (!readyForEditor()) return;
@@ -266,7 +261,7 @@ export function renameQuickStart(template: FlexDayTemplate) {
 /** Starts a flexible session from a quick start, then shows it on Train. */
 export async function startQuickStart(template: FlexDayTemplate): Promise<void> {
   try {
-    const started = await useAppStore.getState().startFlexibleWorkoutFromTemplate(template.label);
+    const started = await useAppStore.getState().startFlexibleWorkout(template.label, template.label);
     if (!started) {
       haptics.error();
       Alert.alert('Finish your other workout first', 'A program session from today is still open.');

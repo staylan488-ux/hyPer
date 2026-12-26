@@ -7,8 +7,6 @@ import { useAppStore } from '@/stores/appStore';
 
 import { useFuelStore } from './fuel';
 
-const noNewDayWork = () => {};
-
 /** Program, live workout, targets and their last change, weekly volume, workout mode, profile and the day's food. */
 async function loadAccount(day: string, force = false) {
   const app = useAppStore.getState();
@@ -73,9 +71,8 @@ export function useAccountData() {
   const load = useCallback(async (day: string) => {
     await loadAccount(day);
     relearnTargets();
-    return day;
   }, []);
-  const { dayKey, refreshedAt, loading } = useTodayRefresh(load, noNewDayWork);
+  const { dayKey, refreshedAt, loading } = useTodayRefresh(load);
   useEffect(() => {
     useAccountDay.setState({ dayKey, refreshedAt, loading });
   }, [dayKey, refreshedAt, loading]);

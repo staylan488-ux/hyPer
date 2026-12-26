@@ -175,8 +175,10 @@ describe('the words over it', () => {
 });
 
 describe("a lift's line in the list", () => {
-  const { trend } = sessions([28, 60, 6], [170, 70, 6]);
-  const lift = { trend, mode: 'load' as const, trainedToday: true, sessionCount: 14, lastDay: TODAY };
+  const lift = {
+    latestTopLoad: { weight: 70, reps: 6 }, latestEstMax: 84, latestTopReps: null,
+    trainedToday: true, sessionCount: 14, lastDay: TODAY,
+  };
 
   it('says how often for one trained today, and when for the rest', () => {
     expect(liftLine(lift, TODAY)).toEqual({ figure: { figure: '84', unit: 'lb', what: 'Est. max' }, detail: '70 lb × 6 · 14 sessions' });
@@ -186,7 +188,7 @@ describe("a lift's line in the list", () => {
   });
 
   it('has no figure without a counted rep', () => {
-    expect(liftLine({ ...lift, trend: [], trainedToday: false, lastDay: '2026-12-01' }, TODAY)).toEqual({ figure: null, detail: 'Dec 1' });
+    expect(liftLine({ ...lift, latestTopLoad: null, latestEstMax: null, trainedToday: false, lastDay: '2026-12-01' }, TODAY)).toEqual({ figure: null, detail: 'Dec 1' });
   });
 
   it('uses the actual latest session for mixed weighted/bodyweight or zero-rep days and preserves fractional singles', () => {

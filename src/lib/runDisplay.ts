@@ -61,13 +61,6 @@ export function autoLapDistanceM(choice: AutoLapChoice, customMetres: string): n
   return choice === 'custom' ? Number(customMetres) : Number(choice);
 }
 
-/** "every 400 m", "every 1,250 m" or "manual splits". */
-export function autoLapPhrase(choice: AutoLapChoice, customMetres: string): string {
-  if (choice === 'off') return 'manual splits';
-  const metres = choice === 'custom' ? Number(customMetres) : Number(choice);
-  return `every ${metres.toLocaleString('en-US')} m`;
-}
-
 /**
  * Pace as "7:59 /mi". The shared formatter drops anything over 60:00 as bad
  * imported data; a short live walk can start slower, so it reads "60:00+ /mi"

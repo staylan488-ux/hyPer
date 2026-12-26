@@ -199,16 +199,9 @@ function queryScore(exercise: SearchableExercise, query: SearchQuery): number {
 }
 
 /**
- * Relevance of an exercise for a free-text query, or 0 when it does not match.
- * Every word of the query has to match somewhere, in any order, so
- * "incline press" finds "Incline Dumbbell Bench Press".
+ * Every word must match, in any order (e.g. "incline press" finds "Incline
+ * Dumbbell Bench Press"). Best matches first, with ties in input order.
  */
-export function exerciseSearchScore(exercise: SearchableExercise, query: string): number {
-  const prepared = searchQuery(query);
-  return prepared ? queryScore(exercise, prepared) : 1;
-}
-
-/** Exercises matching the query, best match first (ties keep input order). */
 export function searchExercises<T extends SearchableExercise>(exercises: T[], query: string): T[] {
   const prepared = searchQuery(query);
   if (!prepared) return exercises;
