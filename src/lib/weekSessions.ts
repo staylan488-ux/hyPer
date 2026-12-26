@@ -1,4 +1,6 @@
 import { trainingWeekRange as trainingWeekBounds } from '@/lib/dates';
+import { getAccountScopeGeneration } from '@/lib/accountScope';
+import { createKeyedSingleFlight } from '@/lib/singleFlight';
 import { supabase } from '@/lib/supabase';
 import type { WorkoutSet } from '@/types';
 
@@ -8,19 +10,27 @@ export function trainingWeekRange(dayKey: string): { from: string; to: string } 
   return { from: start, to: end };
 }
 
-/**
- * Completed workout dates in the training week containing `dayKey`, one entry
- * per completed workout. Read-only; the same columns the Train calendar reads.
- */
-export async function readWeekSessionDates(userId: string, dayKey: string): Promise<string[]> {
+const weekReads = createKeyedSingleFlight<string[]>();
+export const WEEK_SESSION_LIMIT = 1_000;
+
+/** Today's completion and the week's count ask together. Share only a
+ * pending read for the very same refresh, never a result from before an edit. */
+export function readWeekSessionDates(userId: string, dayKey: string, refreshKey: string | number): Promise<string[]> {
+  const key = JSON.stringify([getAccountScopeGeneration(), userId, dayKey, refreshKey]);
+  return weekReads.run(key, () => fetchWeekSessionDates(userId, dayKey));
+}
+
+/** One date per completed workout, including two sessions on the same day. */
+async function fetchWeekSessionDates(userId: string, dayKey: string): Promise<string[]> {
   const { from, to } = trainingWeekRange(dayKey);
   const { data, error } = await supabase
     .from('workouts')
-    .select('id, date, completed')
+    .select('date')
     .eq('user_id', userId)
     .eq('completed', true)
     .gte('date', from)
-    .lte('date', to);
+    .lte('date', to)
+    .limit(WEEK_SESSION_LIMIT);
   if (error) throw error;
   return ((data ?? []) as { date: string }[]).map((row) => row.date).sort();
 }
