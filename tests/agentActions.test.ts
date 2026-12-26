@@ -343,12 +343,20 @@ describe('listAgentActions and undoAgentAction', () => {
     const barcode = { external_source: 'barcode', external_id: '0012345678905' };
     const snap = normalizeAgentAction({
       id: 'change', user_id: USER_ID, created_at: '2026-11-23T12:00:00Z', tool_name: 'update_food', summary: 'Corrected yogurt',
-      undo_payload: { kind: 'update_food', mode: 'snapshot', old_food_id: 'old', new_food_id: 'new', old_source: 'saved_meal', barcode },
+      undo_payload: { kind: 'update_food', mode: 'barcode_snapshot', old_food_id: 'old', new_food_id: 'new', old_source: 'saved_meal', barcode },
     })!;
     const old = { id: 'old', user_id: USER_ID, name: 'Yogurt', calories: 130, protein: 15, carbs: 10, fat: 3, source: 'manual_entry', external_source: null, external_id: null };
     const corrected = { ...old, id: 'new', calories: 155, source: 'saved_meal', ...barcode };
     return { barcode, snap, old, corrected };
   }
+
+  it('never falls back to ordinary Undo for a barcode correction with a missing or invalid link', () => {
+    const { snap, barcode } = correctedProduct();
+    expect(snap?.undo_payload).toMatchObject({ mode: 'barcode_snapshot', barcode });
+    for (const invalid of [undefined, null, { ...barcode, external_id: ' ' }, { ...barcode, external_source: 'other' }]) {
+      expect(normalizeAgentAction({ ...snap, undo_payload: { ...snap.undo_payload, barcode: invalid } })).toBeNull();
+    }
+  });
 
   it.each([true, false])('restores an unclaimed barcode after the corrected product was deleted (retained for old logs %s)', async (retained) => {
     const { barcode, snap, old } = correctedProduct();

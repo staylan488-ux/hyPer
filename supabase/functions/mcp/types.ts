@@ -315,17 +315,18 @@ export type AgentUndoPayload =
       food_name: string;
       calories: number;
     }
-  | {
+  | ({
       kind: 'update_food';
-      mode: 'snapshot';
       food_name: string;
       new_food_id: string;
       old_food_id: string;
       old_source: string;
-      barcode?: { external_source: string; external_id: string };
       old_calories: number;
       new_calories: number;
-    }
+    } & (
+      | { mode: 'snapshot'; barcode?: never }
+      | { mode: 'barcode_snapshot'; barcode: { external_source: string; external_id: string } }
+    ))
   | {
       kind: 'update_food';
       mode: 'in_place';

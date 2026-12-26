@@ -1563,8 +1563,8 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
     expect(bad.rpc.result?.isError).toBe(true);
   });
 
-  it('moves a personal barcode to the corrected product, keeps past amounts and records the link for Undo', async () => {
-    const barcode = { external_source: 'barcode', external_id: '0012345678905' };
+  it.each(['barcode', 'open_food_facts'])('protects %s corrections from older Undo while keeping past amounts', async (source) => {
+    const barcode = { external_source: source, external_id: '0012345678905' };
     const saved: FoodRow = {
       id: 'f4000000-0000-4000-8000-000000000015', user_id: USER_ID, name: 'My yogurt',
       calories: 130, protein: 15, carbs: 10, fat: 3, serving_size: 150, serving_unit: 'g',
@@ -1578,8 +1578,11 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
     expect(db.foods.find((food) => food.id === saved.id)).toMatchObject({
       calories: 130, source: 'manual_entry', external_source: null, external_id: null,
     });
+    // Installed clients only understand snapshot and in_place. They must
+    // skip the action, since snapshot Undo would clear the barcode.
+    expect(db.agentActions[0].undo_payload).toMatchObject({ kind: 'update_food', mode: 'barcode_snapshot' });
     expect(normalizeAgentAction(db.agentActions[0])?.undo_payload).toMatchObject({
-      old_food_id: saved.id, new_food_id: corrected!.id, barcode,
+      mode: 'barcode_snapshot', old_food_id: saved.id, new_food_id: corrected!.id, barcode,
     });
   });
 

@@ -81,17 +81,18 @@ export type AgentUndoPayload =
       food_name: string;
       calories: number;
     }
-  | {
+  | ({
       kind: 'update_food';
-      mode: 'snapshot';
       food_name: string;
       new_food_id: string;
       old_food_id: string;
       old_source: string;
-      barcode?: { external_source: string; external_id: string };
       old_calories: number;
       new_calories: number;
-    }
+    } & (
+      | { mode: 'snapshot'; barcode?: never }
+      | { mode: 'barcode_snapshot'; barcode: { external_source: string; external_id: string } }
+    ))
   | {
       kind: 'update_food';
       mode: 'in_place';
@@ -269,28 +270,27 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
     const foodName = typeof raw.food_name === 'string' && raw.food_name.trim() ? raw.food_name.trim() : 'Saved food';
     const oldCalories = asFiniteNumber(raw.old_calories) ?? 0;
     const newCalories = asFiniteNumber(raw.new_calories) ?? 0;
-    if (raw.mode === 'snapshot') {
+    if (raw.mode === 'snapshot' || raw.mode === 'barcode_snapshot') {
       const newFoodId = typeof raw.new_food_id === 'string' ? raw.new_food_id.trim() : '';
       const oldFoodId = typeof raw.old_food_id === 'string' ? raw.old_food_id.trim() : '';
       const oldSource = typeof raw.old_source === 'string' && raw.old_source.trim() ? raw.old_source.trim() : 'saved_meal';
-      if (!newFoodId || !oldFoodId) return null;
-      const link = raw.barcode;
-      let barcode;
-      if (link !== undefined) {
-        if (!isRecord(link) || (link.external_source !== 'barcode' && link.external_source !== 'open_food_facts')
-          || typeof link.external_id !== 'string' || !link.external_id) return null;
-        barcode = { external_source: link.external_source, external_id: link.external_id };
-      }
-      return {
-        kind: 'update_food',
-        mode: 'snapshot',
+      if (!newFoodId || !oldFoodId || newFoodId === oldFoodId) return null;
+      const snapshot = {
+        kind: 'update_food' as const,
         food_name: foodName,
         new_food_id: newFoodId,
         old_food_id: oldFoodId,
         old_source: oldSource,
-        ...(barcode ? { barcode } : {}),
         old_calories: oldCalories,
         new_calories: newCalories,
+      };
+      const link = raw.barcode;
+      if (raw.mode === 'snapshot' && link === undefined) return { ...snapshot, mode: 'snapshot' };
+      if (!isRecord(link) || (link.external_source !== 'barcode' && link.external_source !== 'open_food_facts')
+        || typeof link.external_id !== 'string' || !link.external_id.trim()) return null;
+      return {
+        ...snapshot, mode: 'barcode_snapshot',
+        barcode: { external_source: link.external_source, external_id: link.external_id },
       };
     }
     if (raw.mode === 'in_place' && isRecord(raw.before)) {
@@ -402,9 +402,8 @@ export async function listAgentActions(
   return { actions, tableMissing: false };
 }
 
-async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, { mode: 'snapshot' }>) {
+async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, { mode: 'barcode_snapshot' }>) {
   const barcode = edit.barcode;
-  if (!barcode) throw new Error('Missing the barcode for this correction.');
   const { data, error } = await supabase.from('foods')
     .select('id,user_id,name,calories,protein,carbs,fat,source,external_source,external_id')
     .eq('user_id', userId).in('id', [edit.new_food_id, edit.old_food_id]);
@@ -560,7 +559,7 @@ export async function undoAgentAction(
       .eq('user_id', userId);
     if (error) throw error;
   } else if (payload.kind === 'update_food') {
-    if (payload.mode === 'snapshot' && payload.barcode) {
+    if (payload.mode === 'barcode_snapshot') {
       await undoBarcodeEdit(userId, payload);
     } else if (payload.mode === 'snapshot') {
       const { error: retireError } = await supabase

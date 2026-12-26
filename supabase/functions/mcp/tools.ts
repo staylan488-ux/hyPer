@@ -2547,12 +2547,13 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
     const formatted = formatFoodOutput(inserted);
     const action = await recordAgentAction(ctx, 'update_food', `Updated ${formatted.name}`, {
       kind: 'update_food',
-      mode: 'snapshot',
+      // Older apps skip unknown modes. Their ordinary snapshot Undo would
+      // remove the barcode from the replacement without putting it back.
+      ...(barcode ? { mode: 'barcode_snapshot' as const, barcode } : { mode: 'snapshot' as const }),
       food_name: formatted.name,
       new_food_id: inserted.id,
       old_food_id: existing.id,
       old_source: oldSource,
-      ...(barcode ? { barcode } : {}),
       old_calories: oldCalories,
       new_calories: formatted.calories,
     });
