@@ -9,8 +9,6 @@ import { fetchWhoopBatchRemote } from '@/lib/whoopClient';
 import { activitySessionInsertRow, buildActivitySegmentRows } from '@/lib/activityDb';
 import type { ActivitySegment, ActivitySession } from '@/types';
 
-export { buildActivitySegmentRows };
-
 // In-flight WHOOP sync per user + account generation.
 const whoopSyncFlight = createKeyedSingleFlight<WhoopSyncResult | null>();
 

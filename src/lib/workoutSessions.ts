@@ -14,7 +14,6 @@ export interface TrainingHoursPoint {
   weekStart: string;
   label: string;
   totalMinutes: number;
-  totalHours: number;
 }
 
 // The training week runs Monday to Sunday everywhere training is counted:
@@ -163,18 +162,6 @@ export function getWorkoutDurationMs(workout: Pick<Workout, 'completed_at' | 'cr
   return Math.min(durationMs, MAX_RECORDED_WORKOUT_DURATION_MS);
 }
 
-export function formatWorkoutDuration(durationMs: number | null): string {
-  if (!durationMs || durationMs <= 0) return '—';
-
-  const totalMinutes = Math.max(1, Math.round(durationMs / 60000));
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  if (hours === 0) return `${totalMinutes}m`;
-  if (minutes === 0) return `${hours}h`;
-  return `${hours}h ${minutes}m`;
-}
-
 export function buildWeeklyTrainingHours(
   workouts: TrainingHoursWorkout[],
   now: Date = new Date(),
@@ -193,7 +180,6 @@ export function buildWeeklyTrainingHours(
       weekStart,
       label: format(weekStartDate, 'MMM d'),
       totalMinutes: 0,
-      totalHours: 0,
     });
   }
 
@@ -213,8 +199,5 @@ export function buildWeeklyTrainingHours(
     bucket.totalMinutes += Math.round(durationMs / 60000);
   }
 
-  return Array.from(buckets.values()).map((bucket) => ({
-    ...bucket,
-    totalHours: Number((bucket.totalMinutes / 60).toFixed(1)),
-  }));
+  return Array.from(buckets.values());
 }

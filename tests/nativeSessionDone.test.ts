@@ -68,7 +68,6 @@ function finished(sets: number, beat: number): FinishedSummary {
     workoutId: 'upper-a-friday',
     dayName: 'Upper A',
     startedAt: new Date(2026, 10, 6, 1, 17),
-    finishedAt: new Date(2026, 10, 6, 2, 9),
     marks: Array.from({ length: 9 }, (_, index) => index < sets),
     sets,
     beat,

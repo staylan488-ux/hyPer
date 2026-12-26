@@ -105,7 +105,7 @@ async function open({ realChip = false, focused = true, adaptive = false } = {})
       '@/lib/restTimer': restTimer,
       '~/components/BlancText': { BlancText: Text },
       '~/components/Capsule': { Capsule },
-      '~/components/RestBreak': { RestAdjustment: () => createElement('span', null, 'Adjust this rest') },
+      '~/components/RestBreak': { toggleRest: vi.fn(), speakTime: vi.fn(), RestAdjustment: () => createElement('span', null, 'Adjust this rest') },
       '~/components/RestLength': restLength,
       '~/components/RollingText': { RollingText },
       '~/components/SheetHeader': { SheetHeader: () => null },

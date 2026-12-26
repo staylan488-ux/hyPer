@@ -179,7 +179,6 @@ export function useTodayPlan(): TodayPlan {
   const { dayKey, refreshedAt, loading } = useAccountDay();
   const activeSplit = useAppStore((state) => (isDriver ? state.activeSplit : null));
   const currentWorkout = useAppStore((state) => (isDriver ? state.currentWorkout : null));
-  const currentWorkoutDayPlan = useAppStore((state) => (isDriver ? state.currentWorkoutDayPlan : null));
   const splits = useAppStore((state) => (isDriver ? state.splits : EMPTY_SPLITS));
   const workoutMode = useAppStore((state) => (isDriver ? state.workoutMode : 'split'));
   const hydratedForUserId = useAppStore((state) => (isDriver ? state.hydratedForUserId : null));
@@ -219,7 +218,6 @@ export function useTodayPlan(): TodayPlan {
           : todayHero({
             heroLoading: (loading && !storeReady) || heldForWorkout,
             currentWorkout,
-            currentWorkoutDayPlan,
             splits,
             todayDone,
             workoutMode,
@@ -230,7 +228,6 @@ export function useTodayPlan(): TodayPlan {
             scheduleWorkouts,
             scheduleError,
             retrySchedule,
-            refreshedAt,
             dayKey,
             adaptiveSchedulingEnabled,
           }),
@@ -241,7 +238,6 @@ export function useTodayPlan(): TodayPlan {
       storeReady,
       heldForWorkout,
       currentWorkout,
-      currentWorkoutDayPlan,
       splits,
       todayDone,
       workoutMode,
@@ -252,7 +248,6 @@ export function useTodayPlan(): TodayPlan {
       scheduleWorkouts,
       scheduleError,
       retrySchedule,
-      refreshedAt,
       dayKey,
       adaptiveSchedulingEnabled,
     ],

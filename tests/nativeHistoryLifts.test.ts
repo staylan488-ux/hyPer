@@ -60,7 +60,7 @@ const load = () => {
     '~/lib/historyRoutes': { useHistoryBase: () => home },
     '~/lib/motion': { rowEnter: {} },
     '~/lib/movementLines': movementLines,
-    '~/lib/records': { filterLifts: (lifts: LiftSummary[], query: string) => searchExercises(lifts as never, query) },
+    '@/lib/exerciseSearch': { searchExercises },
     '~/theme/blanc': { type: { field: {} }, useBlanc: () => ({}) },
     './BestMark': mark,
     './BlancText': { BlancText: Text },

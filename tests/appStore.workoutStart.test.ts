@@ -24,7 +24,7 @@ describe('all workout Start routes coordinate', () => {
     const store = useAppStore.getState();
     const flexible = store.startFlexibleWorkout('Pull');
     await flush();
-    const quickStart = store.startFlexibleWorkoutFromTemplate('Push');
+    const quickStart = store.startFlexibleWorkout('Push', 'Push');
     const program = store.startWorkout('split-day-1');
     releaseExisting({ data: null, error: null });
     expect(await Promise.all([flexible, quickStart, program])).toEqual([workout, workout, workout]);

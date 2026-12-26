@@ -150,30 +150,6 @@ export function clearRestTimerSession(storage?: TimerStorage | null): void {
   targetStorage?.removeItem(REST_TIMER_STORAGE_KEY);
 }
 
-export function isRestTimerForWorkout(
-  session: RestTimerSession | null,
-  workoutId: string | null | undefined,
-): boolean {
-  if (!session || !workoutId) return false;
-  return session.workoutId === workoutId;
-}
-
-/**
- * Whether the rest pill may unmount without cancelling the "Rest over"
- * notification and lock-screen countdown: only while the stored timer is still
- * running for a workout that is still the active one. Leaving Train keeps
- * them; skip, pause, completion and a finished workout do not.
- */
-export function shouldKeepRestAlertsOnUnmount(
-  storedSession: RestTimerSession | null,
-  workoutId: string,
-  activeWorkoutId: string | null | undefined,
-): boolean {
-  return storedSession?.status === 'running'
-    && isRestTimerForWorkout(storedSession, workoutId)
-    && activeWorkoutId === workoutId;
-}
-
 export function pauseRestTimerSession(
   session: RestTimerSession,
   now: Date = new Date(),

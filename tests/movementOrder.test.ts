@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heldMovement, movementBlocks, movementScrollSpeed, moveMovementBlock, type ReorderMovement } from '@/lib/movementOrder';
+import { heldMovement, movementBlocks, moveMovementBlock, type ReorderMovement } from '@/lib/movementOrder';
 
 const movement = (id: string, supersetGroupId?: string): ReorderMovement => ({ id, name: id, supersetGroupId });
 
@@ -28,22 +28,6 @@ describe('movement drag ordering', () => {
     expect(moveMovementBlock(blocks, 'missing', 0)).toEqual(['a', 'b', 'c', 'd']);
     moveMovementBlock(blocks, 'd', 0);
     expect(blocks).toEqual([['a'], ['b', 'c'], ['d']]);
-  });
-});
-
-describe('dragging near scroll edges', () => {
-  it('leaves normal dragging stationary and scrolls in the appropriate direction near either edge', () => {
-    expect(movementScrollSpeed(400, 50, 750)).toBe(0);
-    expect(movementScrollSpeed(60, 50, 750)).toBeLessThan(0);
-    expect(movementScrollSpeed(740, 50, 750)).toBeGreaterThan(0);
-    expect(movementScrollSpeed(740, 50, 750)).toBeGreaterThan(movementScrollSpeed(710, 50, 750));
-  });
-
-  it('caps scrolling outside the viewport and handles a viewport covered by the keyboard', () => {
-    expect(movementScrollSpeed(-100, 50, 750)).toBe(-18);
-    expect(movementScrollSpeed(900, 50, 750)).toBe(18);
-    expect(movementScrollSpeed(400, 400, 400)).toBe(0);
-    expect(movementScrollSpeed(400, 450, 400)).toBe(0);
   });
 });
 

@@ -37,6 +37,9 @@ describe('the weight a set logs', () => {
   });
 
   it('keeps typos out of live and past sets without blocking deliberate clears', () => {
+    expect(setNumbers('0', '0')).toEqual({ weight: 0, reps: 0, issue: null });
+    expect(setNumbers('-5', '3').issue).toContain('weight');
+    expect(setNumbers('0', '-1').issue).toContain('reps');
     expect(setNumbers('8.0.5', '9').issue).toContain('weight');
     expect(setNumbers('81,5', '8.5').issue).toContain('reps');
     expect(setNumbers('81,5', '8')).toEqual({ weight: 81.5, reps: 8, issue: null });

@@ -4,7 +4,8 @@
  * workout's own sets come from the session, which is always current, so the
  * two together are the week as Progress counts it.
  */
-import { trainingWeekRange, computeWeeklyVolume, volumeSets, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
+import { trainingWeekRange } from '@/lib/dates';
+import { computeWeeklyVolume, volumeSets, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
 import type { MuscleSets } from '@/lib/muscleVolume';
 import { supabase } from '@/lib/supabase';
 
@@ -13,7 +14,7 @@ import { supabase } from '@/lib/supabase';
  * read fails, so a failure never reads as an empty week.
  */
 export async function readWeekSetsBesides(userId: string, workoutId: string, now: Date = new Date()): Promise<MuscleSets> {
-  const { weekStart, weekEnd } = trainingWeekRange(now);
+  const { start: weekStart, end: weekEnd } = trainingWeekRange(now);
   // As the store's weekly volume counts it: finished sets, whether or not their workout was closed.
   // Every set of the week's workouts is read and the unfinished ones left out in the count, so
   // the sample account's backend, which cannot filter on an embedded row, answers the same.

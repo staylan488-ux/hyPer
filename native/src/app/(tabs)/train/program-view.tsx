@@ -16,7 +16,7 @@ import { Section } from '~/components/Section';
 import { TabScroll } from '~/components/TabScroll';
 import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
-import { deleteProgram, editProgram, editProgramDay, planTarget, setActiveProgram } from '~/lib/program';
+import { deleteProgram, editProgram, planTarget, setActiveProgram } from '~/lib/program';
 import { targetWords } from '~/lib/programTargets';
 import { space } from '~/theme/blanc';
 
@@ -150,7 +150,7 @@ function ProgramView({ split, onLeave }: { split: Split; onLeave: () => void }) 
             <Section key={day.id} title={day.day_name}>
               <Label>
                 {/* A day's rows open that day in the editor, where its sets, reps and movements change. */}
-                {day.exercises.length === 0 ? <Row title="No exercises yet" quiet onPress={() => editProgramDay(split, day.id)} /> : null}
+                {day.exercises.length === 0 ? <Row title="No exercises yet" quiet onPress={() => editProgram(split, day.id)} /> : null}
                 {blocks.map((block, index) => (
                   <View key={block[0].id}>
                     {index > 0 ? <Hairline /> : null}
@@ -166,7 +166,7 @@ function ProgramView({ split, onLeave }: { split: Split; onLeave: () => void }) 
                             detail={partner ? `Superset with ${partner}` : undefined}
                             value={target}
                             accessibilityLabel={[name, targetWords(target, true), partner ? `superset with ${partner}` : null].filter(Boolean).join(', ')}
-                            onPress={() => editProgramDay(split, day.id)}
+                            onPress={() => editProgram(split, day.id)}
                           />
                         </View>
                       );

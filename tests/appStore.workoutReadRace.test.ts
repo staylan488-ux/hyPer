@@ -7,7 +7,7 @@ import { answer, backend, flush, hold } from './helpers/queuedSupabase';
 vi.mock('@/lib/supabase', () => import('./helpers/queuedSupabase'));
 
 import { prepareWorkoutFinish } from '@/lib/workoutFinish';
-import { getWorkoutWriteSeq, resetAppData, useAppStore } from '@/stores/appStore';
+import { resetAppData, useAppStore } from '@/stores/appStore';
 
 const openSet: WorkoutSet = {
   id: 'set-1', workout_id: 'workout-1', exercise_id: 'exercise-1', set_number: 1,
@@ -290,21 +290,25 @@ describe('restoring flexible sessions with their required plan', () => {
   });
 });
 
-describe('workout write sequence across a session started and finished', () => {
-  it('advances across starting and finishing even with no live workout on either side', async () => {
+describe('starting and finishing a session', () => {
+  it('ignores a late restore across starting and finishing a quick start', async () => {
     useAppStore.setState({ currentWorkout: null });
-    const before = getWorkoutWriteSeq();
+    const releaseRead = hold('workouts');
+    const read = useAppStore.getState().fetchCurrentWorkout();
+    await flush();
 
     // Train: no open workout, the insert, then the finish.
     answer('workouts', null);
     answer('workouts', { ...workoutWith(openSet), sets: undefined });
-    answer('workout_day_plans', { id: 'plan-1', workout_id: 'workout-1', day_label: 'Push', items: [] });
+    const plan = { id: 'plan-1', workout_id: 'workout-1', day_label: 'Push', items: [] };
+    answer('workout_day_plans', plan);
     await useAppStore.getState().startFlexibleWorkout('Push');
     expect(useAppStore.getState().currentWorkout?.id).toBe('workout-1');
     answer('workouts', null, null, 204);
     await useAppStore.getState().completeWorkout();
+    releaseRead({ data: { ...workoutWith(openSet), workout_day_plans: [plan] }, error: null });
+    await read;
     expect(useAppStore.getState().currentWorkout).toBeNull();
-
-    expect(getWorkoutWriteSeq()).toBeGreaterThan(before);
+    expect(useAppStore.getState().currentWorkoutDayPlan).toBeNull();
   });
 });

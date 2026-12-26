@@ -24,31 +24,11 @@ import {
   splitSignature,
   type StoredSplitDraft,
 } from '@/lib/splitDraftStorage';
+import type { CreateSplitInput } from '@/stores/programSlice';
 import type { Split, Exercise } from '@/types';
 
-export type { DraftDay, DraftExercise, DraftSplit } from '@/lib/splitDraft';
-export { moveExercise, moveExerciseBlock } from '@/lib/splitDraft';
-
 /** The fields program creation needs; `useAppStore.getState().createSplit` in the app. */
-export type CreateSplitFn = (split: {
-  name: string;
-  description: string | null;
-  days_per_week: number;
-  is_active: boolean;
-  days: Array<{
-    day_name: string;
-    day_order: number;
-    exercises: Array<{
-      exercise_id: string;
-      target_sets: number;
-      target_reps_min: number;
-      target_reps_max: number;
-      exercise_order: number;
-      notes: string | null;
-      superset_group_id: string | null;
-    }>;
-  }>;
-}) => Promise<{ id: string; name: string } | null>;
+export type CreateSplitFn = (split: CreateSplitInput) => Promise<{ id: string; name: string } | null>;
 
 export interface SavedSplit {
   id: string;
@@ -118,12 +98,10 @@ interface SplitEditState {
   moveExerciseTo: (dayId: string, exerciseId: string, overExerciseId: string) => void;
   updateExerciseTargets: (dayId: string, exerciseId: string, updates: Partial<Pick<DraftExercise, 'target_sets' | 'target_sets_min' | 'target_sets_max' | 'target_reps_min' | 'target_reps_max'>>) => void;
   swapExercise: (dayId: string, exerciseId: string, newExercise: Exercise) => void;
-  addExercise: (dayId: string, exercise: Exercise) => void;
   addExercises: (dayId: string, exercises: Exercise[]) => void;
   addSupersetExercise: (dayId: string, sourceExerciseId: string, exercise: Exercise) => void;
   clearExerciseSuperset: (dayId: string, exerciseId: string) => void;
   removeExercise: (dayId: string, exerciseId: string) => void;
-  updateExerciseNotes: (dayId: string, exerciseId: string, notes: string | null) => void;
   /** A one-tap fix from the Sets per week group: a draft change like any other, kept until saved or discarded. */
   applyVolumeSuggestion: (suggestion: VolumeSuggestion) => void;
 }
@@ -183,6 +161,12 @@ function updateDay(draft: DraftSplit, dayId: string, updater: (exercises: DraftE
     return { ...day, exercises };
   });
   return changed ? { ...draft, days } : draft;
+}
+
+function unlinkSuperset(exercises: DraftExercise[], exerciseId: string): DraftExercise[] {
+  const group = exercises.find((entry) => entry.id === exerciseId)?.superset_group_id;
+  if (!group) return exercises;
+  return exercises.map((entry) => entry.superset_group_id === group ? { ...entry, superset_group_id: null } : entry);
 }
 
 function forgetStoredDraft(state: Pick<SplitEditState, 'draft' | 'storageScope'>) {
@@ -538,10 +522,6 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
     set((state) => updateDraft(state, (d) => applyVolumeSuggestion(d, suggestion)));
   },
 
-  addExercise: (dayId, exercise) => {
-    get().addExercises(dayId, [exercise]);
-  },
-
   addExercises: (dayId, exercises) => {
     set((state) =>
       updateDraft(state, (d) => updateDay(d, dayId, (current) => {
@@ -600,80 +580,18 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
   },
 
   clearExerciseSuperset: (dayId, exerciseId) => {
-    set((state) =>
-      updateDraft(state, (d) => ({
-        ...d,
-        days: d.days.map((day) => {
-          if (day.id !== dayId) return day;
-
-          const target = day.exercises.find((entry) => entry.id === exerciseId);
-          if (!target?.superset_group_id) return day;
-
-          const groupId = target.superset_group_id;
-          return {
-            ...day,
-            exercises: day.exercises.map((entry) => (
-              entry.superset_group_id === groupId
-                ? { ...entry, superset_group_id: null }
-                : entry
-            )),
-          };
-        }),
-      }))
-    );
+    set((state) => updateDraft(state, (draft) =>
+      updateDay(draft, dayId, (exercises) => unlinkSuperset(exercises, exerciseId))));
   },
 
   removeExercise: (dayId, exerciseId) => {
-    set((state) =>
-      removeFromDraft(state, `Removed ${
-        state.draft?.days.find((day) => day.id === dayId)?.exercises.find((ex) => ex.id === exerciseId)?.exercise.name ?? 'exercise'
-      }`, (d) => ({
-        ...d,
-        days: d.days.map((day) => {
-          if (day.id !== dayId) return day;
-
-          const removing = day.exercises.find((entry) => entry.id === exerciseId);
-          const removingGroupId = removing?.superset_group_id || null;
-
-          const sameGroupCount = removingGroupId
-            ? day.exercises.filter((item) => item.superset_group_id === removingGroupId).length
-            : 0;
-
-          const filtered = day.exercises
-            .filter((ex) => ex.id !== exerciseId)
-            .map((entry) => {
-              if (!removingGroupId || sameGroupCount <= 1) return entry;
-
-              if (entry.superset_group_id === removingGroupId) {
-                return { ...entry, superset_group_id: null };
-              }
-
-              return entry;
-            });
-
-          return {
-            ...day,
-            exercises: filtered.map((ex, i) => ({ ...ex, exercise_order: i })),
-          };
-        }),
-      }))
-    );
-  },
-
-  updateExerciseNotes: (dayId, exerciseId, notes) => {
-    set((state) =>
-      updateDraft(state, (d) => ({
-        ...d,
-        days: d.days.map((day) => {
-          if (day.id !== dayId) return day;
-          return {
-            ...day,
-            exercises: day.exercises.map((ex) =>
-              ex.id === exerciseId ? { ...ex, notes } : ex
-            ),
-          };
-        }),
-      }))
-    );
+    set((state) => {
+      const day = state.draft?.days.find((entry) => entry.id === dayId);
+      const name = day?.exercises.find((entry) => entry.id === exerciseId)?.exercise.name ?? 'exercise';
+      return removeFromDraft(state, `Removed ${name}`, (draft) =>
+        updateDay(draft, dayId, (exercises) => unlinkSuperset(exercises, exerciseId)
+          .filter((entry) => entry.id !== exerciseId)
+          .map((entry, index) => ({ ...entry, exercise_order: index }))));
+    });
   },
 }));

@@ -44,7 +44,6 @@ export type FinishedSummary = {
   dayName: string;
   savedQuickStart?: boolean;
   startedAt: Date;
-  finishedAt: Date;
   /** Logged or not, per set in session order: the tally on the summary label. */
   marks: boolean[];
   sets: number;
@@ -153,7 +152,6 @@ export function summarize(
     workoutId: session.workoutId,
     dayName: session.dayName,
     startedAt: startedAt ?? finishedAt,
-    finishedAt,
     marks: session.sets.map((set) => set.completed),
     sets: done.length,
     beat: countBeats(session.sets, previous),

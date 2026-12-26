@@ -6,8 +6,6 @@ import { createWorkoutActivitySync } from '@/lib/workoutActivitySync';
 
 import * as HyperActivity from '../../modules/hyper-activity';
 
-export type { WorkoutActivityRest, WorkoutActivityState } from '@/lib/workoutActivitySync';
-
 const activity = createWorkoutActivitySync(HyperActivity);
 
 export const syncWorkoutActivity = activity.syncWorkoutActivity;

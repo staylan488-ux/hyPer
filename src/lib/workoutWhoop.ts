@@ -91,64 +91,25 @@ export function findWhoopMatchForWorkout(
   workout: Workout,
   sessions: ActivitySession[],
 ): WhoopMatch | null {
-  return searchWhoopForWorkout(workout, sessions).match;
-}
-
-/** Why a search came up empty, so the UI can say something useful. */
-export type WhoopSearchReason =
-  | 'match'
-  | 'no_window'
-  | 'no_whoop_activities'
-  | 'all_already_attached'
-  | 'no_overlap';
-
-export interface WhoopSearchResult {
-  match: WhoopMatch | null;
-  reason: WhoopSearchReason;
-  /** WHOOP records on the day, before any filtering. */
-  whoopCount: number;
-  /** The best overlap seen, even if it fell short. */
-  bestRatio: number;
-}
-
-export function searchWhoopForWorkout(
-  workout: Workout,
-  sessions: ActivitySession[],
-): WhoopSearchResult {
   const window = workoutTimeWindow(workout);
-  const whoop = sessions.filter((session) => session.source === 'whoop');
-  if (!window) {
-    return { match: null, reason: 'no_window', whoopCount: whoop.length, bestRatio: 0 };
-  }
-  if (whoop.length === 0) {
-    return { match: null, reason: 'no_whoop_activities', whoopCount: 0, bestRatio: 0 };
-  }
+  if (!window) return null;
 
   let best: WhoopMatch | null = null;
-  let bestRatio = 0;
-  let unclaimed = 0;
 
-  for (const session of whoop) {
-    if (session.dismissed_at) continue;
-    unclaimed += 1;
-
+  for (const session of sessions) {
+    if (session.source !== 'whoop' || session.dismissed_at) continue;
     const start = parse(session.started_at);
     const end = parse(session.ended_at);
     if (start == null || end == null || end <= start) continue;
     if (end - start < MIN_CANDIDATE_MS) continue;
 
     const ratio = overlapRatioOfShorter(window, { startMs: start, endMs: end });
-    if (ratio > bestRatio) bestRatio = ratio;
     if (ratio >= WORKOUT_MATCH_OVERLAP && (!best || ratio > best.overlapRatio)) {
       best = { session, overlapRatio: ratio };
     }
   }
 
-  if (best) return { match: best, reason: 'match', whoopCount: whoop.length, bestRatio };
-  if (unclaimed === 0) {
-    return { match: null, reason: 'all_already_attached', whoopCount: whoop.length, bestRatio };
-  }
-  return { match: null, reason: 'no_overlap', whoopCount: whoop.length, bestRatio };
+  return best;
 }
 
 /**

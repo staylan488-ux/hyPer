@@ -36,12 +36,12 @@ describe('the rows', () => {
   it('lists every muscle planned or trained, most planned first', () => {
     const rows = muscleProgressRows(sets({ chest: 3, traps: 1 }), sets({ quads: 11, chest: 6, back: 6, calves: 0 }));
     expect(rows.map((row) => row.muscle)).toEqual(['quads', 'chest', 'back', 'traps']);
-    expect(rows[1]).toMatchObject({ label: 'Chest', done: 3, planned: 6, main: true });
-    expect(rows[3]).toMatchObject({ done: 1, planned: 0, main: false });
+    expect(rows[1]).toMatchObject({ label: 'Chest', done: 3, planned: 6 });
+    expect(rows[3]).toMatchObject({ done: 1, planned: 0 });
   });
 
   it('with no plan, lists what was done', () => {
-    expect(muscleProgressRows(sets({ chest: 3 }), null)).toEqual([{ muscle: 'chest', label: 'Chest', done: 3, planned: null, main: true }]);
+    expect(muscleProgressRows(sets({ chest: 3 }), null)).toEqual([{ muscle: 'chest', label: 'Chest', done: 3, planned: null }]);
   });
 
   it('reads done of planned, or the plain count', () => {

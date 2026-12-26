@@ -125,7 +125,7 @@ describe('a past workout', () => {
       'react-native': { Alert: {}, Pressable: Press, View: Box },
       'react-native-reanimated': { default: { View: Box } },
       '@/lib/activitySessions': activitySessions, '@/lib/historyMonth': historyMonth, '@/lib/workoutNotes': workoutNotes, '@/lib/workoutSessions': workoutSessions,
-      '@/lib/workoutWhoop': { activityHasStats: () => false, workoutHasWhoopStats: () => false, searchWhoopForWorkout: () => null },
+      '@/lib/workoutWhoop': { activityHasStats: () => false, workoutHasWhoopStats: () => false, findWhoopMatchForWorkout: () => null },
       '@/lib/previousSetTargets': { fetchPreviousSetTargets },
       '@/stores/appStore': { useAppStore: Object.assign(() => null, { getState: () => ({}) }) },
       '@/stores/authStore': { useAuthStore: () => 'me' },

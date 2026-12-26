@@ -3,7 +3,7 @@
 // same code runs against real geolocation, the preview simulator, and tests.
 //
 // Three modes:
-//   free      — accuracy-aware smoothed live pace with a rolling fallback
+//   free      — whole-run average pace
 //   intervals — manual tap-splits and/or auto-splits every `autoLapM` meters;
 //               current-lap average pace resets at each split
 //   sprints   — hands-free: a speed-threshold state machine with hysteresis
@@ -32,7 +32,6 @@ export interface GpsSample {
 
 export type GpsSampleDecision =
   | 'paused'
-  | 'auto_paused'
   | 'poor_accuracy'
   | 'warming'
   | 'anchor'
@@ -65,7 +64,6 @@ export interface GpsQualitySummary {
 export interface TrackerConfig {
   mode: RunMode;
   autoLapM: number | null;
-  autoPause: boolean;
   accuracyMaxM: number;
   maxSpeedMps: number;
   minStepM: number;
@@ -83,7 +81,6 @@ export interface TrackerConfig {
   // zig-zag rather than running; real movement stays under about 1.6x
   maxPositionOverSpeedRatio: number;
   warmupSamples: number;
-  paceWindowS: number;
   paceMinDistanceM: number;
   speedEmaAlpha: number;
   displaySpeedMedianWindowS: number;
@@ -112,7 +109,6 @@ export const TRACKER_DEFAULTS = {
   // zig-zag, not running: real movement stays under ~1.6x even through bends
   maxPositionOverSpeedRatio: 2.0,
   warmupSamples: 3,
-  paceWindowS: 60,
   paceMinDistanceM: 20,
   speedEmaAlpha: 0.4,
   displaySpeedMedianWindowS: 4,
@@ -130,7 +126,7 @@ export function defaultTrackerConfig(
   mode: RunMode,
   autoLapM: number | null = null,
 ): TrackerConfig {
-  return { mode, autoLapM: mode === 'intervals' ? autoLapM : null, autoPause: false, ...TRACKER_DEFAULTS };
+  return { mode, autoLapM: mode === 'intervals' ? autoLapM : null, ...TRACKER_DEFAULTS };
 }
 
 export interface Lap {
@@ -159,11 +155,6 @@ export interface SprintRep {
   peakSpeedMps: number;
 }
 
-interface WindowPoint {
-  t: number;
-  distM: number;
-}
-
 interface SpeedObservation {
   t: number;
   speedMps: number;
@@ -182,10 +173,6 @@ export interface TrackerState {
   pausedAtMs: number | null;
   totalPausedMs: number;
   lapPausedMs: number;
-  autoPausedAtMs: number | null;
-  totalAutoPausedMs: number;
-  lapAutoPausedMs: number;
-  stationarySinceMs: number | null;
   // ingestion
   lastPoint: { t: number; lat: number; lon: number; accuracyM?: number; speedMps?: number | null } | null;
   // false until the initial consecutive-good-fix requirement is met. The run
@@ -204,7 +191,6 @@ export interface TrackerState {
   displaySpeedUpdatedAtMs: number | null;
   displaySpeedWindow: SpeedObservation[];
   totalDistanceM: number;
-  window: WindowPoint[];
   // laps (intervals mode)
   lapStartMs: number;
   lapStartDistM: number;
@@ -279,10 +265,6 @@ export function createTracker(config: TrackerConfig, nowMs: number, runId?: stri
     pausedAtMs: null,
     totalPausedMs: 0,
     lapPausedMs: 0,
-    autoPausedAtMs: null,
-    totalAutoPausedMs: 0,
-    lapAutoPausedMs: 0,
-    stationarySinceMs: null,
     lastPoint: null,
     hasGpsLock: false,
     lastSampleMs: null,
@@ -295,7 +277,6 @@ export function createTracker(config: TrackerConfig, nowMs: number, runId?: stri
     displaySpeedUpdatedAtMs: null,
     displaySpeedWindow: [],
     totalDistanceM: 0,
-    window: [],
     lapStartMs: nowMs,
     lapStartDistM: 0,
     lapKind: 'work',
@@ -313,16 +294,6 @@ export function createTracker(config: TrackerConfig, nowMs: number, runId?: stri
     nativeSampleSeq: null,
     nativeControlSeq: null,
   };
-}
-
-function pruneWindow(window: WindowPoint[], nowMs: number, paceWindowS: number): WindowPoint[] {
-  const cutoff = nowMs - paceWindowS * 1000;
-  // keep one point before the cutoff as the pace baseline
-  let firstInside = window.findIndex((p) => p.t >= cutoff);
-  if (firstInside === -1) firstInside = window.length;
-  const from = Math.max(0, firstInside - 1);
-  const pruned = from > 0 ? window.slice(from) : window;
-  return pruned.length > 600 ? pruned.slice(pruned.length - 600) : pruned;
 }
 
 const MAX_DISPLAY_SPEED_OBSERVATIONS = 12;
@@ -450,12 +421,9 @@ export function advanceTracker(state: TrackerState, sample: GpsSample): AdvanceR
       next.startedAtMs = sample.t;
       next.lapStartMs = sample.t;
       next.lastManualSplitMs = null;
-      next.window = [];
       next.laps = [];
       next.totalPausedMs = 0;
       next.lapPausedMs = 0;
-      next.totalAutoPausedMs = 0;
-      next.lapAutoPausedMs = 0;
     }
     return trace(next, 'warming');
   }
@@ -600,12 +568,6 @@ export function advanceTracker(state: TrackerState, sample: GpsSample): AdvanceR
       : next.emaSpeedMps + config.speedEmaAlpha * (observedSpeed - next.emaSpeedMps);
   updateDisplaySpeed(next, sample.t, observedSpeed, sample.speedAccuracyMps);
 
-  next.window = pruneWindow(
-    [...state.window, { t: sample.t, distM: next.totalDistanceM }],
-    sample.t,
-    config.paceWindowS,
-  );
-
   // auto-splits: interpolate the crossing time between the previous cumulative
   // point and this one so a split at 400m is timed at 400m, not at the sample
   if (
@@ -629,7 +591,7 @@ export function advanceTracker(state: TrackerState, sample: GpsSample): AdvanceR
         index: next.laps.length + 1,
         startedAtMs: next.lapStartMs,
         endedAtMs: Math.round(crossT),
-        pausedMs: next.lapPausedMs + next.lapAutoPausedMs,
+        pausedMs: next.lapPausedMs,
         distanceM: lapTarget - next.lapStartDistM,
         kind: next.lapKind,
         trigger: 'auto',
@@ -638,7 +600,6 @@ export function advanceTracker(state: TrackerState, sample: GpsSample): AdvanceR
       next.lapStartMs = Math.round(crossT);
       next.lapStartDistM = lapTarget;
       next.lapPausedMs = 0;
-      next.lapAutoPausedMs = 0;
       events.push({ type: 'lap_completed', lap });
       crossedAutoLap = true;
       lapTarget = next.lapStartDistM + config.autoLapM;
@@ -823,8 +784,6 @@ export function pauseTracker(state: TrackerState, nowMs: number): TrackerState {
   const next = {
     ...state,
     pausedAtMs: nowMs,
-    autoPausedAtMs: null,
-    stationarySinceMs: null,
   };
   resetDisplaySpeed(next);
   return next;
@@ -846,20 +805,16 @@ export function resumeTracker(state: TrackerState, nowMs: number): TrackerState 
     displaySpeedMps: null,
     displaySpeedUpdatedAtMs: null,
     displaySpeedWindow: [],
-    stationarySinceMs: null,
-    // Live pace must not divide by the paused wall-clock gap.
-    window: [{ t: nowMs, distM: state.totalDistanceM }],
   };
 }
 
 /* ── Manual split (intervals) ── */
 
-export function manualSplit(state: TrackerState, tMs: number): AdvanceResult {
+function closeManualLap(state: TrackerState, tMs: number, nextKind: Lap['kind']): AdvanceResult {
   if (
     state.status !== 'running'
     || state.config.mode !== 'intervals'
     || state.pausedAtMs != null
-    || state.autoPausedAtMs != null
   ) {
     return { state, events: [] };
   }
@@ -874,7 +829,7 @@ export function manualSplit(state: TrackerState, tMs: number): AdvanceResult {
     index: state.laps.length + 1,
     startedAtMs: state.lapStartMs,
     endedAtMs: tMs,
-    pausedMs: state.lapPausedMs + state.lapAutoPausedMs,
+    pausedMs: state.lapPausedMs,
     distanceM: state.totalDistanceM - state.lapStartDistM,
     trigger: 'manual',
     kind: state.lapKind,
@@ -884,13 +839,16 @@ export function manualSplit(state: TrackerState, tMs: number): AdvanceResult {
     laps: [...state.laps, lap],
     lapStartMs: tMs,
     lapStartDistM: state.totalDistanceM,
-    lapKind: 'work',
+    lapKind: nextKind,
     lapPausedMs: 0,
-    lapAutoPausedMs: 0,
     lastManualSplitMs: tMs,
   };
   resetDisplaySpeed(next);
   return { state: next, events: [{ type: 'lap_completed', lap }] };
+}
+
+export function manualSplit(state: TrackerState, tMs: number): AdvanceResult {
+  return closeManualLap(state, tMs, 'work');
 }
 
 /**
@@ -900,42 +858,7 @@ export function manualSplit(state: TrackerState, tMs: number): AdvanceResult {
  * labelled so its pace is not read as an effort.
  */
 export function toggleRest(state: TrackerState, tMs: number): AdvanceResult {
-  if (
-    state.status !== 'running'
-    || state.config.mode !== 'intervals'
-    || state.pausedAtMs != null
-    || state.autoPausedAtMs != null
-  ) {
-    return { state, events: [] };
-  }
-  if (
-    state.lastManualSplitMs != null &&
-    tMs - state.lastManualSplitMs < state.config.manualSplitDebounceMs
-  ) {
-    return { state, events: [] };
-  }
-
-  const lap: Lap = {
-    index: state.laps.length + 1,
-    startedAtMs: state.lapStartMs,
-    endedAtMs: tMs,
-    pausedMs: state.lapPausedMs + state.lapAutoPausedMs,
-    distanceM: state.totalDistanceM - state.lapStartDistM,
-    trigger: 'manual',
-    kind: state.lapKind,
-  };
-  const next: TrackerState = {
-    ...state,
-    laps: [...state.laps, lap],
-    lapStartMs: tMs,
-    lapStartDistM: state.totalDistanceM,
-    lapKind: state.lapKind === 'rest' ? 'work' : 'rest',
-    lapPausedMs: 0,
-    lapAutoPausedMs: 0,
-    lastManualSplitMs: tMs,
-  };
-  resetDisplaySpeed(next);
-  return { state: next, events: [{ type: 'lap_completed', lap }] };
+  return closeManualLap(state, tMs, state.lapKind === 'rest' ? 'work' : 'rest');
 }
 
 /* ── Selectors (all pause-aware: clocks freeze at pausedAtMs) ── */
@@ -948,16 +871,7 @@ function clockNow(state: TrackerState, nowMs: number): number {
 export function elapsedSeconds(state: TrackerState, nowMs: number): number {
   if (!state.hasGpsLock) return 0;
   const end = clockNow(state, nowMs);
-  const activeAutoPauseMs = state.autoPausedAtMs != null
-    ? Math.max(0, end - state.autoPausedAtMs)
-    : 0;
-  return Math.max(0, Math.round((
-    end
-    - state.startedAtMs
-    - state.totalPausedMs
-    - state.totalAutoPausedMs
-    - activeAutoPauseMs
-  ) / 1000));
+  return Math.max(0, Math.round((end - state.startedAtMs - state.totalPausedMs) / 1000));
 }
 
 export function isGpsWeak(state: TrackerState, nowMs: number): boolean {
@@ -988,22 +902,6 @@ export function currentSpeedMps(state: TrackerState, nowMs: number): number | nu
   return speed;
 }
 
-// live pace (seconds per mile) over the trailing window, clipped to the
-// current lap so an interval split restarts the readout
-export function rollingPaceSecPerMile(state: TrackerState, nowMs: number): number | null {
-  const config = state.config;
-  const cutoff = Math.max(nowMs - config.paceWindowS * 1000, state.lapStartMs);
-  const points = state.window.filter((p) => p.t >= cutoff);
-  if (points.length < 2) return null;
-
-  const first = points[0];
-  const last = points[points.length - 1];
-  const distM = last.distM - first.distM;
-  const dtS = (last.t - first.t) / 1000;
-  if (distM < config.paceMinDistanceM || dtS <= 0) return null;
-  return dtS / (distM / PACE_MILE_M);
-}
-
 function paceReferenceNow(state: TrackerState, nowMs: number): number {
   const frozenNow = clockNow(state, nowMs);
   // If callbacks stop altogether, the run clock still counts. Keep the
@@ -1032,16 +930,7 @@ export function currentLapDistanceM(state: TrackerState): number {
 
 export function currentLapSeconds(state: TrackerState, nowMs: number): number {
   const end = clockNow(state, nowMs);
-  const activeAutoPauseMs = state.autoPausedAtMs != null
-    ? Math.max(0, end - Math.max(state.autoPausedAtMs, state.lapStartMs))
-    : 0;
-  return Math.max(0, Math.round((
-    end
-    - state.lapStartMs
-    - state.lapPausedMs
-    - state.lapAutoPausedMs
-    - activeAutoPauseMs
-  ) / 1000));
+  return Math.max(0, Math.round((end - state.lapStartMs - state.lapPausedMs) / 1000));
 }
 
 // Strava presents split-average pace while recording runs. This is both more
@@ -1117,9 +1006,6 @@ export function finishTracker(
 ): FinishedRun {
   // finishing while paused freezes the end at the pause instant
   const end = clockNow(state, nowMs);
-  const activeAutoPauseMs = state.autoPausedAtMs != null
-    ? Math.max(0, end - Math.max(state.autoPausedAtMs, state.lapStartMs))
-    : 0;
   let laps = state.laps;
   // close the open lap so its distance isn't lost (intervals mode only)
   if (state.config.mode === 'intervals') {
@@ -1131,7 +1017,7 @@ export function finishTracker(
           index: laps.length + 1,
           startedAtMs: state.lapStartMs,
           endedAtMs: end,
-          pausedMs: state.lapPausedMs + state.lapAutoPausedMs + activeAutoPauseMs,
+          pausedMs: state.lapPausedMs,
           distanceM: openDistance,
           trigger: 'finish',
           kind: state.lapKind,
@@ -1238,7 +1124,8 @@ export const FINISHED_RUN_RECOVERY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 interface TrackerSnapshot {
   version: 1;
   savedAtMs: number;
-  state: TrackerState;
+  // Older builds append to this list when resuming a run.
+  state: TrackerState & { window: [] };
   trace?: GpsTracePoint[];
 }
 
@@ -1272,7 +1159,7 @@ export function serializeTracker(
   const snapshot: TrackerSnapshot = {
     version: 1,
     savedAtMs: nowMs,
-    state,
+    state: { ...state, window: [] },
     trace: boundedTrace(trace),
   };
   return JSON.stringify(snapshot);
@@ -1386,17 +1273,8 @@ export function restoreTracker(
       state.totalPausedMs = (state.totalPausedMs ?? 0) + Math.max(0, snapshot.savedAtMs - state.pausedAtMs);
       state.pausedAtMs = null;
     }
-    if (state.autoPausedAtMs != null && !options.preservePause) {
-      const closedAutoPauseMs = Math.max(0, snapshot.savedAtMs - state.autoPausedAtMs);
-      state.totalAutoPausedMs = (state.totalAutoPausedMs ?? 0) + closedAutoPauseMs;
-      state.lapAutoPausedMs = (state.lapAutoPausedMs ?? 0) + closedAutoPauseMs;
-      state.autoPausedAtMs = null;
-    }
     state.totalPausedMs ??= 0;
     state.lapPausedMs ??= 0;
-    state.totalAutoPausedMs ??= 0;
-    state.lapAutoPausedMs ??= 0;
-    state.stationarySinceMs = null;
     state.displaySpeedMps = null;
     state.displaySpeedUpdatedAtMs = null;
     state.displaySpeedWindow = [];

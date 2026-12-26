@@ -3,7 +3,7 @@
  * defaults, and the blank program's day count. The chooser only fills the
  * editor's draft.
  */
-import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
+import { getExerciseLibrary } from '@/lib/exerciseLibrary';
 import {
   designProgram,
   designerMovementMuscles,
@@ -60,10 +60,6 @@ export const DEFAULT_BLANK_DAYS = 4;
 /** The plan the guided answers call for. */
 export function guidedTemplate(answers: ProgramDesignAnswers): SplitTemplate {
   return designProgram(answers);
-}
-
-export function templateExerciseCount(template: Pick<SplitTemplate, 'days'>): number {
-  return template.days.reduce((sum, day) => sum + day.exercises.length, 0);
 }
 
 const LIBRARY_MAX_AGE_MS = 5 * 60_000;
@@ -123,11 +119,6 @@ export function guidedDraft(
 
 export function loadBuilderLibrary(): Promise<Exercise[]> {
   return getExerciseLibrary({ maxAgeMs: LIBRARY_MAX_AGE_MS });
-}
-
-/** The library already in memory, or null; the chooser shows the plan from it before anything loads. */
-export function peekBuilderLibrary(): Exercise[] | null {
-  return peekExerciseLibrary();
 }
 
 /** `guidedDraft` once the library has loaded. Throws when the library cannot load. */

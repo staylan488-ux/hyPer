@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { computeWeeklyVolume, trainingWeekRange, volumeSets, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
+import { trainingWeekRange } from '@/lib/dates';
+import { computeWeeklyVolume, volumeSets, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
 import type { MuscleGroup } from '@/types';
 
 function sets(
@@ -76,8 +77,8 @@ describe('computeWeeklyVolume', () => {
 describe('trainingWeekRange', () => {
   it('runs Monday to Sunday, keeping Sunday in the week that ends that day', () => {
     // Local-time dates so the machine's time zone cannot shift the day.
-    expect(trainingWeekRange(new Date(2026, 8, 27, 23, 59))).toEqual({ weekStart: '2026-09-21', weekEnd: '2026-09-27' });
-    expect(trainingWeekRange(new Date(2026, 8, 28, 0, 0))).toEqual({ weekStart: '2026-09-28', weekEnd: '2026-10-04' });
-    expect(trainingWeekRange(new Date(2026, 9, 3, 12))).toEqual({ weekStart: '2026-09-28', weekEnd: '2026-10-04' });
+    expect(trainingWeekRange(new Date(2026, 8, 27, 23, 59))).toEqual({ start: '2026-09-21', end: '2026-09-27' });
+    expect(trainingWeekRange(new Date(2026, 8, 28, 0, 0))).toEqual({ start: '2026-09-28', end: '2026-10-04' });
+    expect(trainingWeekRange(new Date(2026, 9, 3, 12))).toEqual({ start: '2026-09-28', end: '2026-10-04' });
   });
 });

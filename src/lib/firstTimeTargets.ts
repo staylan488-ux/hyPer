@@ -133,7 +133,7 @@ export function startFromRelatives({
   if (!best) return null;
   const working = sessionWorkingSet(best.history.find((session) => sessionWorkingSet(session) !== null)!);
   if (!working || working.weight <= 0) return null;
-  const step = learnWeightStep(best.history, best.exercise.equipment);
+  const step = learnWeightStep(best.history);
   const weight = Math.round(Math.floor((working.weight * RELATIVE_START_SHARE) / step + 1e-6) * step * 100) / 100;
   if (weight <= 0) return null;
   const reps = range ? Math.min(range.max, Math.max(range.min, working.reps)) : working.reps;

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   autoLapDistanceM,
-  autoLapPhrase,
   finishedRunPace,
   finishedRunSplits,
   formatRunDistance,
@@ -45,7 +44,7 @@ describe('run display', () => {
     expect(splitFigure('0:58')).toEqual(['0:58', '']);
   });
 
-  it('checks and phrases auto-split choices', () => {
+  it('checks auto-split choices', () => {
     expect(isAutoLapValid('400', '')).toBe(true);
     expect(isAutoLapValid('custom', '9')).toBe(false);
     expect(isAutoLapValid('custom', '10')).toBe(true);
@@ -57,9 +56,6 @@ describe('run display', () => {
     expect(autoLapDistanceM('off', '300')).toBeNull();
     expect(autoLapDistanceM('custom', '1250')).toBe(1250);
     expect(autoLapDistanceM('1600', '300')).toBe(1600);
-    expect(autoLapPhrase('off', '300')).toBe('manual splits');
-    expect(autoLapPhrase('custom', '1250')).toBe('every 1,250 m');
-    expect(autoLapPhrase('400', '300')).toBe('every 400 m');
   });
 
   it('hides stale live pace when GPS goes weak', () => {

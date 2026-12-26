@@ -27,7 +27,6 @@ describe('planExerciseSubstitution', () => {
     expect(plan.items[1]).toMatchObject({ exercise_name: 'Pull-Up', target_sets: 3, target_reps_min: 10, target_reps_max: 12 });
     expect(plan.items[1].substitutes_for).toEqual({ exercise_id: 'pulldown', exercise_name: 'Lat Pulldown', notes: pulldown.notes });
     expect(plan.setNumbers).toEqual([1, 2, 3]);
-    expect(plan.switchingBack).toBe(false);
   });
 
   it('brings a skipped movement back as its replacement', () => {
@@ -87,7 +86,6 @@ describe('planExerciseSubstitution', () => {
       replacement: { id: 'pulldown', name: 'Lat Pulldown' }, splitSession: true,
     });
 
-    expect(back.switchingBack).toBe(true);
     // The program's 3–4 set range widens to admit the 2 sets left.
     expect(back.items[1]).toEqual({ ...pulldown, target_sets: 2, notes: 'Wide grip\n[set-range]{"min":2,"max":4}' });
     expect(parseSetRangeNotes(back.items[1].notes, 2)).toMatchObject({ minSets: 2, targetSets: 2, maxSets: 4 });

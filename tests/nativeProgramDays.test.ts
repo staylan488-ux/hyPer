@@ -4,8 +4,9 @@ import type { DraftExercise, DraftSplit } from '@/lib/splitDraft';
 import type { FlexDayTemplate } from '@/types';
 
 import {
-  comingUp, dayHeight, GUTTER, placeDay, plannedGlass, planStage, programStops, quickStartStops, rowLine, rowPlaces, rowSlide, stopLine, targetWords, wordsHeight,
+  comingUp, dayHeight, GUTTER, placeDay, plannedGlass, planStage, programStops, quickStartStops, rowLine, rowPlaces, rowSlide, stopLine, wordsHeight,
 } from '../native/src/lib/programDays';
+import { targetWords } from '../native/src/lib/programTargets';
 
 // A program's days as blocks of glass (native/src/lib/programDays.ts): what
 // each is made of, when it comes next, and where it all stands.

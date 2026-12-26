@@ -10,7 +10,6 @@ import {
 } from '@/stores/programSlice';
 import {
   createWorkoutSlice,
-  getWorkoutWriteSeq,
   initialWorkoutData,
   resetWorkoutSlice,
   type WorkoutSlice,
@@ -21,12 +20,10 @@ import {
   macroTargetSaves,
   nutritionProfileSaves,
   resetNutritionTargetsSlice,
-  type AdaptiveRefreshStatus,
   type NutritionTargetsSlice,
 } from '@/stores/nutritionTargetsSlice';
 
-export type { AdaptiveRefreshStatus };
-export { getWorkoutWriteSeq, macroTargetSaves, nutritionProfileSaves };
+export { macroTargetSaves, nutritionProfileSaves };
 
 // Which of the reads behind hydratedForUserId have succeeded, and for whom.
 export type HydrationPart = 'splits' | 'workout' | 'mode';

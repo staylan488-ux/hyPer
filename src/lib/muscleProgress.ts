@@ -36,7 +36,6 @@ export interface MuscleProgressRow {
   done: number;
   /** Planned this week; null with no plan. */
   planned: number | null;
-  main: boolean;
 }
 
 /**
@@ -57,7 +56,6 @@ export function muscleProgressRows(done: MuscleSets, planned: MuscleSets | null)
       label: muscleLabel(muscle),
       done: done.get(muscle) ?? 0,
       planned: planned ? planned.get(muscle) ?? 0 : null,
-      main: isMainMuscle(muscle),
     }))
     .sort((a, b) => (b.planned ?? 0) - (a.planned ?? 0) || b.done - a.done || order(a.muscle) - order(b.muscle) || a.label.localeCompare(b.label));
 }

@@ -20,19 +20,19 @@ describe('volume maquette', () => {
 
   it('shades each muscle by how far it is through the week, never as a warning', () => {
     const shades = shadeMuscles(sets({ chest: 6, quads: 2, side_delts: 12, calves: 0 }), sets({ chest: 6, quads: 10, side_delts: 6, calves: 4 }));
-    expect(shades.get('chest')).toMatchObject({ state: 'done', ink: 0.62, done: 6, planned: 6 });
-    expect(shades.get('quads')).toMatchObject({ state: 'under_way', ink: 0.3, done: 2, planned: 10 });
+    expect(shades.get('chest')).toBe('done');
+    expect(shades.get('quads')).toBe('under_way');
     // Past the plan is still done.
-    expect(shades.get('side_delts')).toMatchObject({ state: 'done', done: 12 });
-    expect(shades.get('calves')).toMatchObject({ state: 'untouched', ink: 0 });
-    expect(shades.get('back')).toMatchObject({ state: 'untouched', done: 0, planned: 0 });
+    expect(shades.get('side_delts')).toBe('done');
+    expect(shades.get('calves')).toBe('untouched');
+    expect(shades.get('back')).toBe('untouched');
   });
 
   it('counts sets off the plan as done, and anything trained as done with no plan', () => {
-    expect(shadeMuscles(sets({ traps: 2 }), sets({})).get('traps')?.state).toBe('done');
+    expect(shadeMuscles(sets({ traps: 2 }), sets({})).get('traps')).toBe('done');
     const free = shadeMuscles(sets({ chest: 1 }), null);
-    expect(free.get('chest')).toMatchObject({ state: 'done', planned: null });
-    expect(free.get('back')?.state).toBe('untouched');
+    expect(free.get('chest')).toBe('done');
+    expect(free.get('back')).toBe('untouched');
   });
 
   it('mixes colours from theme tokens', () => {

@@ -1,4 +1,4 @@
-import { addDays, differenceInCalendarDays, parseISO } from 'date-fns';
+import { differenceInCalendarDays, parseISO } from 'date-fns';
 
 import { localDateKey } from '@/lib/dates';
 import { isLocalDev } from '@/lib/env';
@@ -24,19 +24,6 @@ function normalizeBySize(value: number, size: number): number {
 
 function keyFor(userId: string, splitId: string): string {
   return `plan-schedule:${userId}:${splitId}`;
-}
-
-export function defaultStartDate(): string {
-  const now = new Date();
-  const start = now.getHours() >= 20 ? addDays(now, 1) : now;
-  return localDateKey(start);
-}
-
-export function defaultWeekdays(daysPerWeek: number): number[] {
-  if (daysPerWeek <= 3) return [1, 3, 5];
-  if (daysPerWeek === 4) return [1, 2, 4, 5];
-  if (daysPerWeek === 5) return [1, 2, 3, 5, 6];
-  return [1, 2, 3, 4, 5, 6];
 }
 
 /** The schedule editor's choices, before they become a saved schedule. */
@@ -85,20 +72,16 @@ export function orderTrainingWeekdays(weekdays: readonly number[], first?: numbe
   return start > 0 ? [...days.slice(start), ...days.slice(0, start)] : days;
 }
 
-export function buildFixedWeekdays(anchorDay: number, daysPerWeek: number): number[] {
-  const offsetsByFrequency: Record<number, number[]> = {
-    2: [0, 3],
-    3: [0, 2, 4],
-    4: [0, 1, 3, 4],
-    5: [0, 1, 2, 4, 5],
-    6: [0, 1, 2, 3, 4, 5],
-    7: [0, 1, 2, 3, 4, 5, 6],
+export function buildFixedWeekdays(daysPerWeek: number): number[] {
+  const weekdays: Record<number, number[]> = {
+    2: [1, 4],
+    3: [1, 3, 5],
+    4: [1, 2, 4, 5],
+    5: [1, 2, 3, 5, 6],
+    6: [1, 2, 3, 4, 5, 6],
+    7: [1, 2, 3, 4, 5, 6, 0],
   };
-
-  const normalizedAnchor = normalizeBySize(anchorDay, 7);
-  const offsets = offsetsByFrequency[Math.max(2, Math.min(7, daysPerWeek))] || offsetsByFrequency[4];
-
-  return offsets.map((offset) => (normalizedAnchor + offset) % 7);
+  return weekdays[Math.max(2, Math.min(7, daysPerWeek))] ?? weekdays[4];
 }
 
 function normalizeWeekdayOrder(weekdays: number[]): number[] {
@@ -289,17 +272,13 @@ async function writeToDB(userId: string, schedule: PlanSchedule, observed?: Plan
 
 // ── Public API ──
 
-/**
- * Load plan schedule: instant from localStorage, then background-sync from DB.
- * Returns the cached value immediately; if DB has newer data, calls onRemoteUpdate.
- */
+/** Reads only the schedule saved on this phone. */
 export function loadPlanSchedule(userId: string, splitId: string): PlanSchedule | null {
   return loadLocalCache(userId, splitId);
 }
 
 /**
  * Async load that checks DB when localStorage misses.
- * Use this on page mount for cross-device persistence.
  */
 export async function loadPlanScheduleAsync(userId: string, splitId: string): Promise<PlanSchedule | null> {
   const cached = loadLocalCache(userId, splitId);
@@ -496,7 +475,6 @@ function countBefore(sortedDates: readonly string[], dateKey: string): number {
 export function createScheduleResolver(
   splitDays: SplitDay[],
   schedule: PlanSchedule,
-  completedWorkoutsSinceStart: number,
   history: ScheduleWorkout[] = [],
   adaptiveEnabled = true,
 ): (date: Date) => SplitDay | null {
@@ -537,7 +515,6 @@ export function createScheduleResolver(
     legacyDates.sort();
     const relevantDates = relevant.map((entry) => entry.date);
     const usesUnboundedLegacyCount = schedule.flexAnchorIndex === undefined && !schedule.updatedAt;
-    const hasHistory = history.length > 0;
 
     return (date: Date): SplitDay | null => {
       const dateKey = localDateKey(date);
@@ -555,7 +532,7 @@ export function createScheduleResolver(
 
       // Existing flex saves compensated anchorDay by the completed-session count.
       // Preserve that representation until the user explicitly edits the schedule.
-      const legacyCount = hasHistory ? countBefore(legacyDates, dateKey) : completedWorkoutsSinceStart;
+      const legacyCount = countBefore(legacyDates, dateKey);
       // With adaptation off, each completion advances the saved order by one;
       // the identity of a manually chosen day does not move the sequence.
       const completedOffset = adaptiveEnabled || usesUnboundedLegacyCount
@@ -629,11 +606,10 @@ export function plannedDayForDate(
   date: Date,
   splitDays: SplitDay[],
   schedule: PlanSchedule,
-  completedWorkoutsSinceStart: number,
   history: ScheduleWorkout[] = [],
   adaptiveEnabled = true,
 ): SplitDay | null {
-  return createScheduleResolver(splitDays, schedule, completedWorkoutsSinceStart, history, adaptiveEnabled)(date);
+  return createScheduleResolver(splitDays, schedule, history, adaptiveEnabled)(date);
 }
 
 /** Read all matching completions, including anchors before the visible week. */

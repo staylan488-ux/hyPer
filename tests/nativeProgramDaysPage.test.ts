@@ -418,7 +418,7 @@ describe('inline editing across transitions', () => {
     await later(2000);
     expect(backend.rpc).not.toHaveBeenCalled();
     expect(store().draft?.days[2].id).toBe(day.id);
-    await act(async () => store().addExercise(day.id, row(day.id, 'Fly', 0).exercise));
+    await act(async () => store().addExercises(day.id, [row(day.id, 'Fly', 0).exercise]));
     await act(async () => focus());
     await later(700);
     expect(savedDays()[2].exercises[0].exercise_id).toBe('Fly');

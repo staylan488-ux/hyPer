@@ -12,8 +12,6 @@ export interface SubstitutionPlan {
   items: FlexiblePlanItem[];
   /** Set numbers for the replacement's new sets, one per unfinished set moved. */
   setNumbers: number[];
-  /** The replacement is the planned movement, so the slot is no longer a swap. */
-  switchingBack: boolean;
 }
 
 /** Reads a stored swap marker, or null when it is missing or malformed. */
@@ -136,6 +134,5 @@ export function planExerciseSubstitution({
   return {
     items: nextItems.map((item, order) => ({ ...item, order })),
     setNumbers,
-    switchingBack,
   };
 }

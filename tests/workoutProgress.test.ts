@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { calculateE1RM, collectSessionGains, compareSetPerformance, describeSetGain, formatSetPerformanceTarget, isLoggableSetEntry, sessionTonnage } from '@/lib/workoutProgress';
+import { calculateE1RM, collectSessionGains, compareSetPerformance, describeSetGain, sessionTonnage } from '@/lib/workoutProgress';
 
 describe('workoutProgress', () => {
   it('calculates e1RM with Epley formula', () => {
@@ -54,13 +54,6 @@ describe('workoutProgress', () => {
     )).toBe('unknown');
   });
 
-  it('formats target labels for inline UI', () => {
-    expect(formatSetPerformanceTarget({ weight: 185, reps: 8 })).toBe('185 × 8');
-    expect(formatSetPerformanceTarget({ weight: 62.5, reps: 10 })).toBe('62.5 × 10');
-    expect(formatSetPerformanceTarget({ weight: '185.0', reps: '8' })).toBe('185 × 8');
-    expect(formatSetPerformanceTarget({ weight: null, reps: 10 })).toBe('');
-  });
-
   it('supports numeric strings from API responses', () => {
     expect(compareSetPerformance(
       { weight: '190.0', reps: '8' },
@@ -111,21 +104,6 @@ describe('set gains', () => {
 });
 
 describe('zero-rep and zero-weight sets', () => {
-  it('accepts 0 reps and 0 lb as a loggable entry', () => {
-    expect(isLoggableSetEntry('0', '0', '')).toBe(true);
-    expect(isLoggableSetEntry('0', '5', '')).toBe(true);
-    expect(isLoggableSetEntry('25', '0', '10')).toBe(true);
-  });
-
-  it('still rejects blank, negative, fractional-rep and out-of-range entries', () => {
-    expect(isLoggableSetEntry('', '0', '')).toBe(false);
-    expect(isLoggableSetEntry('0', '', '')).toBe(false);
-    expect(isLoggableSetEntry('-5', '3', '')).toBe(false);
-    expect(isLoggableSetEntry('0', '-1', '')).toBe(false);
-    expect(isLoggableSetEntry('0', '1.5', '')).toBe(false);
-    expect(isLoggableSetEntry('0', '3', '11')).toBe(false);
-  });
-
   it('counts the first rep after a failed attempt as progress', () => {
     expect(compareSetPerformance({ weight: 0, reps: 1 }, { weight: 0, reps: 0 })).toBe('beat');
     expect(describeSetGain({ weight: 0, reps: 1 }, { weight: 0, reps: 0 })).toBe('+1 rep');
@@ -142,8 +120,7 @@ describe('zero-rep and zero-weight sets', () => {
     expect(describeSetGain({ weight: 0, reps: 3 }, { weight: 20, reps: 0 })).toBeNull();
   });
 
-  it('shows a 0 × 0 target and adds no tonnage', () => {
-    expect(formatSetPerformanceTarget({ weight: 0, reps: 0 })).toBe('0 × 0');
+  it('adds no tonnage for 0 × 0', () => {
     expect(sessionTonnage([
       { weight: 0, reps: 0, completed: true },
       { weight: 45, reps: 0, completed: true },

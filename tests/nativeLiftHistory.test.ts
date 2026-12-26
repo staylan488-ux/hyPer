@@ -36,13 +36,12 @@ type History = {
   loadHistoryBests: (workouts: historyMonth.HistoryWorkout[]) => Promise<void>;
   editPastWorkout: (id: string, change: () => Promise<void>) => Promise<boolean>;
 };
-type Read = { loading: boolean; failed: boolean; refreshing: boolean; refresh: () => Promise<void> };
+type Read = { failed: boolean; refreshing: boolean; refresh: () => Promise<void> };
 type Records = {
   useLiftsSummary: (on?: boolean) => Read & { lifts: movement.LiftSummary[]; loaded: boolean };
-  useMovementHistory: (id: string) => Read & { history: movement.MovementHistory | null };
+  useMovementHistory: (id: string) => Read & { loading: boolean; history: movement.MovementHistory | null };
   useLiftsStore: StoreApi<{ loadedAccountKey: string | null; loadedRevision: number | null; rows: movement.AllMovementSetRow[] | null }>;
   resetLiftsSummary: () => void;
-  filterLifts: (lifts: readonly movement.LiftSummary[], query: string) => movement.LiftSummary[];
 };
 
 const auth = create<{ user: { id: string } | null }>(() => ({ user: { id: PREVIEW_USER_ID } }));
@@ -59,7 +58,7 @@ const readAll = vi.fn(movement.fetchAllMovementSets);
 const readOne = vi.fn(movement.fetchMovementSets);
 const records = loadNativeModule<Records>('lib/records.ts', {
   'expo-router': { useFocusEffect: (callback: () => void) => useEffect(callback, [callback]) },
-  zustand: { create }, '@/lib/accountScope': accountScope, '@/lib/exerciseSearch': exerciseSearch,
+  zustand: { create }, '@/lib/accountScope': accountScope,
   '@/lib/movementHistory': { ...movement, fetchAllMovementSets: readAll, fetchMovementSets: readOne },
   '@/stores/appStore': { useAppStore }, '@/stores/authStore': { useAuthStore: auth },
   './accountData': accountData, './history': history,
@@ -133,7 +132,7 @@ describe('search in Lifts', () => {
       { ...bench, name: 'Romanian Deadlift', muscleGroup: 'hamstrings' as const, muscleGroupSecondary: null, equipment: 'barbell' },
       { ...bench, name: 'Press', muscleGroup: null, muscleGroupSecondary: null, equipment: 'machine' },
     ];
-    const find = (text: string) => records.filterLifts(lifts, text);
+    const find = (text: string) => exerciseSearch.searchExercises(lifts, text);
     expect(find('  ')).toBe(lifts);
     expect(find('db')).toEqual(lifts.slice(0, 2));
     expect(find('incline db')).toEqual([bench]);
@@ -152,10 +151,10 @@ describe('the compiled lift views', () => {
     readAll.mockResolvedValueOnce(null);
     readOne.mockRejectedValueOnce(new Error('offline'));
     await mount();
-    expect(browser).toMatchObject({ loaded: false, loading: false, failed: true, lifts: [] });
+    expect(browser).toMatchObject({ loaded: false, failed: true, lifts: [] });
     expect(page).toMatchObject({ history: null, loading: false, failed: true });
     await act(async () => { await Promise.all([browser.refresh(), page.refresh()]); });
-    expect(browser).toMatchObject({ loaded: true, loading: false, failed: false });
+    expect(browser).toMatchObject({ loaded: true, failed: false });
     expect(browser.lifts).toHaveLength(2);
     expect(page.history?.sessions).toHaveLength(2);
   });
@@ -307,7 +306,7 @@ describe('the compiled lift views', () => {
     now.mockReturnValue(start + 9 * 60_000);
     await back();
     expect(readAll).toHaveBeenCalledTimes(1);
-    expect(browser).toMatchObject({ loaded: true, loading: false, refreshing: false });
+    expect(browser).toMatchObject({ loaded: true, refreshing: false });
     expect(browser.lifts).toEqual(shown);
 
     // Any set written on this phone, in the live workout too.
@@ -338,10 +337,10 @@ describe('the compiled lift views', () => {
     readAll.mockReturnValueOnce(pending.promise);
     let refreshing!: Promise<void>;
     await act(async () => { refreshing = browser.refresh(); });
-    expect(browser).toMatchObject({ loading: false, refreshing: true, failed: false, loaded: true });
+    expect(browser).toMatchObject({ refreshing: true, failed: false, loaded: true });
     expect(browser.lifts).toBe(shown);
     await act(async () => { pending.resolve(null); await refreshing; });
-    expect(browser).toMatchObject({ loading: false, refreshing: false, failed: true, loaded: true });
+    expect(browser).toMatchObject({ refreshing: false, failed: true, loaded: true });
     expect(browser.lifts).toBe(shown);
     await act(async () => { await browser.refresh(); });
     expect(readAll).toHaveBeenLastCalledWith({ userId: PREVIEW_USER_ID, force: true });
@@ -371,7 +370,7 @@ describe('the compiled lift views', () => {
       records.resetLiftsSummary();
     });
     expect(records.useLiftsStore.getState()).toMatchObject({ rows: null, loadedRevision: null, loadedAccountKey: null });
-    expect(browser).toMatchObject({ loaded: false, loading: false, lifts: [] });
+    expect(browser).toMatchObject({ loaded: false, lifts: [] });
     expect(page.history).toBeNull();
   });
 
@@ -393,7 +392,7 @@ describe('the compiled lift views', () => {
     const pending = deferred<movement.AllMovementSetRow[]>();
     readAll.mockReturnValueOnce(pending.promise);
     await mount();
-    expect(browser.loading).toBe(true);
+    expect(browser).toMatchObject({ loaded: false, failed: false });
     await act(async () => { records.resetLiftsSummary(); pending.resolve([]); });
     expect(records.useLiftsStore.getState().rows).toBeNull();
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { exerciseCategory, exerciseSearchScore, offeredInPicker, searchExercises } from '@/lib/exerciseSearch';
+import { exerciseCategory, offeredInPicker, searchExercises } from '@/lib/exerciseSearch';
 import type { Exercise, MuscleGroup } from '@/types';
 
 function exercise(name: string, muscle: MuscleGroup = 'chest', equipment: string | null = null): Exercise {
@@ -109,30 +109,18 @@ describe('searchExercises', () => {
     expect(searchExercises(rows, 'cable row').map((entry) => entry.name)).toEqual(['Cable Row B', 'Cable Row A']);
   });
 
+  it('ranks an exact name ahead of a prefix, then a match inside the name', () => {
+    const exact = exercise('Chest Press');
+    const prefix = exercise('Chest Press Machine');
+    const inside = exercise('Machine Chest Press');
+    expect(searchExercises([inside, prefix, exact], 'chest press')).toEqual([exact, prefix, inside]);
+  });
+
   it('reads each row object for itself, not by id', () => {
     const cable = { ...exercise('Row', 'back', 'cable'), id: 'row' };
     const bare = { ...exercise('Row', 'back', null), id: 'row' };
     expect(searchExercises([cable, bare], 'cable')).toEqual([cable]);
     expect(searchExercises([bare, cable], 'cable')).toEqual([cable]);
-  });
-});
-
-describe('exerciseSearchScore', () => {
-  it.each([
-    ['Machine Chest Press', 'chest', 'machine', 'chest press', 11],
-    ['Incline Dumbbell Bench Press', 'chest', 'dumbbells', 'chest press', 4],
-    ['Incline Dumbbell Bench Press', 'chest', 'dumbbells', 'Incline Dumbbell Bench-Press', 32],
-    ['Incline Dumbbell Bench Press', 'chest', 'dumbbells', 'Incline', 13],
-    ['Tricep Pushdown', 'triceps', 'cable', 'pushd', 8],
-    ['Overhead Dumbbell Press', 'shoulders', 'dumbbells', 'ohp', 1],
-    ['Pull-Up', 'back', 'bodyweight', 'pull ups', 6],
-    ['Pull-Up', 'back', 'bodyweight', 'squat', 0],
-    ['Pull-Up', 'back', 'bodyweight', '  ', 1],
-  ] as const)('%s (%s, %s) scores %j as %i', (name, muscle, equipment, query, expected) => {
-    const row = exercise(name, muscle, equipment);
-    expect(exerciseSearchScore(row, query)).toBe(expected);
-    // Again, from the kept fields.
-    expect(exerciseSearchScore(row, query)).toBe(expected);
   });
 });
 
