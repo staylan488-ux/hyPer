@@ -10,7 +10,7 @@
  */
 import { normalizeExerciseName } from '@/lib/customExercises';
 import { DESIGNER_MOVEMENTS } from '@/lib/designerMovements';
-import { MAIN_MUSCLES, VOLUME_BAND_EDGES, addMovementSets, formatSetCount, isMainMuscle, volumeMuscle, type MuscleSets } from '@/lib/muscleVolume';
+import { MAIN_MUSCLES, VOLUME_BAND_EDGES, addMovementSets, formatSetCount, isMainMuscle, muscleRegion, volumeMuscle, type MuscleSets } from '@/lib/muscleVolume';
 import { PROGRAM_BLUEPRINTS, type BlueprintRow, type ProgramBlueprint, type RepRange } from '@/lib/programBlueprints';
 import type { MuscleGroup, SplitTemplate } from '@/types';
 
@@ -101,12 +101,9 @@ export const MOVEMENT_SETS = { min: 2, usual: 3, max: 4 } as const;
  */
 export const SESSION_MUSCLE_SETS = 10;
 
-/** The half of the body the Lower emphasis favours. Abs belong to neither half. */
-export const LOWER_BODY: ReadonlySet<string> = new Set(['quads', 'hamstrings', 'glutes', 'calves', 'adductors', 'abductors', 'tibialis', 'hip_flexors']);
-
 function emphasisFactor(muscle: string, focus: ProgramFocus): number {
   if (focus === 'no_focus' || muscle === 'core') return 1;
-  const favoured = (focus === 'lower_focus') === LOWER_BODY.has(muscle);
+  const favoured = (focus === 'lower_focus') === (muscleRegion(muscle) === 'lower');
   return favoured ? EMPHASIS.favoured : EMPHASIS.other;
 }
 
@@ -400,8 +397,8 @@ export function describeProgram(days: SplitTemplate['days'], answers: Pick<Progr
   const least = Math.min(...trained);
   const often = least === Math.max(...trained) ? TIMES[least] : `at least ${TIMES[least]}`;
 
-  const upper = MAIN_MUSCLES.filter((muscle) => !LOWER_BODY.has(muscle)).map(count);
-  const lower = MAIN_MUSCLES.filter((muscle) => LOWER_BODY.has(muscle)).map(count);
+  const upper = MAIN_MUSCLES.filter((muscle) => muscleRegion(muscle) === 'upper').map(count);
+  const lower = MAIN_MUSCLES.filter((muscle) => muscleRegion(muscle) === 'lower').map(count);
   const mean = (counts: number[]) => formatSetCount(Math.round(counts.reduce((sum, value) => sum + value, 0) / counts.length));
   const sets = answers.focus === 'upper_focus'
     ? ` a week. Upper body leads at about ${mean(upper)} sets for each muscle, and legs hold at about ${mean(lower)}.`

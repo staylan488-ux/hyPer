@@ -20,13 +20,11 @@ import {
   exerciseTotal,
   quickStartLine,
   renameTemplateWithConfirm,
-  setRepLabel,
   shownActiveProgram,
-  templateItemLabel,
   visibleTemplateItems,
 } from '@/lib/programSummary';
-import { DEFAULT_PROGRAM_ANSWERS, guidedTemplate, seedGuidedDraft, templateExerciseCount } from '@/lib/programQuestions';
-import { blockStartIndexes, dayLabel, daySummary, exerciseBlocks, newDraftDay, newDraftExercise, pickerTargetFor, type DraftSplit } from '@/lib/splitDraft';
+import { DEFAULT_PROGRAM_ANSWERS, guidedTemplate, seedGuidedDraft } from '@/lib/programQuestions';
+import { dayLabel, daySummary, exerciseBlocks, newDraftDay, newDraftExercise, pickerTargetFor, type DraftSplit } from '@/lib/splitDraft';
 import { blankSplitDraft } from '@/lib/splitDraftSeed';
 import { useSplitEditStore } from '@/stores/splitEditStore';
 import type { Exercise, Split } from '@/types';
@@ -61,12 +59,7 @@ describe('program summary', () => {
     expect(shownActiveProgram([split('a', false, [])], 'split')).toBeNull();
   });
 
-  it('labels sets and reps with the stored set range', () => {
-    expect(setRepLabel({ notes: null, target_sets: 3, target_reps_min: 8, target_reps_max: 12 })).toBe('3×8–12');
-    expect(setRepLabel({ notes: 'Pause\n[set-range]{"min":2,"max":4}', target_sets: 3, target_reps_min: 6, target_reps_max: 8 })).toBe('2–4×6–8');
-  });
-
-  it('shows a quick start without hidden movements, with a dash for missing numbers', () => {
+  it('shows a quick start without hidden movements', () => {
     const items = [
       { exercise_id: 'x', order: 0, target_sets: 3, target_reps_min: 8, target_reps_max: 10 },
       { exercise_id: 'y', order: 1, hidden: true },
@@ -74,8 +67,6 @@ describe('program summary', () => {
     ];
     expect(visibleTemplateItems({ items }).map((item) => item.exercise_id)).toEqual(['x', 'z']);
     expect(quickStartLine({ items })).toBe('2 movements');
-    expect(templateItemLabel(items[0])).toBe('3×8–10');
-    expect(templateItemLabel(items[2])).toBe('—×—');
   });
 
   it('counts only complete pairs and visible sets in the quick start preview', () => {
@@ -152,7 +143,7 @@ describe('editor labels and the picker', () => {
     expect(dayLabel(d.days[1], 1)).toBe('Day 2');
     expect(daySummary(d.days[0])).toBe('Bench Press · Cable Row · Band Pull');
     expect(daySummary(d.days[1])).toBe('No exercises yet');
-    expect(blockStartIndexes(exerciseBlocks(d.days[0].exercises))).toEqual([0, 2]);
+    expect(exerciseBlocks(d.days[0].exercises).map((block) => block.length)).toEqual([2, 1]);
   });
 
   it('opens add on every muscle, swap on the source muscle, and leaves out the day', () => {
@@ -172,7 +163,7 @@ describe('new program chooser', () => {
   it('seeds the guided plan from the library and names what it left out', async () => {
     const template = guidedTemplate(DEFAULT_PROGRAM_ANSWERS);
     expect(template.days).toHaveLength(4);
-    expect(templateExerciseCount(template)).toBeGreaterThan(0);
+    expect(exerciseTotal(template)).toBeGreaterThan(0);
     const names = template.days.flatMap((day) => day.exercises.map((entry) => entry.name));
     // Every row of this library is filed under chest, so the row has no stand-in.
     const gone = 'Seated Cable Row';
@@ -195,7 +186,7 @@ describe('discarding an edit', () => {
     useSplitEditStore.getState().startNew(blankSplitDraft(2), { userId: 'u1' });
     const confirm = vi.fn(async () => false);
     await expect(discardSplitEdit(confirm)).resolves.toBe(false);
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard new program?', confirmLabel: 'Discard' }));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard new program?', confirmLabel: 'Discard', destructive: true }));
     expect(useSplitEditStore.getState().draft).not.toBeNull();
     await expect(discardSplitEdit(async () => true)).resolves.toBe(true);
     expect(useSplitEditStore.getState().draft).toBeNull();

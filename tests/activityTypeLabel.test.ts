@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { activityTypeLabel, customActivityTypeSuggestions } from '@/lib/activityMetrics';
+import { activityTypeLabel } from '@/lib/activityMetrics';
 import { resolveActivityTitle } from '@/lib/activitySessions';
 
 describe('activityTypeLabel', () => {
@@ -20,23 +20,6 @@ describe('activityTypeLabel', () => {
   it('ignores a stray custom name on a known type', () => {
     // the DB constraint forbids this pairing, but the UI must not mislabel it
     expect(activityTypeLabel({ activity_type: 'golf', custom_type: 'Yoga' })).toBe('Golf');
-  });
-});
-
-describe('customActivityTypeSuggestions', () => {
-  it('collects distinct custom names, ignoring known types and blanks', () => {
-    expect(customActivityTypeSuggestions([
-      { activity_type: 'other', custom_type: 'Yoga' },
-      { activity_type: 'other', custom_type: 'Surfing' },
-      { activity_type: 'other', custom_type: 'Yoga' },
-      { activity_type: 'other', custom_type: '  ' },
-      { activity_type: 'golf', custom_type: 'Ignored' },
-      { activity_type: 'run' },
-    ])).toEqual(['Yoga', 'Surfing']);
-  });
-
-  it('returns nothing when there are no custom activities', () => {
-    expect(customActivityTypeSuggestions([{ activity_type: 'run' }])).toEqual([]);
   });
 });
 

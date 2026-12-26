@@ -51,6 +51,14 @@ export function isMainMuscle(muscle: string): muscle is MainMuscle {
   return (MAIN_MUSCLES as readonly string[]).includes(muscle);
 }
 
+const LOWER_BODY = new Set(['quads', 'hamstrings', 'glutes', 'calves', 'adductors', 'abductors', 'tibialis', 'hip_flexors']);
+
+/** Abs belong to neither half of the body. */
+export function muscleRegion(muscle: string | null): 'upper' | 'lower' | 'any' {
+  if (!muscle || muscle === 'core') return 'any';
+  return LOWER_BODY.has(muscle) ? 'lower' : 'upper';
+}
+
 /** A readable name for any muscle value, including ones the app has no label for. */
 export function muscleLabel(muscle: string): string {
   const known = MUSCLE_GROUP_LABELS[muscle as MuscleGroup];
@@ -310,7 +318,7 @@ export function plannedWeekDays(input: Omit<WeekProgressInput, 'workoutMode' | '
   const history = [...input.scheduleWorkouts];
 
   if (input.schedule?.mode === 'fixed' && input.schedule.weekdays.length > 0) {
-    const plannedOn = createScheduleResolver(days, input.schedule, 0, history, input.adaptiveSchedulingEnabled);
+    const plannedOn = createScheduleResolver(days, input.schedule, history, input.adaptiveSchedulingEnabled);
     return Array.from({ length: 7 }, (_, offset) => plannedOn(addDays(weekStart, offset)))
       .filter((day): day is SplitDay => day !== null);
   }
@@ -334,7 +342,7 @@ export function plannedWeekDays(input: Omit<WeekProgressInput, 'workoutMode' | '
   if (last) {
     next = days.indexOf(last) + 1;
   } else if (input.schedule) {
-    const upcoming = plannedDayForDate(parseISO(input.dayKey), days, input.schedule, 0, history, input.adaptiveSchedulingEnabled);
+    const upcoming = plannedDayForDate(parseISO(input.dayKey), days, input.schedule, history, input.adaptiveSchedulingEnabled);
     next = upcoming ? days.indexOf(upcoming) : 0;
   } else {
     next = 0;

@@ -397,7 +397,6 @@ export function groupSegments(
     if (session.source !== 'whoop') {
       // the cluster's segments live inside a GPS/manual or legacy-imported
       // session: metrics-only enrichment, never reshape the host
-      claimedSessionIds.delete(session.id); // enrich() re-adds
       enrich(session, cluster, draft);
       continue;
     }

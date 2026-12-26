@@ -25,18 +25,6 @@ export function resolveActivityTitle(
   return activityTypeLabel(session) || 'Activity';
 }
 
-export function formatActivityDuration(durationSeconds?: number | null): string {
-  if (!durationSeconds || durationSeconds <= 0) return '-';
-
-  const totalMinutes = Math.max(1, Math.round(durationSeconds / 60));
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  if (hours === 0) return `${totalMinutes}m`;
-  if (minutes === 0) return `${hours}h`;
-  return `${hours}h ${minutes}m`;
-}
-
 export function formatActivityStartTime(startedAt?: string | null): string | null {
   const parsed = parseDate(startedAt);
   return parsed ? format(parsed, 'h:mm a') : null;

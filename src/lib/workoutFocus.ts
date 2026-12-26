@@ -1,4 +1,4 @@
-import type { WorkoutSet, Workout, SplitExercise, WorkoutDayPlan } from '@/types';
+import type { WorkoutSet } from '@/types';
 
 /** Resolve the next real row, respecting paired A/B rounds and display order. */
 export function nextWorkoutSet(
@@ -32,30 +32,4 @@ export function nextWorkoutSet(
     };
     return rank(a.exercise_id) - rank(b.exercise_id) || a.set_number - b.set_number;
   })[0];
-}
-
-/** Dashboard resume cue uses the same round-aware selection as the training screen. */
-export function getWorkoutResumeSet(
-  workout: Pick<Workout, 'id' | 'split_day_id' | 'sets'>,
-  splitDay?: { id: string; exercises: Array<Pick<SplitExercise, 'exercise_id' | 'exercise_order' | 'superset_group_id'>> } | null,
-  dayPlan?: Pick<WorkoutDayPlan, 'workout_id' | 'items'> | null,
-): WorkoutSet | undefined {
-  // The session plan holds this workout's swaps and order, like the Train screen.
-  const movements = dayPlan?.workout_id === workout.id
-    ? dayPlan.items.filter((item) => !item.hidden).map((item) => ({ id: item.exercise_id, order: item.order, group: item.superset_group_id }))
-    : splitDay?.id === workout.split_day_id
-      ? splitDay.exercises.map((exercise) => ({ id: exercise.exercise_id, order: exercise.exercise_order, group: exercise.superset_group_id }))
-      : [];
-  movements.sort((a, b) => a.order - b.order);
-  const groups = new Map<string, string[]>();
-  for (const movement of movements) {
-    if (movement.group) groups.set(movement.group, [...(groups.get(movement.group) ?? []), movement.id]);
-  }
-  const pairings = new Map<string, { role: 'A' | 'B'; partnerExerciseId: string }>();
-  for (const members of groups.values()) {
-    if (members.length !== 2) continue;
-    pairings.set(members[0], { role: 'A', partnerExerciseId: members[1] });
-    pairings.set(members[1], { role: 'B', partnerExerciseId: members[0] });
-  }
-  return nextWorkoutSet(workout.sets, movements.map((movement) => movement.id), undefined, undefined, pairings);
 }

@@ -7,7 +7,7 @@ import type { NutritionProfile } from '@/lib/nutritionProfile';
 import type { PlanSchedule } from '@/lib/planSchedule';
 import { NEXT_SESSION_DAYS, nextSessionLabel, type HeroState } from '@/lib/todayModel';
 import { todayKey } from '@/lib/todayRefresh';
-import { trainingWeekRange } from '@/lib/weeklyVolume';
+import { trainingWeekRange } from '@/lib/dates';
 import type { RecentLog } from '@/lib/recentFoods';
 import { canResumeWorkout } from '@/lib/workoutSessions';
 import type { FlexDayTemplate, MacroTarget, MuscleVolume, NutritionGroup, Split, WorkoutMode } from '@/types';
@@ -41,9 +41,6 @@ export const VOLUME_WEEK_MARGIN_MS = 60_000;
 
 export type Stamp = { v: number; part: Part; userId: string; backend: string; build: string; savedAt: number };
 export type Envelope<T = unknown> = { stamp: Stamp; body: T };
-export type ProgramBody = { splits: Split[]; workoutMode: WorkoutMode };
-export type TemplatesBody = { templates: FlexDayTemplate[] };
-export type VolumeBody = { weekStart: string; weeklyVolume: MuscleVolume[] };
 export type TargetBody = { value: MacroTarget | null };
 export type ProfileBody = { value: NutritionProfile | null };
 export type TodayBody = { dayKey: string; totals: MacroTotals };
@@ -142,7 +139,7 @@ function templatesOf(body: unknown, userId: string): FlexDayTemplate[] | null {
 }
 
 function volumeOf(body: unknown, now: Date): LaunchRestore['volume'] {
-  if (!isObject(body) || body.weekStart !== trainingWeekRange(now).weekStart) return null;
+  if (!isObject(body) || body.weekStart !== trainingWeekRange(now).start) return null;
   // Whose it is, the stamp says: the counts carry no account of their own.
   const shaped = Array.isArray(body.weeklyVolume) && body.weeklyVolume.every((entry) => (
     isObject(entry) && typeof entry.muscle_group === 'string' && typeof entry.weekly_sets === 'number'
@@ -308,7 +305,7 @@ export function seedForDay(seed: TodaySeed, dayKey: string, activeSplit: Split |
   const day = parseISO(dayKey);
   const later = differenceInCalendarDays(day, parseISO(seed.dayKey));
   if (!(later > 0)) return null;
-  const sameWeek = trainingWeekRange(day).weekStart === trainingWeekRange(parseISO(seed.dayKey)).weekStart;
+  const sameWeek = trainingWeekRange(day).start === trainingWeekRange(parseISO(seed.dayKey)).start;
   const on = (hero: SeedHero, next: string | null = null): TodaySeed => ({
     ...seed, dayKey, hero, next, weekDone: sameWeek ? seed.weekDone : 0, ahead: seed.ahead?.slice(later) ?? null,
   });
@@ -347,8 +344,8 @@ export function serializeEnvelope(stamp: Stamp, body: unknown, limit: number): {
 
 /** This training week, unless a week began so recently that a read now landing may have counted the last one. */
 export function stableWeek(now: Date): string | null {
-  const { weekStart } = trainingWeekRange(now);
-  return trainingWeekRange(new Date(now.getTime() - VOLUME_WEEK_MARGIN_MS)).weekStart === weekStart ? weekStart : null;
+  const { start: weekStart } = trainingWeekRange(now);
+  return trainingWeekRange(new Date(now.getTime() - VOLUME_WEEK_MARGIN_MS)).start === weekStart ? weekStart : null;
 }
 
 export const todayTotalsOf = (logs: readonly FoodLog[], key: string) => sumMacros(logs.filter((log) => log.date === key));

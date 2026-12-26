@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nextPlannedSession, todayHero, weekSessionTarget, type TodayHeroInput } from '@/lib/todayModel';
+import { nextPlannedDay, todayHero, weekSessionTarget, type TodayHeroInput } from '@/lib/todayModel';
 import type { PlanSchedule } from '@/lib/planSchedule';
 import type { Split, Workout } from '@/types';
 
@@ -16,7 +16,6 @@ function input(overrides: Partial<TodayHeroInput> = {}): TodayHeroInput {
   return {
     heroLoading: false,
     currentWorkout: null,
-    currentWorkoutDayPlan: null,
     todayDone: null,
     workoutMode: 'split',
     activeSplit: split,
@@ -26,7 +25,6 @@ function input(overrides: Partial<TodayHeroInput> = {}): TodayHeroInput {
     scheduleWorkouts: [],
     scheduleError: false,
     retrySchedule: () => {},
-    refreshedAt: Date.parse('2026-10-26T09:00:00Z'),
     dayKey: '2026-10-26',
     adaptiveSchedulingEnabled: false,
     ...overrides,
@@ -41,8 +39,8 @@ describe('Today hero', () => {
   it('rests between scheduled days and names the next session', () => {
     expect(todayHero(input({ dayKey: '2026-10-27' }))).toEqual({ kind: 'rest' });
     const rest = { activeSplit: split, schedule, scheduleWorkouts: [], adaptiveSchedulingEnabled: false };
-    expect(nextPlannedSession({ ...rest, dayKey: '2026-10-27' })).toBe('Thu · Lower');
-    expect(nextPlannedSession({ ...rest, dayKey: '2026-10-28' })).toBe('Tomorrow · Lower');
+    expect(nextPlannedDay({ ...rest, dayKey: '2026-10-27' })?.label).toBe('Thu · Lower');
+    expect(nextPlannedDay({ ...rest, dayKey: '2026-10-28' })?.label).toBe('Tomorrow · Lower');
   });
 
   it('resumes a session in progress before anything else', () => {
@@ -57,7 +55,7 @@ describe('Today hero', () => {
       ],
     } as unknown as Workout;
     const hero = todayHero(input({ currentWorkout: workout, todayDone: undefined }));
-    expect(hero).toMatchObject({ kind: 'resume', dayName: 'Upper', completedSets: 1, totalSets: 2, nextSet: 2 });
+    expect(hero).toMatchObject({ kind: 'resume', dayName: 'Upper' });
 
     // Another program was set active during the session.
     const other = { ...split, id: 'split-2', days: [] } as unknown as Split;

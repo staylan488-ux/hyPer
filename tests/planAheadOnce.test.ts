@@ -78,7 +78,7 @@ describe('one read of the past workouts per plan', () => {
 
 describe('the schedule in any time zone', () => {
   const names = (from: Date, count: number, schedule: PlanSchedule, history: ScheduleWorkout[]) => {
-    const plannedOn = createScheduleResolver(days, schedule, 0, history);
+    const plannedOn = createScheduleResolver(days, schedule, history);
     return Array.from({ length: count }, (_, offset) => plannedOn(addDays(from, offset))?.day_name ?? 'Rest');
   };
 

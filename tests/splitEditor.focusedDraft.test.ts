@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cancelSplitEdit, saveSplitEdit } from '@/lib/splitEditActions';
+import { saveSplitEdit } from '@/lib/splitEditActions';
 import { discardSplitEdit } from '@/lib/discardSplitEdit';
 
 const editor = vi.hoisted(() => ({
@@ -63,18 +63,7 @@ describe('program editor with a focused numeric draft', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('commits before Cancel checks dirtiness and keeps the edit when discard is declined', async () => {
-    const values = typeMaxSets();
-    const onClose = vi.fn();
-    await cancelSplitEdit(onClose, editor.confirm);
-    expect(values.target_sets_max).toBe(5);
-    expect(editor.confirm).toHaveBeenCalledOnce();
-    expect(editor.confirm.mock.calls[0]).toMatchObject([{ confirmLabel: 'Discard', destructive: true }]);
-    expect(editor.state.discardEdit).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it('uses the same focused-draft check for sheet close, including confirmed discard', async () => {
+  it('commits the focused draft before asking whether to discard it', async () => {
     typeMaxSets();
     expect(await discardSplitEdit(editor.confirm)).toBe(false);
     expect(editor.state.discardEdit).not.toHaveBeenCalled();

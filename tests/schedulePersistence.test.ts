@@ -161,7 +161,7 @@ describe('schedule persistence and completion loading', () => {
     const history = await loadScheduleWorkouts('user', splitDays, restored!);
     expect(history.map((row) => row.id)).toEqual(['manual']);
     const labels = Array.from({ length: 21 }, (_, index) => (
-      plannedDayForDate(new Date(2026, 8, index + 1), splitDays, restored!, 0, history)?.day_name ?? 'Rest'
+      plannedDayForDate(new Date(2026, 8, index + 1), splitDays, restored!, history)?.day_name ?? 'Rest'
     ));
     const week = ['Upper B', 'Lower B', 'Rest', 'Rest', 'Upper A', 'Lower A', 'Rest'];
     expect(labels).toEqual([...week, ...week, ...week]);
@@ -180,10 +180,10 @@ describe('schedule persistence and completion loading', () => {
     ];
     const history = await loadScheduleWorkouts('user', splitDays, legacy);
     expect(history.map((row) => row.id)).toEqual(['active-old', 'other-old', 'flex-old', 'other-new']);
-    expect(plannedDayForDate(new Date(2026, 8, 4), splitDays, legacy, 0, history)?.day_name).toBe('Upper B');
+    expect(plannedDayForDate(new Date(2026, 8, 4), splitDays, legacy, history)?.day_name).toBe('Upper B');
     database.state.tables.workouts.push(session('active-new', '2026-09-05', 'day-3'));
     const updatedHistory = await loadScheduleWorkouts('user', splitDays, legacy);
-    expect(plannedDayForDate(new Date(2026, 8, 6), splitDays, legacy, 0, updatedHistory)?.day_name).toBe('Upper A');
+    expect(plannedDayForDate(new Date(2026, 8, 6), splitDays, legacy, updatedHistory)?.day_name).toBe('Upper A');
   });
 
   it('rejects read failures instead of returning an empty or partial completion history', async () => {
@@ -210,7 +210,7 @@ describe('schedule persistence and completion loading', () => {
       { table: 'workouts', from: 0, to: 999 },
       { table: 'workouts', from: 1000, to: 1999 },
     ]);
-    expect(plannedDayForDate(new Date(2026, 8, 2), splitDays, schedule, 0, history)?.day_name).toBe('Lower B');
+    expect(plannedDayForDate(new Date(2026, 8, 2), splitDays, schedule, history)?.day_name).toBe('Lower B');
   });
 
   it('round-trips explicit flex index eight remotely within the existing database constraints', async () => {
@@ -227,7 +227,7 @@ describe('schedule persistence and completion loading', () => {
     const restored = await loadPlanScheduleAsync('user', 'split');
     expect(restored?.flexAnchorIndex).toBe(8);
     expect(loadPlanSchedule('user', 'split')?.flexAnchorIndex).toBe(8);
-    expect(plannedDayForDate(new Date(2026, 8, 1), days, restored!, 0, [])?.day_name).toBe('Day 9');
+    expect(plannedDayForDate(new Date(2026, 8, 1), days, restored!, [])?.day_name).toBe('Day 9');
     database.state.tables.workouts = [
       session('other-program', '2026-09-01', 'another-program'),
       session('flexible', '2026-09-01', null),
@@ -235,7 +235,7 @@ describe('schedule persistence and completion loading', () => {
     ];
     const history = await loadScheduleWorkouts('user', days, restored!);
     expect(history.map((row) => row.id)).toEqual(['completed-last']);
-    expect(plannedDayForDate(new Date(2026, 8, 3), days, restored!, 0, history)?.day_name).toBe('Day 1');
+    expect(plannedDayForDate(new Date(2026, 8, 3), days, restored!, history)?.day_name).toBe('Day 1');
   });
 });
 

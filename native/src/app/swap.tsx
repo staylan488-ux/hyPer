@@ -157,7 +157,6 @@ function LineupPick({ dayId, exerciseId }: { dayId: string; exerciseId?: string 
       replacing={source}
       exclude={exclude}
       extras={created}
-      allowCustom
       busyId={busy}
       onPick={(exercise) => void choose(exercise)}
     />
@@ -287,7 +286,6 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
       lead={lead}
       exclude={swapping?.exclude ?? inWorkout}
       extras={created}
-      allowCustom
       busyId={swapping?.id ?? null}
       onPick={(exercise) => void choose(exercise)}
       accessory={
@@ -377,7 +375,6 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
       exclude={exclude}
       extras={extras}
       selected={mode === 'add' ? selected : undefined}
-      allowCustom
       onPick={pick}
       action={
         mode === 'add' && picked.length > 0

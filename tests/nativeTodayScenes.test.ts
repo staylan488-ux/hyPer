@@ -174,7 +174,8 @@ describe('the week’s shelf', () => {
       .mockReturnValueOnce(new Promise(() => {}));
     const { useWeekBlocks } = loadNativeModule<{ useWeekBlocks: (days: string[]) => object[] }>('lib/weekBlocks.ts', {
       zustand: { create },
-      '@/lib/weekSessions': { readWeekWorkouts: read, trainingWeekRange: () => ({ from: '2026-11-02' }) },
+      '@/lib/weekSessions': { readWeekWorkouts: read },
+      '@/lib/dates': { trainingWeekRange: () => ({ start: '2026-11-02' }) },
       '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'u' } })) },
       './accountData': { useAccountDay: create(() => ({ dayKey: '2026-11-04', refreshedAt: 1 })), useWorkoutsRevision: () => 0 },
       './pourModel': pourModel,

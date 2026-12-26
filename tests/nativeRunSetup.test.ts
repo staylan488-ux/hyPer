@@ -25,7 +25,6 @@ const tracker = {
   nowMs: 0,
   gpsError: null,
   resumable: false,
-  paused: false,
   resting: false,
   start: vi.fn(),
   resume: vi.fn(),

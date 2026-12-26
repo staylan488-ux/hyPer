@@ -111,33 +111,24 @@ export type LiftLine = {
  * latest session (never an older weighted session paired with today's date).
  */
 export function liftLine(
-  lift: Pick<LiftSummary, 'trend' | 'mode' | 'trainedToday' | 'sessionCount' | 'lastDay'> &
-    Partial<Pick<LiftSummary, 'latestTopLoad' | 'latestEstMax' | 'latestTopReps'>>,
+  lift: Pick<LiftSummary, 'trainedToday' | 'sessionCount' | 'lastDay' | 'latestTopLoad' | 'latestEstMax' | 'latestTopReps'>,
   todayKey: string,
 ): LiftLine {
   const often = lift.sessionCount === 1 ? 'First session' : `${lift.sessionCount} sessions`;
   const when = lift.trainedToday ? often : shortDay(lift.lastDay, todayKey);
-  if ('latestTopLoad' in lift || 'latestTopReps' in lift) {
-    if (lift.latestTopLoad && lift.latestEstMax != null) {
-      const figure = {
-        figure: lift.latestTopLoad.reps === 1 ? formatLoad(lift.latestTopLoad.weight) : formatWhole(lift.latestEstMax),
-        unit: 'lb',
-        what: 'Est. max',
-      };
-      return { figure, detail: [formatSet(lift.latestTopLoad.weight, lift.latestTopLoad.reps), when].join(' · ') };
-    }
-    if (lift.latestTopReps) {
-      const reps = lift.latestTopReps.reps;
-      return { figure: { figure: String(reps), unit: reps === 1 ? 'rep' : 'reps', what: 'Most reps' }, detail: when };
-    }
-    return { figure: null, detail: when };
+  if (lift.latestTopLoad && lift.latestEstMax != null) {
+    const figure = {
+      figure: lift.latestTopLoad.reps === 1 ? formatLoad(lift.latestTopLoad.weight) : formatWhole(lift.latestEstMax),
+      unit: 'lb',
+      what: 'Est. max',
+    };
+    return { figure, detail: [formatSet(lift.latestTopLoad.weight, lift.latestTopLoad.reps), when].join(' · ') };
   }
-  const latest = lift.trend[lift.trend.length - 1];
-  const set = latest && lift.mode === 'load' ? formatSet(latest.set.weight, latest.set.reps) : null;
-  return {
-    figure: latestFigure(lift),
-    detail: [set, when].filter(Boolean).join(' · '),
-  };
+  if (lift.latestTopReps) {
+    const reps = lift.latestTopReps.reps;
+    return { figure: { figure: String(reps), unit: reps === 1 ? 'rep' : 'reps', what: 'Most reps' }, detail: when };
+  }
+  return { figure: null, detail: when };
 }
 
 /** What a lift's glass says over it, at rest and while a session is read. */

@@ -91,12 +91,12 @@ describe('WHOOP foreground sync throttling', () => {
 describe('useWhoopForegroundSync early-access gating', () => {
   const root = testPage();
 
-  function Probe({ userId, enabled }: { userId?: string; enabled?: boolean }) {
-    useWhoopForegroundSync(userId, enabled);
+  function Probe({ userId }: { userId?: string }) {
+    useWhoopForegroundSync(userId);
     return null;
   }
 
-  const render = async (props: { userId?: string; enabled?: boolean }) => {
+  const render = async (props: { userId?: string }) => {
     await act(async () => { root.render(createElement(Probe, props)); });
   };
 
@@ -143,17 +143,7 @@ describe('useWhoopForegroundSync early-access gating', () => {
     expect(mocks.fetchWhoopConnection).toHaveBeenCalledTimes(1);
     await act(async () => { mocks.signalBack?.({ reads: true }); });
     expect(mocks.syncWhoop).toHaveBeenCalledTimes(1);
-    await render({ userId: 'offline-user', enabled: false });
+    await act(async () => { mocks.setEarlyAccess(false); });
     expect(mocks.signalBack).toBeNull();
-  });
-
-  it('respects an explicit enabled override', async () => {
-    mocks.setEarlyAccess(true);
-    await render({ userId: 'override-off', enabled: false });
-    expect(mocks.fetchWhoopConnection).not.toHaveBeenCalled();
-
-    mocks.setEarlyAccess(false);
-    await render({ userId: 'override-on', enabled: true });
-    expect(mocks.fetchWhoopConnection).toHaveBeenCalledTimes(1);
   });
 });

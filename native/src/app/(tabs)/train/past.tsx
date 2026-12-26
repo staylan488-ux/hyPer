@@ -10,7 +10,7 @@ import { useRetryWhenBack, useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle } from '@/lib/activitySessions';
 import { historyDayKey, historyWorkoutTitle, moveHistoryMovement, orderHistoryMovements, type HistoryMovement, type HistoryWorkout } from '@/lib/historyMonth';
 import { parseWorkoutNotes } from '@/lib/workoutNotes';
-import { activityHasStats, searchWhoopForWorkout, workoutHasWhoopStats } from '@/lib/workoutWhoop';
+import { activityHasStats, findWhoopMatchForWorkout, workoutHasWhoopStats } from '@/lib/workoutWhoop';
 import { getWorkoutDurationMs } from '@/lib/workoutSessions';
 import { fetchPreviousSetTargets } from '@/lib/previousSetTargets';
 import type { PreviousWorkoutSetMap } from '@/lib/setAutofill';
@@ -242,18 +242,14 @@ function Plus() {
   return <SymbolView name="plus" size={15} weight="semibold" tintColor={c.ink} />;
 }
 
-/** Saves an edit, saying so when it did not save; VoiceOver also hears `done` when it did. */
-function runEdit(workoutId: string, mutate: () => Promise<void>, failed = 'Not saved', done?: string): Promise<boolean> {
-  return editPastWorkout(workoutId, mutate).then((saved) => {
-    if (saved) {
-      haptics.success();
-      announce(done);
-    } else {
-      haptics.error();
-      Alert.alert(failed, 'Check your connection and try again.');
-    }
-    return saved;
-  });
+async function reportEdit(save: Promise<boolean>, done: string, failed = 'Not saved') {
+  if (await save) {
+    haptics.success();
+    announce(done);
+  } else {
+    haptics.error();
+    Alert.alert(failed, 'Check your connection and try again.');
+  }
 }
 
 /** One movement: its name opens its progress, its sets are tapped to correct and swiped to delete, and a menu holds the rest. */
@@ -304,15 +300,7 @@ function MovementBlock({
         {
           text: 'Save',
           onPress: (text?: string) => {
-            void savePastNote(workout.id, movement.exerciseId, text ?? '').then((saved) => {
-              if (saved) {
-                haptics.success();
-                announce('Note saved');
-              } else {
-                haptics.error();
-                Alert.alert('Note not saved', 'Check your connection and try again.');
-              }
-            });
+            void reportEdit(savePastNote(workout.id, movement.exerciseId, text ?? ''), 'Note saved', 'Note not saved');
           },
         },
       ],
@@ -336,13 +324,13 @@ function MovementBlock({
     ];
     // The order is worked out when the move runs, after any move before it.
     const move = (direction: -1 | 1, done: string) => () =>
-      void runEdit(workout.id, () => movePastMovement(workout.id, movement.exerciseId, direction), undefined, done);
+      void reportEdit(editPastWorkout(workout.id, () => movePastMovement(workout.id, movement.exerciseId, direction)), done);
     if (moveHistoryMovement(orderedIds, movement.exerciseId, -1)) actions.push({ label: 'Move up', run: move(-1, 'Moved up') });
     if (moveHistoryMovement(orderedIds, movement.exerciseId, 1)) actions.push({ label: 'Move down', run: move(1, 'Moved down') });
     if (movement.supersetGroupId) {
       actions.push({
         label: 'Unlink superset',
-        run: () => void runEdit(workout.id, () => store().clearWorkoutSuperset(workout.id, movement.exerciseId), undefined, 'Superset unlinked'),
+        run: () => void reportEdit(editPastWorkout(workout.id, () => store().clearWorkoutSuperset(workout.id, movement.exerciseId)), 'Superset unlinked'),
       });
     } else {
       actions.push({
@@ -457,15 +445,7 @@ function SetRow({
   const edit = () => router.push({ pathname: '/past-set', params: { workout: workoutId, set: set.id, number: String(number) } });
   // The row leaves at once; a delete that fails brings it back.
   const remove = () =>
-    void removePastSet(workoutId, movement.exerciseId, set.id).then((deleted) => {
-      if (deleted) {
-        haptics.success();
-        announce(`Set ${number} deleted`);
-      } else {
-        haptics.error();
-        Alert.alert('Set not deleted', 'Check your connection and try again.');
-      }
-    });
+    void reportEdit(removePastSet(workoutId, movement.exerciseId, set.id), `Set ${number} deleted`, 'Set not deleted');
   const menu: MenuAction[] = [
     { title: 'Edit', symbol: 'pencil', run: edit },
     { title: 'Delete set', symbol: 'trash', destructive: true, removes: true, run: remove },
@@ -481,7 +461,7 @@ function SetRow({
 }
 
 /** WHOOP strain and heart rate on the workout, or a way to add them from an activity that day. */
-function Stats({ workout, activities }: { workout: HistoryWorkout; activities: Parameters<typeof searchWhoopForWorkout>[1] }) {
+function Stats({ workout, activities }: { workout: HistoryWorkout; activities: Parameters<typeof findWhoopMatchForWorkout>[1] }) {
   const attached = workoutHasWhoopStats(workout);
   const options = activities.filter(activityHasStats);
   if (!attached && options.length === 0) return null;
@@ -503,15 +483,7 @@ function Stats({ workout, activities }: { workout: HistoryWorkout; activities: P
       .filter(Boolean)
       .join(', ');
     const removeStats = () =>
-      void detachStats(workout).then((ok) => {
-        if (ok) {
-          haptics.success();
-          announce('Stats removed');
-        } else {
-          haptics.error();
-          Alert.alert('Not removed', 'Check your connection and try again.');
-        }
-      });
+      void reportEdit(detachStats(workout), 'Stats removed', 'Not removed');
     const menu = () =>
       presentChoices(
         { title: 'WHOOP stats', message: 'The activity returns to its day.', options: ['Remove stats', 'Cancel'], cancelButtonIndex: 1, destructiveButtonIndex: 0 },
@@ -538,7 +510,7 @@ function Stats({ workout, activities }: { workout: HistoryWorkout; activities: P
     );
   }
 
-  const suggested = searchWhoopForWorkout(workout, options).match?.session.id ?? null;
+  const suggested = findWhoopMatchForWorkout(workout, options)?.session.id ?? null;
   const ordered = [...options].sort((a, b) => Number(b.id === suggested) - Number(a.id === suggested));
   const pick = () =>
     presentChoices(
@@ -556,15 +528,7 @@ function Stats({ workout, activities }: { workout: HistoryWorkout; activities: P
       },
       (index) => {
         if (index >= ordered.length) return;
-        void attachStats(workout, ordered[index]).then((ok) => {
-          if (ok) {
-            haptics.success();
-            announce('Stats added');
-          } else {
-            haptics.error();
-            Alert.alert('Not added', 'Check your connection and try again.');
-          }
-        });
+        void reportEdit(attachStats(workout, ordered[index]), 'Stats added', 'Not added');
       },
     );
   return (

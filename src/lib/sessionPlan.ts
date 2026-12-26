@@ -76,22 +76,6 @@ export function sessionSetRanges(exercises: readonly SessionExercise[]): Map<str
   return new Map(exercises.map((exercise) => [exercise.exercise_id, parseSetRangeNotes(exercise.notes, exercise.target_sets)] as const));
 }
 
-/**
- * Whether a movement can gain or lose a set during the session. Without a
- * planned range it may hold 1 to 12 sets. A set is only ever removed from the
- * unfinished ones, so a movement with every set logged cannot shrink.
- */
-export function setCountChanges(
-  range: Pick<SetRangeNotesResult, 'minSets' | 'maxSets'> | undefined,
-  sets: readonly Pick<WorkoutSet, 'completed'>[],
-): { canAdd: boolean; canRemove: boolean } {
-  const { minSets, maxSets } = range ?? { minSets: 1, maxSets: 12 };
-  return {
-    canAdd: sets.length < maxSets,
-    canRemove: sets.length > minSets && sets.some((set) => !set.completed),
-  };
-}
-
 /** A superset member's place in its pair: A leads each round, B closes it. */
 export type SupersetRole = 'A' | 'B';
 

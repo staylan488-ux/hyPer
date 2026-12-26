@@ -23,8 +23,6 @@ import { space, useBlanc } from '~/theme/blanc';
 
 type StartChoice = 'today' | 'tomorrow' | 'pick';
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** The days in the order every week in the app is drawn (Monday first, as the training week runs); values stay JavaScript's 0 = Sunday. */
 const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
@@ -89,7 +87,7 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
   const savedWeekdays = saved?.mode === 'fixed' && saved.weekdays.length > 0 ? saved.weekdays : null;
   // Monday-first, as the circles are drawn; the saved first day keeps the program's first day.
   const [weekdays, setWeekdays] = useState(
-    () => orderTrainingWeekdays(savedWeekdays ?? buildFixedWeekdays(1, split.days_per_week)),
+    () => orderTrainingWeekdays(savedWeekdays ?? buildFixedWeekdays(split.days_per_week)),
   );
   // In order: the session up next is checked (the saved day can be behind the
   // sessions done since), the saved day when there is no plan to go by.
@@ -198,7 +196,7 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
                 const training = weekdays.includes(weekday);
                 return (
                   <Pressable
-                    key={WEEKDAYS[weekday]}
+                    key={weekday}
                     accessibilityRole="button"
                     accessibilityLabel={`${WEEKDAY_NAMES[weekday]}, ${training ? 'training day' : 'rest day'}`}
                     accessibilityHint={training ? 'Makes it a rest day' : 'Makes it a training day'}
@@ -215,7 +213,7 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
                     })}>
                     {/* Seven 44-point circles share the width; the letter grows no further than they hold. */}
                     <BlancText variant="secondary" weight="600" tone={training ? 'onCapsule' : 'graphite'} maxFontSizeMultiplier={2}>
-                      {LETTERS[weekday]}
+                      {WEEKDAY_NAMES[weekday][0]}
                     </BlancText>
                   </Pressable>
                 );
@@ -261,7 +259,7 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
 function previewSessions(split: Split, draft: PlanSchedule, plan: TodayPlan, unchanged: boolean) {
   if (unchanged && !plan.aheadKnown) return [];
   const resolve = createScheduleResolver(
-    split.days, unchanged && plan.schedule ? plan.schedule : draft, 0,
+    split.days, unchanged && plan.schedule ? plan.schedule : draft,
     unchanged ? plan.scheduleWorkouts : [], plan.adaptiveSchedulingEnabled,
   );
   const earliest = addDays(new Date(), plan.hero.kind === 'done' || plan.hero.kind === 'resume' ? 1 : 0);

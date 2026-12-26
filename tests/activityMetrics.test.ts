@@ -7,7 +7,6 @@ import {
   formatDistanceMi,
   formatPace,
   paceSecondsPerMile,
-  sortSegmentsByStart,
 } from '@/lib/activityMetrics';
 
 type SegmentSeed = Parameters<typeof aggregateSegments>[0][number];
@@ -144,21 +143,5 @@ describe('formatClockDuration', () => {
   it('returns null for missing or negative values', () => {
     expect(formatClockDuration(null)).toBeNull();
     expect(formatClockDuration(-5)).toBeNull();
-  });
-});
-
-describe('sortSegmentsByStart', () => {
-  it('sorts ascending by started_at without mutating the input', () => {
-    const segments = [
-      { started_at: '2026-07-10T14:10:00.000Z' },
-      { started_at: '2026-07-10T14:00:00.000Z' },
-    ];
-    const sorted = sortSegmentsByStart(segments);
-
-    expect(sorted.map((s) => s.started_at)).toEqual([
-      '2026-07-10T14:00:00.000Z',
-      '2026-07-10T14:10:00.000Z',
-    ]);
-    expect(segments[0].started_at).toBe('2026-07-10T14:10:00.000Z');
   });
 });

@@ -138,7 +138,6 @@ export interface UseRunTracker {
   gpsError: string | null;
   resumable: boolean;
   resumed: boolean;
-  paused: boolean;
   start: (mode: RunMode, autoLapM: number | null, source?: PositionSource) => void;
   resume: (source?: PositionSource) => void;
   split: () => boolean;
@@ -547,7 +546,6 @@ export function useRunTracker(ownerId: string): UseRunTracker {
     retain,
     isCurrent,
     clearFinished,
-    paused: state != null && isPaused(state),
     start: (mode, autoLapM, source) => withRecorder(source, () => start(mode, autoLapM, source)),
     resume: (source) => { if (interruptedId) withRecorder(source, () => resume(source)); },
     split,

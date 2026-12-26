@@ -61,7 +61,7 @@ describe('widget plan', () => {
   it('marks a live session and a session already done', () => {
     const live = widgetPlan({
       ...base,
-      hero: { kind: 'resume', completedSets: 2, totalSets: 18, title: 'Session in progress', dayName: 'Upper A', exerciseCount: 6, elapsed: '12 min', nextExercise: null, nextSet: null },
+      hero: { kind: 'resume', dayName: 'Upper A' },
     })!;
     expect(live[0]).toEqual({ day: '2026-10-27', title: 'Upper A', detail: 'In progress', kind: 'live' });
     const done = widgetPlan({ ...base, hero: { kind: 'done', title: 'Upper A' } })!;
@@ -74,7 +74,7 @@ describe('widget plan', () => {
   });
 
   it('writes nothing for a live or trained day until its completions load, so the last good plan stays', () => {
-    const live = { kind: 'resume', completedSets: 2, totalSets: 18, title: 'Session in progress', dayName: 'Upper A', exerciseCount: 6, elapsed: '12 min', nextExercise: null, nextSet: null } as const;
+    const live = { kind: 'resume', dayName: 'Upper A' } as const;
     expect(widgetPlan({ ...base, aheadKnown: false, hero: { kind: 'done', title: 'Upper A' } })).toBeNull();
     expect(widgetPlan({ ...base, aheadKnown: false, hero: live })).toBeNull();
     // Nothing ahead comes from the completions without a schedule or in flexible mode.

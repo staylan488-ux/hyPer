@@ -46,8 +46,6 @@ describe('setAutofill helpers', () => {
     })).toEqual({
       weight: '195',
       reps: '6',
-      rpe: '9',
-      source: 'previous_workout',
     });
   });
 
@@ -60,8 +58,6 @@ describe('setAutofill helpers', () => {
     })).toEqual({
       weight: '185',
       reps: '8',
-      rpe: '8',
-      source: 'current_workout',
     });
   });
 
@@ -72,13 +68,13 @@ describe('setAutofill helpers', () => {
       setNumber: 2,
       currentExerciseSets: [logged, exerciseSets[1]],
       previousWorkoutSetsByExercise: {},
-    })).toEqual({ weight: '46.25', reps: '10', rpe: '7.5', source: 'current_workout' });
+    })).toEqual({ weight: '46.25', reps: '10' });
     expect(getSetAutofillValues({
       exerciseId: 'exercise-1',
       setNumber: 1,
       currentExerciseSets: [],
       previousWorkoutSetsByExercise: { 'exercise-1': { 1: { weight: 12.7, reps: 8, rpe: null } } },
-    })).toEqual({ weight: '12.7', reps: '8', rpe: '', source: 'previous_workout' });
+    })).toEqual({ weight: '12.7', reps: '8' });
   });
 
   it('fills a movement\'s first set from last time when its sets start past 1 (a superset swap)', () => {
@@ -92,7 +88,7 @@ describe('setAutofill helpers', () => {
       setNumber: 2,
       currentExerciseSets: replacement,
       previousWorkoutSetsByExercise: previous,
-    })).toEqual({ weight: '100', reps: '10', rpe: '', source: 'previous_workout' });
+    })).toEqual({ weight: '100', reps: '10' });
     // A later set still waits for an earlier one this workout.
     expect(getSetAutofillValues({
       exerciseId: 'exercise-1',

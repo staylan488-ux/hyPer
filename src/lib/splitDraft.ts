@@ -216,17 +216,6 @@ export function daySummary(day: Pick<DraftDay, 'exercises'>): string {
   return day.exercises.map((exercise) => exercise.exercise.name).join(' · ') || 'No exercises yet';
 }
 
-/** Where each block's first exercise sits in the day, for its number. */
-export function blockStartIndexes(blocks: ReadonlyArray<readonly unknown[]>): number[] {
-  const starts: number[] = [];
-  let start = 0;
-  for (const block of blocks) {
-    starts.push(start);
-    start += block.length;
-  }
-  return starts;
-}
-
 export type ProgramPickMode = 'add' | 'swap' | 'superset';
 
 export interface ProgramPickerTarget {

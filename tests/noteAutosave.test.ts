@@ -75,7 +75,8 @@ describe('createNoteAutosaver', () => {
   it('does not re-send a payload the server already holds', async () => {
     const save = vi.fn().mockResolvedValue(true);
     const saver = createNoteAutosaver({ debounceMs: 1000, save });
-    saver.markPersisted('workout-a', '{"movementNotes":{}}');
+    await saver.saveNow('workout-a', 'bench', () => '{"movementNotes":{}}');
+    save.mockClear();
 
     await expect(saver.saveNow('workout-a', 'bench', () => '{"movementNotes":{}}')).resolves.toBe('unchanged');
     expect(save).not.toHaveBeenCalled();
@@ -104,23 +105,13 @@ describe('createNoteAutosaver', () => {
     errorSpy.mockRestore();
   });
 
-  it('cancel drops a pending save', async () => {
-    const save = vi.fn().mockResolvedValue(true);
-    const saver = createNoteAutosaver({ debounceMs: 1000, save });
-
-    saver.schedule('workout-a', 'bench', () => 'note');
-    saver.cancel('workout-a', 'bench');
-    await saver.flushAll();
-    await vi.advanceTimersByTimeAsync(2000);
-
-    expect(save).not.toHaveBeenCalled();
-  });
-
   it('runs onFlush on every flush, even when the payload is unchanged', async () => {
     const save = vi.fn().mockResolvedValue(true);
     const onFlush = vi.fn();
     const saver = createNoteAutosaver({ debounceMs: 1000, save, prepareFlush: onFlush });
-    saver.markPersisted('workout-a', 'same');
+    await saver.saveNow('workout-a', 'bench', () => 'same');
+    save.mockClear();
+    onFlush.mockClear();
 
     await saver.saveNow('workout-a', 'bench', () => 'same');
 

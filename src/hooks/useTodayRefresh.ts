@@ -2,16 +2,13 @@ import { useEffect, useState } from 'react';
 import { isAppVisible, onAppVisible } from '@/lib/appVisibility';
 import { msUntilNextLocalDay, shouldRefreshToday, todayKey, type TodayLoad } from '@/lib/todayRefresh';
 
-export interface TodayRefreshState<T> {
+export interface TodayRefreshState {
   /** True only until the first load finishes; refreshes update in place. */
   loading: boolean;
   /** Local day (yyyy-MM-dd) the on-screen data was loaded for. */
   dayKey: string;
-  /** When that data was loaded; drives time-relative copy like elapsed time. */
+  /** When the account last refreshed, used to reload the day and week. */
   refreshedAt: number;
-  /** The day-scoped data `load` returned for `dayKey`, or the seed for it,
-   * shown until the first load replaces it; null when neither exists. */
-  data: T | null;
 }
 
 /**
@@ -19,19 +16,12 @@ export interface TodayRefreshState<T> {
  * new day or after TODAY_REFRESH_INTERVAL_MS, and at local midnight while the
  * screen stays open. One load at a time; a request made during a load runs
  * once it finishes. `load` throws when it could not read the day, which keeps
- * the old day and its data on screen; its result and the day are committed
- * together, so they always match. `onNewDay` runs after a day rollover.
- * `seed` may supply remembered data for the mount day, shown (with loading
- * still true) until the first load commits.
+ * the old day on screen until the next successful read.
  */
-export function useTodayRefresh<T>(
-  load: (dayKey: string) => Promise<T>,
-  onNewDay: () => void,
-  seed?: (dayKey: string) => T | null,
-): TodayRefreshState<T> {
-  const [state, setState] = useState<TodayRefreshState<T>>(() => {
+export function useTodayRefresh(load: (dayKey: string) => Promise<void>): TodayRefreshState {
+  const [state, setState] = useState<TodayRefreshState>(() => {
     const dayKey = todayKey(new Date());
-    return { loading: true, dayKey, refreshedAt: Date.now(), data: seed?.(dayKey) ?? null };
+    return { loading: true, dayKey, refreshedAt: Date.now() };
   });
 
   useEffect(() => {
@@ -39,8 +29,6 @@ export function useTodayRefresh<T>(
     let inFlight = false;
     let queued = false;
     let lastLoad: TodayLoad | null = null;
-    // The day on screen, which a failed first load leaves at the mount day.
-    let shownDay = todayKey(new Date());
     let midnightTimer: ReturnType<typeof setTimeout> | undefined;
 
     const run = async (initial: boolean) => {
@@ -56,14 +44,11 @@ export function useTodayRefresh<T>(
       queued = false;
       let loaded = false;
       try {
-        const data = await load(dayKey);
+        await load(dayKey);
         if (cancelled) return;
-        const newDay = shownDay !== dayKey;
-        shownDay = dayKey;
         lastLoad = { dayKey, at: Date.now() };
         loaded = true;
-        setState({ loading: false, dayKey, refreshedAt: lastLoad.at, data });
-        if (newDay) onNewDay();
+        setState({ loading: false, dayKey, refreshedAt: lastLoad.at });
       } catch (error) {
         // Keep what is on screen; the next request tries again. A failed first
         // load still ends the shimmer, leaving the empty defaults as before.
@@ -100,7 +85,7 @@ export function useTodayRefresh<T>(
       clearTimeout(midnightTimer);
       stopWatching();
     };
-  }, [load, onNewDay]);
+  }, [load]);
 
   return state;
 }

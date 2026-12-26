@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { buildCalendarDays } from '@/lib/dates';
 import { buildActivityInput, guardActivityEdit, localDateTimeToIso, parseDurationSeconds } from '@/lib/activitySessions';
 import {
-  buildCalendarDays,
   buildPastSetUpdate,
   moveHistoryMovement,
   orderHistoryMovements,
   progressFromSets,
-  summarizeHistoryDay,
 } from '@/lib/historyMonth';
 import type { WorkoutDayPlan, WorkoutSet } from '@/types';
 
@@ -81,7 +80,7 @@ describe('orderHistoryMovements', () => {
 
   it('falls back to the set count and the exercise name without a plan', () => {
     const [only] = orderHistoryMovements([set('z', 1), set('z', 2)], null);
-    expect(only).toMatchObject({ name: 'Name z', targetSets: 2, partnerId: null });
+    expect(only).toMatchObject({ name: 'Name z', targetSets: 2, partnerName: null });
   });
 });
 
@@ -137,11 +136,8 @@ describe('buildPastSetUpdate', () => {
 });
 
 describe('day summaries', () => {
-  it('counts lifts and activities, leaving out zeros', () => {
-    expect(summarizeHistoryDay(1, 2)).toBe('1 lift · 2 activities');
-    expect(summarizeHistoryDay(2, 0)).toBe('2 lifts');
-    expect(summarizeHistoryDay(0, 0)).toBe('0 sessions');
-    expect(progressFromSets([set('a', 1), set('a', 2, { completed: false })])).toMatchObject({ completedSets: 1, percent: 50, completed: false });
+  it('counts logged sets and marks a partial workout incomplete', () => {
+    expect(progressFromSets([set('a', 1), set('a', 2, { completed: false })])).toMatchObject({ completedSets: 1, totalSets: 2, completed: false });
   });
 });
 

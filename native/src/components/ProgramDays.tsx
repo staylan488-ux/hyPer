@@ -46,6 +46,11 @@ type Options = NonNullable<ComponentProps<typeof Stack.Screen>['options']>;
 type HeaderItems = Extract<ReturnType<NonNullable<Exclude<Options, (...args: never[]) => unknown>['unstable_headerRightItems']>>[number], { type: 'menu' }>['menu']['items'];
 
 const store = useSplitEditStore.getState;
+
+async function withSavedProgram(then: () => void) {
+  if (await saveProgramEdits()) then();
+  else if (store().undo) Alert.alert('Removal pending', 'Undo the removal or wait for it to save.');
+}
 const symbol = (name: string) => ({ type: 'sfSymbol' as const, name: name as 'ellipsis' });
 
 /**
@@ -99,7 +104,7 @@ function useComing(split: Split): { next: number | null; when: Map<string, strin
     const done = hero.kind === 'done' || hero.kind === 'resume';
     const today = parseISO(todayKey);
     const first = done ? addDays(today, 1) : today;
-    return { next, live, when: comingUp(split.days.length, createScheduleResolver(split.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled), first, today) };
+    return { next, live, when: comingUp(split.days.length, createScheduleResolver(split.days, schedule, scheduleWorkouts, adaptiveSchedulingEnabled), first, today) };
   }, [todayKey, split, live, hero.kind, upNext, aheadKnown, schedule, scheduleWorkouts, adaptiveSchedulingEnabled]);
 }
 
@@ -237,11 +242,6 @@ function Program({ split, programs, onPick }: { split: Split; programs: Split[];
     haptics.success();
     announce(`${suggestion.title}. ${suggestion.label} now ${formatSetCount(suggestion.setsAfter)} sets a week.`);
   };
-  /** Another screen reads the program as it is saved. */
-  const saved = async (then: () => void) => {
-    if (await saveProgramEdits()) then();
-    else if (store().undo) Alert.alert('Removal pending', 'Undo the removal or wait for it to save.');
-  };
   const activate = async () => {
     if (activating) return;
     setActivating(true);
@@ -256,13 +256,13 @@ function Program({ split, programs, onPick }: { split: Split; programs: Split[];
     {
       type: 'submenu', label: '', inline: true, items: [
         // The program itself: its name, what it is for, and all its days in one list.
-        { type: 'action', label: 'Edit program', icon: symbol('pencil'), onPress: () => { haptics.tap(); void saved(() => {
+        { type: 'action', label: 'Edit program', icon: symbol('pencil'), onPress: () => { haptics.tap(); void withSavedProgram(() => {
           const current = useAppStore.getState().splits.find((each) => each.id === split.id);
           if (current) editProgram(current);
         }); } },
         ...(split.is_active
-          ? [{ type: 'action' as const, label: 'Schedule', icon: symbol('calendar'), onPress: () => { haptics.tap(); void saved(() => router.push('/schedule')); } }]
-          : [{ type: 'action' as const, label: 'Set active', icon: symbol('checkmark.circle'), disabled: activating, onPress: () => { haptics.tap(); void saved(activate); } }]),
+          ? [{ type: 'action' as const, label: 'Schedule', icon: symbol('calendar'), onPress: () => { haptics.tap(); void withSavedProgram(() => router.push('/schedule')); } }]
+          : [{ type: 'action' as const, label: 'Set active', icon: symbol('checkmark.circle'), disabled: activating, onPress: () => { haptics.tap(); void withSavedProgram(activate); } }]),
       ],
     },
     // Two choices, each with its own tick: a group of one choice would show only the first.
@@ -278,7 +278,7 @@ function Program({ split, programs, onPick }: { split: Split; programs: Split[];
           headerLargeTitleEnabled: false,
           // iOS 26 lets a swipe anywhere go back, which a flick to the day before would. The edge still does.
           fullScreenGestureEnabled: false,
-          headerTitle: () => <ProgramTitle split={split} name={program.name} programs={programs} onPick={(id) => void saved(() => onPick(id))} onNew={() => void saved(newProgram)} />,
+          headerTitle: () => <ProgramTitle split={split} name={program.name} programs={programs} onPick={(id) => void withSavedProgram(() => onPick(id))} onNew={() => void withSavedProgram(newProgram)} />,
           unstable_headerRightItems: () => (row
             ? [{ type: 'button', label: 'Done', icon: symbol('checkmark'), onPress: close }]
             : [{ type: 'menu', label: 'Program options', icon: symbol('ellipsis'), menu: { multiselectable: true, items } }]),
@@ -291,8 +291,8 @@ function Program({ split, programs, onPick }: { split: Split; programs: Split[];
         week={{
           line: [plural(stops.length, 'day'), plural(stops.reduce((sum, each) => sum + each.sets, 0), 'set')].join(' · '),
           small: (height, active) => <SmallBody program={program} height={height} active={active} />,
-          body: (at) => <WeekBody {...at} program={program} onFix={fix} />,
-          link: <Quiet label="All muscles" onPress={() => void saved(() => router.push({ pathname: '/train/program-muscles', params: { id: split.id } }))} />,
+          body: (at) => <ProgramWeek {...at} program={program} onFix={fix} />,
+          link: <Quiet label="All muscles" onPress={() => void withSavedProgram(() => router.push({ pathname: '/train/program-muscles', params: { id: split.id } }))} />,
         }}
         whenOf={(each) => (each.id === live ? 'In progress' : when.get(each.id) ?? null)}
         note={failed || refreshFailed ? (
@@ -302,7 +302,7 @@ function Program({ split, programs, onPick }: { split: Split; programs: Split[];
         ) : leftover ? (
           <Leftover savedAt={leftover.savedAt} changedSince={leftover.changedSince} onSave={leftover.save} onDiscard={leftover.discard} />
         ) : null}
-        aside={split.is_active ? null : <Capsule title="Set active" size="small" variant="quiet" busy={activating} accessibilityLabel={`Set ${split.name} active`} onPress={() => void saved(activate)} />}
+        aside={split.is_active ? null : <Capsule title="Set active" size="small" variant="quiet" busy={activating} accessibilityLabel={`Set ${split.name} active`} onPress={() => void withSavedProgram(activate)} />}
         actionsOf={actionsOf}
         menuOf={(each, slot) => dayMenu(each.id, slot)}
         under={(each) => <Quiet label={each.rows.length > 0 ? 'Add a movement' : 'Add movements'} plus onPress={() => add(each.id)} />}
@@ -330,11 +330,6 @@ function Program({ split, programs, onPick }: { split: Split; programs: Split[];
       <UndoBar label={undo?.label ?? null} bottom={covered + 10} onUndo={() => store().undoRemoval()} />
     </View>
   );
-}
-
-function WeekBody(props: Omit<ComponentProps<typeof ProgramWeek>, 'width'>) {
-  const { width } = useWindowDimensions();
-  return <ProgramWeek {...props} width={width} />;
 }
 
 function Quiet({ label, plus, onPress }: { label: string; plus?: boolean; onPress: () => void }) {
@@ -431,16 +426,11 @@ function useModeItems(): HeaderItems[number] {
   const change = (to: 'split' | 'flexible') => {
     if (to === mode) return;
     haptics.select();
-    void saveProgramEdits()
-      .then(async (saved) => {
-        if (!saved) {
-          if (useSplitEditStore.getState().undo) Alert.alert('Removal pending', 'Undo the removal or wait for it to save.');
-          return;
-        }
-        const result = await useAppStore.getState().setWorkoutMode(to);
-        if (!result.ok) Alert.alert('Mode not changed', result.reason ?? 'Try again.');
-        else if (to === 'flexible') void useAppStore.getState().fetchFlexTemplates();
-      });
+    void withSavedProgram(async () => {
+      const result = await useAppStore.getState().setWorkoutMode(to);
+      if (!result.ok) Alert.alert('Mode not changed', result.reason ?? 'Try again.');
+      else if (to === 'flexible') void useAppStore.getState().fetchFlexTemplates();
+    });
   };
   return {
     type: 'submenu',
@@ -507,16 +497,11 @@ function NoPrograms() {
 }
 
 /** Flexible: the sessions kept to start again stand where the days would. */
-function QuickStarts() {
+export function useQuickStarts() {
   const templates = useAppStore((state) => state.flexTemplates);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const [starting, setStarting] = useState<string | null>(null);
   const shown = useMemo(() => templates.filter((template) => !leaving.has(template.id)), [templates, leaving]);
-  const stops = useMemo(() => quickStartStops(shown), [shown]);
-  const place = usePlanPlace(stops.length, 0);
-  const mode = useModeItems();
-  if (stops.length === 0) return <Plain bar="Quick starts" title="No quick starts yet" line="Finish a flexible session and keep it as a quick start." items={[mode]} />;
-
   const start = async (template: FlexDayTemplate) => {
     if (starting) return;
     setStarting(template.id);
@@ -537,6 +522,16 @@ function QuickStarts() {
     }
     setLeaving((current) => new Set([...current].filter((id) => id !== template.id)));
   };
+  return { shown, starting, start, remove };
+}
+
+function QuickStarts() {
+  const { shown, starting, start, remove } = useQuickStarts();
+  const stops = useMemo(() => quickStartStops(shown), [shown]);
+  const place = usePlanPlace(stops.length, 0);
+  const mode = useModeItems();
+  if (stops.length === 0) return <Plain bar="Quick starts" title="No quick starts yet" line="Finish a flexible session and keep it as a quick start." items={[mode]} />;
+
   const menuOf = (id: string): MenuAction[] => {
     const template = shown.find((each) => each.id === id);
     return template ? [

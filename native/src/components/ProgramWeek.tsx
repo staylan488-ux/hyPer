@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
@@ -48,9 +48,8 @@ export function SmallBody({ program, height, active }: { program: DraftSplit; he
  * its sets and what trains it. One that is left low comes with the quickest
  * way to put it right.
  */
-export function ProgramWeek({ program, width, head, foot, active, wordsHeight, measureWords, onFix }: {
+export function ProgramWeek({ program, head, foot, active, wordsHeight, measureWords, onFix }: {
   program: DraftSplit;
-  width: number;
   /** Where the body may start, and where the words under it end. */
   head: number;
   foot: number;
@@ -59,6 +58,7 @@ export function ProgramWeek({ program, width, head, foot, active, wordsHeight, m
   active: boolean;
   onFix: (fix: VolumeSuggestion) => void;
 }) {
+  const { width } = useWindowDimensions();
   const { dark, contrast } = useBlancTheme();
   const large = useLargeText();
   const [picked, setPicked] = useState<string | null>(null);

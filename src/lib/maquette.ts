@@ -32,24 +32,6 @@ export const MAQUETTE_MUSCLES: readonly MuscleGroup[] = [
  */
 export type MuscleProgressState = 'untouched' | 'under_way' | 'done';
 
-/** Ink share for each state, for the drawn figures. */
-const STATE_INK: Record<MuscleProgressState, number> = {
-  untouched: 0,
-  under_way: 0.3,
-  done: 0.62,
-};
-
-export interface MuscleShade {
-  muscle: MuscleGroup;
-  state: MuscleProgressState;
-  /** 0 = bare porcelain, 1 = full ink. */
-  ink: number;
-  /** Sets done this week. */
-  done: number;
-  /** Sets planned this week; null with no plan. */
-  planned: number | null;
-}
-
 export function progressState(done: number, planned: number | null): MuscleProgressState {
   if (!(done > 0)) return 'untouched';
   if (planned === null || done >= planned) return 'done';
@@ -61,13 +43,12 @@ export function progressState(done: number, planned: number | null): MuscleProgr
  * muscle (src/lib/muscleVolume's counts, where shoulders already count as
  * front delts). `planned` is null with no plan: anything trained is done.
  */
-export function shadeMuscles(done: ReadonlyMap<string, number>, planned: ReadonlyMap<string, number> | null): Map<MuscleGroup, MuscleShade> {
-  const shades = new Map<MuscleGroup, MuscleShade>();
+export function shadeMuscles(done: ReadonlyMap<string, number>, planned: ReadonlyMap<string, number> | null): Map<MuscleGroup, MuscleProgressState> {
+  const shades = new Map<MuscleGroup, MuscleProgressState>();
   for (const muscle of MAQUETTE_MUSCLES) {
     const doneSets = done.get(muscle) ?? 0;
     const plannedSets = planned ? planned.get(muscle) ?? 0 : null;
-    const state = progressState(doneSets, plannedSets);
-    shades.set(muscle, { muscle, state, ink: STATE_INK[state], done: doneSets, planned: plannedSets });
+    shades.set(muscle, progressState(doneSets, plannedSets));
   }
   return shades;
 }

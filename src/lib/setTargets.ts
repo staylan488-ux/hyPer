@@ -188,20 +188,16 @@ export function repsPastRange(weight: number, step: number, range: RepRange): nu
   return jump <= 0.1 + EPSILON ? 0 : Math.round(((jump - 0.1) * (30 + range.min)) / 2);
 }
 
-/** The step a weight goes up by when equipment alone has to decide: 5 lb for everything (pounds only). */
-export function defaultWeightStep(equipment?: string | null): number {
-  void equipment;
-  return 5;
-}
+// Pounds only. The default is the same for every movement.
+const DEFAULT_WEIGHT_STEP = 5;
 
 /**
  * "The next weight up" on this movement: the smallest gap between the
  * distinct weights the person has logged on it. With too little history, the
- * equipment's default. A gap bigger than the default needs three logged
+ * default is 5 lb. A gap bigger than the default needs three logged
  * weights to count (two could be any two days), and is never over 4 steps.
  */
-export function learnWeightStep(history: readonly PastSession[], equipment?: string | null): number {
-  const fallback = defaultWeightStep(equipment);
+export function learnWeightStep(history: readonly PastSession[]): number {
   const weights = new Set<number>();
   for (const session of history) {
     for (const set of session.sets) {
@@ -214,9 +210,9 @@ export function learnWeightStep(history: readonly PastSession[], equipment?: str
     const gap = round2(sorted[index] - sorted[index - 1]);
     if (gap >= MIN_STEP && gap < smallest) smallest = gap;
   }
-  if (!Number.isFinite(smallest)) return fallback;
-  if (smallest <= fallback) return smallest;
-  return sorted.length >= 3 && smallest <= fallback * 4 ? smallest : fallback;
+  if (!Number.isFinite(smallest)) return DEFAULT_WEIGHT_STEP;
+  if (smallest <= DEFAULT_WEIGHT_STEP) return smallest;
+  return sorted.length >= 3 && smallest <= DEFAULT_WEIGHT_STEP * 4 ? smallest : DEFAULT_WEIGHT_STEP;
 }
 
 type Base = Array<{ weight: number; reps: number; rpe: number | null } | null>;
@@ -534,14 +530,12 @@ export function planMovementTargets({
   today,
   setCount,
   range,
-  equipment = null,
   options: partial,
 }: {
   history: readonly PastSession[];
   today: string;
   setCount: number;
   range: RepRange | null;
-  equipment?: string | null;
   options?: Partial<TargetOptions>;
 }): MovementTargets | null {
   const options = { ...DEFAULT_TARGET_OPTIONS, ...partial };
@@ -550,7 +544,7 @@ export function planMovementTargets({
   const cleanRange = range && Number.isFinite(range.min) && Number.isFinite(range.max) && range.min > 0 && range.max >= range.min
     ? range
     : null;
-  const step = learnWeightStep(history, equipment);
+  const step = learnWeightStep(history);
   const sessions = [...history].reverse().filter((session) => session.sets.some(usable));
   if (sessions.length === 0) return null;
 
@@ -632,13 +626,11 @@ const FOUND_MAX_RAISE = 1.25;
 export function planFirstTime({
   setCount,
   range,
-  equipment = null,
   start = null,
   step,
 }: {
   setCount: number;
   range: RepRange | null;
-  equipment?: string | null;
   start?: FirstTimeStart | null;
   /** The weight step, when the relative the start came from has taught one. */
   step?: number;
@@ -655,7 +647,7 @@ export function planFirstTime({
   return {
     sets: Array.from({ length: count }, () => (target ? { ...target } : null)),
     stalled: false,
-    step: typeof step === 'number' && Number.isFinite(step) && step > 0 ? step : defaultWeightStep(equipment),
+    step: typeof step === 'number' && Number.isFinite(step) && step > 0 ? step : DEFAULT_WEIGHT_STEP,
     firstTime: { range: cleanRange },
   };
 }

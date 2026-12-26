@@ -22,7 +22,6 @@ import {
   restoreTrackerTrace,
   restoreFinishedRun,
   resumeTracker,
-  rollingPaceSecPerMile,
   serializeFinishedRun,
   serializeTracker,
   serializeTrackerTrace,
@@ -279,7 +278,7 @@ describe('pause / resume', () => {
     // ~60 (pre-pause) + ~60 (post-resume), NOT 165
     expect(finalElapsed).toBeGreaterThan(110);
     expect(finalElapsed).toBeLessThan(130);
-    expect(rollingPaceSecPerMile(state, resumeT + 60_000)).toBeLessThan(500);
+    expect(averagePaceSecPerMile(state, resumeT + 60_000)).toBeLessThan(500);
   });
 
   it('does not count the gap when resuming after being carried', () => {
@@ -341,7 +340,7 @@ describe('pause / resume', () => {
 });
 
 describe('free run', () => {
-  it('shows whole-session average pace before the rolling window has 20 metres', () => {
+  it('shows whole-session average pace before 20 metres', () => {
     const tracker = createTracker(defaultTrackerConfig('free'), T0);
     const samples = shift(
       buildScenarioSamples([{ speedMps: 0.75, durationS: 12 }]).map((sample) => ({
@@ -354,11 +353,10 @@ describe('free run', () => {
 
     expect(state.totalDistanceM).toBeGreaterThan(5);
     expect(state.totalDistanceM).toBeLessThan(20);
-    expect(rollingPaceSecPerMile(state, lastT)).toBeNull();
     expect(averagePaceSecPerMile(state, lastT)).not.toBeNull();
   });
 
-  it('tracks the steady 5k within tolerance and reports a sane rolling pace', () => {
+  it('tracks the steady 5k within tolerance and reports the expected average pace', () => {
     const tracker = createTracker(defaultTrackerConfig('free'), T0);
     const samples = shift(steadyRun5k.build());
 
@@ -379,7 +377,7 @@ describe('free run', () => {
 
     // 3.5 m/s = 459.8 s/mile (7:40 /mi); same +/-5% band as the distance
     // assertion above, and for the same reason
-    const pace = rollingPaceSecPerMile(state, lastT);
+    const pace = averagePaceSecPerMile(state, lastT);
     expect(pace).not.toBeNull();
     expect(pace!).toBeGreaterThan(459.8 * 0.95);
     expect(pace!).toBeLessThan(459.8 * 1.05);
@@ -441,7 +439,7 @@ describe('interval laps', () => {
     expect(firstLapS).toBeLessThan(101);
   });
 
-  it('records manual splits, debounces double-taps, and resets live pace', () => {
+  it('records manual splits, debounces double-taps, and resets lap pace', () => {
     const tracker = createTracker(defaultTrackerConfig('intervals', null), T0);
     const samples = shift(buildScenarioSamples([{ speedMps: 4, durationS: 120 }]));
 
@@ -461,11 +459,11 @@ describe('interval laps', () => {
     expect(doubleTap.state.laps).toHaveLength(1);
 
     // pace right after a split is null until the new lap has enough distance
-    expect(rollingPaceSecPerMile(state, tSplit + 1)).toBeNull();
+    expect(currentLapAveragePaceSecPerMile(state, tSplit + 1)).toBeNull();
     expect(currentLapDistanceM(state)).toBe(0);
 
     state = drive(state, samples.slice(61)).state;
-    expect(rollingPaceSecPerMile(state, samples[samples.length - 1].t)).not.toBeNull();
+    expect(currentLapAveragePaceSecPerMile(state, samples[samples.length - 1].t)).not.toBeNull();
   });
 
   it('never ends an auto split before the manual split that opened it', () => {
