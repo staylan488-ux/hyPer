@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 import { create } from 'zustand';
 
+import { averageLoggedDays, type DailyNutrition as Day } from '@/hooks/useWeeklyNutrition';
 import * as libDates from '@/lib/dates';
 import * as fuelSummary from '@/lib/fuelSummary';
 import * as muscleProgress from '@/lib/muscleProgress';
@@ -160,20 +161,16 @@ const trained = () => workoutSessions.buildWeeklyTrainingHours([
 ]);
 
 // The seven days of eating the screen reads; none by default. Each read's last day is kept.
-type Day = { date: string; calories: number; protein: number };
 let nutrition: Day[] = [];
 let askedFor: Array<string | undefined> = [];
 let askedDays: Array<number | undefined> = [];
-const averageLoggedDays = (days: Day[], key: 'calories' | 'protein') => {
-  const logged = days.filter((day) => day[key] > 0);
-  return logged.length ? logged.reduce((sum, day) => sum + day[key], 0) / logged.length : 0;
-};
 /** The seven days before `today` (by default the account's day), as the hook gives them: calories eaten so many days ago. */
 const weekBefore = (eaten: Record<number, number>, today = accountDay.getState().dayKey): Day[] =>
   [7, 6, 5, 4, 3, 2, 1].map((ago) => ({ date: dates.format(dates.subDays(dates.parseISO(today), ago), 'yyyy-MM-dd'), calories: eaten[ago] ?? 0, protein: 0 }));
 
 const root = testPage();
 let host: HTMLDivElement;
+const spinner = (label: string) => host.querySelector<HTMLElement>(`progress[aria-label="${label}"]`);
 const shown = () => host.textContent ?? '';
 const push = vi.fn();
 let params: { muscle?: string } = {};
@@ -429,6 +426,7 @@ describe('Progress after a failed read', () => {
     fetchTrainingHours.mockResolvedValueOnce(null);
     await open();
     expect(shown()).not.toContain('Week to date');
+    expect(spinner('Loading training time')).toBeNull();
     expect(shown()).toContain('Training time couldn’t load.');
     const retry = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Retry');
     expect(retry).toBeDefined();
@@ -637,9 +635,9 @@ describe("Progress's nutrition ranges", () => {
     await open();
     await choose('twoWeeks');
     expect(shown()).toContain('Nutrition Oct 31–Nov 13 · 13 days logged');
-    // 7 days at 2,600 (odd days ago, but not the 5th) and 6 at 2,800, over 13 days.
+    // Six days at 2,600 and seven at 2,800. Day five was empty.
     expect(shown()).toContain('Avg 2708 kcal');
-    expect(spoken('Calories')).toContain(`${Math.round((6 * 2600 + 7 * 2800) / 13)} calories, the daily average of the logged days, October 31 to November 13`);
+    expect(spoken('Calories')).toContain('2708 calories, the daily average of the logged days, October 31 to November 13');
     // Dated at its two ends, not by weekday.
     expect(shown()).toContain('Oct 31');
     expect(shown()).toContain('Nov 13');
@@ -648,12 +646,20 @@ describe("Progress's nutrition ranges", () => {
   it('starts a range longer than the logging at the first day logged, and says since when', async () => {
     accountDay.setState({ dayKey: '2026-11-14' });
     nutrition = daysBefore(89, (ago) => (ago <= 14 ? 2600 : 0));
-    await open();
+    const { charts } = await open({ reuseCache: true });
     await choose('month');
     expect(shown()).toContain('Nutrition Since Oct 31');
     expect(shown()).not.toContain('days logged');
     expect(shown()).not.toContain('No entry');
     expect(spoken('Calories')).toContain('2600 calories, the daily average of the logged days, since October 31');
+
+    // The selected range survives reopening the page until the account is cleared.
+    root.remount();
+    await open({ reuseCache: true });
+    const selection = () => host.querySelector('[data-picker]')?.getAttribute('data-picker');
+    expect(selection()).toBe('month');
+    act(() => { (charts.resetNutritionRange as () => void)(); });
+    expect(selection()).toBe('week');
   });
 
   it('draws three months as a bar per week, each the average of its logged days', async () => {
@@ -785,12 +791,15 @@ describe("Progress's muscles, done of planned", () => {
 
   it('opens a row on the program’s week with its band, and the usual week as a plain figure', async () => {
     readUsualWeek.mockResolvedValue({ weekStarts: ['2026-11-02', '2026-10-26'], sets: new Map([['chest', 3.5]]) });
-    await open();
+    const { weekMuscles } = await open();
     expect(shown()).not.toContain('a week in the program');
     await act(async () => { row('Chest')!.click(); });
     expect(shown()).toContain('6 sets a week in the program, solid');
     expect(shown()).toContain('About 3.5 sets a week lately');
     expect(readUsualWeek).toHaveBeenCalledTimes(1);
+    act(() => { (weekMuscles.resetWeekMuscles as () => void)(); });
+    expect(shown()).not.toContain('lately');
+    expect(shown()).toContain('6 sets a week in the program, solid');
   });
 
   it('shows no usual week when its read fails, and no failure either', async () => {
@@ -1122,7 +1131,6 @@ describe("Progress's scale and target figures", () => {
 });
 
 describe('Progress while it reads', () => {
-  const spinner = (label: string) => host.querySelector<HTMLElement>(`progress[aria-label="${label}"]`);
 
   it('shows one quiet spinner in each chart’s space until its read arrives', async () => {
     fetchTrainingHours.mockReturnValue(new Promise(() => {}));
@@ -1148,13 +1156,6 @@ describe('Progress while it reads', () => {
     expect(text.indexOf('Muscles')).toBeLessThan(text.indexOf('Training time'));
     expect(shown()).not.toContain('Nothing trained yet this week');
     expect(shown()).not.toContain('Muscles couldn’t load.');
-  });
-
-  it('puts the failure and Retry in the spinner’s place when a read fails', async () => {
-    fetchTrainingHours.mockResolvedValueOnce(null);
-    await open();
-    expect(spinner('Loading training time')).toBeNull();
-    expect(shown()).toContain('Training time couldn’t load.');
   });
 });
 
@@ -1323,7 +1324,7 @@ describe('Progress Area 4 rollover, caching, deferred fetch, untrained tap & acc
     expect(readUsualWeek).toHaveBeenCalledTimes(1);
   });
 
-  it('caches training hours and week muscles for instant drill-downs and clears them via reset exports', async () => {
+  it('shows cached training time during a read and clears it on reset', async () => {
     const start = dates.addHours(dates.startOfWeek(new Date(), { weekStartsOn: 1 }), 1);
     const points = workoutSessions.buildWeeklyTrainingHours([
       { completed: true, date: dates.format(start, 'yyyy-MM-dd'), created_at: start.toISOString(), completed_at: dates.addMinutes(start, 75).toISOString() },
@@ -1343,15 +1344,7 @@ describe('Progress Area 4 rollover, caching, deferred fetch, untrained tap & acc
     expect(shown()).toContain('1 h 15 min');
     expect(host.querySelector('progress[aria-label="Loading training time"]')).toBeNull();
 
-    // Reset exports clear cached state cleanly on sign-out.
-    const resetHours = mods.trainingHours.resetTrainingHours as () => void;
-    const resetMuscles = mods.weekMuscles.resetWeekMuscles as () => void;
-    const resetRange = mods.charts.resetNutritionRange as () => void;
-    act(() => {
-      resetHours();
-      resetMuscles();
-      resetRange();
-    });
+    act(() => { (mods.trainingHours.resetTrainingHours as () => void)(); });
     root.remount();
     fetchTrainingHours.mockReturnValueOnce(new Promise(() => {}));
     page = 'app/(tabs)/today/training-time.tsx';

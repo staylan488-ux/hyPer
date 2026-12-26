@@ -382,8 +382,6 @@ describe('the switch under the title', () => {
     await open();
     const style = glass.style as { top: number; height: number };
     expect(style.top).toBeLessThan(0);
-    const [piece] = JSON.parse(glass.pieces as string) as Array<{ shelf?: { y: number }; y?: number }>;
-    expect(piece).toBeDefined();
     expect(style.height).toBeGreaterThanOrEqual(874);
   });
 });

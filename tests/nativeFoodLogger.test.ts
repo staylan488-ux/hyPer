@@ -2301,6 +2301,7 @@ describe('native food logger: Snap a meal', () => {
     await h.render();
     await h.appear();
     await h.tab('manual');
+    expect(h.captured.sections['Describe with AI']).toBeDefined();
     await h.press('Describe a meal or food');
     await act(async () => { h.captured.inputs['Describe the food'].onChangeText!('two eggs and toast'); });
     await h.ask();
@@ -2318,8 +2319,8 @@ describe('native food logger: Snap a meal', () => {
     const h = loggerHarness();
     await h.render();
     await h.tab('manual');
-    expect(h.text()).not.toContain('Describe with AI');
-    expect(h.captured.buttons['Describe a meal or food']).toBeUndefined();
+    expect(h.captured.sections['Describe with AI']).toBeUndefined();
+    expect(h.captured.pressables['Describe a meal or food']).toBeUndefined();
     expect(h.captured.fields.Name).toBeDefined();
   });
 
