@@ -17,7 +17,11 @@ const answered = (status: number) => ({ name: 'FunctionsHttpError', message: 'Ed
 
 async function failure(error: unknown) {
   supabaseMock.functions.invoke.mockResolvedValue({ data: null, error });
-  return foodLookupFailure(await searchUsdaFoodsSecureStrict('kiwi').catch((thrown: unknown) => thrown));
+  const thrown = await searchUsdaFoodsSecureStrict('kiwi').catch((error: unknown) => error);
+  expect(thrown).toBeInstanceOf(FoodLookupError);
+  const reason = foodLookupFailure(thrown);
+  expect(thrown).toHaveProperty('reason', reason);
+  return reason;
 }
 
 describe('why a food search failed', () => {
@@ -39,13 +43,6 @@ describe('why a food search failed', () => {
 
   it('says so when the account has searched too often', async () => {
     expect(await failure(answered(429))).toBe('limited');
-  });
-
-  it('throws an error that carries the reason', async () => {
-    supabaseMock.functions.invoke.mockResolvedValue({ data: null, error: answered(502) });
-    const thrown = await searchUsdaFoodsSecureStrict('kiwi').catch((error: unknown) => error);
-    expect(thrown).toBeInstanceOf(FoodLookupError);
-    expect((thrown as FoodLookupError).reason).toBe('unavailable');
   });
 
   it('treats an error from anywhere else as no answer', () => {
