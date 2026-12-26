@@ -151,7 +151,7 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
     fetchCurrentWorkout: vi.fn(),
   }));
   const hint = create<{ seed: TodaySeed | null; holdPlan: boolean }>(() => ({ seed: null, holdPlan: false }));
-  const readTodayDone = vi.fn<(userId: string, dayKey: string) => Promise<{ title: string } | null>>();
+  const readTodayDone = vi.fn<(userId: string, dayKey: string, refreshKey: string) => Promise<{ title: string } | null>>();
   const noteTodayPlan = vi.fn<(seed: TodaySeed) => void>();
   const loadHistoryMonth = vi.fn(async () => {});
 
@@ -263,6 +263,9 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
     expect(mocks.loadScheduleWorkouts).toHaveBeenCalledTimes(1);
     expect(readTodayDone).toHaveBeenCalledTimes(1);
     expect(mocks.readWeekSessionDates).toHaveBeenCalledTimes(1);
+    // Both readers must identify this as the same refresh to share its request.
+    expect(readTodayDone.mock.calls[0]).toEqual(mocks.readWeekSessionDates.mock.calls[0]);
+    expect(readTodayDone.mock.calls[0]).toHaveLength(3);
     expect(noteTodayPlan).toHaveBeenCalledTimes(1);
 
     // Every consumer sees the exact same resolved plan (Upper A done on Nov 2 -> Lower A up next).

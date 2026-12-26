@@ -9,14 +9,14 @@ export interface WeekSessions {
 }
 
 /** Completed sessions this training week, for Today's week figures. */
-export function useWeekSessions(userId: string | undefined, dayKey: string, refreshKey: unknown): WeekSessions {
+export function useWeekSessions(userId: string | undefined, dayKey: string, refreshKey: string | number): WeekSessions {
   const [result, setResult] = useState<{ key: string; dates: string[] | null; failed: boolean } | null>(null);
   const key = `${userId}:${dayKey}`;
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
     const readKey = `${userId}:${dayKey}`;
-    readWeekSessionDates(userId, dayKey)
+    readWeekSessionDates(userId, dayKey, refreshKey)
       .then((dates) => { if (!cancelled) setResult({ key: readKey, dates, failed: false }); })
       .catch((error: unknown) => {
         console.error('Error loading this week’s sessions:', error);
