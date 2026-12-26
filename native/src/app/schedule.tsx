@@ -51,9 +51,10 @@ function ScheduleForProgram({ split, plan }: { split: Split; plan: TodayPlan }) 
   const read = plan.scheduleRead?.splitId === split.id ? plan.scheduleRead : null;
   // The form takes its initial values once. Wait for this program's read,
   // then keep edits on screen through later background refreshes.
+  const ready = Boolean(read && (read.ok || plan.schedule?.splitId === split.id));
   const [opened, setOpened] = useState(false);
-  useEffect(() => { if (read?.ok) setOpened(true); }, [read]);
-  if (read?.ok || opened) return <ScheduleEditor split={split} plan={plan} />;
+  useEffect(() => { if (ready) setOpened(true); }, [ready]);
+  if (ready || opened) return <ScheduleEditor split={split} plan={plan} />;
   return (
     <ScrollView style={{ flex: 1, backgroundColor: c.ground }}>
       <SheetHeader title="Schedule" subtitle={split.name} />
@@ -74,7 +75,9 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
   const userId = useAuthStore((state) => state.user?.id);
   const bump = useScheduleRevision((state) => state.bump);
   const dayCount = split.days.length;
-  const saved = plan.schedule;
+  const [saved] = useState(plan.schedule);
+  const [phoneCopy] = useState(plan.scheduleRead?.ok ? null : saved);
+  const changedElsewhere = saved?.splitId !== plan.schedule?.splitId || saved?.updatedAt !== plan.schedule?.updatedAt;
   // A plan shown from the phone's copy never picks what Save writes.
   const upNext = plan.seeded ? undefined : plan.upNext;
 
@@ -126,17 +129,18 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
   const upcoming = preview ? previewSessions(split, preview, plan, unchangedWeek(preview)) : [];
 
   const save = () => {
-    if (!userId || submitted.current || flexWaiting || noTrainingDays) return;
+    if (!userId || submitted.current || flexWaiting || noTrainingDays || changedElsewhere) return;
     submitted.current = true;
     // Read again here: the one above is kept with the choice, so a sheet left
     // open past midnight would start the plan on yesterday.
     const next = scheduleFor(startDateFor(choice, picked));
     if (!unchangedWeek(next)) {
-      savePlanSchedule(userId, next);
+      if (phoneCopy) savePlanSchedule(userId, next, phoneCopy);
+      else savePlanSchedule(userId, next);
       bump();
     }
     haptics.success();
-    announce('Schedule saved');
+    announce(phoneCopy ? 'Schedule saved on this phone' : 'Schedule saved');
     leave();
   };
 
@@ -156,6 +160,12 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 40 }}>
       <SheetHeader title="Schedule" subtitle={split.name} />
+
+      {changedElsewhere ? (
+        <FormNote alert>Your schedule changed. Reopen Schedule to edit the latest version.</FormNote>
+      ) : phoneCopy ? (
+        <FormNote>Editing the copy on this phone. When you reconnect, a newer schedule in your account takes priority.</FormNote>
+      ) : null}
 
       <Section title="Start date" style={{ marginTop: 18 }}>
         <Host ignoreSafeArea="all" matchContents={{ vertical: true }} style={{ marginHorizontal: space.inset }}>
@@ -242,7 +252,7 @@ function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {
         </Section>
       ) : null}
 
-      <Capsule title="Save" size="large" fill disabled={flexWaiting || noTrainingDays} onPress={save} style={{ marginHorizontal: space.inset, marginTop: space.section }} />
+      <Capsule title="Save" size="large" fill disabled={flexWaiting || noTrainingDays || changedElsewhere} onPress={save} style={{ marginHorizontal: space.inset, marginTop: space.section }} />
     </ScrollView>
   );
 }

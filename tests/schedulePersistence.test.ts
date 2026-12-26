@@ -293,6 +293,46 @@ describe('plan schedule cloud save retry', () => {
     expect(onRemoteUpdate).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('checks the last known account copy before syncing offline edits (changed elsewhere %s)', async (changedElsewhere) => {
+    const original = savePlanSchedule('user', schedule);
+    await flush();
+    const account = database.state.tables.plan_schedules[0];
+    // Another device saves while the phone is offline, before either local edit.
+    if (changedElsewhere) Object.assign(account, { weekdays: [2, 5], anchor_day: 2, updated_at: '2026-09-01T08:00:00Z' });
+    vi.setSystemTime(new Date('2026-09-02T08:00:00Z'));
+    const first = savePlanSchedule('user', { ...schedule, weekdays: [1, 3] }, original);
+    const last = savePlanSchedule('user', { ...schedule, weekdays: [1, 4] }, first);
+    await flush();
+    expect(database.state.upserts).toBe(1);
+    expect(loadPlanSchedule('user', 'split')).toEqual(last);
+    const notify = vi.fn();
+    await loadWithBackgroundSync('user', 'split', notify).done;
+    await flush();
+    const expected = changedElsewhere ? [2, 5] : [1, 4];
+    expect(database.state.upserts).toBe(changedElsewhere ? 1 : 2);
+    expect(database.state.tables.plan_schedules[0].weekdays).toEqual(expected);
+    expect(loadPlanSchedule('user', 'split')?.weekdays).toEqual(expected);
+    expect(rawCache().pendingSync).toBeUndefined();
+    expect(notify).toHaveBeenCalledTimes(changedElsewhere ? 1 : 0);
+  });
+
+  it('preserves an intervening account change even across a second offline sync attempt', async () => {
+    const original = savePlanSchedule('user', schedule);
+    await flush();
+    vi.setSystemTime(new Date('2026-09-03T08:00:00Z'));
+    savePlanSchedule('user', { ...schedule, weekdays: [1, 3] }, original);
+    let release!: () => void;
+    database.state.upsertGate = new Promise<void>((resolve) => { release = resolve; });
+    await loadWithBackgroundSync('user', 'split', vi.fn()).done;
+    Object.assign(database.state.tables.plan_schedules[0], { weekdays: [2, 5], anchor_day: 2, updated_at: '2026-09-01T08:00:00Z' });
+    release();
+    await flush();
+    await loadWithBackgroundSync('user', 'split', vi.fn()).done;
+    await flush();
+    expect(database.state.tables.plan_schedules[0].weekdays).toEqual([2, 5]);
+    expect(loadPlanSchedule('user', 'split')?.weekdays).toEqual([2, 5]);
+  });
+
   it('keeps the flag while retries keep failing', async () => {
     database.state.upsertFailures = [{ message: 'offline' }, { message: 'still offline' }];
     savePlanSchedule('user', schedule);

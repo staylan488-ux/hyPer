@@ -139,17 +139,22 @@ function normalizeParsed(parsed: PlanSchedule): PlanSchedule | null {
 
 // ── Local cache helpers ──
 
-/** Stored alongside a schedule whose cloud save failed; never passed to the UI. */
-type LocalEntry = { schedule: PlanSchedule; pendingSync: boolean };
+/** Retry information stays on this phone and out of the displayed schedule. */
+type LocalEntry = {
+  schedule: PlanSchedule;
+  pendingSync: boolean;
+  /** The original copy the person edited without a successful account read. */
+  offlineBaseTime?: number;
+};
 
 function loadLocalEntry(userId: string, splitId: string): LocalEntry | null {
   const raw = globalThis.localStorage?.getItem(keyFor(userId, splitId));
   if (!raw) return null;
 
   try {
-    const { pendingSync, ...parsed } = JSON.parse(raw) as PlanSchedule & { pendingSync?: boolean };
+    const { pendingSync, offlineBaseTime, ...parsed } = JSON.parse(raw) as PlanSchedule & { pendingSync?: boolean; offlineBaseTime?: number };
     const schedule = normalizeParsed(parsed);
-    return schedule ? { schedule, pendingSync: pendingSync === true } : null;
+    return schedule ? { schedule, pendingSync: pendingSync === true, offlineBaseTime } : null;
   } catch {
     return null;
   }
@@ -159,8 +164,8 @@ function loadLocalCache(userId: string, splitId: string): PlanSchedule | null {
   return loadLocalEntry(userId, splitId)?.schedule ?? null;
 }
 
-function saveLocalCache(userId: string, schedule: PlanSchedule, pendingSync = false): void {
-  const entry = pendingSync ? { ...schedule, pendingSync: true } : schedule;
+function saveLocalCache(userId: string, schedule: PlanSchedule, pendingSync = false, offlineBaseTime?: number): void {
+  const entry = pendingSync ? { ...schedule, pendingSync: true, offlineBaseTime } : schedule;
   globalThis.localStorage?.setItem(keyFor(userId, schedule.splitId), JSON.stringify(entry));
 }
 
@@ -314,10 +319,18 @@ export async function loadPlanScheduleAsync(userId: string, splitId: string): Pr
  * Save plan schedule to both localStorage (instant) and DB (async). A failed
  * cloud save is flagged locally and retried by the next loadWithBackgroundSync.
  */
-export function savePlanSchedule(userId: string, schedule: PlanSchedule): PlanSchedule {
-  const previousTime = Date.parse(loadLocalCache(userId, schedule.splitId)?.updatedAt ?? '');
+export function savePlanSchedule(userId: string, schedule: PlanSchedule, phoneCopy?: PlanSchedule): PlanSchedule {
+  const previous = loadLocalEntry(userId, schedule.splitId);
+  const previousTime = Date.parse(previous?.schedule.updatedAt ?? '');
   const timestamp = Math.max(Date.now(), Number.isFinite(previousTime) ? previousTime + 1 : 0);
   const stamped = { ...schedule, updatedAt: new Date(timestamp).toISOString() };
+  // With only the phone copy, queue the edit until a read can confirm that
+  // nobody changed the account meanwhile. Keep the original version through
+  // repeated offline edits, even if the app closes between them.
+  if (phoneCopy) {
+    saveLocalCache(userId, stamped, true, previous?.offlineBaseTime ?? (timeOf(phoneCopy) || 0));
+    return stamped;
+  }
   // Persist the retry intent before launching a request, including app exits.
   saveLocalCache(userId, stamped, true);
   void saveToDB(userId, stamped).then((outcome) => {
@@ -354,11 +367,15 @@ export function loadWithBackgroundSync(
     const current = loadLocalEntry(userId, splitId);
     const currentCache = current?.schedule ?? null;
 
+    // Compare an offline edit with the account version the person saw,
+    // even if they edited several times before the phone could reconnect.
+    const knownTime = current?.offlineBaseTime ?? (currentCache ? timeOf(currentCache) : 0);
+
     // Re-send a schedule whose earlier cloud save failed, keeping its original
     // updatedAt, unless the cloud already holds a strictly newer copy. A failed
     // read never authorizes a write; a successful read supplies a CAS version.
     // The retry never changes what is shown, so done does not wait for it.
-    if (current?.pendingSync && (!remote || timeOf(current.schedule) >= timeOf(remote))) {
+    if (current?.pendingSync && (!remote || knownTime >= timeOf(remote))) {
       const pending = current.schedule;
       void saveToDB(userId, pending, remote).then((outcome) => {
         if (outcome !== 'failed') setPendingSync(userId, pending, false);
@@ -366,7 +383,7 @@ export function loadWithBackgroundSync(
       return true;
     }
 
-    if (remote && (!currentCache || timeOf(remote) > timeOf(currentCache))) {
+    if (remote && (!currentCache || timeOf(remote) > knownTime)) {
       saveLocalCache(userId, remote);
       onRemoteUpdate(remote);
     }

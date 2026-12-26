@@ -28,8 +28,16 @@ const program = (dayCount: number) => ({
 const inOrder: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-26', mode: 'flex', weekdays: [], anchorDay: 0, flexAnchorIndex: 0, updatedAt: '2026-10-26T08:00:00.000Z' };
 const weekly: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-26', mode: 'fixed', weekdays: [1, 3, 5], anchorDay: 1, updatedAt: '2026-10-26T08:00:00.000Z' };
 
-type Plan = { hero: HeroState; schedule: PlanSchedule | null; upNext: SplitDay | null | undefined; seeded?: boolean; aheadKnown?: boolean; scheduleWorkouts?: ScheduleWorkout[];
-  scheduleRead: { splitId: string; ok: boolean } | null; refresh: () => void };
+type Plan = {
+  hero: HeroState;
+  schedule: PlanSchedule | null;
+  upNext: SplitDay | null | undefined;
+  seeded?: boolean;
+  aheadKnown?: boolean;
+  scheduleWorkouts?: ScheduleWorkout[];
+  scheduleRead: { splitId: string; ok: boolean } | null;
+  refresh: () => void;
+};
 const app = create(() => ({ activeSplit: program(3) as Split | null }));
 const confirmed = { splitId: 'split-1', ok: true };
 const refresh = vi.fn();
@@ -150,6 +158,28 @@ describe('Opening Schedule', () => {
     expect(pickers.start.selection).toBe('today');
     expect(trainingDays()).toHaveLength(3);
     expect(saveButton().disabled).toBe(false);
+  });
+
+  it('allows offline edits from a saved phone copy and keeps the date that copy was based on', async () => {
+    todayPlan.setState({ scheduleRead: { ...confirmed, ok: false }, schedule: weekly });
+    await open();
+    expect(host.textContent).toContain('this phone');
+    expect(pickers.start.selection).toBe('pick');
+    expect(trainingDays()).toEqual(['Monday, training day', 'Wednesday, training day', 'Friday, training day']);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Friday, training day"]')!.click(); });
+    await act(async () => { saveButton().click(); });
+    expect(save).toHaveBeenCalledWith('user-1', expect.objectContaining({ weekdays: [1, 3], startDate: weekly.startDate }), weekly);
+  });
+
+  it('does not overwrite a newer schedule that arrived while editing offline', async () => {
+    todayPlan.setState({ scheduleRead: { ...confirmed, ok: false }, schedule: weekly });
+    await open();
+    expect(trainingDays()).toHaveLength(3);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Friday, training day"]')!.click(); });
+    await loaded({ scheduleRead: confirmed, schedule: { ...weekly, weekdays: [2, 4], updatedAt: '2026-11-10T16:00:00Z' } });
+    expect(host.textContent).toMatch(/schedule changed/i);
+    expect(saveButton().disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('does not use a previous program’s read to enable Save for a new one', async () => {
