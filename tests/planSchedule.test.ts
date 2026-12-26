@@ -1,25 +1,10 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
-// Mock supabase before importing planSchedule (it now imports supabase)
-const supabaseMock = vi.hoisted(() => {
-  const defaultFrom = () => ({
-    upsert: vi.fn(() => ({ error: null })),
-    select: vi.fn(() => ({
-      eq: vi.fn(() => ({
-        eq: vi.fn(() => ({
-          maybeSingle: vi.fn(() => ({ data: null, error: null })),
-        })),
-      })),
-    })),
-  });
+import { deferred } from './helpers/deferred';
+import { createChain, fromTables } from './helpers/queryChain';
+import { memoryStorage } from './memoryStorage';
 
-  return {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    from: vi.fn(defaultFrom) as any,
-    auth: { getUser: vi.fn() },
-  };
-});
-
+const supabaseMock = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({
   supabase: supabaseMock,
 }));
@@ -39,27 +24,9 @@ import {
 } from '../src/lib/planSchedule';
 import type { SplitDay } from '@/types';
 
-// Mock localStorage
-const localStorageMock = (() => {
-  let store: Record<string, string> = {};
-  return {
-    getItem: vi.fn((key: string) => store[key] || null),
-    setItem: vi.fn((key: string, value: string) => {
-      store[key] = value;
-    }),
-    removeItem: vi.fn((key: string) => {
-      delete store[key];
-    }),
-    clear: vi.fn(() => {
-      store = {};
-    }),
-  };
-})();
-
-Object.defineProperty(globalThis, 'localStorage', {
-  value: localStorageMock,
-  writable: true,
-});
+function sampleSchedule(changes: Partial<PlanSchedule> = {}): PlanSchedule {
+  return { splitId: 'test', startDate: '2024-01-01', mode: 'fixed', weekdays: [1, 3, 5], ...changes };
+}
 
 function localDate(yyyyMmDd: string): Date {
   const [year, month, day] = yyyyMmDd.split('-').map(Number);
@@ -68,11 +35,13 @@ function localDate(yyyyMmDd: string): Date {
 
 describe('planSchedule', () => {
   beforeEach(() => {
-    localStorageMock.clear();
-    vi.clearAllMocks();
+    vi.stubGlobal('localStorage', memoryStorage());
+    supabaseMock.from.mockReset().mockImplementation(fromTables({ plan_schedules: createChain() }));
   });
 
   afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -139,55 +108,28 @@ describe('planSchedule', () => {
       expect(buildFixedWeekdays(1, -5)).toEqual([1, 4]);
     });
 
-    it('defaults to 4-day pattern for 2 days per week', () => {
+    it('spaces two days three days apart', () => {
       expect(buildFixedWeekdays(1, 2)).toEqual([1, 4]);
     });
   });
 
   describe('normalizeWeekdayOrder (via loadPlanSchedule)', () => {
-    it('deduplicates duplicate weekdays', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [1, 1, 3, 3, 5, 5],
-      };
-      savePlanSchedule('user1', schedule);
-      const loaded = loadPlanSchedule('user1', 'test');
-      expect(loaded?.weekdays).toEqual([1, 3, 5]);
-    });
-
     it('normalizes negative weekday values', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [-1, -2],
-      };
+      const schedule = sampleSchedule({ weekdays: [-1, -2] });
       savePlanSchedule('user1', schedule);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded?.weekdays).toEqual([6, 5]);
     });
 
     it('normalizes weekday values > 6', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [7, 8, 14],
-      };
+      const schedule = sampleSchedule({ weekdays: [7, 8, 14] });
       savePlanSchedule('user1', schedule);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded?.weekdays).toEqual([0, 1]);
     });
 
     it('preserves order of first occurrence for duplicates', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [5, 3, 1, 3, 5, 1],
-      };
+      const schedule = sampleSchedule({ weekdays: [5, 5, 3, 1, 3, 5, 1, 1] });
       savePlanSchedule('user1', schedule);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded?.weekdays).toEqual([5, 3, 1]);
@@ -201,22 +143,22 @@ describe('planSchedule', () => {
     });
 
     it('returns null for malformed JSON', () => {
-      localStorageMock.setItem('plan-schedule:user1:test', 'not valid json');
+      localStorage.setItem('plan-schedule:user1:test', 'not valid json');
       const result = loadPlanSchedule('user1', 'test');
       expect(result).toBeNull();
     });
 
     it('returns null for missing required fields', () => {
-      localStorageMock.setItem('plan-schedule:user1:test', JSON.stringify({ splitId: 'test' }));
+      localStorage.setItem('plan-schedule:user1:test', JSON.stringify({ splitId: 'test' }));
       expect(loadPlanSchedule('user1', 'test')).toBeNull();
 
-      localStorageMock.setItem('plan-schedule:user1:test', JSON.stringify({
+      localStorage.setItem('plan-schedule:user1:test', JSON.stringify({
         splitId: 'test',
         startDate: '2024-01-01',
       }));
       expect(loadPlanSchedule('user1', 'test')).toBeNull();
 
-      localStorageMock.setItem('plan-schedule:user1:test', JSON.stringify({
+      localStorage.setItem('plan-schedule:user1:test', JSON.stringify({
         splitId: 'test',
         startDate: '2024-01-01',
         mode: 'fixed',
@@ -225,77 +167,39 @@ describe('planSchedule', () => {
     });
 
     it('returns null for fixed mode with empty weekdays', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [],
-      };
+      const schedule = sampleSchedule({ weekdays: [] });
       savePlanSchedule('user1', schedule);
       expect(loadPlanSchedule('user1', 'test')).toBeNull();
     });
 
-    it('allows flex mode with empty weekdays', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'flex',
-        weekdays: [],
-      };
+    it('allows flex mode with no weekdays and defaults its missing anchor to zero', () => {
+      const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
       savePlanSchedule('user1', schedule);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded).not.toBeNull();
       expect(loaded?.weekdays).toEqual([]);
+      expect(loaded?.anchorDay).toBe(0);
     });
 
     it('normalizes anchorDay to valid range', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchorDay: -1,
-      };
+      const schedule = sampleSchedule({ anchorDay: -1 });
       savePlanSchedule('user1', schedule);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded?.anchorDay).toBe(6);
     });
 
     it('normalizes anchorDay > 6', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchorDay: 8,
-      };
+      const schedule = sampleSchedule({ anchorDay: 8 });
       savePlanSchedule('user1', schedule);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded?.anchorDay).toBe(1);
     });
 
     it('defaults anchorDay to first weekday when not specified', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [3, 5, 1],
-      };
+      const schedule = sampleSchedule({ weekdays: [3, 5, 1] });
       savePlanSchedule('user1', schedule);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded?.anchorDay).toBe(3);
-    });
-
-    it('defaults anchorDay to 0 for flex mode when anchor is not specified', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'flex',
-        weekdays: [],
-      };
-      savePlanSchedule('user1', schedule);
-      const loaded = loadPlanSchedule('user1', 'test');
-      expect(loaded?.anchorDay).toBe(0);
     });
 
     it('handles non-numeric anchorDay by using default', () => {
@@ -306,22 +210,14 @@ describe('planSchedule', () => {
         weekdays: [1, 3, 5],
         anchorDay: 'invalid',
       });
-      localStorageMock.setItem('plan-schedule:user1:test', raw);
+      localStorage.setItem('plan-schedule:user1:test', raw);
       const loaded = loadPlanSchedule('user1', 'test');
       expect(loaded?.anchorDay).toBe(1);
     });
 
     it('handles null localStorage gracefully', () => {
-      const originalLocalStorage = globalThis.localStorage;
-      Object.defineProperty(globalThis, 'localStorage', {
-        value: undefined,
-        writable: true,
-      });
+      vi.stubGlobal('localStorage', undefined);
       expect(loadPlanSchedule('user1', 'test')).toBeNull();
-      Object.defineProperty(globalThis, 'localStorage', {
-        value: originalLocalStorage,
-        writable: true,
-      });
     });
   });
 
@@ -333,47 +229,27 @@ describe('planSchedule', () => {
     ];
 
     it('returns null for empty splitDays', () => {
-      const schedule: PlanSchedule = {
-        splitId: 'test',
-        startDate: '2024-01-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-      };
+      const schedule = sampleSchedule();
       const result = plannedDayForDate(localDate('2024-01-01'), [], schedule, 0);
       expect(result).toBeNull();
     });
 
     describe('fixed mode', () => {
       it('returns correct split day for matching weekday', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'fixed',
-          weekdays: [1, 3, 5],
-        };
+        const schedule = sampleSchedule();
         expect(plannedDayForDate(localDate('2024-01-01'), mockSplitDays, schedule, 0)?.day_name).toBe('Day A');
         expect(plannedDayForDate(localDate('2024-01-03'), mockSplitDays, schedule, 0)?.day_name).toBe('Day B');
         expect(plannedDayForDate(localDate('2024-01-05'), mockSplitDays, schedule, 0)?.day_name).toBe('Day C');
       });
 
       it('returns null for non-scheduled weekday', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'fixed',
-          weekdays: [1, 3, 5],
-        };
+        const schedule = sampleSchedule();
         expect(plannedDayForDate(localDate('2024-01-02'), mockSplitDays, schedule, 0)).toBeNull();
         expect(plannedDayForDate(localDate('2024-01-07'), mockSplitDays, schedule, 0)).toBeNull();
       });
 
       it('cycles through split days when weekdays > splitDays', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'fixed',
-          weekdays: [1, 2, 3, 4, 5, 6],
-        };
+        const schedule = sampleSchedule({ weekdays: [1, 2, 3, 4, 5, 6] });
         const twoDays: SplitDay[] = [
           { id: 'day-1', split_id: 'test', day_name: 'Upper', day_order: 0, exercises: [] },
           { id: 'day-2', split_id: 'test', day_name: 'Lower', day_order: 1, exercises: [] },
@@ -387,12 +263,7 @@ describe('planSchedule', () => {
       });
 
       it('handles week boundaries correctly', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'fixed',
-          weekdays: [0, 6],
-        };
+        const schedule = sampleSchedule({ weekdays: [0, 6] });
         expect(plannedDayForDate(localDate('2024-01-06'), mockSplitDays, schedule, 0)?.day_name).toBe('Day B');
         // Three split days across two weekly slots must continue to Day C.
         expect(plannedDayForDate(localDate('2024-01-07'), mockSplitDays, schedule, 0)?.day_name).toBe('Day C');
@@ -401,12 +272,7 @@ describe('planSchedule', () => {
 
     describe('flex mode', () => {
       it('returns correct split day based on completed workouts', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'flex',
-          weekdays: [],
-        };
+        const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
         const date = localDate('2024-01-15');
 
         expect(plannedDayForDate(date, mockSplitDays, schedule, 0)?.day_name).toBe('Day A');
@@ -417,13 +283,7 @@ describe('planSchedule', () => {
       });
 
       it('respects anchorDay offset when in flex mode', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'flex',
-          weekdays: [],
-          anchorDay: 2,
-        };
+        const schedule = sampleSchedule({ mode: 'flex', weekdays: [], anchorDay: 2 });
         const date = localDate('2024-01-15');
 
         expect(plannedDayForDate(date, mockSplitDays, schedule, 0)?.day_name).toBe('Day C');
@@ -432,12 +292,7 @@ describe('planSchedule', () => {
       });
 
       it('cycles correctly with 2-day split', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'flex',
-          weekdays: [],
-        };
+        const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
         const twoDays: SplitDay[] = [
           { id: 'day-1', split_id: 'test', day_name: 'Upper', day_order: 0, exercises: [] },
           { id: 'day-2', split_id: 'test', day_name: 'Lower', day_order: 1, exercises: [] },
@@ -452,55 +307,25 @@ describe('planSchedule', () => {
       });
 
       it('handles zero completed workouts', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'flex',
-          weekdays: [],
-        };
+        const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
         expect(plannedDayForDate(new Date(), mockSplitDays, schedule, 0)?.day_name).toBe('Day A');
       });
 
       it('handles large completed workout counts', () => {
-        const schedule: PlanSchedule = {
-          splitId: 'test',
-          startDate: '2024-01-01',
-          mode: 'flex',
-          weekdays: [],
-        };
+        const schedule = sampleSchedule({ mode: 'flex', weekdays: [] });
         expect(plannedDayForDate(new Date(), mockSplitDays, schedule, 10000)?.day_name).toBe('Day B');
       });
     });
   });
 
-  describe('defaultStartDate', () => {
-    it('returns today when current hour < 20', () => {
-      const mockDate = new Date('2024-01-15T12:00:00');
-      vi.setSystemTime(mockDate);
-      expect(defaultStartDate()).toBe('2024-01-15');
-      vi.useRealTimers();
-    });
-
-    it('returns tomorrow when current hour >= 20', () => {
-      const mockDate = new Date('2024-01-15T20:00:00');
-      vi.setSystemTime(mockDate);
-      expect(defaultStartDate()).toBe('2024-01-16');
-      vi.useRealTimers();
-    });
-
-    it('returns tomorrow at exactly 8 PM', () => {
-      const mockDate = new Date('2024-01-15T20:00:00');
-      vi.setSystemTime(mockDate);
-      expect(defaultStartDate()).toBe('2024-01-16');
-      vi.useRealTimers();
-    });
-
-    it('returns today at 7:59 PM', () => {
-      const mockDate = new Date('2024-01-15T19:59:59');
-      vi.setSystemTime(mockDate);
-      expect(defaultStartDate()).toBe('2024-01-15');
-      vi.useRealTimers();
-    });
+  it.each([
+    ['12:00:00', '2024-01-15'],
+    ['19:59:59', '2024-01-15'],
+    ['20:00:00', '2024-01-16'],
+    ['20:00:01', '2024-01-16'],
+  ])('chooses the default start date at %s local time', (time, expected) => {
+    vi.setSystemTime(new Date('2024-01-15T' + time));
+    expect(defaultStartDate()).toBe(expected);
   });
 
   describe('defaultWeekdays', () => {
@@ -526,275 +351,81 @@ describe('planSchedule', () => {
   });
 
   describe('loadWithBackgroundSync', () => {
-    it('returns null cached and calls onRemoteUpdate when DB has data', async () => {
-      const remoteSchedule = {
-        split_id: 'split1',
-        start_date: '2024-06-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchor_day: 1,
-        updated_at: '2024-06-01T12:00:00Z',
-      };
+    const remote = {
+      split_id: 'split1', start_date: '2024-06-01', mode: 'fixed', weekdays: [1, 3, 5],
+      anchor_day: 1, updated_at: '2024-06-01T12:00:00Z',
+    };
+    type Reply = { data: typeof remote | null; error: null };
 
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn(() => ({ data: remoteSchedule, error: null })),
-            })),
-          })),
-        })),
-        upsert: vi.fn(() => ({ error: null })),
-      });
+    function sync(reply: Reply | Promise<Reply>) {
+      const query = createChain({ maybeSingle: vi.fn().mockReturnValue(reply) });
+      supabaseMock.from.mockImplementationOnce(fromTables({ plan_schedules: query }));
+      const onUpdate = vi.fn();
+      return { ...loadWithBackgroundSync('user1', 'split1', onUpdate), onUpdate, query };
+    }
 
-      const onRemoteUpdate = vi.fn();
-      const { cached } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
+    function cache(changes: Partial<PlanSchedule>) {
+      const schedule = sampleSchedule({ splitId: 'split1', startDate: '2024-06-01', ...changes });
+      localStorage.setItem('plan-schedule:user1:split1', JSON.stringify(schedule));
+    }
 
+    it('starts empty and delivers the saved schedule before the read finishes', async () => {
+      const { cached, done, onUpdate, query } = sync({ data: remote, error: null });
       expect(cached).toBeNull();
-
-      // Wait for background fetch
-      await vi.waitFor(() => {
-        expect(onRemoteUpdate).toHaveBeenCalledTimes(1);
-      });
-
-      const updated = onRemoteUpdate.mock.calls[0][0] as PlanSchedule;
-      expect(updated.splitId).toBe('split1');
-      expect(updated.startDate).toBe('2024-06-01');
-      expect(updated.updatedAt).toBe('2024-06-01T12:00:00Z');
-    });
-
-    it('returns cached and does NOT call onRemoteUpdate when local is newer', async () => {
-      // Save a schedule with a recent updatedAt — write directly to avoid consuming mock
-      const localSchedule: PlanSchedule = {
-        splitId: 'split1',
-        startDate: '2024-06-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchorDay: 1,
-        updatedAt: '2024-06-02T12:00:00Z',
-      };
-      localStorageMock.setItem(
-        'plan-schedule:user1:split1',
-        JSON.stringify(localSchedule),
-      );
-
-      // DB returns an older version
-      const olderRemote = {
-        split_id: 'split1',
-        start_date: '2024-05-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchor_day: 1,
-        updated_at: '2024-06-01T12:00:00Z',
-      };
-
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn(() => ({ data: olderRemote, error: null })),
-            })),
-          })),
-        })),
-        upsert: vi.fn(() => ({ error: null })),
-      });
-
-      const onRemoteUpdate = vi.fn();
-      const { cached } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
-
-      expect(cached).not.toBeNull();
-      expect(cached?.startDate).toBe('2024-06-01');
-
-      // Wait a tick for the background fetch to complete
-      await new Promise((r) => setTimeout(r, 50));
-
-      // Should NOT have called onRemoteUpdate since local is newer
-      expect(onRemoteUpdate).not.toHaveBeenCalled();
-    });
-
-    it('calls onRemoteUpdate when remote is newer than local cache', async () => {
-      // Save a schedule with an older updatedAt
-      const localSchedule: PlanSchedule = {
-        splitId: 'split1',
-        startDate: '2024-05-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchorDay: 1,
-        updatedAt: '2024-06-01T12:00:00Z',
-      };
-      // Manually write to localStorage to avoid consuming the supabase mock
-      localStorageMock.setItem(
-        'plan-schedule:user1:split1',
-        JSON.stringify(localSchedule),
-      );
-
-      // DB returns a newer version
-      const newerRemote = {
-        split_id: 'split1',
-        start_date: '2024-06-15',
-        mode: 'fixed',
-        weekdays: [2, 4, 6],
-        anchor_day: 2,
-        updated_at: '2024-06-10T12:00:00Z',
-      };
-
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn(() => ({ data: newerRemote, error: null })),
-            })),
-          })),
-        })),
-        upsert: vi.fn(() => ({ error: null })),
-      });
-
-      const onRemoteUpdate = vi.fn();
-      const { cached } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
-
-      expect(cached?.startDate).toBe('2024-05-01');
-
-      await vi.waitFor(() => {
-        expect(onRemoteUpdate).toHaveBeenCalledTimes(1);
-      });
-
-      const updated = onRemoteUpdate.mock.calls[0][0] as PlanSchedule;
-      expect(updated.startDate).toBe('2024-06-15');
-      expect(updated.weekdays).toEqual([2, 4, 6]);
-    });
-
-    it('does not call onRemoteUpdate when cancelled', async () => {
-      const remoteSchedule = {
-        split_id: 'split1',
-        start_date: '2024-06-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchor_day: 1,
-        updated_at: '2024-06-01T12:00:00Z',
-      };
-
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn(() => ({ data: remoteSchedule, error: null })),
-            })),
-          })),
-        })),
-        upsert: vi.fn(() => ({ error: null })),
-      });
-
-      const onRemoteUpdate = vi.fn();
-      const { cancel } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
-
-      // Cancel immediately
-      cancel();
-
-      await new Promise((r) => setTimeout(r, 50));
-      expect(onRemoteUpdate).not.toHaveBeenCalled();
-    });
-
-    it('does not call onRemoteUpdate when DB returns null', async () => {
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn(() => ({ data: null, error: null })),
-            })),
-          })),
-        })),
-        upsert: vi.fn(() => ({ error: null })),
-      });
-
-      const onRemoteUpdate = vi.fn();
-      loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
-
-      await new Promise((r) => setTimeout(r, 50));
-      expect(onRemoteUpdate).not.toHaveBeenCalled();
-    });
-
-    it('resolves done promise when DB misses', async () => {
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn(() => ({ data: null, error: null })),
-            })),
-          })),
-        })),
-        upsert: vi.fn(() => ({ error: null })),
-      });
-
-      const onRemoteUpdate = vi.fn();
-      const { done } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
-
       await expect(done).resolves.toBeUndefined();
-      expect(onRemoteUpdate).not.toHaveBeenCalled();
+      expect(query.eq).toHaveBeenCalledWith('user_id', 'user1');
+      expect(query.eq).toHaveBeenCalledWith('split_id', 'split1');
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        splitId: 'split1', startDate: '2024-06-01', updatedAt: '2024-06-01T12:00:00Z',
+      }));
+    });
+
+    it('keeps a newer local schedule', async () => {
+      cache({ anchorDay: 1, updatedAt: '2024-06-02T12:00:00Z' });
+      const { cached, done, onUpdate } = sync({ data: { ...remote, start_date: '2024-05-01' }, error: null });
+      expect(cached?.startDate).toBe('2024-06-01');
+      await done;
+      expect(onUpdate).not.toHaveBeenCalled();
+      expect(loadPlanSchedule('user1', 'split1')).toEqual(cached);
+    });
+
+    it('shows the local schedule immediately and then applies a newer remote schedule', async () => {
+      cache({ startDate: '2024-05-01', anchorDay: 1, updatedAt: '2024-06-01T12:00:00Z' });
+      const newer = { ...remote, start_date: '2024-06-15', weekdays: [2, 4, 6], anchor_day: 2, updated_at: '2024-06-10T12:00:00Z' };
+      const { cached, done, onUpdate } = sync({ data: newer, error: null });
+      expect(cached?.startDate).toBe('2024-05-01');
+      await done;
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ startDate: '2024-06-15', weekdays: [2, 4, 6] }));
+    });
+
+    it('leaves the phone alone when cancelled', async () => {
+      const { cancel, done, onUpdate } = sync({ data: remote, error: null });
+      cancel();
+      await done;
+      expect(onUpdate).not.toHaveBeenCalled();
+      expect(loadPlanSchedule('user1', 'split1')).toBeNull();
+    });
+
+    it('finishes without an update when there is no remote schedule', async () => {
+      const { done, onUpdate, query } = sync({ data: null, error: null });
+      await expect(done).resolves.toBeUndefined();
+      expect(query.maybeSingle).toHaveBeenCalledTimes(1);
+      expect(onUpdate).not.toHaveBeenCalled();
     });
 
     it.each([false, true])('keeps a newly saved schedule when an older in-flight response arrives (initial cache: %s)', async (hasInitialCache) => {
-      const oldRemote = {
-        split_id: 'split1',
-        start_date: '2024-06-01',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchor_day: 1,
-        updated_at: '2024-06-02T12:00:00Z',
-      };
-      if (hasInitialCache) {
-        localStorageMock.setItem('plan-schedule:user1:split1', JSON.stringify({
-          splitId: 'split1', startDate: '2024-06-01', mode: 'fixed', weekdays: [1, 3, 5],
-          updatedAt: '2024-06-01T12:00:00Z',
-        }));
-      }
-      let finishRemote!: (result: { data: typeof oldRemote; error: null }) => void;
-      const pendingRemote = new Promise<{ data: typeof oldRemote; error: null }>((resolve) => {
-        finishRemote = resolve;
-      });
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({ maybeSingle: vi.fn(() => pendingRemote) })),
-          })),
-        })),
-      });
-      const onRemoteUpdate = vi.fn();
-      const { done } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
+      if (hasInitialCache) cache({ updatedAt: '2024-06-01T12:00:00Z' });
+      const pending = deferred<Reply>();
+      const { done, onUpdate } = sync(pending.promise);
       const newlySaved = savePlanSchedule('user1', {
         splitId: 'split1', startDate: '2024-06-15', mode: 'fixed', weekdays: [2, 4, 6], anchorDay: 2,
       });
-      finishRemote({ data: oldRemote, error: null });
+      pending.resolve({ data: { ...remote, updated_at: '2024-06-02T12:00:00Z' }, error: null });
       await done;
-      expect(onRemoteUpdate).not.toHaveBeenCalled();
+      expect(onUpdate).not.toHaveBeenCalled();
       expect(loadPlanSchedule('user1', 'split1')).toEqual(newlySaved);
-    });
-
-    it('resolves done promise after applying remote update', async () => {
-      const remoteSchedule = {
-        split_id: 'split1',
-        start_date: '2024-06-20',
-        mode: 'fixed',
-        weekdays: [1, 3, 5],
-        anchor_day: 1,
-        updated_at: '2024-06-20T12:00:00Z',
-      };
-
-      supabaseMock.from.mockReturnValueOnce({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn(() => ({ data: remoteSchedule, error: null })),
-            })),
-          })),
-        })),
-        upsert: vi.fn(() => ({ error: null })),
-      });
-
-      const onRemoteUpdate = vi.fn();
-      const { done } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
-
-      await expect(done).resolves.toBeUndefined();
-      expect(onRemoteUpdate).toHaveBeenCalledTimes(1);
     });
   });
 });
