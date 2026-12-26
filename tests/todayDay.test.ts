@@ -65,13 +65,24 @@ describe('Today and this week', () => {
     expect(queries).toHaveLength(5);
   });
 
-  it('reports a shared failure to both readers and lets the next refresh recover', async () => {
-    const error = { message: 'Failed to fetch' };
+  it('still shows a completed session when the weekly count fails, without inventing a count', async () => {
+    const error = { message: 'Week timed out' };
     replies.push({ data: null, error }, dates(DAY));
     const results = await Promise.allSettled([readWeekSessionDates('user-1', DAY, 'a'), readTodayDone('user-1', DAY, 'a')]);
-    expect(results).toEqual([{ status: 'rejected', reason: error }, { status: 'rejected', reason: error }]);
-    expect(queries).toHaveLength(1);
+    expect(results).toEqual([{ status: 'rejected', reason: error }, { status: 'fulfilled', value: completed }]);
+    expect(queries).toHaveLength(2);
+    expect(queries[1]).toEqual(['workouts', 'date', ['user_id', 'user-1'], ['date', DAY], ['completed', true], 1]);
+  });
+
+  it('returns an empty day only after checking it and propagates a failed day check', async () => {
+    const week = { data: null, error: { message: 'Week timed out' } };
+    const error = { message: 'Day timed out' };
+    replies.push(week, dates(), week, { data: null, error }, dates(DAY));
+    await expect(readTodayDone('user-1', DAY, 'a')).resolves.toBeNull();
+    await expect(readTodayDone('user-1', DAY, 'a')).rejects.toBe(error);
+    expect(queries).toHaveLength(4);
     await expect(readBoth()).resolves.toEqual([completed, [DAY]]);
+    expect(queries).toHaveLength(5);
   });
 
   it('starts a fresh read after finishing even when the pre-workout read is still pending', async () => {
@@ -95,8 +106,11 @@ describe('Today and this week', () => {
     expect(queries[1]).toEqual(['workouts', 'date', ['user_id', 'user-1'], ['date', DAY], ['completed', true], 1]);
   });
 
-  it('does not start a follow-up check for a previous sign-in', async () => {
-    replies.push(dates(...Array(1_000).fill('2026-09-29')));
+  it.each([
+    dates(...Array(1_000).fill('2026-09-29')),
+    { data: null, error: { message: 'Week timed out' } },
+  ])('does not start a follow-up check for a previous sign-in (case %#)', async (reply) => {
+    replies.push(reply);
     const pending = readTodayDone('user-1', DAY, 'a');
     invalidateAccountScope();
     await expect(pending).rejects.toThrow('Account changed');

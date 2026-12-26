@@ -4,11 +4,12 @@ import { readWeekSessionDates, WEEK_SESSION_LIMIT } from '@/lib/weekSessions';
 
 export async function readTodayDone(userId: string, day: string, refreshKey: string): Promise<{ title: string } | null> {
   const isCurrent = captureAccountScope();
-  const dates = await readWeekSessionDates(userId, day, refreshKey);
-  if (dates.includes(day)) return { title: 'Session complete' };
-  if (dates.length < WEEK_SESSION_LIMIT) return null;
+  // A failed or truncated week can't establish that today was empty. The
+  // weekly count still sees its own error while Today checks just this day.
+  const dates = await readWeekSessionDates(userId, day, refreshKey).catch(() => null);
+  if (dates?.includes(day)) return { title: 'Session complete' };
+  if (dates && dates.length < WEEK_SESSION_LIMIT) return null;
 
-  // A full reply cannot prove that today was empty. Check just this day.
   if (!isCurrent()) throw new Error('Account changed while reading completed sessions.');
   const { data, error } = await supabase
     .from('workouts')
