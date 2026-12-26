@@ -178,6 +178,17 @@ describe('targets hit in a session', () => {
 describe('a movement never trained before', () => {
   const movementOf = (session: ReturnType<typeof model>) => session.movements.find((entry) => entry.exerciseId === 'fresh')!;
 
+  it('explains the counterweight on shared assisted machines and leaves private logging alone', () => {
+    for (const name of ['Assisted Dip', 'Assisted Pull-Up']) {
+      const hint = (owner: string | null) => {
+        const session = model(unlogged({ ...fresh, name, equipment: 'machine', user_id: owner }));
+        return firstTimeHint(movementOf(session), sessionTargets(session, history, { fresh: null }));
+      };
+      expect(hint(null)).toBe('First time · log body weight minus assistance');
+      expect(hint('owner')).toBe('First time · pick a weight you could do 12 times');
+    }
+  });
+
   it('says how to pick the first weight when nothing says where to start', () => {
     const session = model(unlogged(fresh));
     // Until the wider read lands, nothing is known about it.

@@ -30,6 +30,8 @@ export type MusclePart =
   | 'triceps'
   | 'biceps'
   | 'brachialis'
+  | 'wrist_flexors'
+  | 'wrist_extensors'
   | 'lats'
   | 'upper_back'
   | 'traps'
@@ -56,6 +58,8 @@ export const MUSCLE_PART_WORDS: Record<MusclePart, string> = {
   triceps: 'triceps',
   biceps: 'biceps',
   brachialis: 'brachialis',
+  wrist_flexors: 'wrist flexors',
+  wrist_extensors: 'wrist extensors',
   lats: 'lats',
   upper_back: 'upper back',
   traps: 'traps',
@@ -81,7 +85,9 @@ export type MovementPattern =
   | 'hinge'
   | 'deadlift'
   | 'swing'
+  | 'power_clean'
   | 'back_extension'
+  | 'lumbar_extension'
   | 'hip_thrust'
   | 'glute_kickback'
   | 'hip_abduction'
@@ -98,6 +104,7 @@ export type MovementPattern =
   | 'fly_incline'
   | 'pullover'
   | 'press_overhead'
+  | 'push_press'
   | 'raise_lateral'
   | 'raise_front'
   | 'upright_row'
@@ -109,6 +116,8 @@ export type MovementPattern =
   | 'straight_arm_pulldown'
   | 'curl'
   | 'curl_hammer'
+  | 'wrist_curl'
+  | 'wrist_extension'
   | 'triceps_overhead'
   | 'triceps_lying'
   | 'triceps_pushdown'
@@ -136,8 +145,11 @@ export const PATTERN_MUSCLES: Record<MovementPattern, Muscles> = {
   hinge: { hamstrings: 1, glutes: 1, lower_back: 0.5 },
   deadlift: { glutes: 1, lower_back: 1, hamstrings: 0.5, quads_vasti: 0.5, traps: 0.5 },
   swing: { glutes: 1, hamstrings: 0.5 },
+  power_clean: { glutes: 1, quads_vasti: 1, traps: 1, lower_back: 0.5, hamstrings: 0.5 },
   back_extension: { glutes: 1, hamstrings: 1, lower_back: 0.5 },
-  hip_thrust: { glutes: 1, hamstrings: 0.5 },
+  lumbar_extension: { lower_back: 1 },
+  // Little hamstring growth in the hip thrust group (Plotkin 2023).
+  hip_thrust: { glutes: 1 },
   glute_kickback: { glutes: 1, hamstrings: 0.5 },
   hip_abduction: { glute_med: 1 },
   hip_adduction: { adductors: 1 },
@@ -156,10 +168,11 @@ export const PATTERN_MUSCLES: Record<MovementPattern, Muscles> = {
   fly_incline: { chest_upper: 1, chest_mid: 0.5, front_delts: 0.5 },
   pullover: { lats: 1, chest_mid: 0.5 },
   press_overhead: { front_delts: 1, side_delts: 0.5, triceps: 0.5 },
+  push_press: { front_delts: 1, triceps: 0.5, side_delts: 0.5, quads_vasti: 0.5, glutes: 0.5 },
   raise_lateral: { side_delts: 1 },
   raise_front: { front_delts: 1 },
   upright_row: { side_delts: 1, traps: 1 },
-  rear_fly: { rear_delts: 1 },
+  rear_fly: { rear_delts: 1, traps: 0.5 },
   face_pull: { rear_delts: 1, traps: 0.5 },
   shrug: { traps: 1 },
   pull_vertical: { lats: 1, upper_back: 0.5, biceps: 0.5 },
@@ -167,6 +180,8 @@ export const PATTERN_MUSCLES: Record<MovementPattern, Muscles> = {
   straight_arm_pulldown: { lats: 1 },
   curl: { biceps: 1, brachialis: 0.5 },
   curl_hammer: { brachialis: 1, biceps: 0.5 },
+  wrist_curl: { wrist_flexors: 1 },
+  wrist_extension: { wrist_extensors: 1 },
   triceps_overhead: { triceps: 1 },
   triceps_lying: { triceps: 1 },
   triceps_pushdown: { triceps: 1 },
@@ -217,6 +232,7 @@ const NEAR: ReadonlyArray<readonly [MovementPattern, MovementPattern, number]> =
   ['pull_vertical', 'row', 0.6],
   ['raise_lateral', 'upright_row', 0.6],
   ['raise_front', 'press_overhead', 0.5],
+  ['push_press', 'press_overhead', 0.8],
   ['rear_fly', 'face_pull', 0.8],
   ['row', 'face_pull', 0.3],
   ['shrug', 'upright_row', 0.5],
@@ -250,6 +266,8 @@ export function patternNearness(a: MovementPattern, b: MovementPattern): number 
 
 export interface MovementProfile {
   pattern: MovementPattern;
+  /** A bar on the shoulders or a rope between the legs changes the setup of a hinge. */
+  hinge?: 'deadlift' | 'good_morning' | 'pull_through';
   muscles: Muscles;
   equipment: EquipmentKind;
   /**
@@ -287,9 +305,11 @@ const RULES: readonly Rule[] = [
   // Hips
   [/\badduct/, 'hip_adduction'],
   [/\babduct/, 'hip_abduction'],
-  [/\b(hip thrust|glute bridge)/, 'hip_thrust'],
+  [/\b(hip thrust|glute bridge|glute drive)/, 'hip_thrust'],
   [/\bglute\b.*\bkickback|\bkickback\b.*\bglute|\bdonkey kick/, 'glute_kickback'],
+  [/\b(lumbar extension|seated back extension|machine back extension|back extension machine)\b/, 'lumbar_extension'],
   [/\b(back extension|hyperextension|reverse hyper)/, 'back_extension'],
+  [/\bpower clean\b/, 'power_clean'],
   [/\b(good morning|pull through)/, 'hinge'],
   [/\bswings?\b/, 'swing'],
   [/\b(romanian|rdl|stiff leg|straight leg)\b/, 'hinge'],
@@ -314,6 +334,7 @@ const RULES: readonly Rule[] = [
   [/\b(fly|flye|flyes|flies|pec deck|crossover)\b/, 'fly'],
   [/\bclose grip\b.*\b(bench|press)\b|\bjm press\b|\bdiamond push/, 'press_close_grip'],
   [/\bdips?\b/, 'dip'],
+  [/\bpush press\b/, 'push_press'],
   [/\b(pike push|handstand push)|\b(overhead|shoulder|military|arnold)\b.*\bpress\b|\bohp\b/, 'press_overhead'],
   [/\bincline\b.*\b(press|bench|push ?ups?)\b/, 'press_incline'],
   [/\bdecline\b.*\b(press|bench)\b/, 'press_decline'],
@@ -324,8 +345,9 @@ const RULES: readonly Rule[] = [
   [/\b(pull ?downs?|pull ?ups?|chin ?ups?|muscle ?ups?)\b/, 'pull_vertical'],
   [/\brows?\b/, 'row'],
   // Arms
+  [/\b(reverse\b.*\bwrist curl|wrist extension)/, 'wrist_extension'],
+  [/\bwrist curl/, 'wrist_curl'],
   [/\b(hammer|reverse curl|zottman)/, 'curl_hammer'],
-  [/\b(wrist|finger)\b.*\bcurl/, 'curl_hammer'],
   [/\bcurls?\b/, 'curl'],
 ];
 
@@ -344,8 +366,7 @@ function patternOf(name: string): MovementPattern | null {
     if (/\b(skull|lying)\b/.test(name)) return 'triceps_lying';
   }
   if (pattern === 'fly' && /\b(incline|low to high)\b/.test(name)) return 'fly_incline';
-  // A wrist curl is forearm work, which the app has no muscle for.
-  if (pattern === 'curl_hammer' && /\b(wrist|finger)\b/.test(name)) return null;
+  if ((pattern === 'curl' || pattern === 'curl_hammer') && /\b(wrist|finger)\b/.test(name)) return null;
   return pattern;
 }
 
@@ -372,6 +393,8 @@ const BODYWEIGHT_LOADS_WELL: ReadonlySet<MovementPattern> = new Set([
 
 function lengthOf(pattern: MovementPattern, name: string): 0 | 0.5 | 1 {
   switch (pattern) {
+    case 'press_flat':
+      return /\bfloor press\b/.test(name) ? 0 : 0.5;
     case 'leg_curl':
       // Seated, the hip is bent and the hamstrings are long (Maeo 2021).
       if (/\bseated\b/.test(name)) return 1;
@@ -398,8 +421,11 @@ function lengthOf(pattern: MovementPattern, name: string): 0 | 0.5 | 1 {
 function loadsLowerBack(pattern: MovementPattern, equipment: EquipmentKind, name: string): boolean {
   switch (pattern) {
     case 'hinge':
+      return !/\bpull through\b/.test(name);
     case 'deadlift':
     case 'swing':
+    case 'power_clean':
+    case 'lumbar_extension':
     case 'back_extension':
       return true;
     case 'squat':
@@ -424,6 +450,8 @@ export function movementProfile(exercise: Pick<Exercise, 'name' | 'equipment'>):
   const unilateral =
     pattern === 'lunge' ||
     pattern === 'glute_kickback' ||
+    (pattern === 'hip_abduction' && equipment === 'cable') ||
+    (pattern === 'curl' && equipment === 'dumbbell' && /\bpreacher\b/.test(name)) ||
     /\b(one|single) (arm|leg)\b|\bunilateral\b|\b(pistol|shrimp|skater|concentration)\b/.test(name);
   const hardToLoad =
     /\b(goblet|band|banded|kickbacks?)\b/.test(name) && pattern !== 'glute_kickback'
@@ -431,12 +459,14 @@ export function movementProfile(exercise: Pick<Exercise, 'name' | 'equipment'>):
       : equipment === 'bodyweight' && !BODYWEIGHT_LOADS_WELL.has(pattern);
   return {
     pattern,
+    hinge: pattern !== 'hinge' ? undefined
+      : /\bgood morning\b/.test(name) ? 'good_morning' : /\bpull through\b/.test(name) ? 'pull_through' : 'deadlift',
     muscles: PATTERN_MUSCLES[pattern],
     equipment,
     length: lengthOf(pattern, name),
     loadsLowerBack: loadsLowerBack(pattern, equipment, name),
     unilateral,
     hardToLoad,
-    rare: /\b(pendulum|belt squat|reverse hyper|glute ham|nordic|sissy)\b/.test(name),
+    rare: /\b(pendulum|belt squat|reverse hyper|glute ham|nordic|sissy|assisted)\b/.test(name),
   };
 }

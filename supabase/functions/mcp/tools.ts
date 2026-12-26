@@ -1349,7 +1349,7 @@ const programNameField = { type: 'string', minLength: 1, maxLength: 120 };
 const descriptionField = { type: ['string', 'null'], maxLength: 2000 };
 const MUSCLE_GROUPS = [
   'chest', 'back', 'shoulders', 'side_delts', 'rear_delts', 'front_delts', 'biceps', 'triceps', 'quads', 'hamstrings',
-  'glutes', 'calves', 'core', 'traps', 'adductors', 'lower_back',
+  'glutes', 'calves', 'core', 'traps', 'adductors', 'lower_back', 'forearms',
 ];
 const historyHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 

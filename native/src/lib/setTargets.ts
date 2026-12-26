@@ -149,6 +149,12 @@ export function firstTimeHint(
   const planned = targets.get(movement.exerciseId);
   if (!planned?.firstTime || bodyweight) return null;
   if (planned.sets.some((set) => set !== null) || movement.sets.some((set) => set.completed)) return null;
+  // The counterweight gets lighter as the lifter gets stronger. Use the
+  // load actually lifted so the usual records and targets still go up.
+  const exercise = movement.sets.find((set) => set.exercise)?.exercise;
+  if (exercise?.user_id === null && exercise.equipment === 'machine' && (exercise.name === 'Assisted Dip' || exercise.name === 'Assisted Pull-Up')) {
+    return `${FIRST_TIME} · log body weight minus assistance`;
+  }
   const top = planned.firstTime.range?.max;
   return top ? `${FIRST_TIME} · pick a weight you could do ${top} times` : `${FIRST_TIME} · start light, the next set follows it`;
 }

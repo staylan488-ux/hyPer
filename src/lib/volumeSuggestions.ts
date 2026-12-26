@@ -7,6 +7,7 @@
  * the floor is the least that grows a muscle measurably, not the goal, so one
  * tap adds what one movement can take toward about 10.
  */
+import { programCandidates } from '@/lib/exerciseSearch';
 import {
   MAIN_MUSCLES,
   VOLUME_AIM,
@@ -143,9 +144,10 @@ function raiseFor(draft: DraftSplit, muscle: MainMuscle, have: number, need: num
 }
 
 function libraryCandidates(muscle: MainMuscle, library: readonly Exercise[], equipment: ReadonlySet<string>): Exercise[] {
-  const offered = library.filter((exercise) => !exercise.retired_at && exercise.category !== 'calisthenics');
+  const offered = programCandidates(library);
   const byName = new Map(offered.map((exercise) => [exercise.name.toLowerCase(), exercise]));
-  const named = SUGGESTED_MOVEMENTS[muscle].flatMap((name) => byName.get(name.toLowerCase()) ?? []);
+  const named = SUGGESTED_MOVEMENTS[muscle].flatMap((name) => byName.get(name.toLowerCase()) ?? [])
+    .filter((exercise) => volumeMuscle(exercise.muscle_group) === muscle);
   // A library without any of the staples still offers its own movements for the muscle.
   const candidates = named.length ? named : offered.filter((exercise) => volumeMuscle(exercise.muscle_group) === muscle);
   // Prefer equipment the program already uses.

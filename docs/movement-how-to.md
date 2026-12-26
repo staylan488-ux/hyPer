@@ -19,7 +19,8 @@ same way its swap matches do ([movement-swaps.md](movement-swaps.md)).
    no standard form for that equipment (a leg curl with a dumbbell), skills
    and odd variants the lines would be wrong for (`NOT_COVERED`: a pistol
    squat, a handstand push-up, anything banded), and one-leg versions of the
-   squat, leg press, hinge, deadlift and hip thrust.
+   squat, leg press, hinge, deadlift and hip thrust without their own cues.
+   The single-leg machine press and single-leg dumbbell Romanian deadlift have them.
 
 Showing nothing is the safe failure. A wrong cue is worse than a missing one.
 

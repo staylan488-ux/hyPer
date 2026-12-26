@@ -1,41 +1,15 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { pickerDuplicates } from '@/lib/exerciseSearch';
 import { movementProfile } from '@/lib/movementProfiles';
 import { SWAP_MATCH_LIMIT, SWAP_NOTES, suggestSwaps, swapNoteLine } from '@/lib/swapSuggestions';
 import { previewExercises } from '@/preview/previewData';
-import type { Exercise, MuscleGroup } from '@/types';
+import type { Exercise } from '@/types';
+import { seededLibrary } from './helpers/seededLibrary';
 
-const root = join(__dirname, '..');
-const ROW = /^\s*\('((?:[^']|'')+)', '(\w+)', (NULL|'\w+'), '([^']+)', (true|false)(?:, '(\w+)')?\)/gm;
-
-/** The shared library a fresh database holds: the schema's seed and the two library migrations. */
-function seededLibrary(): Exercise[] {
-  const byName = new Map<string, Exercise>();
-  for (const file of [
-    'supabase/schema.sql',
-    'supabase/migrations/20261012120000_add_exercise_category_and_gym_staples.sql',
-    'supabase/migrations/20261111110000_curate_exercise_library.sql',
-  ]) {
-    for (const [, rawName, muscle, secondary, equipment, compound, category] of readFileSync(join(root, file), 'utf8').matchAll(ROW)) {
-      const name = rawName.replace(/''/g, "'");
-      if (byName.has(name.toLowerCase())) continue;
-      byName.set(name.toLowerCase(), {
-        id: `seed-${name.toLowerCase()}`,
-        name,
-        muscle_group: muscle as MuscleGroup,
-        muscle_group_secondary: secondary === 'NULL' ? null : (secondary.slice(1, -1) as MuscleGroup),
-        equipment,
-        is_compound: compound === 'true',
-        category: (category as Exercise['category']) ?? 'gym',
-      });
-    }
-  }
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-const library = seededLibrary();
+const allRows = seededLibrary();
+const duplicates = pickerDuplicates(allRows);
+const library = allRows.filter((exercise) => !duplicates.has(exercise.id));
 const named = (name: string): Exercise => {
   const found = library.find((exercise) => exercise.name === name);
   if (!found) throw new Error(`${name} is not in the seeded library`);
@@ -46,12 +20,12 @@ const custom = (name: string, equipment: string | null = null): Exercise => ({
 });
 const swaps = (name: string) => suggestSwaps(named(name), library);
 const names = (name: string) => swaps(name).matches.map((match) => match.exercise.name);
-const lineFor = (from: string, to: string) => swaps(from).matches.find((match) => match.exercise.name === to)?.line;
+const lineFor = (from: string, to: string) => suggestSwaps(named(from), library, 50).matches.find((match) => match.exercise.name === to)?.line;
 
 describe('movementProfile', () => {
   it('places every gym movement of the seeded library', () => {
     expect(library.length).toBeGreaterThan(90);
-    const unplaced = library.filter((exercise) => exercise.category !== 'calisthenics' && !movementProfile(exercise));
+    const unplaced = allRows.filter((exercise) => exercise.category !== 'calisthenics' && !movementProfile(exercise));
     expect(unplaced.map((exercise) => exercise.name)).toEqual([]);
   });
 
@@ -83,6 +57,13 @@ describe('movementProfile', () => {
     ['Rope Hammer Curl', 'curl_hammer'],
     ['Hip Adduction Machine', 'hip_adduction'],
     ['Hip Abduction Machine', 'hip_abduction'],
+    ['Hip Adduction Machine', 'hip_adduction'],
+    ['Seated Back Extension', 'lumbar_extension'],
+    ['Dumbbell Wrist Curl', 'wrist_curl'],
+    ['Reverse Dumbbell Wrist Curl', 'wrist_extension'],
+    ['Inverted Row', 'row'],
+    ['Push Press', 'push_press'],
+    ['Power Clean', 'power_clean'],
     ['Arnold Press', 'press_overhead'],
     ['Incline Smith Machine Bench Press', 'press_incline'],
     ['Push-Up', 'press_flat'],
@@ -92,7 +73,7 @@ describe('movementProfile', () => {
   });
 
   it('has no profile for a name it cannot place', () => {
-    for (const name of ['Sled Push', "Farmer's Walk", 'Wrist Curl', 'My Thing']) {
+    for (const name of ['Sled Push', "Farmer's Walk", 'Finger Curl', 'My Thing']) {
       expect(movementProfile({ name, equipment: null })).toBeNull();
     }
   });
@@ -191,11 +172,12 @@ describe('suggestSwaps', () => {
   });
 
   it('matches pulls, rows, hinges and raises to their own kind first', () => {
-    expect(names('Lat Pulldown').slice(0, 4).sort()).toEqual(['Chin-Up', 'Close-Grip Lat Pulldown', 'One-Arm Lat Pulldown', 'Pull-Up']);
+    expect(names('Lat Pulldown')).toEqual(['Machine Lat Pulldown', 'Close-Grip Lat Pulldown', 'Chin-Up', 'Pull-Up', 'One-Arm Lat Pulldown']);
     expect(lineFor('Lat Pulldown', 'Barbell Row')).toBe('Less lats · barbell');
-    expect(names('Barbell Row').slice(0, 2).sort()).toEqual(['Pendlay Row', 'Seated Cable Row']);
+    expect(names('Barbell Row').slice(0, 3)).toEqual(['Seated Machine Row', 'Seated Cable Row', 'Pendlay Row']);
     expect(lineFor('Barbell Row', 'Seated Cable Row')).toBe('Same movement · cable, easier on the lower back');
-    expect(names('Romanian Deadlift').slice(0, 3)).toEqual(['Stiff-Leg Deadlift', 'Dumbbell Romanian Deadlift', '45° Back Extension']);
+    expect(names('Romanian Deadlift').slice(0, 3)).toEqual(['Smith Machine Romanian Deadlift', 'Stiff-Leg Deadlift', 'Dumbbell Romanian Deadlift']);
+    expect(names('Romanian Deadlift')).toContain('45° Back Extension');
     expect(names('Lateral Raise').slice(0, 2)).toEqual(['Machine Lateral Raise', 'Cable Lateral Raise']);
     expect(swaps('Lateral Raise').note).toBe(SWAP_NOTES.lateralRaise);
     expect(names('Dumbbell Curl')).toEqual(expect.arrayContaining(['Incline Dumbbell Curl', 'Machine Preacher Curl', 'Barbell Curl', 'Cable Curl']));
@@ -212,7 +194,10 @@ describe('suggestSwaps', () => {
 
   it('offers nothing it has no ground for', () => {
     expect(suggestSwaps(custom('My Thing'), library)).toEqual({ matches: [], note: null });
-    expect(swaps('Hip Abduction Machine').matches).toEqual([]);
+    expect(names('Hip Abduction Machine')).toEqual(['Cable Hip Abduction']);
+    for (const isolated of ['Hip Adduction Machine', 'Seated Back Extension', 'Dumbbell Wrist Curl', 'Reverse Dumbbell Wrist Curl']) {
+      expect(names(isolated), isolated).toEqual([]);
+    }
     // A custom movement with a telling name is placed like any other.
     expect(suggestSwaps(custom('Reverse-Grip Smith Bench Press'), library).matches[0]?.exercise.name).toBe('Machine Chest Press');
   });
@@ -223,6 +208,8 @@ describe('suggestSwaps', () => {
       const picked = matches.map((match) => match.exercise.name);
       expect(picked).not.toContain(exercise.name);
       expect(picked).not.toContain('Kettlebell Swing');
+      expect(picked).not.toContain('Power Clean');
+      expect(picked).not.toContain('Push Press');
       expect(new Set(picked).size).toBe(picked.length);
       expect(picked.length).toBeLessThanOrEqual(SWAP_MATCH_LIMIT);
     }

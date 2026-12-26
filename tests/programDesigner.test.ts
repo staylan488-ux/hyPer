@@ -334,7 +334,7 @@ describe('the plans as written', () => {
     expect(plan.name).toBe('Upper/Lower');
     expect(line(plan)).toEqual([
       'Upper A: Flat Barbell Bench Press 3x6-10, Seated Cable Row 4x8-12, Cable Fly 2x10-15, Lateral Raise 4x12-20, Cable Overhead Tricep Extension 3x10-15, Preacher Curl 2x10-15',
-      'Lower A: Barbell Back Squat 3x6-10, Seated Leg Curl 3x10-15, Leg Extension 2x10-15, 45° Back Extension 2x10-15, Standing Calf Raise 3x10-15, Cable Crunch 2x10-15, Machine Lateral Raise 2x12-20',
+      'Lower A: Barbell Back Squat 3x6-10, Seated Leg Curl 4x10-15, Leg Extension 2x10-15, 45° Back Extension 2x10-15, Standing Calf Raise 3x10-15, Cable Crunch 2x10-15, Machine Lateral Raise 2x12-20',
       'Upper B: Lat Pulldown 3x8-12, Incline Dumbbell Bench Press 3x8-12, One-Arm Dumbbell Row 2x8-12, Machine Chest Press 2x8-12, Cable Lateral Raise 4x12-20, Tricep Pushdown 2x10-15, Incline Dumbbell Curl 2x10-15',
       'Lower B: Romanian Deadlift 3x6-10, Leg Press 3x8-12, Hip Thrust 2x8-12, Lying Leg Curl 2x10-15, Leg Extension 2x10-15, Leg Press Calf Raise 3x10-15, Hanging Leg Raise 2x10-15',
     ]);

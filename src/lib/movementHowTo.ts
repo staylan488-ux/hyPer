@@ -51,6 +51,7 @@ type Variant = HowTo & {
   /** Matches the name in lower case with punctuation as spaces. */
   name?: RegExp;
   equipment?: EquipmentKind | readonly EquipmentKind[];
+  singleLeg?: boolean;
 };
 
 const HAUGEN = 'Machines build as much muscle as free weights (Haugen 2023).';
@@ -59,6 +60,7 @@ const MANNARINO = 'Curls grew the biceps more than rows did (Mannarino 2021), so
 const PLOTKIN = 'Hip thrusts grew the glutes as much as squats did and the thighs less (Plotkin 2023), so they add glute work without more leg work.';
 const AB_CURL = 'Your abs bend your spine. If your hips fold instead, your hip flexors are doing the work.';
 const HIP_CURL = 'The curl of the hips at the top is the ab part. Below that it is mostly hip flexors.';
+const ASSISTED_LOAD = 'Log your body weight minus the assistance. At 160 lb with 40 lb of help, you lift 120 lb.';
 
 /**
  * First match wins. A pattern whose last entry has a condition has no
@@ -113,6 +115,14 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
   ],
   leg_press: [
     {
+      name: /\b(one|single) leg press\b/,
+      singleLeg: true,
+      equipment: 'machine',
+      setup: 'Set one foot on the plate in line with that hip. Keep both hips against the pad.',
+      rep: 'Lower until just before your pelvis starts to turn. Press through the whole foot, then repeat on the other side.',
+      why: 'Keeping both hips down lets each leg work through the same range.',
+    },
+    {
       setup: 'Feet shoulder width in the middle of the plate. Hips and lower back stay on the pad.',
       rep: 'Lower until your knees are near your chest, stopping before your hips roll off the pad. Push through the whole foot.',
       why: `It trains what a squat trains with your back supported. ${HAUGEN}`,
@@ -120,6 +130,18 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
     },
   ],
   lunge: [
+    {
+      name: /^(dumbbell )?split squat$/,
+      setup: 'Take a staggered stance with both feet on the floor. Keep the front heel down and the back heel raised.',
+      rep: 'Bend both knees and lower straight down. Stand up through your front foot without stepping.',
+      why: 'Keeping your feet in place makes each rep easier to repeat on the same leg.',
+    },
+    {
+      name: /\breverse lunge\b/,
+      setup: 'Stand with your feet hip width apart and dumbbells at your sides.',
+      rep: 'Step back and lower your back knee toward the floor. Push through the front foot to come back to standing.',
+      why: 'Leaving the front foot planted lets you control the step and keep most of the load on that leg.',
+    },
     {
       name: /\bsplit squat\b/,
       setup: 'Back foot on a bench, laces down. Front foot far enough ahead that its heel stays down at the bottom.',
@@ -148,6 +170,14 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
     },
   ],
   hinge: [
+    {
+      name: /\b(one|single) leg (romanian deadlift|rdl)\b/,
+      singleLeg: true,
+      equipment: 'dumbbell',
+      setup: 'Stand on one leg with a soft knee. Hold a dumbbell in the opposite hand and use a support for balance if needed.',
+      rep: 'Reach your free leg back as your hips fold. Keep your hips square and stand up when the hamstring stretches.',
+      why: 'A steady pelvis keeps the stretch on the standing leg as the weight comes down.',
+    },
     {
       name: /\bgood morning\b/,
       setup: 'Bar on your upper back as for a squat. Feet hip width, knees soft.',
@@ -198,6 +228,22 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
       why: 'It is done fast and far from failure, so it is conditioning more than muscle building.',
     },
   ],
+  power_clean: [
+    {
+      equipment: 'barbell',
+      setup: 'Start with a light bar over midfoot. Grip just outside your knees with straight arms and brace.',
+      rep: 'Push the floor away. Extend your hips quickly and turn your elbows through to catch the bar on your shoulders above parallel.',
+      why: 'The clean trains speed. Reset each rep and end the set when the catch starts to slow.',
+    },
+  ],
+  lumbar_extension: [
+    {
+      equipment: 'machine',
+      setup: 'Sit with your pelvis held firmly in place and your back against the moving pad.',
+      rep: 'Press back smoothly until your torso is upright. Return slowly through a comfortable range.',
+      why: 'Keeping your hips still lets the muscles along your spine move the pad.',
+    },
+  ],
   back_extension: [
     {
       name: /\breverse hyper/,
@@ -212,6 +258,13 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
     },
   ],
   hip_thrust: [
+    {
+      name: /\bbridge\b/,
+      equipment: 'bodyweight',
+      setup: 'Lie on your back, knees bent and feet flat on the floor, about hip width apart.',
+      rep: 'Press through your feet and lift your hips until your shoulders, hips and knees line up. Pause and lower slowly.',
+      why: 'Stop when your hips are straight so the last part comes from your glutes.',
+    },
     {
       name: /\bbridge\b/,
       setup: 'On your back, knees bent, feet flat and close to your hips. Weight across your hip bones.',
@@ -242,6 +295,12 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
     },
   ],
   hip_abduction: [
+    {
+      equipment: 'cable',
+      setup: 'Stand side-on to a low pulley. Fasten the strap to your outside ankle and hold the frame for balance.',
+      rep: 'Move your leg out to the side with your toes pointing forward. Return slowly without leaning.',
+      why: 'A level pelvis keeps the side of your hip working through the whole rep.',
+    },
     {
       equipment: 'machine',
       setup: 'Sit tall with your back on the pad, pads on the outside of your knees.',
@@ -309,6 +368,13 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
     },
   ],
   press_flat: [
+    {
+      name: /\bfloor press\b/,
+      equipment: 'dumbbell',
+      setup: 'Lie on the floor with your knees bent and a dumbbell in each hand above your chest.',
+      rep: 'Lower until your upper arms touch the floor gently. Pause and press the dumbbells back up.',
+      why: 'The floor shortens the bottom of the press. A quiet pause keeps each rep consistent.',
+    },
     {
       name: /\b(push ?ups?|press ups?)\b/,
       setup: 'Hands a little wider than your shoulders, body one straight line from head to heels.',
@@ -390,6 +456,13 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
   ],
   dip: [
     {
+      name: /\bassisted\b/,
+      equipment: 'machine',
+      setup: 'Grip the parallel bars and settle onto the support pad. More weight on the stack gives you more help.',
+      rep: 'Lower under control, keeping your elbows close. Press back up without bouncing on the pad.',
+      why: ASSISTED_LOAD,
+    },
+    {
       equipment: 'machine',
       setup: 'Seat low enough that your elbows start above your hands. Belt on if it has one.',
       rep: 'Push down until your arms are straight. Let the handles rise until your upper arms pass level.',
@@ -444,6 +517,14 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
       setup: 'Lie on a bench holding one dumbbell over your chest in both hands, elbows slightly bent.',
       rep: 'Lower it behind your head until your lats stretch. Pull it back over your chest without bending your elbows more.',
       why: 'It trains the lats without the biceps, which often give out first on rows.',
+    },
+  ],
+  push_press: [
+    {
+      equipment: 'barbell',
+      setup: 'Rest the bar on your front shoulders, hands just outside them. Start tall with your feet about hip width apart.',
+      rep: 'Dip straight down a few inches, drive up through your legs and finish pressing overhead. Lower to your shoulders.',
+      why: 'A short vertical dip lets your legs start the bar moving directly over your feet.',
     },
   ],
   press_overhead: [
@@ -554,6 +635,13 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
   ],
   pull_vertical: [
     {
+      name: /\bassisted\b/,
+      equipment: 'machine',
+      setup: 'Take an overhand grip and settle onto the support pad. More weight on the stack gives you more help.',
+      rep: 'Pull your elbows down toward your sides. Lower slowly to straight arms, keeping the pad steady.',
+      why: ASSISTED_LOAD,
+    },
+    {
       name: /\bchin ?ups?\b/,
       setup: 'Palms toward you, hands shoulder width. Start from a dead hang.',
       rep: 'Pull your chest to the bar, driving your elbows down. Lower all the way to straight arms.',
@@ -579,13 +667,26 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
       why: 'The stretch at the top is half the rep. Leaning far back turns it into a row.',
     },
     {
-      equipment: ['cable', 'machine'],
+      equipment: 'machine',
+      setup: 'Adjust the seat and thigh pad so you can reach both handles with your arms extended.',
+      rep: 'Pull your elbows down toward your ribs. Let the handles rise under control until your arms are straight.',
+      why: 'Keeping your torso steady keeps the pull vertical as the handles travel down.',
+    },
+    {
+      equipment: 'cable',
       setup: 'Thigh pad snug so you cannot lift off. Grip a little wider than your shoulders, leaning back slightly.',
       rep: 'Pull the bar to your upper chest by driving your elbows down. Let it rise all the way until your lats stretch.',
       why: 'The stretch at the top is half the rep. Leaning far back turns it into a row.',
     },
   ],
   row: [
+    {
+      name: /\bt bar\b/,
+      equipment: 'machine',
+      setup: 'Stand on the platforms facing the loaded end. Lean into the chest pad if there is one and take the handles.',
+      rep: 'Pull the handles toward your lower chest. Keep your torso still and lower to straight arms.',
+      why: 'A steady torso makes your back move the lever through the same arc each time.',
+    },
     {
       name: /\b(inverted|australian)\b/,
       setup: 'Bar at waist height. Hang under it with a straight body, heels on the floor.',
@@ -643,6 +744,13 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
     },
   ],
   curl: [
+    {
+      name: /\bpreacher\b/,
+      equipment: 'dumbbell',
+      setup: 'Rest one upper arm on the pad with your armpit at the top edge. Hold a dumbbell with your palm up.',
+      rep: 'Lower until your elbow is nearly straight. Curl without lifting your upper arm, then switch sides after the set.',
+      why: 'The pad keeps your shoulder still so the biceps works through the bottom of each curl.',
+    },
     {
       name: /\bpreacher\b/,
       setup: 'Armpits snug on top of the pad, upper arms flat on it.',
@@ -708,6 +816,20 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
       why: 'The thumbs-up grip works the muscle under the biceps and the forearm more than a normal curl.',
     },
   ],
+  wrist_curl: [
+    {
+      setup: 'Rest your forearms on your thighs or a bench, palms up and wrists just past the edge.',
+      rep: 'Let the weight lower slowly at your wrists, then curl your palms up while keeping your forearms down.',
+      why: 'Moving only at the wrist keeps the work on the palm side of your forearm.',
+    },
+  ],
+  wrist_extension: [
+    {
+      setup: 'Rest your forearms on your thighs or a bench, palms down and wrists just past the edge.',
+      rep: 'Lift the backs of your hands toward you. Lower slowly without lifting your forearms.',
+      why: 'A light weight lets the muscles on the back of your forearm move your wrists through the full rep.',
+    },
+  ],
   triceps_overhead: [
     {
       equipment: 'cable',
@@ -738,6 +860,13 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
       why: 'It is only hard at the very top, so it needs a light weight and a pause.',
     },
     {
+      name: /\b(single|one) arm\b/,
+      equipment: 'cable',
+      setup: 'Take one handle on a high pulley. Hold your elbow against your side.',
+      rep: 'Straighten your arm, then let the handle rise slowly. Switch sides after the set.',
+      why: 'Keeping your upper arm still makes your elbow do the work.',
+    },
+    {
       equipment: 'cable',
       setup: 'High pulley. Elbows pinned to your sides, leaning forward slightly.',
       rep: 'Push down until your arms are straight. Let your hands rise to chest height without your elbows lifting.',
@@ -757,6 +886,12 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
       setup: 'Pad on your upper chest or hands on the handles, feet hooked in.',
       rep: 'Curl your ribs toward your hips, rounding your back. Return slowly until your abs stretch.',
       why: AB_CURL,
+    },
+    {
+      name: /^sit ups?$/,
+      setup: 'Lie on your back with knees bent, feet flat and arms crossed over your chest.',
+      rep: 'Curl your shoulders off the floor and sit up. Lower slowly until your back rests on the floor.',
+      why: 'A smooth start keeps you from swinging your arms to build momentum.',
     },
     {
       name: /\bsit ups?\b/,
@@ -801,6 +936,13 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
   ],
   rotation: [
     {
+      name: /\bwood ?chop\b/,
+      equipment: 'cable',
+      setup: 'Stand side-on to a high pulley with both hands on the handle. Start at the shoulder nearest the pulley.',
+      rep: 'Turn and draw the handle across your body toward the opposite hip. Let your feet pivot and return slowly.',
+      why: 'Keeping the hands in front of your chest makes the turn drive the movement.',
+    },
+    {
       name: /\bpallof\b/,
       setup: 'Stand side-on to a cable at chest height, handle held at your chest.',
       rep: 'Press your hands straight out and hold a second without the cable turning you. Bring them back.',
@@ -826,9 +968,9 @@ export const HOW_TO: Record<MovementPattern, readonly Variant[]> = {
  * pattern's words and little of its technique. The list errs wide; a name on
  * it only loses the row.
  */
-const NOT_COVERED = /\b(pistol|shrimp|skater|cossack|sissy|reverse nordic|muscle ?ups?|l sit|v sit|dragon flag|hollow|dead bug|archer|typewriter|planche|lever|jefferson|zercher|overhead squat|landmine|band|banded|wood ?chop|windshield|side bend|v ups?|jm press|rack pull|floor press|behind the neck|bicycle|jump|box|bench dips?|handstand|eccentric|negatives?)\b/;
+const NOT_COVERED = /\b(pistol|shrimp|skater|cossack|sissy|reverse nordic|muscle ?ups?|l sit|v sit|dragon flag|hollow|dead bug|archer|typewriter|planche|lever|jefferson|zercher|overhead squat|landmine|band|banded|windshield|side bend|v ups?|jm press|rack pull|behind the neck|bicycle|jump|box|bench dips?|handstand|eccentric|negatives?)\b/;
 
-/** Patterns whose lines describe both legs working at once: a one-leg version is a different movement. */
+/** A one-leg version needs its own lines rather than the two-leg default. */
 const TWO_SIDED_ONLY: ReadonlySet<MovementPattern> = new Set(['squat', 'leg_press', 'hinge', 'deadlift', 'hip_thrust']);
 
 function plain(name: string): string {
@@ -851,8 +993,9 @@ export function movementHowTo(exercise: Pick<Exercise, 'name' | 'equipment'>): H
   if (!profile) return null;
   const name = plain(exercise.name);
   if (NOT_COVERED.test(name)) return null;
-  if (profile.unilateral && TWO_SIDED_ONLY.has(profile.pattern)) return null;
   const found = HOW_TO[profile.pattern].find((variant) => fits(variant, name, profile.equipment));
   if (!found) return null;
+  if (profile.unilateral && TWO_SIDED_ONLY.has(profile.pattern) && !found.singleLeg) return null;
+  if (/\bfloor press\b/.test(name) && profile.equipment !== 'dumbbell') return null;
   return { setup: found.setup, rep: found.rep, why: found.why, ...(found.study ? { study: found.study } : null) };
 }
