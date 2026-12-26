@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import { act, createElement, useImperativeHandle, type ReactNode, type Ref } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from './helpers/testPage';
 import { afterEach, describe, expect, it } from 'vitest';
 import { create } from 'zustand';
 
@@ -9,8 +9,6 @@ import type { RestTimerSession } from '@/lib/restTimer';
 import type { WorkoutSet } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import * as pourModel from '../native/src/lib/pourModel';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The workout as a block of glass: a layer for each logged set, the last one
 // cooling with its rest (native/src/lib/pourModel.ts, components/WorkoutGlass.tsx).

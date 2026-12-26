@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -35,9 +35,7 @@ vi.mock('@/lib/nativeBridge', () => ({
 
 import { useNativeHealthSync } from '@/hooks/useNativeHealthSync';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 const onImported = vi.fn();
 function Probe({ userId }: { userId?: string }) {
   useNativeHealthSync(userId, onImported);
@@ -49,9 +47,7 @@ const render = async (userId?: string) => {
 
 describe('automatic Health sync lifecycle', () => {
   beforeEach(() => {
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
     mocks.sync.mockReset().mockImplementation(async () => ({ imported: 0 }));
     onImported.mockReset();
     mocks.enable.mockReset().mockResolvedValue();
@@ -59,10 +55,7 @@ describe('automatic Health sync lifecycle', () => {
     mocks.visible = null;
     mocks.changed = null;
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('aborts the active importer and ignores queued callbacks when the switch turns off', async () => {
     mocks.sync.mockImplementation(() => new Promise(() => {}));

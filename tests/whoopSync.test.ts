@@ -333,55 +333,8 @@ describe('runWhoopSync', () => {
 
   it('keeps segments on a host session that started just before the window (straddle)', async () => {
     const data = new FakeData();
-    // Host GPS session started BEFORE the reconciliation window...
-    data.sessions.push({
-      id: 'host-gps',
-      user_id: 'user-1',
-      activity_type: 'run',
-      custom_type: null,
-      title: 'Morning run',
-      date: '2026-07-07',
-      started_at: '2026-07-07T12:30:00.000Z',
-      ended_at: '2026-07-07T14:10:00.000Z',
-      duration_seconds: 6000,
-      source: 'gps',
-      notes: null,
-      strain: null,
-      avg_hr: null,
-      max_hr: null,
-      energy_kcal: null,
-      distance_m: null,
-      auto_grouped: false,
-      user_edited: false,
-      dismissed_at: null,
-      created_at: NOW.toISOString(),
-      updated_at: NOW.toISOString(),
-    });
-    // ...owning a WHOOP segment whose start (T0 = 14:00) is INSIDE the window.
-    data.segments.push({
-      id: 'seg-host',
-      user_id: 'user-1',
-      session_id: 'host-gps',
-      source: 'whoop',
-      external_id: 'wf-lap-1',
-      sport: 'running',
-      started_at: isoAt(0),
-      ended_at: isoAt(130),
-      duration_seconds: 130,
-      strain: 6,
-      avg_hr: 170,
-      max_hr: 185,
-      energy_kcal: null,
-      distance_m: 500,
-      raw: null,
-      created_at: isoAt(0),
-      updated_at: isoAt(0),
-    });
-
-    // sinceIso chosen so fetchStart (sinceMs - 7d) = 2026-07-07T13:00Z: the host
-    // (12:30) sits before it, the segment (14:00) inside it.
-    const ports = makePorts(data, [[]]);
-    const result = await runWhoopSync(ports, { sinceIso: '2026-07-14T13:00:00.000Z' });
+    addRunAcrossWindow(data);
+    const result = await runWhoopSync(makePorts(data, [[]]), { sinceIso: windowSince });
 
     // No duplicate session, and the segment stays on its real owner.
     expect(result.created).toBe(0);
@@ -484,74 +437,44 @@ function withData(
   return { ...ports, data: { ...ports.data, ...overrides } };
 }
 
-const readError = () => Promise.reject(new Error('network request failed'));
-
-function linkSnapshot(data: FakeData) {
-  return data.segments.map((s) => [s.id, s.session_id]);
+// The window starts at 13:00 UTC, seven days before the last sync.
+// The GPS run starts at 12:30 and owns a WHOOP lap that starts at 14:00.
+const windowSince = '2026-07-14T13:00:00.000Z';
+function addRunAcrossWindow(data: FakeData) {
+  data.sessions.push(sessionFixture({
+    id: 'host-gps', source: 'gps', auto_grouped: false, title: 'Morning run',
+    started_at: '2026-07-07T12:30:00.000Z', ended_at: '2026-07-07T14:10:00.000Z', duration_seconds: 6000,
+  }));
+  data.segments.push(segmentFixture({
+    id: 'seg-host', session_id: 'host-gps', external_id: 'wf-lap-1', ended_at: isoAt(130), duration_seconds: 130,
+    strain: 6, avg_hr: 170, max_hr: 185, energy_kcal: null, distance_m: 500,
+  }));
 }
 
 describe('runWhoopSync when a port fails', () => {
-  it('rejects without deleting anything when the segment window read fails', async () => {
+  it.each([
+    'fetchWhoopSegmentsInWindow', 'fetchSessionsInWindow', 'fetchSessionsByIds', 'fetchWhoopSegmentsBySessionIds',
+  ] as const)('propagates a failed %s without changing any session or link', async (read) => {
     const data = new FakeData();
-    await runWhoopSync(makePorts(data, [[1, 2, 3].map((n) => lapRecord(n))]), {});
-    const sessionsBefore = structuredClone(data.sessions);
-    const linksBefore = linkSnapshot(data);
-
-    const ports = withData(makePorts(data, [[]]), { fetchWhoopSegmentsInWindow: readError });
-
-    await expect(runWhoopSync(ports, {})).rejects.toThrow('network request failed');
-    expect(data.sessions).toEqual(sessionsBefore);
-    expect(linkSnapshot(data)).toEqual(linksBefore);
-  });
-
-  it('rejects without creating or relinking when the session window read fails', async () => {
-    const data = new FakeData();
-    // a GPS run WHOOP already enriched, and a dismissed WHOOP tombstone
+    await runWhoopSync(makePorts(data, [[20, 21, 22].map((n) => lapRecord(n))]), {});
+    expect(data.sessions).toHaveLength(1);
+    addRunAcrossWindow(data);
+    // Include both an enriched run and a dismissed activity inside the window.
+    const later = { started_at: isoAt(5 * 3600), ended_at: isoAt(5 * 3600 + 1800) };
     data.sessions.push(
       sessionFixture({ id: 'gps-host', source: 'gps', auto_grouped: false, strain: 8 }),
-      sessionFixture({
-        id: 'dismissed',
-        started_at: isoAt(5 * 3600),
-        ended_at: isoAt(5 * 3600 + 1800),
-        dismissed_at: NOW.toISOString(),
-      }),
+      sessionFixture({ id: 'dismissed', ...later, dismissed_at: NOW.toISOString() }),
     );
     data.segments.push(
       segmentFixture({ id: 'seg-gps', session_id: 'gps-host' }),
-      segmentFixture({
-        id: 'seg-dismissed',
-        session_id: 'dismissed',
-        started_at: isoAt(5 * 3600),
-        ended_at: isoAt(5 * 3600 + 1800),
-      }),
+      segmentFixture({ id: 'seg-dismissed', session_id: 'dismissed', ...later }),
     );
-    const sessionsBefore = structuredClone(data.sessions);
-
-    const ports = withData(makePorts(data, [[]]), { fetchSessionsInWindow: readError });
-
-    await expect(runWhoopSync(ports, {})).rejects.toThrow('network request failed');
-    expect(data.sessions).toEqual(sessionsBefore);
-    expect(data.segments.find((s) => s.id === 'seg-gps')?.session_id).toBe('gps-host');
-    expect(data.segments.find((s) => s.id === 'seg-dismissed')?.session_id).toBe('dismissed');
-  });
-
-  it('rejects and leaves a straddling host its segments when the by-id read fails', async () => {
-    const data = new FakeData();
-    data.sessions.push(sessionFixture({
-      id: 'host-gps',
-      source: 'gps',
-      auto_grouped: false,
-      started_at: '2026-07-07T12:30:00.000Z',
-      ended_at: '2026-07-07T14:10:00.000Z',
-    }));
-    data.segments.push(segmentFixture({ id: 'seg-host', session_id: 'host-gps', ended_at: isoAt(130) }));
-
-    const ports = withData(makePorts(data, [[]]), { fetchSessionsByIds: readError });
-
-    await expect(runWhoopSync(ports, { sinceIso: '2026-07-14T13:00:00.000Z' }))
-      .rejects.toThrow('network request failed');
-    expect(data.sessions.map((s) => s.id)).toEqual(['host-gps']);
-    expect(data.segments.find((s) => s.id === 'seg-host')?.session_id).toBe('host-gps');
+    const before = structuredClone({ sessions: data.sessions, segments: data.segments });
+    const failure = new Error('network request failed');
+    const ports = withData(makePorts(data, [[]]), { [read]: async () => { throw failure; } });
+    await expect(runWhoopSync(ports, { sinceIso: windowSince })).rejects.toBe(failure);
+    expect(data.sessions).toEqual(before.sessions);
+    expect(data.segments).toEqual(before.segments);
   });
 
   it('converges on the next healthy sync after a link fails mid-apply', async () => {

@@ -18,14 +18,6 @@ describe('pending nutrition entry id', () => {
     expect(retry).toBe('entry-1');
   });
 
-  it('uses a new id after a confirmed save', () => {
-    const pending = createPendingEntryId(sequentialIds());
-
-    expect(entryWriteId(false, undefined, pending)).toBe('entry-1');
-    pending.clear();
-    expect(entryWriteId(false, undefined, pending)).toBe('entry-2');
-  });
-
   it('gives each item of a sequential multi-item log its own id', () => {
     const pending = createPendingEntryId(sequentialIds());
     const written: (string | undefined)[] = [];

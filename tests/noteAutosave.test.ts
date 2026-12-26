@@ -54,10 +54,11 @@ describe('createNoteAutosaver', () => {
     const build = (workoutId: string) => () => (page.workoutId === workoutId ? page.note : null);
 
     saver.schedule(page.workoutId, 'row', build(page.workoutId));
-    // the page flushes before its refs switch to the next workout
-    await saver.flushAll();
+    // The page can switch as soon as it asks for a flush, before the save settles.
+    const saving = saver.flushAll();
     page.workoutId = 'workout-b';
     page.note = '';
+    await saving;
 
     expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledWith('workout-a', 'Elbows in', 'row');

@@ -1,13 +1,11 @@
 // @vitest-environment happy-dom
 import { act, createElement, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from './helpers/testPage';
 import { expect, it, vi } from 'vitest';
 
 import * as lineup from '../native/src/lib/lineupModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it('makes identical names independent and keeps equipment in the pre-workout sentence when needed', async () => {
   const Wrap = ({ children }: PropsWithChildren) => createElement('div', null, children);

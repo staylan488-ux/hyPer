@@ -1,13 +1,11 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
 import type { WeekCheckIn } from '@/lib/weekCheckIn';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Monday's look back on Today (native/src/components/WeekCheckInRow.tsx) is
 // one row under Progress: the first thing the week holds, opening Last week,
@@ -36,7 +34,7 @@ let holds = true;
 
 const CHECK_IN = { week: { start: '2026-11-02', end: '2026-11-08' } } as unknown as WeekCheckIn;
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function show() {
@@ -61,15 +59,10 @@ beforeEach(() => {
   holds = true;
   router.push.mockClear();
   hideWeekCheckIn.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Today’s Last week row', () => {
   it('is one row with the week’s weight alone, under a rule, and opens Last week', async () => {

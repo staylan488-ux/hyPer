@@ -1,5 +1,5 @@
 import { buildLoggedAt } from '@/lib/foodLoggerUtils';
-import { encodeMealComposition, getMealTotals, parseMealDraft, wholeMealIngredients, type MealDraft } from '@/lib/mealComposition';
+import { encodeMealComposition, mealDraftTotals, parseMealDraft, wholeMealIngredients, type MealDraft } from '@/lib/mealComposition';
 import { persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { supabase } from '@/lib/supabase';
 
@@ -42,6 +42,8 @@ export async function saveComposedMeal(
   const foodId = valid.entryId;
   const amount = valid.amount ?? 1;
   const whole = wholeMealIngredients(valid);
+  const totals = mealDraftTotals({ ingredients: whole, savedTotals: valid.savedTotals });
+  if (!totals) throw new Error('A brand food’s nutrition is missing. Try again or replace that ingredient.');
   if (options.editSavedMealId === foodId) {
     throw new Error('Use a new meal identity when editing a saved meal.');
   }
@@ -49,7 +51,7 @@ export async function saveComposedMeal(
     id: foodId,
     user_id: userId,
     name: valid.name.trim(),
-    ...getMealTotals(whole),
+    ...totals,
     serving_size: 1,
     serving_unit: 'meal',
     source: valid.saveAsReusableMeal || options.editSavedMealId || options.saveOnly ? 'saved_meal' : 'manual_entry',

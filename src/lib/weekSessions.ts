@@ -1,4 +1,5 @@
 import { trainingWeekRange as trainingWeekBounds } from '@/lib/dates';
+import { getAccountScopeGeneration } from '@/lib/accountScope';
 import { supabase } from '@/lib/supabase';
 import type { WorkoutSet } from '@/types';
 
@@ -8,19 +9,33 @@ export function trainingWeekRange(dayKey: string): { from: string; to: string } 
   return { from: start, to: end };
 }
 
-/**
- * Completed workout dates in the training week containing `dayKey`, one entry
- * per completed workout. Read-only; the same columns the Train calendar reads.
- */
-export async function readWeekSessionDates(userId: string, dayKey: string): Promise<string[]> {
+export const WEEK_SESSION_LIMIT = 1_000;
+let latestWeek: { key: string; read: Promise<string[]> } | null = null;
+
+/** Today's completion and the week's count ask together. Only the latest
+ * refresh may be shared: starting and then finishing a workout can bring
+ * back the same key while the original request is still pending. */
+export function readWeekSessionDates(userId: string, dayKey: string, refreshKey: string | number): Promise<string[]> {
+  const key = JSON.stringify([getAccountScopeGeneration(), userId, dayKey, refreshKey]);
+  if (latestWeek?.key === key) return latestWeek.read;
+  const read = fetchWeekSessionDates(userId, dayKey).finally(() => {
+    if (latestWeek?.read === read) latestWeek = null;
+  });
+  latestWeek = { key, read };
+  return read;
+}
+
+/** One date per completed workout, including two sessions on the same day. */
+async function fetchWeekSessionDates(userId: string, dayKey: string): Promise<string[]> {
   const { from, to } = trainingWeekRange(dayKey);
   const { data, error } = await supabase
     .from('workouts')
-    .select('id, date, completed')
+    .select('date')
     .eq('user_id', userId)
     .eq('completed', true)
     .gte('date', from)
-    .lte('date', to);
+    .lte('date', to)
+    .limit(WEEK_SESSION_LIMIT);
   if (error) throw error;
   return ((data ?? []) as { date: string }[]).map((row) => row.date).sort();
 }

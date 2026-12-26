@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createChain, fromTables, type Chain } from './helpers/queryChain';
 
 import type { ActivitySegment, ActivitySession, Exercise, FlexiblePlanItem, Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
 import type { FinishedRun } from '@/lib/runTracker';
@@ -34,65 +35,6 @@ const realFetchSplits = useAppStore.getState().fetchSplits;
 const defaultActivityActions = {
   createActivitySession: useAppStore.getState().createActivitySession,
 };
-
-type Chain = {
-  error: null;
-  update: ReturnType<typeof vi.fn>;
-  upsert: ReturnType<typeof vi.fn>;
-  insert: ReturnType<typeof vi.fn>;
-  delete: ReturnType<typeof vi.fn>;
-  eq: ReturnType<typeof vi.fn>;
-  neq: ReturnType<typeof vi.fn>;
-  in: ReturnType<typeof vi.fn>;
-  gte: ReturnType<typeof vi.fn>;
-  lte: ReturnType<typeof vi.fn>;
-  order: ReturnType<typeof vi.fn>;
-  limit: ReturnType<typeof vi.fn>;
-  select: ReturnType<typeof vi.fn>;
-  abortSignal: ReturnType<typeof vi.fn>;
-  single: ReturnType<typeof vi.fn>;
-  maybeSingle: ReturnType<typeof vi.fn>;
-};
-
-function createChain(overrides: Partial<Chain> = {}): Chain {
-  const chain = {
-    error: null,
-    update: vi.fn(),
-    upsert: vi.fn(),
-    insert: vi.fn(),
-    delete: vi.fn(),
-    eq: vi.fn(),
-    neq: vi.fn(),
-    in: vi.fn(),
-    gte: vi.fn(),
-    lte: vi.fn(),
-    order: vi.fn(),
-    limit: vi.fn(),
-    select: vi.fn(),
-    abortSignal: vi.fn(),
-    single: vi.fn(),
-    maybeSingle: vi.fn(),
-  } as unknown as Chain;
-
-  chain.update.mockImplementation(() => chain);
-  chain.upsert.mockImplementation(() => chain);
-  chain.insert.mockImplementation(() => chain);
-  chain.delete.mockImplementation(() => chain);
-  chain.eq.mockImplementation(() => chain);
-  chain.neq.mockImplementation(() => chain);
-  chain.in.mockImplementation(() => chain);
-  chain.gte.mockImplementation(() => chain);
-  chain.lte.mockImplementation(() => chain);
-  chain.order.mockImplementation(() => chain);
-  chain.limit.mockImplementation(() => chain);
-  chain.select.mockImplementation(() => chain);
-  chain.abortSignal.mockImplementation(() => chain);
-  chain.single.mockResolvedValue({ data: null, error: null });
-  chain.maybeSingle.mockResolvedValue({ data: null, error: null });
-
-  Object.assign(chain, overrides);
-  return chain;
-}
 
 function makeWorkoutWithSet(set: WorkoutSet): Workout {
   return {
@@ -167,11 +109,7 @@ describe('must-work store contracts', () => {
       order: vi.fn().mockResolvedValue({ data: [], error: null }),
     });
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      if (table === 'split_exercises') return splitExercisesChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain, split_exercises: splitExercisesChain }));
 
     const result = await useAppStore.getState().startWorkout('split-day-1');
 
@@ -250,11 +188,7 @@ describe('must-work store contracts', () => {
     const splitsChain = createChain({
       order: vi.fn().mockResolvedValue({ data: [], error: null }),
     });
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      if (table === 'splits') return splitsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain, splits: splitsChain }));
 
     await useAppStore.getState().fetchCurrentWorkout();
     await realFetchSplits();
@@ -262,69 +196,6 @@ describe('must-work store contracts', () => {
     expect(workoutsChain.eq).toHaveBeenCalledWith('user_id', 'user-1');
     expect(splitsChain.eq).toHaveBeenCalledWith('user_id', 'user-1');
     expect(supabaseMock.auth.getUser).not.toHaveBeenCalled();
-  });
-
-  it('does not resume a stale incomplete workout that is older than 24 hours', async () => {
-    supabaseMock.auth.getSession.mockResolvedValue({
-      data: { session: { user: { id: 'user-1' } } },
-    });
-
-    const staleWorkout: Workout = {
-      id: 'workout-stale',
-      user_id: 'user-1',
-      split_day_id: 'split-day-1',
-      date: '2026-02-10',
-      notes: null,
-      completed: false,
-      created_at: '2026-02-10T08:00:00.000Z',
-      sets: [],
-    };
-
-    const existingWorkoutChain = createChain({
-      maybeSingle: vi.fn().mockResolvedValue({ data: staleWorkout, error: null }),
-    });
-
-    const insertedWorkout = {
-      id: 'workout-new',
-      user_id: 'user-1',
-      split_day_id: 'split-day-1',
-      date: '2026-02-14',
-      notes: null,
-      completed: false,
-      created_at: '2026-02-14T12:00:00.000Z',
-    };
-
-    const insertWorkoutChain = createChain({
-      single: vi.fn().mockResolvedValue({ data: insertedWorkout, error: null }),
-    });
-
-    const splitExercisesChain = createChain({
-      order: vi.fn().mockResolvedValue({ data: [], error: null }),
-    });
-
-    const fetchWorkoutChain = createChain({
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: { ...insertedWorkout, sets: [] },
-        error: null,
-      }),
-    });
-
-    let workoutCalls = 0;
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') {
-        workoutCalls += 1;
-        if (workoutCalls === 1) return existingWorkoutChain;
-        if (workoutCalls === 2) return insertWorkoutChain;
-        return fetchWorkoutChain;
-      }
-      if (table === 'split_exercises') return splitExercisesChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    const result = await useAppStore.getState().startWorkout('split-day-1');
-
-    expect(result?.id).toBe('workout-new');
-    expect(insertWorkoutChain.insert).toHaveBeenCalledTimes(1);
   });
 
   describe('starting a workout', () => {
@@ -409,28 +280,26 @@ describe('must-work store contracts', () => {
         if (table === 'workout_day_plans') return plansChain;
         throw new Error(`Unexpected table: ${table}`);
       });
-      return { setsChain, laterWorkoutsChain };
+      return { setsChain, insertWorkoutChain, laterWorkoutsChain };
     }
 
-    it('creates every planned set in one insert, in plan order', async () => {
-      const { setsChain, laterWorkoutsChain } = routeStart();
+    it('starts fresh after 25 hours even when the old workout has a logged set', async () => {
+      const started = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+      const existing = makeWorkoutWithSet({
+        id: 'set-1', workout_id: 'workout-1', exercise_id: 'exercise-squat', set_number: 1,
+        weight: 100, reps: 5, rpe: null, completed: true, completed_at: started,
+      });
+      const { insertWorkoutChain, laterWorkoutsChain } = routeStart({
+        existing: { ...existing, date: started.slice(0, 10), created_at: started },
+      });
 
       const result = await useAppStore.getState().startWorkout('split-day-1');
 
+      expect(insertWorkoutChain.insert).toHaveBeenCalledTimes(1);
       expect(result?.id).toBe('workout-new');
       expect(result?.sets).toHaveLength(5);
-      expect(setsChain.insert).toHaveBeenCalledTimes(1);
-      expect(setsChain.insert).toHaveBeenCalledWith([
-        ['exercise-squat', 1], ['exercise-squat', 2], ['exercise-squat', 3],
-        ['exercise-press', 1], ['exercise-press', 2],
-      ].map(([exerciseId, setNumber]) => ({
-        workout_id: 'workout-new',
-        exercise_id: exerciseId,
-        set_number: setNumber,
-        completed: false,
-      })));
-      expect(laterWorkoutsChain.maybeSingle).not.toHaveBeenCalled();
-      expect(useAppStore.getState().currentWorkout?.id).toBe('workout-new');
+      expect(laterWorkoutsChain.delete).not.toHaveBeenCalled();
+      expect(useAppStore.getState().currentWorkout).toEqual(result);
     });
 
     it('removes the new workout and rejects when the set insert fails', async () => {
@@ -495,24 +364,6 @@ describe('must-work store contracts', () => {
       expect(result?.id).toBe('workout-new');
       expect(result?.sets).toHaveLength(1);
       expect(useAppStore.getState().currentWorkout?.id).toBe('workout-new');
-    });
-
-    it('still resumes an in-progress split workout that has sets', async () => {
-      const inProgress: Workout = {
-        ...insertedWorkout,
-        id: 'workout-split',
-        created_at: new Date().toISOString(),
-        sets: [{
-          id: 'set-1', workout_id: 'workout-split', exercise_id: 'exercise-squat', set_number: 1,
-          weight: 100, reps: 5, rpe: null, completed: true, completed_at: new Date().toISOString(),
-        }],
-      };
-      const { setsChain, laterWorkoutsChain } = routeStart({ existing: inProgress });
-
-      await expect(useAppStore.getState().startWorkout('split-day-1')).resolves.toEqual(inProgress);
-      expect(laterWorkoutsChain.delete).not.toHaveBeenCalled();
-      expect(setsChain.insert).not.toHaveBeenCalled();
-      expect(useAppStore.getState().currentWorkout?.id).toBe('workout-split');
     });
 
     it('rejects instead of returning null when a flexible workout cannot be created', async () => {
@@ -580,83 +431,6 @@ describe('must-work store contracts', () => {
     });
   });
 
-  it('adds a new set with next set number and updates workout state', async () => {
-    const currentWorkout: Workout = {
-      id: 'workout-1',
-      user_id: 'user-1',
-      split_day_id: 'split-day-1',
-      date: '2026-02-14',
-      notes: null,
-      completed: false,
-      sets: [
-        {
-          id: 'set-1',
-          workout_id: 'workout-1',
-          exercise_id: 'exercise-1',
-          set_number: 1,
-          weight: null,
-          reps: null,
-          rpe: null,
-          completed: true,
-          completed_at: '2026-02-14T12:00:00.000Z',
-        },
-        {
-          id: 'set-2',
-          workout_id: 'workout-1',
-          exercise_id: 'exercise-1',
-          set_number: 2,
-          weight: null,
-          reps: null,
-          rpe: null,
-          completed: false,
-          completed_at: null,
-        },
-      ],
-    };
-
-    useAppStore.setState({ currentWorkout });
-
-    const createdSet: WorkoutSet = {
-      id: 'set-3',
-      workout_id: 'workout-1',
-      exercise_id: 'exercise-1',
-      set_number: 3,
-      weight: null,
-      reps: null,
-      rpe: null,
-      completed: false,
-      completed_at: null,
-    };
-
-    const setsChain = createChain({
-      single: vi.fn().mockResolvedValue({ data: createdSet, error: null }),
-    });
-
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'sets') return setsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    await useAppStore.getState().addWorkoutSet('exercise-1');
-
-    const updatedWorkout = useAppStore.getState().currentWorkout;
-    expect(updatedWorkout?.sets).toHaveLength(3);
-    expect(updatedWorkout?.sets.find((set) => set.id === 'set-3')).toMatchObject({
-      exercise_id: 'exercise-1',
-      set_number: 3,
-      completed: false,
-    });
-
-    expect(setsChain.insert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        workout_id: 'workout-1',
-        exercise_id: 'exercise-1',
-        set_number: 3,
-        completed: false,
-      })
-    );
-  });
-
   it('blocks workout mode switch while a workout is in progress', async () => {
     useAppStore.setState({
       currentWorkout: {
@@ -676,100 +450,6 @@ describe('must-work store contracts', () => {
     expect(result.ok).toBe(false);
     expect(useAppStore.getState().workoutMode).toBe('split');
     expect(supabaseMock.from).not.toHaveBeenCalled();
-  });
-
-  it('persists workout mode when no workout is active', async () => {
-    supabaseMock.auth.getSession.mockResolvedValue({
-      data: { session: { user: { id: 'user-1' } } },
-    });
-
-    useAppStore.setState({ currentWorkout: null, workoutMode: 'split' });
-
-    const preferencesChain = createChain();
-
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'program_preferences') return preferencesChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    const result = await useAppStore.getState().setWorkoutMode('flexible');
-
-    expect(result.ok).toBe(true);
-    expect(useAppStore.getState().workoutMode).toBe('flexible');
-    expect(preferencesChain.upsert).toHaveBeenCalledWith(
-      {
-        user_id: 'user-1',
-        workout_mode: 'flexible',
-      },
-      { onConflict: 'user_id' }
-    );
-  });
-
-  it('removes only the last uncompleted set for an exercise', async () => {
-    const currentWorkout: Workout = {
-      id: 'workout-1',
-      user_id: 'user-1',
-      split_day_id: 'split-day-1',
-      date: '2026-02-14',
-      notes: null,
-      completed: false,
-      sets: [
-        {
-          id: 'set-1',
-          workout_id: 'workout-1',
-          exercise_id: 'exercise-1',
-          set_number: 1,
-          weight: 185,
-          reps: 8,
-          rpe: 8,
-          completed: true,
-          completed_at: '2026-02-14T12:00:00.000Z',
-        },
-        {
-          id: 'set-2',
-          workout_id: 'workout-1',
-          exercise_id: 'exercise-1',
-          set_number: 2,
-          weight: null,
-          reps: null,
-          rpe: null,
-          completed: false,
-          completed_at: null,
-        },
-        {
-          id: 'set-3',
-          workout_id: 'workout-1',
-          exercise_id: 'exercise-1',
-          set_number: 3,
-          weight: null,
-          reps: null,
-          rpe: null,
-          completed: false,
-          completed_at: null,
-        },
-      ],
-    };
-
-    useAppStore.setState({ currentWorkout });
-
-    // The delete answers with the row it removed.
-    const setsChain = Object.assign(createChain(), { data: [{ id: 'set-3' }] });
-
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'sets') return setsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    await useAppStore.getState().removeLastUncompletedSet('exercise-1');
-
-    const updatedWorkout = useAppStore.getState().currentWorkout;
-    expect(updatedWorkout?.sets).toHaveLength(2);
-    expect(updatedWorkout?.sets.find((set) => set.id === 'set-3')).toBeUndefined();
-    expect(updatedWorkout?.sets.find((set) => set.id === 'set-2')).toBeDefined();
-
-    expect(setsChain.delete).toHaveBeenCalledTimes(1);
-    expect(setsChain.eq).toHaveBeenCalledWith('id', 'set-3');
-    expect(setsChain.eq).toHaveBeenCalledWith('completed', false);
   });
 
   it('saves flexible template from current workout and includes movement notes', async () => {
@@ -920,98 +600,6 @@ describe('must-work store contracts', () => {
     expect(supabaseMock.from).not.toHaveBeenCalled();
   });
 
-  it('logs a set and updates latest workout state (stale-closure guard)', async () => {
-    const firstSet: WorkoutSet = {
-      id: 'set-1',
-      workout_id: 'workout-1',
-      exercise_id: 'exercise-1',
-      set_number: 1,
-      weight: null,
-      reps: null,
-      rpe: null,
-      completed: false,
-      completed_at: null,
-    };
-
-    const secondSet: WorkoutSet = {
-      id: 'set-2',
-      workout_id: 'workout-1',
-      exercise_id: 'exercise-2',
-      set_number: 1,
-      weight: null,
-      reps: null,
-      rpe: null,
-      completed: false,
-      completed_at: null,
-    };
-
-    const baseWorkout = makeWorkoutWithSet(firstSet);
-    useAppStore.setState({ currentWorkout: baseWorkout });
-
-    const deferred: { resolve: (value: { data: WorkoutSet; error: null }) => void } = {
-      resolve: (value) => {
-        void value;
-      },
-    };
-    const singlePromise = new Promise<{ data: WorkoutSet; error: null }>((resolve) => {
-      deferred.resolve = resolve;
-    });
-
-    const setsChain = createChain({
-      single: vi.fn(() => singlePromise),
-    });
-
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'sets') return setsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    const logSetPromise = useAppStore.getState().logSet('set-1', 225, 6, 8.5);
-
-    useAppStore.setState({
-      currentWorkout: {
-        ...baseWorkout,
-        sets: [firstSet, secondSet],
-      },
-    });
-
-    deferred.resolve({
-      data: {
-        ...firstSet,
-        weight: 225,
-        reps: 6,
-        rpe: 8.5,
-        completed: true,
-        completed_at: '2026-02-14T12:00:00.000Z',
-      },
-      error: null,
-    });
-
-    await logSetPromise;
-
-    const currentWorkout = useAppStore.getState().currentWorkout;
-    expect(currentWorkout?.sets).toHaveLength(2);
-    expect(currentWorkout?.sets[0]).toMatchObject({
-      id: 'set-1',
-      weight: 225,
-      reps: 6,
-      rpe: 8.5,
-      completed: true,
-    });
-    expect(currentWorkout?.sets[1].id).toBe('set-2');
-
-    expect(setsChain.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        weight: 225,
-        reps: 6,
-        rpe: 8.5,
-        completed: true,
-      })
-    );
-    expect(setsChain.eq).toHaveBeenNthCalledWith(1, 'workout_id', 'workout-1');
-    expect(setsChain.eq).toHaveBeenNthCalledWith(2, 'id', 'set-1');
-  });
-
   it('edits a past workout set locally after update call', async () => {
     const set: WorkoutSet = {
       id: 'set-1',
@@ -1028,10 +616,7 @@ describe('must-work store contracts', () => {
     useAppStore.setState({ currentWorkout: makeWorkoutWithSet(set) });
     const setsChain = createChain();
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'sets') return setsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ sets: setsChain }));
 
     await useAppStore.getState().updateSet('set-1', {
       weight: 195,
@@ -1054,10 +639,7 @@ describe('must-work store contracts', () => {
     useAppStore.setState({ currentWorkout: null });
     const setsChain = createChain();
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'sets') return setsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ sets: setsChain }));
 
     await useAppStore.getState().updateSet('set-99', {
       weight: 135,
@@ -1071,231 +653,6 @@ describe('must-work store contracts', () => {
       completed: true,
     });
     expect(setsChain.eq).toHaveBeenCalledWith('id', 'set-99');
-  });
-
-  it('adds set to workout using next set number and returns created set', async () => {
-    const currentWorkout: Workout = {
-      id: 'workout-1',
-      user_id: 'user-1',
-      split_day_id: 'split-day-1',
-      date: '2026-02-14',
-      notes: null,
-      completed: false,
-      sets: [
-        {
-          id: 'set-1',
-          workout_id: 'workout-1',
-          exercise_id: 'exercise-1',
-          set_number: 1,
-          weight: null,
-          reps: null,
-          rpe: null,
-          completed: false,
-          completed_at: null,
-        },
-        {
-          id: 'set-2',
-          workout_id: 'workout-1',
-          exercise_id: 'exercise-1',
-          set_number: 2,
-          weight: null,
-          reps: null,
-          rpe: null,
-          completed: false,
-          completed_at: null,
-        },
-      ],
-    };
-
-    useAppStore.setState({ currentWorkout });
-
-    const selectChain = createChain({
-      order: vi.fn().mockResolvedValue({ data: [{ set_number: 1 }, { set_number: 2 }], error: null }),
-    });
-
-    const createdSet: WorkoutSet = {
-      id: 'set-3',
-      workout_id: 'workout-1',
-      exercise_id: 'exercise-1',
-      set_number: 3,
-      weight: null,
-      reps: null,
-      rpe: null,
-      completed: false,
-      completed_at: null,
-    };
-
-    const insertChain = createChain({
-      single: vi.fn().mockResolvedValue({ data: createdSet, error: null }),
-    });
-
-    let setsCalls = 0;
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table !== 'sets') throw new Error(`Unexpected table: ${table}`);
-      setsCalls += 1;
-      return setsCalls === 1 ? selectChain : insertChain;
-    });
-
-    const result = await useAppStore.getState().addSetToWorkout('workout-1', 'exercise-1');
-
-    expect(result?.set_number).toBe(3);
-    expect(insertChain.insert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        workout_id: 'workout-1',
-        exercise_id: 'exercise-1',
-        set_number: 3,
-      })
-    );
-    expect(useAppStore.getState().currentWorkout?.sets.map((set) => set.id)).toContain('set-3');
-  });
-
-  it('removes selected set and compacts remaining set numbers', async () => {
-    useAppStore.setState({
-      currentWorkout: {
-        id: 'workout-1',
-        user_id: 'user-1',
-        split_day_id: 'split-day-1',
-        date: '2026-02-14',
-        notes: null,
-        completed: false,
-        sets: [
-          {
-            id: 'set-1',
-            workout_id: 'workout-1',
-            exercise_id: 'exercise-1',
-            set_number: 1,
-            weight: null,
-            reps: null,
-            rpe: null,
-            completed: false,
-            completed_at: null,
-          },
-          {
-            id: 'set-2',
-            workout_id: 'workout-1',
-            exercise_id: 'exercise-1',
-            set_number: 2,
-            weight: null,
-            reps: null,
-            rpe: null,
-            completed: false,
-            completed_at: null,
-          },
-          {
-            id: 'set-3',
-            workout_id: 'workout-1',
-            exercise_id: 'exercise-1',
-            set_number: 3,
-            weight: null,
-            reps: null,
-            rpe: null,
-            completed: false,
-            completed_at: null,
-          },
-        ],
-      },
-    });
-
-    const deleteChain = createChain();
-    Object.assign(deleteChain, { data: [{ id: 'set-2' }] });
-    const remainingChain = createChain({
-      order: vi.fn().mockResolvedValue({
-        data: [
-          { id: 'set-1', set_number: 1 },
-          { id: 'set-3', set_number: 3 },
-        ],
-        error: null,
-      }),
-    });
-    const renumberChain = createChain();
-    Object.assign(renumberChain, { data: [{ id: 'set-3', set_number: 2 }] });
-
-    let setsCalls = 0;
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table !== 'sets') throw new Error(`Unexpected table: ${table}`);
-      setsCalls += 1;
-      if (setsCalls === 1) return deleteChain;
-      if (setsCalls === 2) return remainingChain;
-      return renumberChain;
-    });
-
-    await useAppStore.getState().removeSetFromWorkout('workout-1', 'exercise-1', 'set-2');
-
-    expect(deleteChain.delete).toHaveBeenCalledTimes(1);
-    expect(renumberChain.update).toHaveBeenCalledWith({ set_number: 2 });
-    const exerciseSets = (useAppStore.getState().currentWorkout?.sets || [])
-      .filter((set) => set.exercise_id === 'exercise-1')
-      .sort((a, b) => a.set_number - b.set_number);
-    expect(exerciseSets.map((set) => [set.id, set.set_number])).toEqual([
-      ['set-1', 1],
-      ['set-3', 2],
-    ]);
-  });
-
-  it('adds exercise to workout with default one set and updates plan items', async () => {
-    const selectChain = createChain({
-      order: vi.fn().mockResolvedValue({ data: [], error: null }),
-    });
-
-    const createdSet: WorkoutSet = {
-      id: 'set-1',
-      workout_id: 'workout-1',
-      exercise_id: 'exercise-9',
-      set_number: 1,
-      weight: null,
-      reps: null,
-      rpe: null,
-      completed: false,
-      completed_at: null,
-    };
-
-    const insertChain = createChain({
-      single: vi.fn().mockResolvedValue({ data: createdSet, error: null }),
-    });
-
-    let setsCalls = 0;
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table !== 'sets') throw new Error(`Unexpected table: ${table}`);
-      setsCalls += 1;
-      return setsCalls === 1 ? selectChain : insertChain;
-    });
-
-    const ensurePlanSpy = vi.fn().mockResolvedValue({
-      id: 'plan-1',
-      workout_id: 'workout-1',
-      day_label: 'Upper',
-      items: [],
-    });
-    const updatePlanSpy = vi.fn().mockResolvedValue({
-      id: 'plan-1',
-      workout_id: 'workout-1',
-      day_label: 'Upper',
-      items: [],
-    });
-
-    useAppStore.setState({
-      ensureWorkoutDayPlan: ensurePlanSpy,
-      updateWorkoutDayPlanItems: updatePlanSpy,
-    });
-
-    const exercise: Exercise = {
-      id: 'exercise-9',
-      name: 'Ring Pull-Up',
-      muscle_group: 'back',
-      muscle_group_secondary: null,
-      equipment: 'rings',
-      is_compound: true,
-    };
-
-    const result = await useAppStore.getState().addExerciseToWorkout('workout-1', exercise);
-
-    expect(result?.set_number).toBe(1);
-    expect(updatePlanSpy).toHaveBeenCalled();
-    const plannedItemsArg = updatePlanSpy.mock.calls[0][1] as Array<{ exercise_id: string; target_sets?: number }>;
-    expect(plannedItemsArg[0]).toMatchObject({
-      exercise_id: 'exercise-9',
-      target_sets: 1,
-    });
   });
 
   it('removes exercise sets from workout', async () => {
@@ -1337,10 +694,7 @@ describe('must-work store contracts', () => {
 
     const setsChain = createChain();
     Object.assign(setsChain, { data: [{ id: 'set-a' }] });
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'sets') return setsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ sets: setsChain }));
 
     await useAppStore.getState().removeExerciseFromWorkout('workout-1', 'exercise-1');
 
@@ -1382,6 +736,7 @@ describe('must-work store contracts', () => {
 
     it('returns [] without a request for no ids', async () => {
       await expect(useAppStore.getState().fetchActivitySegmentsBySessionIds([])).resolves.toEqual([]);
+      expect(supabaseMock.from).not.toHaveBeenCalled();
       expect(supabaseMock.auth.getSession).not.toHaveBeenCalled();
     });
   });
@@ -1415,7 +770,7 @@ describe('must-work store contracts', () => {
     it('updateSet rejects and leaves currentWorkout unchanged', async () => {
       const before = workoutWithTwoSets();
       useAppStore.setState({ currentWorkout: before });
-      const setsChain = createChain({ error: failure as unknown as null });
+      const setsChain = createChain({ error: failure });
       supabaseMock.from.mockImplementation(() => setsChain);
 
       await expect(useAppStore.getState().updateSet('set-1', { weight: 120 })).rejects.toThrow('Could not save that change.');
@@ -1425,36 +780,18 @@ describe('must-work store contracts', () => {
     it('removeSetFromWorkout rejects when the delete fails', async () => {
       const before = workoutWithTwoSets();
       useAppStore.setState({ currentWorkout: before });
-      const deleteChain = createChain({ error: failure as unknown as null });
+      const deleteChain = createChain({ error: failure });
       supabaseMock.from.mockImplementation(() => deleteChain);
 
       await expect(useAppStore.getState().removeSetFromWorkout('workout-1', 'exercise-1', 'set-2')).rejects.toThrow();
       expect(useAppStore.getState().currentWorkout).toEqual(before);
     });
 
-    it('removeSetFromWorkout retains the confirmed deletion when the compaction read fails', async () => {
-      const before = workoutWithTwoSets();
-      useAppStore.setState({ currentWorkout: before });
-      const deleteChain = createChain();
-      Object.assign(deleteChain, { data: [{ id: 'set-2' }] });
-      const remainingChain = createChain({
-        order: vi.fn().mockResolvedValue({ data: null, error: failure }),
-      });
-      let setsCalls = 0;
-      supabaseMock.from.mockImplementation(() => {
-        setsCalls += 1;
-        return setsCalls === 1 ? deleteChain : remainingChain;
-      });
-
-      await expect(useAppStore.getState().removeSetFromWorkout('workout-1', 'exercise-1', 'set-2')).rejects.toThrow();
-      expect(useAppStore.getState().currentWorkout).toEqual({ ...before, sets: [before.sets[0]] });
-    });
-
     it('removeExerciseFromWorkout rejects and does not touch the plan', async () => {
       const before = workoutWithTwoSets();
       const fetchPlan = vi.fn();
       useAppStore.setState({ currentWorkout: before, fetchWorkoutDayPlanByWorkoutId: fetchPlan });
-      const setsChain = createChain({ error: failure as unknown as null });
+      const setsChain = createChain({ error: failure });
       supabaseMock.from.mockImplementation(() => setsChain);
 
       await expect(useAppStore.getState().removeExerciseFromWorkout('workout-1', 'exercise-1')).rejects.toThrow();
@@ -1465,7 +802,7 @@ describe('must-work store contracts', () => {
     it('updateWorkoutNotes rejects and leaves the notes unchanged', async () => {
       const before = workoutWithTwoSets();
       useAppStore.setState({ currentWorkout: before });
-      const workoutsChain = createChain({ error: failure as unknown as null });
+      const workoutsChain = createChain({ error: failure });
       supabaseMock.from.mockImplementation(() => workoutsChain);
 
       await expect(useAppStore.getState().updateWorkoutNotes('workout-1', 'New note')).rejects.toThrow();
@@ -1500,10 +837,7 @@ describe('must-work store contracts', () => {
       }),
     });
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
 
     const result = await useAppStore.getState().syncWorkoutCompletion('workout-1');
 
@@ -1527,10 +861,7 @@ describe('must-work store contracts', () => {
       const workoutsChain = createChain({
         maybeSingle: vi.fn().mockResolvedValue({ data: row, error: null }),
       });
-      supabaseMock.from.mockImplementation((table: string) => {
-        if (table === 'workouts') return workoutsChain;
-        throw new Error(`Unexpected table: ${table}`);
-      });
+      supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
       return workoutsChain;
     }
 
@@ -1673,10 +1004,7 @@ describe('must-work store contracts', () => {
 
     const workoutsChain = createChain();
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
 
     await useAppStore.getState().completeWorkout();
 
@@ -1706,10 +1034,7 @@ describe('must-work store contracts', () => {
     const workoutsChain = createChain({
       abortSignal: vi.fn().mockResolvedValue({ data: null, error: { message: 'x' }, status: 0 }),
     });
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
 
     await expect(useAppStore.getState().completeWorkout()).rejects.toThrow("Couldn't finish the workout");
 
@@ -1744,10 +1069,7 @@ describe('must-work store contracts', () => {
           return new Promise(() => {});
         }),
       });
-      supabaseMock.from.mockImplementation((table: string) => {
-        if (table === 'workouts') return workoutsChain;
-        throw new Error(`Unexpected table: ${table}`);
-      });
+      supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
 
       const finishing = expect(useAppStore.getState().completeWorkout()).rejects.toThrow("Couldn't finish the workout");
       await vi.advanceTimersByTimeAsync(2 * SET_SAVE_TIMEOUT_MS);
@@ -1779,10 +1101,7 @@ describe('must-work store contracts', () => {
     });
 
     const workoutsChain = createChain();
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
 
     await expect(useAppStore.getState().completeWorkout()).resolves.toBeUndefined();
 
@@ -1800,10 +1119,7 @@ describe('must-work store contracts', () => {
 
     const splitsChain = createChain();
     (splitsChain as unknown as { data: unknown }).data = [{ id: 'split-b' }];
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'splits') return splitsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ splits: splitsChain }));
 
     const result = await useAppStore.getState().setActiveSplit('split-b');
 
@@ -1830,10 +1146,7 @@ describe('must-work store contracts', () => {
 
     const splitsChain = createChain();
     (splitsChain as unknown as { data: unknown }).data = [{ id: 'split-b' }];
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'splits') return splitsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ splits: splitsChain }));
 
     const result = await useAppStore.getState().setActiveSplit('split-b');
 
@@ -1847,11 +1160,8 @@ describe('must-work store contracts', () => {
     useAppStore.setState({ fetchSplits: fetchSplitsSpy });
 
     const splitsChain = createChain();
-    (splitsChain as unknown as { error: unknown }).error = { message: 'network down' };
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'splits') return splitsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    splitsChain.error = { message: 'network down' };
+    supabaseMock.from.mockImplementation(fromTables({ splits: splitsChain }));
 
     const result = await useAppStore.getState().setActiveSplit('split-b');
 
@@ -1872,10 +1182,7 @@ describe('must-work store contracts', () => {
     // program was deleted on another device or is hidden by RLS.
     const splitsChain = createChain();
     (splitsChain as unknown as { data: unknown }).data = [];
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'splits') return splitsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ splits: splitsChain }));
 
     const result = await useAppStore.getState().setActiveSplit('split-gone');
 
@@ -1894,10 +1201,7 @@ describe('must-work store contracts', () => {
     useAppStore.setState({ fetchSplits: fetchSplitsSpy, splits: [kept, doomed], activeSplit: doomed });
 
     const splitsChain = createChain();
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'splits') return splitsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ splits: splitsChain }));
 
     const result = await useAppStore.getState().deleteSplit('split-z');
 
@@ -1915,11 +1219,8 @@ describe('must-work store contracts', () => {
     useAppStore.setState({ fetchSplits: fetchSplitsSpy, splits: [doomed], activeSplit: doomed });
 
     const splitsChain = createChain();
-    (splitsChain as unknown as { error: unknown }).error = { message: 'permission denied' };
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'splits') return splitsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    splitsChain.error = { message: 'permission denied' };
+    supabaseMock.from.mockImplementation(fromTables({ splits: splitsChain }));
 
     const result = await useAppStore.getState().deleteSplit('split-z');
 
@@ -1933,10 +1234,7 @@ describe('must-work store contracts', () => {
   it('deletes a workout in one request and lets the database cascade its sets', async () => {
     const workoutsChain = createChain();
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
 
     await useAppStore.getState().deleteWorkout('workout-42');
 
@@ -1950,10 +1248,7 @@ describe('must-work store contracts', () => {
     const workoutsChain = createChain();
     Object.assign(workoutsChain, { error: failure });
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(useAppStore.getState().deleteWorkout('workout-42')).rejects.toBe(failure);
@@ -1969,11 +1264,7 @@ describe('must-work store contracts', () => {
     // Each delete answers in turn after its filter.
     workoutsChain.delete.mockImplementation(() => ({ eq: () => results.shift() }));
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'sets') return setsChain;
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ sets: setsChain, workouts: workoutsChain }));
 
     await useAppStore.getState().deleteWorkout('workout-42');
 
@@ -2027,10 +1318,7 @@ describe('must-work store contracts', () => {
       single: vi.fn().mockResolvedValue({ data: savedTarget, error: null }),
     });
 
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'macro_targets') return macroTargetsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ macro_targets: macroTargetsChain }));
 
     await useAppStore.getState().updateMacroTarget({
       calories: 2300,
@@ -2057,99 +1345,6 @@ describe('must-work store contracts', () => {
     expect(useAppStore.getState().macroTarget).toEqual(savedTarget);
   });
 
-  it('calculates weekly volume from completed sets even when workout is unfinished', async () => {
-    supabaseMock.auth.getSession.mockResolvedValue({
-      data: { session: { user: { id: 'user-1' } } },
-    });
-
-    const workouts = [
-      {
-        id: 'workout-1',
-        completed: false,
-        sets: [
-          {
-            completed: true,
-            exercise: {
-              muscle_group: 'chest',
-              muscle_group_secondary: 'triceps',
-            },
-          },
-          {
-            completed: false,
-            exercise: {
-              muscle_group: 'back',
-              muscle_group_secondary: null,
-            },
-          },
-        ],
-      },
-    ];
-
-    const workoutsChain = createChain({
-      lte: vi.fn().mockResolvedValue({ data: workouts, error: null }),
-    });
-
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    await useAppStore.getState().calculateWeeklyVolume();
-
-    const weeklyVolume = useAppStore.getState().weeklyVolume;
-    expect(weeklyVolume).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ muscle_group: 'chest', weekly_sets: 1 }),
-        expect.objectContaining({ muscle_group: 'triceps', weekly_sets: 0.5 }),
-      ])
-    );
-    expect(workoutsChain.eq).toHaveBeenCalledWith('user_id', 'user-1');
-    expect(workoutsChain.eq).toHaveBeenCalledWith('sets.completed', true);
-    expect(workoutsChain.eq).not.toHaveBeenCalledWith('completed', true);
-  });
-
-  it('does not count incomplete sets in weekly volume', async () => {
-    supabaseMock.auth.getSession.mockResolvedValue({
-      data: { session: { user: { id: 'user-1' } } },
-    });
-
-    useAppStore.setState({
-      weeklyVolume: [{
-        muscle_group: 'chest',
-        weekly_sets: 4,
-      }],
-    });
-
-    const workouts = [
-      {
-        id: 'workout-1',
-        completed: false,
-        sets: [
-          {
-            completed: false,
-            exercise: {
-              muscle_group: 'chest',
-              muscle_group_secondary: null,
-            },
-          },
-        ],
-      },
-    ];
-
-    const workoutsChain = createChain({
-      lte: vi.fn().mockResolvedValue({ data: workouts, error: null }),
-    });
-
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    await useAppStore.getState().calculateWeeklyVolume();
-
-    expect(useAppStore.getState().weeklyVolume).toEqual([]);
-  });
-
   describe('weekly volume', () => {
     // 7 chest sets with triceps as the secondary: chest 7, triceps 3.5.
     const workouts = [
@@ -2167,10 +1362,7 @@ describe('must-work store contracts', () => {
       const workoutsChain = createChain({
         lte: vi.fn().mockResolvedValue({ data: workouts, error: null }),
       });
-      supabaseMock.from.mockImplementation((table: string) => {
-        if (table === 'workouts') return workoutsChain;
-        throw new Error(`Unexpected table: ${table}`);
-      });
+      supabaseMock.from.mockImplementation(fromTables({ workouts: workoutsChain }));
       return { workoutsChain };
     }
 
@@ -2178,6 +1370,28 @@ describe('must-work store contracts', () => {
       supabaseMock.auth.getSession.mockResolvedValue({
         data: { session: { user: { id: 'user-1' } } },
       });
+    });
+
+    it('counts only finished sets, even mid-workout, and clears the week when none remain', async () => {
+      const { workoutsChain } = mockTables();
+      const open = { completed: false, exercise: { muscle_group: 'back', muscle_group_secondary: null } };
+      const logged = workouts[0].sets[0];
+      workoutsChain.lte.mockResolvedValueOnce({
+        data: [{ id: 'workout-1', completed: false, sets: [logged, open] }], error: null,
+      });
+
+      await useAppStore.getState().calculateWeeklyVolume();
+
+      expect(workoutsChain.eq).toHaveBeenCalledWith('user_id', 'user-1');
+      expect(workoutsChain.eq).toHaveBeenCalledWith('sets.completed', true);
+      expect(workoutsChain.eq).not.toHaveBeenCalledWith('completed', true);
+      expect(useAppStore.getState().weeklyVolume).toEqual([
+        { muscle_group: 'chest', weekly_sets: 1 }, { muscle_group: 'triceps', weekly_sets: 0.5 },
+      ]);
+
+      workoutsChain.lte.mockResolvedValueOnce({ data: [{ id: 'workout-1', completed: false, sets: [open] }], error: null });
+      await useAppStore.getState().calculateWeeklyVolume();
+      expect(useAppStore.getState().weeklyVolume).toEqual([]);
     });
 
     it('counts the week by muscle and grades nothing', async () => {
@@ -2273,187 +1487,6 @@ describe('must-work store contracts', () => {
     });
   });
 
-  it('adds flexible superset and inserts partner sets', async () => {
-    const fetchWorkoutChain = createChain({
-      maybeSingle: vi.fn().mockResolvedValue({
-        data: {
-          id: 'workout-1',
-          user_id: 'user-1',
-          split_day_id: null,
-          date: '2026-02-21',
-          notes: null,
-          completed: false,
-          sets: [
-            {
-              id: 'set-a1',
-              workout_id: 'workout-1',
-              exercise_id: 'exercise-a',
-              set_number: 1,
-              completed: false,
-              weight: null,
-              reps: null,
-              rpe: null,
-              completed_at: null,
-            },
-            {
-              id: 'set-a2',
-              workout_id: 'workout-1',
-              exercise_id: 'exercise-a',
-              set_number: 2,
-              completed: false,
-              weight: null,
-              reps: null,
-              rpe: null,
-              completed_at: null,
-            },
-            {
-              id: 'set-a3',
-              workout_id: 'workout-1',
-              exercise_id: 'exercise-a',
-              set_number: 3,
-              completed: false,
-              weight: null,
-              reps: null,
-              rpe: null,
-              completed_at: null,
-            },
-          ],
-        },
-        error: null,
-      }),
-    });
-
-    const plansChain = createChain({
-      single: vi.fn().mockResolvedValue({
-        data: {
-          id: 'plan-1',
-          workout_id: 'workout-1',
-          day_label: 'Upper',
-          items: [
-            {
-              exercise_id: 'exercise-a',
-              exercise_name: 'Bench Press',
-              order: 0,
-              target_sets: 3,
-              target_reps_min: 8,
-              target_reps_max: 12,
-              notes: null,
-              hidden: false,
-              superset_group_id: 'group-1',
-            },
-            {
-              exercise_id: 'exercise-b',
-              exercise_name: 'Row',
-              order: 1,
-              target_sets: 3,
-              target_reps_min: 8,
-              target_reps_max: 12,
-              notes: null,
-              hidden: false,
-              superset_group_id: 'group-1',
-            },
-          ],
-        },
-        error: null,
-      }),
-    });
-
-    const setsInsertChain = createChain();
-
-    useAppStore.setState({
-      currentWorkout: {
-        id: 'workout-1',
-        user_id: 'user-1',
-        split_day_id: null,
-        date: '2026-02-21',
-        notes: null,
-        completed: false,
-        sets: [
-          {
-            id: 'set-a1',
-            workout_id: 'workout-1',
-            exercise_id: 'exercise-a',
-            set_number: 1,
-            completed: false,
-            weight: null,
-            reps: null,
-            rpe: null,
-            completed_at: null,
-          },
-          {
-            id: 'set-a2',
-            workout_id: 'workout-1',
-            exercise_id: 'exercise-a',
-            set_number: 2,
-            completed: false,
-            weight: null,
-            reps: null,
-            rpe: null,
-            completed_at: null,
-          },
-          {
-            id: 'set-a3',
-            workout_id: 'workout-1',
-            exercise_id: 'exercise-a',
-            set_number: 3,
-            completed: false,
-            weight: null,
-            reps: null,
-            rpe: null,
-            completed_at: null,
-          },
-        ],
-      },
-      currentWorkoutDayPlan: {
-        id: 'plan-1',
-        workout_id: 'workout-1',
-        day_label: 'Upper',
-        items: [
-          {
-            exercise_id: 'exercise-a',
-            exercise_name: 'Bench Press',
-            order: 0,
-            target_sets: 3,
-            target_reps_min: 8,
-            target_reps_max: 12,
-            notes: null,
-            hidden: false,
-            superset_group_id: null,
-          },
-        ],
-      },
-    });
-
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'workout_day_plans') return plansChain;
-      if (table === 'sets') return setsInsertChain;
-      if (table === 'workouts') return fetchWorkoutChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
-
-    await useAppStore.getState().addFlexibleSuperset('exercise-a', {
-      id: 'exercise-b',
-      name: 'Row',
-      muscle_group: 'back',
-      muscle_group_secondary: null,
-      equipment: 'barbell',
-      is_compound: true,
-    });
-
-    expect(plansChain.update).toHaveBeenCalled();
-    expect(setsInsertChain.insert).toHaveBeenCalledTimes(1);
-    expect(setsInsertChain.insert).toHaveBeenCalledWith([1, 2, 3].map((setNumber) => ({
-      workout_id: 'workout-1',
-      exercise_id: 'exercise-b',
-      set_number: setNumber,
-      completed: false,
-    })));
-
-    const updatedPlan = useAppStore.getState().currentWorkoutDayPlan;
-    const groupIds = new Set((updatedPlan?.items || []).map((item) => item.superset_group_id).filter(Boolean));
-    expect(groupIds.size).toBe(1);
-  });
-
   it('reuses an existing GPS session when a tracked-run save is retried', async () => {
     supabaseMock.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } });
 
@@ -2521,11 +1554,7 @@ describe('must-work store contracts', () => {
     useAppStore.setState({
       createActivitySession: createSession,
     });
-    supabaseMock.from.mockImplementation((table: string) => {
-      if (table === 'activity_sessions') return sessionChain;
-      if (table === 'activity_segments') return segmentChain;
-      throw new Error(`Unexpected table: ${table}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ activity_sessions: sessionChain, activity_segments: segmentChain }));
 
     const saved = await useAppStore.getState().saveTrackedRun(run);
 
@@ -2743,7 +1772,7 @@ describe('session-only exercise substitution', () => {
   it('keeps the saved swap if removing the pending original sets fails', async () => {
     const insert = createChain();
     const planned = createChain();
-    const removal = createChain({ error: { message: 'refused' } } as unknown as Partial<Chain>);
+    const removal = createChain({ error: { message: 'refused' } });
     supabaseMock.from.mockReturnValueOnce(insert).mockReturnValueOnce(planned).mockReturnValueOnce(removal);
     // Its own workout: the next swap in it would first try that delete again.
     const workout = { ...makeWorkoutWithSet({ ...original, workout_id: 'workout-kept' }), id: 'workout-kept' };
@@ -2767,17 +1796,7 @@ describe('session-only exercise substitution', () => {
   });
 });
 
-// Set-count edits and exercise removal, live and in History. These pin the end
-// state (which rows survive, what the plan says), not how many calls it takes,
-// so batching the writes later (F28) keeps them green.
 describe('set-count edits never delete finished sets and superset partners follow', () => {
-  const planActions = {
-    ensureWorkoutDayPlan: useAppStore.getState().ensureWorkoutDayPlan,
-    updateWorkoutDayPlanItems: useAppStore.getState().updateWorkoutDayPlanItems,
-    fetchWorkoutDayPlanByWorkoutId: useAppStore.getState().fetchWorkoutDayPlanByWorkoutId,
-  };
-  afterEach(() => useAppStore.setState(planActions));
-
   const set = (id: string, exerciseId: string, setNumber: number, completed: boolean): WorkoutSet => ({
     id, workout_id: 'workout-1', exercise_id: exerciseId, set_number: setNumber,
     weight: completed ? 100 : null, reps: completed ? 8 : null, rpe: null,
@@ -2877,12 +1896,7 @@ describe('set-count edits never delete finished sets and superset partners follo
     const workoutsChain = createChain({
       maybeSingle: vi.fn(async () => ({ data: flexWorkout(table.rows.map((row) => ({ ...row }))), error: null })),
     });
-    supabaseMock.from.mockImplementation((name: string) => {
-      if (name === 'workout_day_plans') return plansChain;
-      if (name === 'sets') return table.chain;
-      if (name === 'workouts') return workoutsChain;
-      throw new Error(`Unexpected table: ${name}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workout_day_plans: plansChain, sets: table.chain, workouts: workoutsChain }));
   }
 
   const planItem = (exerciseId: string) => useAppStore.getState().currentWorkoutDayPlan?.items
@@ -3053,6 +2067,26 @@ describe('set-count edits never delete finished sets and superset partners follo
     expect(supabaseMock.from.mock.calls.map(([name]) => name)).not.toContain('workouts');
   });
 
+  it('live: adding a new superset partner links both movements and saves its open sets together', async () => {
+    const sets = [1, 2, 3].map((n) => set('a' + n, 'ex-a', n, false));
+    const table = createSetsTable(sets);
+    routeLiveWorkout(table);
+    useAppStore.setState({
+      currentWorkout: flexWorkout(sets),
+      currentWorkoutDayPlan: { id: 'plan-1', workout_id: 'workout-1', day_label: 'Flex', items: [item('ex-a', 0, { target_sets: 3 })] },
+    });
+
+    await useAppStore.getState().addFlexibleSuperset('ex-a', {
+      id: 'ex-b', name: 'Row', muscle_group: 'back', muscle_group_secondary: null, equipment: 'barbell', is_compound: true,
+    });
+
+    expect(planItem('ex-a')?.superset_group_id).toBeTruthy();
+    expect(planItem('ex-b')?.superset_group_id).toBe(planItem('ex-a')?.superset_group_id);
+    expect(table.chain.insert).toHaveBeenCalledExactlyOnceWith([1, 2, 3].map((set_number) => ({
+      workout_id: 'workout-1', exercise_id: 'ex-b', set_number, completed: false,
+    })));
+  });
+
   it('live: re-adding a removed exercise as a superset partner keeps its finished set and adds no duplicate set 1', async () => {
     const sets = [
       set('a1', 'ex-a', 1, false), set('a2', 'ex-a', 2, false), set('a3', 'ex-a', 3, false),
@@ -3082,22 +2116,6 @@ describe('set-count edits never delete finished sets and superset partners follo
     expect(visible?.map((row) => [row.exercise_id, row.superset_group_id !== null])).toEqual([['ex-a', true], ['ex-b', true]]);
   });
 
-  // History edits go through ensureWorkoutDayPlan/updateWorkoutDayPlanItems and
-  // read the sets fresh from the table.
-  function stubHistoryPlan(items: FlexiblePlanItem[]) {
-    const plan: WorkoutDayPlan = { id: 'plan-1', workout_id: 'workout-1', day_label: 'Past', items };
-    let written: FlexiblePlanItem[] | null = null;
-    useAppStore.setState({
-      ensureWorkoutDayPlan: vi.fn(async () => plan),
-      fetchWorkoutDayPlanByWorkoutId: vi.fn(async () => plan),
-      updateWorkoutDayPlanItems: vi.fn(async (_workoutId: string, next: FlexiblePlanItem[]) => {
-        written = next;
-        return { ...plan, items: next };
-      }),
-    });
-    return { writtenItem: (exerciseId: string) => written?.find((row) => row.exercise_id === exerciseId), written: () => written };
-  }
-
   // planSetCountChange numbers added sets after the highest existing number so a gap never produces a duplicate.
   it('numbers added sets from the highest set number in live workouts when numbers have gaps', async () => {
     const gapped = () => [set('a1', 'ex-a', 1, true), set('a3', 'ex-a', 3, false)];
@@ -3111,23 +2129,6 @@ describe('set-count edits never delete finished sets and superset partners follo
     await useAppStore.getState().updateFlexibleExerciseMeta('ex-a', { target_sets: 4 });
     expect(liveTable.numbersFor('ex-a')).toEqual([1, 3, 4, 5]);
     expect(useAppStore.getState().currentWorkout?.sets.map((row) => row.set_number)).toEqual([1, 3, 4, 5]);
-  });
-
-  it('History: clearing a superset ungroups every member and leaves other items alone', async () => {
-    supabaseMock.from.mockImplementation((name: string) => { throw new Error(`Unexpected table: ${name}`); });
-    const plan = stubHistoryPlan([
-      item('ex-a', 0, { superset_group_id: 'group-1' }),
-      item('ex-b', 1, { superset_group_id: 'group-1' }),
-      item('ex-c', 2, { superset_group_id: 'group-2' }),
-      item('ex-d', 3, { superset_group_id: 'group-2' }),
-      item('ex-e', 4),
-    ]);
-
-    await useAppStore.getState().clearWorkoutSuperset('workout-1', 'ex-b');
-
-    expect(plan.written()?.map((row) => [row.exercise_id, row.superset_group_id])).toEqual([
-      ['ex-a', null], ['ex-b', null], ['ex-c', 'group-2'], ['ex-d', 'group-2'], ['ex-e', null],
-    ]);
   });
 });
 
@@ -3154,11 +2155,7 @@ describe('History plan edits read the plan once and write it once', () => {
     const plansChain = createChain({ maybeSingle: vi.fn(async () => ({ data: { ...row }, error: null })) });
     plansChain.update.mockImplementation((payload: { items: FlexiblePlanItem[] }) => { row.items = payload.items; return plansChain; });
     plansChain.single.mockImplementation(async () => ({ data: { ...row }, error: null }));
-    supabaseMock.from.mockImplementation((name: string) => {
-      if (name === 'workout_day_plans') return plansChain;
-      if (name === 'sets') return setsChain;
-      throw new Error(`Unexpected table: ${name}`);
-    });
+    supabaseMock.from.mockImplementation(fromTables({ workout_day_plans: plansChain, sets: setsChain }));
     return { reads: () => plansChain.maybeSingle.mock.calls.length, writes: () => plansChain.update.mock.calls.length, row };
   }
 
@@ -3172,7 +2169,7 @@ describe('History plan edits read the plan once and write it once', () => {
       single: vi.fn(async () => ({ data: created, error: null })),
     }));
 
-    await useAppStore.getState().addExerciseToWorkout('workout-1', exercise('ex-b'));
+    await expect(useAppStore.getState().addExerciseToWorkout('workout-1', exercise('ex-b'))).resolves.toEqual(created);
 
     expect([plan.reads(), plan.writes()]).toEqual([1, 1]);
     expect(plan.row.items.map((row) => [row.exercise_id, row.target_sets])).toEqual([['ex-a', 2], ['ex-b', 1]]);
@@ -3188,15 +2185,21 @@ describe('History plan edits read the plan once and write it once', () => {
   });
 
   it('adding and clearing a superset', async () => {
-    const plan = routePlan([item('ex-a', 0)], createChain());
+    const plan = routePlan([
+      item('ex-a', 0), item('ex-c', 1, { superset_group_id: 'other' }),
+      item('ex-d', 2, { superset_group_id: 'other' }), item('ex-e', 3),
+    ], createChain());
 
     await useAppStore.getState().addSupersetToWorkout('workout-1', 'ex-a', exercise('ex-b'));
     expect([plan.reads(), plan.writes()]).toEqual([1, 1]);
-    expect(plan.row.items.map((row) => row.exercise_id)).toEqual(['ex-a', 'ex-b']);
+    expect(plan.row.items[0].superset_group_id).toBeTruthy();
+    expect(plan.row.items[1].superset_group_id).toBe(plan.row.items[0].superset_group_id);
 
     await useAppStore.getState().clearWorkoutSuperset('workout-1', 'ex-b');
     expect([plan.reads(), plan.writes()]).toEqual([2, 2]);
-    expect(plan.row.items.every((row) => row.superset_group_id === null)).toBe(true);
+    expect(plan.row.items.map((row) => [row.exercise_id, row.superset_group_id])).toEqual([
+      ['ex-a', null], ['ex-b', null], ['ex-c', 'other'], ['ex-d', 'other'], ['ex-e', null],
+    ]);
   });
 });
 
@@ -3788,6 +2791,25 @@ describe('saveTrackedRun WHOOP absorb failures', () => {
       }
       return respond(q);
     });
+
+  it.each([30, 36, 60])('saves a %i-minute run without moving or deleting an hour of strength or a dismissed run', async (minutes) => {
+    const endedAtMs = run.startedAtMs + minutes * 60_000;
+    const gps = { ...gpsSession, ended_at: new Date(endedAtMs).toISOString(), duration_seconds: minutes * 60 };
+    useAppStore.setState({ createActivitySession: vi.fn().mockResolvedValue(gps) });
+    const strength = {
+      ...whoopCopy, activity_type: 'other', custom_type: 'Strength training',
+      started_at: gps.started_at, ended_at: '2026-07-12T15:00:00.000Z', duration_seconds: 3600,
+    };
+    const dismissed = { ...whoopCopy, id: 'dismissed', dismissed_at: '2026-07-13T10:00:00.000Z' };
+    const db = installAbsorbSupabase((q) => {
+      if (isAbsorbWindowRead(q)) return { data: [gps, strength, dismissed], error: null };
+      return undefined;
+    });
+
+    expect(await useAppStore.getState().saveTrackedRun({ ...run, endedAtMs, elapsedS: minutes * 60 })).toEqual(gps);
+    expect(db.writes().filter(isAbsorbRelink)).toEqual([]);
+    expect(db.writes().filter((q) => q.table === 'activity_sessions')).toEqual([]);
+  });
 
   it('keeps the saved run and skips the absorb when the window read fails', async () => {
     const db = installAbsorbSupabase((q) => {

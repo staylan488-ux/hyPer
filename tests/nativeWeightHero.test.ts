@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // You's weight in glass: what the glass is told to draw, and what the words over it say.
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -10,8 +10,6 @@ import type { WeightChartPoint, WeightChartWindow } from '@/lib/weightHistory';
 import * as weightChartScale from '../native/src/lib/weightChartScale';
 import { weightGlass } from '../native/src/lib/weightGlass';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const point = (slot: number, ewmaKg: number, observedKg: number | null = ewmaKg, isOutlier = false) =>
   ({ date: `2026-12-${String(slot + 1).padStart(2, '0')}`, slot, ewmaKg, observedKg, isOutlier }) as WeightChartPoint;

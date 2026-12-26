@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -23,8 +23,6 @@ import type { FoodLog } from '../native/src/lib/fuel';
 
 const savedTz = process.env.TZ;
 process.env.TZ = 'America/Los_Angeles';
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const DAY = '2026-11-04';
 const DEFAULT_ACTION = 'expo.modules.notifications.actions.DEFAULT';
 const id = (day: string) => `hyper-fuel-reminder-${day}`;
@@ -143,8 +141,7 @@ type Mod = {
   fuelReminderSettled: () => Promise<void>;
 };
 let mod: Mod;
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 
 function Probe() {
   mod.useFuelReminder();
@@ -220,14 +217,11 @@ beforeEach(() => {
   recent.loadRecentCache.mockClear();
   visible = null;
   mod = loadReminder();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -319,6 +313,7 @@ describe('handing the reminder to iOS', () => {
     mod.setFuelReminderEnabled(false);
     await settle();
     expect(pendingIds()).toEqual(['hyper-rest-over']);
+    expect(storedHistory()).toEqual({});
     expect(JSON.parse(localStorage.getItem('hyper:fuel-reminder:user-1')!)).toEqual({ enabled: false, minutes: 1200 });
   });
 
@@ -432,24 +427,22 @@ describe('permission', () => {
     expect(pendingIds()).toHaveLength(3);
   });
 
-  it('treats allowed but shown nowhere as off', async () => {
-    ios.permission = {
-      granted: true,
-      canAskAgain: true,
-      ios: { status: 2, allowsAlert: false, allowsDisplayOnLockScreen: false, allowsDisplayInNotificationCenter: false },
-    };
-    await render();
-    await settle();
-    expect(mod.useFuelReminderStore.getState().permission).toBe('denied');
-    expect(pendingIds()).toEqual([]);
-  });
-
-  it('holds the plan with provisional permission', async () => {
+  it('holds reminders with provisional permission and withdraws them when iOS will show them nowhere', async () => {
     ios.permission = { granted: false, canAskAgain: true, ios: { ...allowed().ios!, status: PROVISIONAL } };
     await render();
     await settle();
     expect(mod.useFuelReminderStore.getState().permission).toBe('granted');
     expect(pendingIds()).toHaveLength(3);
+
+    ios.permission = {
+      granted: true,
+      canAskAgain: true,
+      ios: { status: 2, allowsAlert: false, allowsDisplayOnLockScreen: false, allowsDisplayInNotificationCenter: false },
+    };
+    await act(async () => { visible?.(); });
+    await settle();
+    expect(mod.useFuelReminderStore.getState().permission).toBe('denied');
+    expect(pendingIds()).toEqual([]);
   });
 });
 

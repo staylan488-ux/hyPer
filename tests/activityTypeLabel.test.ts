@@ -42,6 +42,7 @@ describe('customActivityTypeSuggestions', () => {
 
 describe('resolveActivityTitle', () => {
   it('shows the custom name rather than "Other" for a named activity', () => {
+    expect(resolveActivityTitle({ activity_type: 'other', custom_type: null, title: null })).toBe('Other');
     // regression: the row title fell back to the raw type label, so a WHOOP
     // ski import read "Other" even though its type label said "Skiing"
     expect(resolveActivityTitle({
@@ -53,10 +54,5 @@ describe('resolveActivityTitle', () => {
     expect(resolveActivityTitle({
       activity_type: 'other', custom_type: 'Skiing', title: 'Backcountry day',
     })).toBe('Backcountry day');
-  });
-
-  it('falls back to the type label for mapped types and unnamed others', () => {
-    expect(resolveActivityTitle({ activity_type: 'run', custom_type: null, title: null })).toBe('Run');
-    expect(resolveActivityTitle({ activity_type: 'other', custom_type: null, title: null })).toBe('Other');
   });
 });

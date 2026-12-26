@@ -33,6 +33,8 @@ export type TodayPlan = {
   /** The days after today can be planned: the schedule and its completions have loaded. */
   aheadKnown: boolean;
   schedule: PlanSchedule | null;
+  /** Null while checking the account. A cached schedule can already be on screen. */
+  scheduleRead: { splitId: string; ok: boolean } | null;
   scheduleWorkouts: ScheduleWorkout[];
   adaptiveSchedulingEnabled: boolean;
   weekDone: number | null;
@@ -77,6 +79,7 @@ const INITIAL_PLAN: TodayPlan = {
   upNext: undefined,
   aheadKnown: false,
   schedule: null,
+  scheduleRead: null,
   scheduleWorkouts: EMPTY_WORKOUTS,
   adaptiveSchedulingEnabled: false,
   weekDone: null,
@@ -126,6 +129,7 @@ function sameTodayPlan(a: TodayPlan | null, b: TodayPlan): boolean {
     a.upNext === b.upNext &&
     a.aheadKnown === b.aheadKnown &&
     a.schedule === b.schedule &&
+    a.scheduleRead === b.scheduleRead &&
     a.scheduleWorkouts === b.scheduleWorkouts &&
     a.adaptiveSchedulingEnabled === b.adaptiveSchedulingEnabled &&
     a.weekDone === b.weekDone &&
@@ -187,7 +191,7 @@ export function useTodayPlan(): TodayPlan {
   // History's deletes and completions, and pull to refresh, re-read what was done.
   const workoutsRevision = useWorkoutsRevision((state) => (isDriver ? state.revision : 0));
   const scheduleRevision = revision + manualRefresh;
-  const { schedule, loading: scheduleLoading } = usePlanSchedule(userId, activeSplit?.id, scheduleRevision);
+  const { schedule, read: scheduleRead, loading: scheduleLoading } = usePlanSchedule(userId, activeSplit?.id, scheduleRevision);
   const scheduleRefreshKey = `${workoutsRevision}:${manualRefresh}`;
   const {
     workouts: scheduleWorkouts,
@@ -326,6 +330,7 @@ export function useTodayPlan(): TodayPlan {
           upNext,
           aheadKnown,
           schedule,
+          scheduleRead,
           scheduleWorkouts,
           adaptiveSchedulingEnabled,
           weekDone,
@@ -334,7 +339,7 @@ export function useTodayPlan(): TodayPlan {
           seeded: fromSeed !== null,
           refresh: refreshTodayPlan,
         },
-    [userId, fromSeed, hero, next, upNext, aheadKnown, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, weekDone, week.dates, weekTarget],
+    [userId, fromSeed, hero, next, upNext, aheadKnown, schedule, scheduleRead, scheduleWorkouts, adaptiveSchedulingEnabled, weekDone, week.dates, weekTarget],
   );
 
   useLayoutEffect(() => {
@@ -371,7 +376,7 @@ function useTodayDone(userId: string | undefined, dayKey: string, refreshKey: st
     if (!userId) return;
     let cancelled = false;
     const readKey = `${userId}:${dayKey}`;
-    readTodayDone(userId, dayKey)
+    readTodayDone(userId, dayKey, refreshKey)
       .then((done) => {
         if (!cancelled) setResult({ key: readKey, refreshKey, done, ok: true });
       })

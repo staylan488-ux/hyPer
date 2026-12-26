@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -8,8 +8,6 @@ import * as warmupPlates from '@/lib/warmupPlates';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The Warm-up sheet (native/src/app/warm-up.tsx), opened from the set card's
 // Warm-up or Plates chip with the weight typed there. Before a movement's
@@ -66,7 +64,7 @@ function liveSession(done: number, equipment = 'barbell') {
   };
 }
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function open() {
@@ -108,14 +106,11 @@ beforeEach(() => {
   warmup.useWarmupStore.setState({ userId: null, bars: {}, ticked: {} });
   params = { id: 'squat', weight: '225' };
   session = liveSession(0);
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.unstubAllGlobals();
 });
 
@@ -138,8 +133,7 @@ describe('the warm-up sheet', () => {
     await act(async () => row('135 × 3').click());
     expect(row('135 × 3').dataset.quiet).toBe('true');
     expect(row('135 × 3').getAttribute('aria-label')).toBe('135 pounds for 3 reps, 45 each side, done');
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     await open();
     expect(row('135 × 3').dataset.quiet).toBe('true');
     await act(async () => row('135 × 3').click());
@@ -160,8 +154,7 @@ describe('the warm-up sheet', () => {
     expect(host.textContent).toContain('45 · 25 each side');
     expect(host.textContent).toContain('Loads 185 lb, the closest under 187');
     params = { id: 'squat', weight: '30' };
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     await open();
     expect(host.textContent).toContain('Lighter than the 45 lb bar');
   });

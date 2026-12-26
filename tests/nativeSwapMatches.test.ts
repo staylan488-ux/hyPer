@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as customExercises from '@/lib/customExercises';
@@ -13,8 +13,6 @@ import type { Exercise, MuscleGroup } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import { signalReturns } from './helpers/signalReturns';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The exercise picker on a swap (native/src/components/ExercisePicker.tsx):
 // it opens on the closest matches for the movement being replaced, and steps
@@ -53,7 +51,7 @@ type PickerProps = {
 };
 
 let typeSearch: (text: string) => void = noop;
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 const onPick = vi.fn();
 
@@ -163,15 +161,10 @@ const rows = () => Array.from(host.querySelectorAll('[data-row]'), (node) => nod
 
 beforeEach(() => {
   onPick.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('the movements that could not load', () => {
   afterEach(() => { readLibrary = libraryRead(); });

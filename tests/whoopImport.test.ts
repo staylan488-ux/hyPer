@@ -204,18 +204,12 @@ describe('groupSegments clustering', () => {
     expect(groupSegments([morning, later], []).creates).toHaveLength(2);
   });
 
-  it('classifies both fast and slow rep clusters as interval runs', () => {
-    const fastReps = makeLaps(6, { activeS: 58, gapS: 150, distanceM: 330 }); // 5.7 m/s
-    const slowReps = makeLaps(6, { activeS: 80, gapS: 150, distanceM: 300 }); // 3.75 m/s
-
-    expect(groupSegments(fastReps, []).creates[0].session.activity_type).toBe('interval_run');
-    expect(groupSegments(slowReps, []).creates[0].session.activity_type).toBe('interval_run');
-  });
-
-  it('classifies rep clusters without distance data as interval_run, not sprints', () => {
-    const noDistance = makeLaps(6, { activeS: 58, gapS: 150, distanceM: null });
-
-    expect(groupSegments(noDistance, []).creates[0].session.activity_type).toBe('interval_run');
+  it('groups intervals regardless of speed or missing distance', () => {
+    for (const lap of [{ activeS: 58, distanceM: 330 }, { activeS: 80, distanceM: 300 }, { activeS: 58, distanceM: null }]) {
+      const plan = groupSegments(makeLaps(6, { gapS: 150, ...lap }), []);
+      expect(plan.creates).toHaveLength(1);
+      expect(plan.creates[0].session.activity_type).toBe('interval_run');
+    }
   });
 
   it('ignores non-whoop segments', () => {
@@ -337,6 +331,44 @@ describe('groupSegments reconciliation', () => {
 
     // nothing overlapping enough -> null
     expect(findAbsorbableWhoopSession(isoAt(3 * 3600), isoAt(3 * 3600 + 1800), [whoopAuto])).toBeNull();
+  });
+
+  it.each([10, 36, 60])('keeps a WHOOP hour of strength separate from a %i-minute GPS run', (minutes) => {
+    const run = makeSession({ id: 'run', source: 'gps', activity_type: 'run', ended_at: isoAt(minutes * 60), duration_seconds: minutes * 60 });
+    const strength = makeSegment({ id: 'strength', sport: 'strength_training', ended_at: isoAt(3600), duration_seconds: 3600, strain: 14 });
+    const plan = groupSegments([strength], [run]);
+    expect(plan.creates).toMatchObject([{
+      session: { custom_type: 'Strength training', duration_seconds: 3600, strain: 14 }, segmentIds: ['strength'],
+    }]);
+    expect(plan.updates).toEqual([]);
+    expect(plan.relinks).toEqual([]);
+  });
+
+  it('keeps the hour of strength if WHOOP arrived before the warm-up was saved', () => {
+    const strength = makeSession({ activity_type: 'other', custom_type: 'Strength training', ended_at: isoAt(3600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [strength])).toBeNull();
+  });
+
+  it('never absorbs a dismissed WHOOP session into a new run', () => {
+    const dismissed = makeSession({ dismissed_at: isoAt(3600), ended_at: isoAt(600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [dismissed])).toBeNull();
+  });
+
+  it('groups running variants but never guesses the sport from the time alone', () => {
+    const intervals = makeSession({ activity_type: 'interval_run', ended_at: isoAt(3600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [intervals])).toBe(intervals);
+    const generic = makeSession({ activity_type: 'other', ended_at: isoAt(3600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(3600), [generic])).toBeNull();
+    const yoga = makeSession({ source: 'manual', activity_type: 'other', custom_type: 'Yoga', ended_at: isoAt(3600) });
+    const walking = makeSegment({ sport: 'walking', duration_seconds: 3600, ended_at: isoAt(3600) });
+    expect(groupSegments([walking], [yoga]).creates).toHaveLength(1);
+    expect(groupSegments([{ ...walking, sport: 'yoga' }], [yoga]).creates).toHaveLength(0);
+  });
+
+  it('prefers the matching sport when both recordings cover the same time', () => {
+    const strength = makeSession({ id: 'strength', activity_type: 'other', custom_type: 'Strength training', ended_at: isoAt(1800) });
+    const run = makeSession({ id: 'run', activity_type: 'run', ended_at: isoAt(1700) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(1800), [strength, run])).toBe(run);
   });
 
   it('computes overlap as a share of the shorter window', () => {
@@ -586,26 +618,14 @@ describe('a user merge survives re-sync', () => {
     return { segments: [morning, evening], sessions: [merged] };
   }
 
-  it('does not recreate the absorbed activity', () => {
-    const { segments, sessions } = mergedState();
-    const plan = groupSegments(segments, sessions);
-    expect(plan.creates).toHaveLength(0);
-  });
-
-  it('does not delete or rewrite the survivor', () => {
-    const { segments, sessions } = mergedState();
-    const plan = groupSegments(segments, sessions);
-    expect(plan.deletes).toEqual([]);
-    expect(plan.updates).toEqual([]);
-    expect(plan.skippedUserEdited).toBe(2);
-  });
-
-  it('is stable across repeated syncs', () => {
+  it('neither recreates the absorbed activity nor rewrites or deletes the survivor on repeat syncs', () => {
     const { segments, sessions } = mergedState();
     for (let i = 0; i < 3; i += 1) {
       const plan = groupSegments(segments, sessions);
       expect(plan.creates).toHaveLength(0);
       expect(plan.deletes).toEqual([]);
+      expect(plan.updates).toEqual([]);
+      expect(plan.skippedUserEdited).toBe(2);
     }
   });
 
@@ -621,7 +641,7 @@ describe('a user merge survives re-sync', () => {
     const shared = segments.map((segment) => ({ ...segment, session_id: 'plain' }));
     const plain = makeSession({ id: 'plain', user_edited: false, auto_grouped: true });
     const plan = groupSegments(shared, [plain]);
-    const writes = plan.updates.filter((update) => update.sessionId === 'plain');
-    expect(writes.length).toBeLessThanOrEqual(1);
+    expect(plan.updates).toMatchObject([{ sessionId: 'plain' }]);
+    expect(plan.creates).toHaveLength(1);
   });
 });

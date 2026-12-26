@@ -16,7 +16,7 @@ import { useLoggerBusy, useLoggerSaving } from './quickAddStore';
 
 export function MealBuilder({ count, calories, pending, start, review, cancel }: {
   count: number | null;
-  calories: number;
+  calories: number | null;
   pending: boolean;
   start: () => void;
   review: () => void;
@@ -30,7 +30,7 @@ export function MealBuilder({ count, calories, pending, start, review, cancel }:
   const open = count !== null;
   const ready = open && count > 0;
   const title = pending ? 'Resume meal' : !open ? 'Build a meal' : !ready ? 'Choose foods' : count + (count === 1 ? ' ingredient' : ' ingredients');
-  const detail = pending ? 'Continue where you left off' : !open ? 'Combine foods into one entry' : !ready ? 'Tap + to add ingredients' : formatWhole(calories) + ' kcal';
+  const detail = pending ? 'Continue where you left off' : !open ? 'Combine foods into one entry' : !ready ? 'Tap + to add ingredients' : calories === null ? 'Nutrition unavailable' : formatWhole(calories) + ' kcal';
   const action = !open ? start : ready ? review : cancel;
   const label = !open ? title : ready ? 'Review meal' : 'Cancel building';
   return (

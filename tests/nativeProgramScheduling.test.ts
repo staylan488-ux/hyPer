@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { User } from '@supabase/supabase-js';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -15,8 +15,6 @@ import { useAuthStore } from '@/stores/authStore';
 import type { Split } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Adaptive scheduling moved from You to the Program screen
 // (native/src/app/(tabs)/train/program.tsx), beside the training mode it

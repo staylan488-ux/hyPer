@@ -15,6 +15,7 @@ const server = vi.hoisted(() => ({
   /** Runs as each request lands, with what it asked: 'saved' or a food-lookup action. */
   onRequest: null as ((asked: string) => Response | void) | null,
   asked: [] as string[],
+  catalogRequests: [] as unknown[],
   answer: null as unknown,
 }));
 const link = vi.hoisted(() => ({ client: null as unknown as Record<string, unknown> }));
@@ -39,6 +40,7 @@ async function pretendServer(input: RequestInfo | URL, init?: RequestInit): Prom
   const toCatalogs = url.pathname.endsWith('/food-lookup');
   const body = toCatalogs ? JSON.parse(String(init?.body)) as { action: string } : null;
   const asked = body ? body.action : init?.method === 'PATCH' ? 'bind' : 'saved';
+  if (body) server.catalogRequests.push(body);
   server.asked.push(asked);
   const instead = server.onRequest?.(asked);
   if (instead) return instead;
@@ -67,7 +69,7 @@ const usda = (serving: Record<string, unknown> = { servingSize: 30, servingSizeU
 });
 const openFoodFacts = {
   resolved: true, provider: 'open_food_facts',
-  payload: { code: UPC_A, status: 1, product: { product_name: 'Protein bar', serving_size: '1 bar (55 g)', serving_quantity: 55, nutriments: { 'energy-kcal_serving': 210 } } },
+  payload: { code: UPC_A, status: 1, product: { product_name: 'Protein bar', brands: 'Example Foods', serving_size: '1 bar (55 g)', serving_quantity: 55, nutriments: { 'energy-kcal_serving': 210 } } },
 };
 const nothing = { resolved: true, provider: null };
 const ownLabel = (user = 'user-a'): SavedRow => ({ user_id: user, external_source: 'barcode', external_id: UPC_A, name: 'My yogurt', calories: 95 });
@@ -76,8 +78,9 @@ const product: Food = { id: 'x', user_id: null, name: 'Bar', calories: 200, prot
 /** Scans, and gives what was asked over the network for it. */
 async function scan(barcode = UPC_A, isCurrent?: () => boolean) {
   server.asked = [];
+  server.catalogRequests = [];
   const result = await lookupBarcode(barcode, isCurrent);
-  return { result, asked: server.asked };
+  return { result, asked: server.asked, catalogRequests: server.catalogRequests };
 }
 
 beforeEach(() => {
@@ -96,11 +99,16 @@ afterEach(() => {
 });
 
 describe('scanning a product again', () => {
-  it.each([['fatsecret', fatSecret], ['usda', usda()], ['open_food_facts', openFoodFacts]])('answers a %s product from the phone, once the saved products say there is no label of their own', async (provider, answer) => {
+  it.each([
+    ['fatsecret', fatSecret, { external_id: '4411:5522', calories: 120 }],
+    ['usda', usda(), { name: 'Exact bar', fdc_id: '2', calories: 120, serving_label: '1 bar' }],
+    ['open_food_facts', openFoodFacts, { name: 'Protein bar · Example Foods', calories: 210 }],
+  ])('looks up a %s product once, then uses the phone after checking saved labels', async (provider, answer, food) => {
     server.answer = answer;
     const first = await scan();
-    expect(first.result).toMatchObject({ status: 'found', provider });
+    expect(first.result).toMatchObject({ status: 'found', provider, food });
     expect(first.asked).toEqual(['saved', 'resolve-barcode']);
+    expect(first.catalogRequests).toEqual([{ action: 'resolve-barcode', barcode: UPC_A, keeps: 'device' }]);
 
     const again = await scan();
     expect(again.asked).toEqual(['saved']);
@@ -208,6 +216,13 @@ describe('accounts on one phone', () => {
 });
 
 describe('a scan nobody waits for any more', () => {
+  it('stops before fetching even a saved label if the scan was already cancelled', async () => {
+    server.rows = [ownLabel()];
+    const { result, asked } = await scan(UPC_A, () => false);
+    expect(result).toEqual({ status: 'stale' });
+    expect(asked).toEqual([]);
+  });
+
   it.each([['saved', false], ['resolve-barcode', false], ['saved', true]])('counts for nothing once left during %s (kept answer: %s)', async (during, keptBefore) => {
     if (keptBefore) await scan();
     let current = true;
@@ -262,7 +277,9 @@ describe('a scan with no answer', () => {
   it('says there is no connection at once, not that the product is unknown', async () => {
     server.online = false;
     const started = performance.now();
-    expect((await scan()).result).toEqual({ status: 'failed', reason: 'offline' });
+    const { result, asked } = await scan();
+    expect(result).toEqual({ status: 'failed', reason: 'offline' });
+    expect(asked).toEqual(['saved', 'resolve-barcode']);
     // The database client's own retries would take 7 s.
     expect(performance.now() - started).toBeLessThan(900);
     server.online = true;
@@ -271,26 +288,55 @@ describe('a scan with no answer', () => {
 
   it.each([[429, 'limited'], [503, 'unavailable']])('tells a refusal (%i) from a missing product', async (status, reason) => {
     server.onRequest = (asked) => (asked === 'resolve-barcode' ? json({ error: 'no' }, status) : undefined);
-    expect((await scan()).result).toEqual({ status: 'failed', reason });
+    const { result, asked } = await scan();
+    expect(result).toEqual({ status: 'failed', reason });
+    expect(asked).toEqual(['saved', 'resolve-barcode']);
   });
 
-  it('still says there is no product when the catalogs answered so, and asks again next time', async () => {
+  it.each(['unknown product', 'invalid barcode'])('makes one catalog request for an %s and asks again next time', async (reason) => {
     server.answer = nothing;
-    expect((await scan()).result).toEqual({ status: 'miss' });
+    if (reason === 'invalid barcode') {
+      server.onRequest = (asked) => asked === 'resolve-barcode' ? json({ error: 'Invalid barcode' }, 400) : undefined;
+    }
+    const { result, asked } = await scan();
+    expect(result).toEqual({ status: 'miss' });
+    expect(asked).toEqual(['saved', 'resolve-barcode']);
+    server.onRequest = null;
     server.answer = fatSecret;
     expect((await scan()).result).toMatchObject({ status: 'found' });
   });
 });
 
 describe('what is kept', () => {
-  it('takes the product from the catalog that answers when another fails, and keeps it', async () => {
+  function olderServer(earlier: 'empty' | 'unavailable', last: () => Response) {
     server.onRequest = (asked) => {
       if (asked === 'resolve-barcode') return json({ error: 'Unknown action' }, 400);
-      if (asked === 'fatsecret-barcode' || asked === 'barcode') return json({ error: 'down' }, 502);
-      if (asked === 'open-food-facts-barcode') return json(openFoodFacts.payload);
+      if (asked === 'open-food-facts-barcode') return last();
+      if (asked === 'fatsecret-barcode' || asked === 'barcode') {
+        if (earlier === 'unavailable') return json({ error: 'down' }, 502);
+        return json(asked === 'barcode' ? { foods: [] } : { configured: false });
+      }
     };
-    expect((await scan()).result).toMatchObject({ status: 'found', provider: 'open_food_facts', food: { calories: 210 } });
-    expect((await scan()).asked).toEqual(['saved']);
+  }
+
+  const legacy = {
+    code: '0041570054161', status: 1,
+    product: { product_name: 'Legacy OFF bar', nutriments: { 'energy-kcal_100g': 350, proteins_100g: 10, carbohydrates_100g: 40, fat_100g: 12 } },
+  };
+  it.each([
+    { earlier: 'unavailable', payload: openFoodFacts.payload, food: { name: 'Protein bar · Example Foods', calories: 210 } },
+    { earlier: 'empty', payload: legacy, food: { name: 'Legacy OFF bar', calories: 350 } },
+  ] as const)('keeps the last catalog’s product when the first two are $earlier on an older server', async ({ earlier, payload, food }) => {
+    olderServer(earlier, () => json(payload));
+    const { result, asked } = await scan(payload.code);
+    expect(result).toMatchObject({ status: 'found', provider: 'open_food_facts', food });
+    expect(asked).toEqual(['saved', 'resolve-barcode', 'fatsecret-barcode', 'barcode', 'open-food-facts-barcode']);
+    expect((await scan(payload.code)).asked).toEqual(['saved']);
+  });
+
+  it('reports a miss when the older server has no match and the last catalog fails', async () => {
+    olderServer('empty', () => json({ error: 'down' }, 502));
+    expect((await scan()).result).toEqual({ status: 'miss' });
   });
 
   it('does not keep a USDA product whose serving could not be read', async () => {

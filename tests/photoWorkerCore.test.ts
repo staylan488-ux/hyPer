@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import { WorkerBusyError, createInflightJobs, createJobGate, createProviderHealth, createTTLCache, isCredentialFailure, normalizeIdempotencyKey, parseCSVSet, runGatedJob, userIsAllowed } from '../scripts/photo-food-worker-core.mjs';
 
@@ -111,26 +112,20 @@ describe('createProviderHealth', () => {
 });
 
 describe('createInflightJobs', () => {
-  it('runs a computation and returns its result', async () => {
-    const jobs = createInflightJobs();
-    await expect(jobs.run('k', async () => 'answer')).resolves.toBe('answer');
-  });
-
   it('attaches a concurrent identical request to the running job', async () => {
     // the retry-after-timeout case: the second request must NOT start a second
     // model run - it waits for the first and gets the same result object
     const jobs = createInflightJobs();
     let runs = 0;
-    let release!: (value: string) => void;
-    const gate = new Promise<string>((resolve) => { release = resolve; });
-
-    const first = jobs.run('k', async () => { runs += 1; return gate; });
-    const second = jobs.run('k', async () => { runs += 1; return gate; });
+    const gate = deferred<string>();
+    const first = jobs.run('k', async () => { runs += 1; return gate.promise; });
+    const second = jobs.run('k', async () => { runs += 1; return gate.promise; });
     expect(jobs.size()).toBe(1);
-    release('one result');
+    gate.resolve('one result');
     expect(await first).toBe('one result');
     expect(await second).toBe('one result');
     expect(runs).toBe(1);
+    expect(jobs.size()).toBe(0);
   });
 
   it('clears the entry once the job settles, so a retry after FAILURE starts fresh', async () => {
@@ -142,11 +137,10 @@ describe('createInflightJobs', () => {
 
   it('propagates the failure to every attached request', async () => {
     const jobs = createInflightJobs();
-    let reject!: (error: Error) => void;
-    const gate = new Promise((_, rej) => { reject = rej; });
-    const a = jobs.run('k', () => gate);
-    const b = jobs.run('k', () => gate);
-    reject(new Error('model died'));
+    const gate = deferred();
+    const a = jobs.run('k', () => gate.promise);
+    const b = jobs.run('k', () => gate.promise);
+    gate.reject(new Error('model died'));
     await expect(a).rejects.toThrow('model died');
     await expect(b).rejects.toThrow('model died');
   });

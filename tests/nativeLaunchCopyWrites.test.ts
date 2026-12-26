@@ -3,7 +3,7 @@
 // adaptive re-learning from Targets, and the schedule editor's default day.
 import * as dateFns from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -15,8 +15,6 @@ import type { Split, SplitDay } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const USER = 'user-1';
 type Children = { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode) };
 const box = ({ children }: Children) => createElement('div', null, typeof children === 'function' ? children({ pressed: false }) : children);
@@ -26,18 +24,13 @@ const Capsule = ({ title, onPress }: { title: string; onPress: () => void }) => 
 const haptics = { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() };
 const auth = create<{ user: { id: string } | null }>(() => ({ user: { id: USER } }));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 beforeEach(() => {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
   Object.values(haptics).forEach((fn) => fn.mockClear());
 });
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 const press = async (title: string) => {
   const button = host.querySelector<HTMLButtonElement>(`button[data-title="${title}"]`);
   expect(button).not.toBeNull();
@@ -244,7 +237,7 @@ describe('the schedule editor’s default day', () => {
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics },
       '~/lib/leaveGuard': { useLeaveGuard: () => (run: () => void = () => {}) => run() },
-      '~/lib/today': { useScheduleRevision: create(() => ({ revision: 0, bump: vi.fn() })), useTodayPlan: () => plan() },
+      '~/lib/today': { useScheduleRevision: create(() => ({ revision: 0, bump: vi.fn() })), useTodayPlan: () => ({ ...plan(), scheduleRead: { splitId: ppl.id, ok: true } }) },
       '~/theme/blanc': { space: { gutter: 20, inset: 16, section: 28 }, useBlanc: () => ({ ground: '#f4f3ef', capsule: '#000', pressed: '#ddd', label: '#fff', ink: '#000' }) },
     }));
   });

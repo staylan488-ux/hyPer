@@ -1,11 +1,9 @@
 // @vitest-environment happy-dom
 import { act, createElement, useState, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The shared progress line (native/src/components/Track.tsx) appears at its
 // value: the first sight of a screen is not a fill nobody caused. Only a later

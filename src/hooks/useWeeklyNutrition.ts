@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { captureAccountScope, getAccountScopeGeneration } from '@/lib/accountScope';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { localDateKey } from '@/lib/dates';
-import { fetchChunkedNutritionLogsWithFoods } from '@/lib/nutritionIntake';
+import { fetchNutritionForTotals } from '@/lib/nutritionIntake';
 import { logMacro } from '@/lib/nutritionMacros';
 import { parseISO, subDays } from 'date-fns';
 import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
@@ -89,7 +89,6 @@ export function useWeeklyNutrition(lastDay?: string, days = 7): WeeklyNutritionD
   return { ...data, refetch };
 }
 
-type DayLog = { date: string; servings: number; food_id: string };
 type DayFood = { id: string; calories: number; protein: number };
 
 type NutritionDays = Pick<WeeklyNutritionData, 'weeklyNutrition' | 'firstKey' | 'lastKey' | 'loading' | 'error'>;
@@ -129,12 +128,8 @@ export async function fetchWeeklyNutrition(lastDay?: string, days = 7): Promise<
 
     const { end, count, firstKey, lastKey, key } = spanOf(lastDay, days);
 
-    // The logs in those days, each with its food, chunked in 28-day windows.
-    const nutritionLogs = await fetchChunkedNutritionLogsWithFoods<DayLog, DayFood>(
-      userId,
-      { from: subDays(end, count - 1), to: end },
-      'date, servings, food_id',
-      'id, calories, protein',
+    const nutritionLogs = await fetchNutritionForTotals<DayFood>(
+      userId, { from: firstKey, to: lastKey }, 'id, calories, protein',
     );
 
     // Aggregate daily nutrition
