@@ -1,4 +1,4 @@
-import { deviceFoodKey, deviceFoodStub, keepDeviceFood, withDeviceFood } from '@/lib/deviceFoods';
+import { deviceFoodKey, deviceFoodStub, isDeviceFoodStub, keepDeviceFood, withDeviceFood } from '@/lib/deviceFoods';
 import type { Food } from '@/types';
 
 /** Each food retains its original nutrient/serving basis; servings is the amount used. */
@@ -29,6 +29,8 @@ export interface MealDraft {
    * ingredients hold what is eaten: the whole meal's, times this.
    */
   amount?: number;
+  /** Whole recipe totals while a new phone is missing a brand ingredient. */
+  savedTotals?: MealTotals & { recipe: string };
 }
 
 export interface MealTotals {
@@ -206,6 +208,33 @@ export function wholeMealIngredients(draft: Pick<MealDraft, 'ingredients' | 'amo
   return rescaleMealIngredients(draft, 1);
 }
 
+export const missingMealDetails = (items: MealIngredient[]) => items.some(({ food }) => isDeviceFoodStub(food));
+
+// Compare whole recipes, so logging half or changing the time still works.
+// A device-only part keeps its identity as its details arrive.
+function recipeKey(items: MealIngredient[]): string {
+  return JSON.stringify(items.map(({ id, food, servings }) => [
+    id, food.id, tidy(servings), deviceFoodKey(food) ?? [food.calories, food.protein, food.carbs, food.fat],
+  ]));
+}
+
+export function savedMealParts(food: Food, amount: number): Pick<MealDraft, 'ingredients' | 'savedTotals'> {
+  const whole = decodeMealComposition(food.description)!.ingredients;
+  const ingredients = scaleMealIngredients(whole, amount);
+  if (!missingMealDetails(whole)) return { ingredients };
+  const { calories, protein, carbs, fat } = food;
+  return { ingredients, savedTotals: { recipe: recipeKey(whole), calories, protein, carbs, fat } };
+}
+
+/** A missing ingredient has unknown nutrition, never zero. */
+export function mealDraftTotals(draft: Pick<MealDraft, 'ingredients' | 'amount' | 'savedTotals'>): MealTotals | null {
+  if (!missingMealDetails(draft.ingredients)) return getMealTotals(draft.ingredients);
+  const saved = draft.savedTotals;
+  if (!saved || saved.recipe !== recipeKey(wholeMealIngredients(draft))) return null;
+  const amount = draft.amount ?? 1;
+  return { calories: saved.calories * amount, protein: saved.protein * amount, carbs: saved.carbs * amount, fat: saved.fat * amount };
+}
+
 function draftKey(userId: string, draftId: string): string {
   return DRAFT_PREFIX + encodeURIComponent(userId) + ':' + encodeURIComponent(draftId);
 }
@@ -230,12 +259,18 @@ export function parseMealDraft(value: unknown): MealDraft | null {
     || !boundedString(value.time, 5) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.time)
     || !(value.groupId === null || boundedString(value.groupId))) return null;
   const ingredients = parseIngredients(value.ingredients, true);
+  const saved = value.savedTotals;
+  const savedTotals = record(saved) && boundedString(saved.recipe, MAX_PAYLOAD_LENGTH)
+    && nutrient(saved.calories) && nutrient(saved.protein) && nutrient(saved.carbs) && nutrient(saved.fat)
+    ? { recipe: saved.recipe, calories: saved.calories, protein: saved.protein, carbs: saved.carbs, fat: saved.fat }
+    : null;
   return ingredients ? {
     name: value.name, ingredients, time: value.time, groupId: value.groupId,
     method: value.method as MealDraft['method'], date: value.date, entryId: value.entryId,
     saveAsReusableMeal: value.saveAsReusableMeal, locked: value.locked,
     ...(typeof value.foodId === 'string' ? { foodId: value.foodId } : {}),
     ...(typeof value.amount === 'number' ? { amount: value.amount } : {}),
+    ...(savedTotals ? { savedTotals } : {}),
   } : null;
 }
 

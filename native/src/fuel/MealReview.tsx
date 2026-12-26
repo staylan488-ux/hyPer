@@ -6,7 +6,9 @@ import { Pressable, TextInput, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { normalizeDecimalText } from '@/lib/decimalText';
-import { getMealTotals, mealAmount, rescaleMealIngredients, type MealDraft, type MealIngredient } from '@/lib/mealComposition';
+import { resolveDeviceFoods } from '@/lib/deviceFoodRefill';
+import { isDeviceFoodStub } from '@/lib/deviceFoods';
+import { mealAmount, mealDraftTotals, missingMealDetails, rescaleMealIngredients, type MealDraft, type MealIngredient } from '@/lib/mealComposition';
 import { resolveMealDestination } from '@/lib/mealDestination';
 import { NO_MEAL, nutritionGroupTitle } from '@/lib/nutritionGroups';
 import { assertComposedMealOptions, saveComposedMeal } from '@/lib/saveMealComposition';
@@ -37,6 +39,11 @@ const amount = (value: number) => Number(value.toFixed(3));
 /** A macro total to one decimal, as a saved meal's own figures are kept: half of 94.7 g reads 47.4, not 47.35. */
 const macro = (value: number) => Number(value.toFixed(1));
 const AMOUNT_INVALID = 'Enter an amount greater than zero.';
+
+async function fillBrandFoods(items: MealIngredient[]) {
+  const { foods } = await resolveDeviceFoods(items.map(({ food }) => food));
+  return items.map((item, i) => isDeviceFoodStub(item.food) ? { ...item, food: foods[i] } : item);
+}
 
 function tryRescaleMeal(draft: MealDraft, next: number): MealIngredient[] | null {
   try {
@@ -81,7 +88,11 @@ async function runMealSave({
     // A save that can never go through must not lock the meal: a locked
     // meal can't be changed or discarded, only saved again.
     assertComposedMealOptions(options);
-    const locked = { ...draft, name: draft.name.trim(), locked: true };
+    const ingredients = missingMealDetails(draft.ingredients) ? await fillBrandFoods(draft.ingredients) : draft.ingredients;
+    if (!mealDraftTotals({ ...draft, ingredients })) {
+      return { status: 'error', message: 'A brand food’s nutrition is missing. Try again or replace that ingredient.' };
+    }
+    const locked = { ...draft, ingredients, name: draft.name.trim(), locked: true };
     update(locked);
     await saveComposedMeal(locked, userId, options);
     return { status: 'ok' };
@@ -135,7 +146,17 @@ export function MealReview({ inPlace = false, details = false, draft, update, us
   const c = useBlanc();
   const [naming, setNaming] = useState(false);
   const name = inPlace && !draft.name.trim() && !draft.locked ? suggestedName(draft.ingredients) : draft.name;
-  const totals = getMealTotals(draft.ingredients);
+  const totals = mealDraftTotals(draft);
+  // A saved meal can open while the phone is still fetching brand details.
+  // Never restore an older list over an edit, and leave retries to the save.
+  useEffect(() => {
+    if (busy || draft.locked || !missingMealDetails(draft.ingredients)) return;
+    let current = true;
+    void fillBrandFoods(draft.ingredients).then((ingredients) => {
+      if (current && !missingMealDetails(ingredients)) update({ ingredients });
+    });
+    return () => { current = false; };
+  }, [busy, draft.locked, draft.ingredients, update]);
   // Saved meals are one per name: a taken name puts this meal in that one's place.
   const { beginSave } = useLoggerActions();
   const { selectedKey, groups: sheetGroups } = useLoggerDestination();
@@ -292,9 +313,9 @@ export function MealReview({ inPlace = false, details = false, draft, update, us
             </Pressable>
           )}
           <BlancText variant="secondary" tone="graphite">
-            {draft.ingredients.length} {draft.ingredients.length === 1 ? 'ingredient' : 'ingredients'} · {formatWhole(totals.calories)} kcal
+            {draft.ingredients.length} {draft.ingredients.length === 1 ? 'ingredient' : 'ingredients'}{totals ? ` · ${formatWhole(totals.calories)} kcal` : ''}
           </BlancText>
-          {details ? <BlancText variant="secondary" tone="graphite">
+          {details && totals ? <BlancText variant="secondary" tone="graphite">
             P {macro(totals.protein)} g · C {macro(totals.carbs)} g · F {macro(totals.fat)} g
           </BlancText> : null}
         </View>
@@ -324,7 +345,7 @@ export function MealReview({ inPlace = false, details = false, draft, update, us
           </View>
 
           {/* The meal's totals read as one fact. */}
-          <View
+          {totals ? <View
             accessible
             accessibilityLabel={speak(
               `${formatWhole(totals.calories)} kcal · protein ${macro(totals.protein)} g · carbs ${macro(totals.carbs)} g · fat ${macro(totals.fat)} g`,
@@ -343,15 +364,18 @@ export function MealReview({ inPlace = false, details = false, draft, update, us
             <BlancText variant="secondary" tone="graphite">
               P {macro(totals.protein)} g · C {macro(totals.carbs)} g · F {macro(totals.fat)} g
             </BlancText>
-          </View>
+          </View> : null}
 
         </>
       )}
 
+      {missingMealDetails(draft.ingredients) && !error ? (
+        <FormNote>{totals ? 'Using the saved meal totals until the brand food loads.' : 'Waiting for a brand food’s nutrition before calculating totals.'}</FormNote>
+      ) : null}
       <Section title="Ingredients" action={frozen ? undefined : { title: 'Add', symbol: 'plus', onPress: onAddIngredients }}>
         <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
           {draft.ingredients.map((item, index) => (
-            <Animated.View key={item.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
+            <Animated.View key={isDeviceFoodStub(item.food) ? `missing:${item.id}` : item.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
               {index > 0 && !inPlace ? <Hairline /> : null}
               <IngredientRow
                 item={item}
@@ -450,7 +474,7 @@ function IngredientRow({ item, inPlace, rescales, disabled, onChange, onInvalid,
   );
   const menu: MenuAction[] = [{ title: 'Remove', symbol: 'trash', destructive: true, removes: true, run: onRemove }];
   // "559 kcal · 31 g protein", without protein that rounds to none.
-  const line = `${formatWhole(item.food.calories * item.servings)} kcal${!inPlace && Math.round(item.food.protein * item.servings) > 0 ? ` · ${formatWhole(item.food.protein * item.servings)} g protein` : ''}`;
+  const line = isDeviceFoodStub(item.food) ? 'Nutrition unavailable' : `${formatWhole(item.food.calories * item.servings)} kcal${!inPlace && Math.round(item.food.protein * item.servings) > 0 ? ` · ${formatWhole(item.food.protein * item.servings)} g protein` : ''}`;
   // A tap anywhere on the row puts the cursor in its amount; a hold offers Remove.
   const content = (
     <Pressable

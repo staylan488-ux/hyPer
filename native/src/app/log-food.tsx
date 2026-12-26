@@ -20,8 +20,9 @@ import {
   getMealTotals,
   loadMealDraft,
   mealAmount,
+  mealDraftTotals,
   saveMealDraft,
-  scaleMealIngredients,
+  savedMealParts,
   type MealDraft,
   type MealIngredient,
 } from '@/lib/mealComposition';
@@ -933,7 +934,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const logsOnlyRef = useRef(!savedTarget && !editing && !saveFrom);
 
   const makeDraft = useCallback(
-    (food?: { name: string; description?: string | null }, servings = 1): MealDraft => {
+    (food?: Food, servings = 1): MealDraft => {
       // how much of the meal, as a log keeps it (two decimals)
       const amount = mealAmount(Number(servings)) ?? 1;
       const day = editing?.date ?? selectedKey;
@@ -958,7 +959,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
           : null;
       return {
         name: food?.name || '',
-        ingredients: food ? scaleMealIngredients(decodeMealComposition(food.description)!.ingredients, amount) : [],
+        ...(food ? savedMealParts(food, amount) : { ingredients: [] }),
         // part of the meal ("0.5"), as its Amount row shows it
         ...(food && amount !== 1 ? { amount } : null),
         date: day,
@@ -1417,8 +1418,8 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
     snapAsked();
   }, [cameraAsks]);
 
-  const mealTotals = meal ? getMealTotals(meal.ingredients) : null;
-  const mealCount = meal && mealTotals ? `${meal.ingredients.length} ingredient${meal.ingredients.length === 1 ? '' : 's'} · ${formatWhole(mealTotals.calories)} kcal` : '';
+  const mealTotals = meal ? mealDraftTotals(meal) : null;
+  const mealCount = meal ? `${meal.ingredients.length} ingredient${meal.ingredients.length === 1 ? '' : 's'}${mealTotals ? ' · ' + formatWhole(mealTotals.calories) + ' kcal' : ''}` : '';
 
   const onEditSavedMeal = useCallback(
     (saved: Food) => {
@@ -1628,7 +1629,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   const mealLine = shelf ? (
     <MealBuilder
       count={capturing && meal ? meal.ingredients.length : null}
-      calories={mealTotals?.calories ?? 0}
+      calories={mealTotals?.calories ?? null}
       pending={paused}
       start={() => {
         Keyboard.dismiss();
@@ -1642,7 +1643,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       }}
       cancel={discardMeal}
     />
-  ) : capturing && meal && mealTotals && !chosen ? (
+  ) : capturing && meal && !chosen ? (
     <MealProgressLine
       large={large}
       mealCount={mealCount}
