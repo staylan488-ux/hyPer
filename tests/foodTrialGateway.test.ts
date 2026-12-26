@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ANALYSIS_VERSION, RESERVE_USD, createTrialHandler, normalizeInput, recordedCostUsd, validateConfig } from '../supabase/functions/analyze-food-trial/gateway';
-import type { AiAccess, MealInput, TrialConfig, TrialLedger } from '../supabase/functions/analyze-food-trial/gateway';
+import type { MealInput } from '../supabase/functions/analyze-food-trial/model';
+import type { AiAccess, TrialConfig, TrialLedger } from '../supabase/functions/analyze-food-trial/gateway';
 import { FOOD_TRIAL_MODEL } from '../supabase/functions/analyze-food-trial/model';
 import { memoryBudget } from './helpers/memoryBudget';
 import { createStorageLedger } from '../supabase/functions/analyze-food-trial/storageLedger';

@@ -6,18 +6,18 @@ import { jsonResponse, optionsResponse, requireRequestUser } from '../_shared/ht
 import {
   LOOKUP_LIMITED,
   cachedBarcodeAnswer,
+  expandUpce,
   resolveCompositeBarcode,
   scheduleWaitUntil,
   usdaHasExactBarcodeMatch,
+  validGtinDigits,
   type LookupStore,
   type ProviderAnswer,
 } from './guard.ts';
+import { fatSecretError, fatSecretFoodAnswer, fatSecretFoodParams } from '../_shared/fatsecret.ts';
 import {
   extraLookupClaims,
   fatSecretBarcodeId,
-  fatSecretError,
-  fatSecretFoodAnswer,
-  fatSecretFoodParams,
   fatSecretFoods,
   fatSecretSearchFoods,
   fatSecretSearchParams,
@@ -103,42 +103,10 @@ function digitsOnly(value: string): string {
   return value.replace(/\D/g, '');
 }
 
-function validGtin(value: string): boolean {
-  const digits = digitsOnly(value);
-  if (![8, 12, 13, 14].includes(digits.length)) return false;
-  const check = Number(digits.at(-1));
-  let sum = 0;
-  for (let index = digits.length - 2, position = 0; index >= 0; index -= 1, position += 1) {
-    sum += Number(digits[index]) * (position % 2 === 0 ? 3 : 1);
-  }
-  return (10 - (sum % 10)) % 10 === check;
-}
-
-function expandUpceToUpca(value: string): string | null {
-  const digits = digitsOnly(value);
-  if (digits.length !== 8 || !['0', '1'].includes(digits[0])) return null;
-
-  const payload = digits.slice(1, 7);
-  const compressionDigit = payload[5];
-  let expandedBody: string;
-  if (['0', '1', '2'].includes(compressionDigit)) {
-    expandedBody = `${digits[0]}${payload.slice(0, 2)}${compressionDigit}0000${payload.slice(2, 5)}`;
-  } else if (compressionDigit === '3') {
-    expandedBody = `${digits[0]}${payload.slice(0, 3)}00000${payload.slice(3, 5)}`;
-  } else if (compressionDigit === '4') {
-    expandedBody = `${digits[0]}${payload.slice(0, 4)}00000${payload[4]}`;
-  } else {
-    expandedBody = `${digits[0]}${payload.slice(0, 5)}0000${compressionDigit}`;
-  }
-
-  const expanded = `${expandedBody}${digits[7]}`;
-  return validGtin(expanded) ? expanded : null;
-}
-
 function normalizeFoodBarcode(value: string): string | null {
   const digits = digitsOnly(value);
-  if (validGtin(digits)) return digits;
-  return expandUpceToUpca(digits);
+  if (validGtinDigits(digits)) return digits;
+  return expandUpce(digits);
 }
 
 function fetchOpenFoodFactsBarcode(barcode: string): () => Promise<ProviderAnswer> {

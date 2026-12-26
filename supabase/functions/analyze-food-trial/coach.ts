@@ -106,14 +106,6 @@ export async function suggestTargets(input: CoachInput, apiKey: string, fetcher:
         maxOutputTokens: 4096,
       }),
       onEnvelope: (payload) => { usage = { ...mealUsage(payload, new Date(), Date.now() - started), modelCalls: 1 }; },
-      messages: {
-        networkError: 'Target suggestions did not complete. Try again.',
-        oversizedResponse: 'Gemini coach response exceeded its limit.',
-        unusableResponse: 'Gemini returned an unusable coach response.',
-        rateLimited: 'Gemini usage limit reached. Try again later.',
-        httpError: (status) => `Gemini coach request failed (${status}).`,
-        incomplete: 'Target suggestions were incomplete. Try again.',
-      },
     });
     const values = record(result);
     const recommendation = {

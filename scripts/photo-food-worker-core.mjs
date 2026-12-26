@@ -92,10 +92,6 @@ export function createTTLCache({ ttlMs = 15 * 60_000, maxEntries = 100 } = {}) {
       entries.set(key, { value, expiresAt: now + normalizedTTL });
       prune(now);
     },
-    size() {
-      prune(Date.now());
-      return entries.size;
-    },
   };
 }
 
@@ -135,10 +131,6 @@ export function createProviderHealth({ deadMs = 15 * 60_000, now = () => Date.no
     },
     markDead(provider) {
       deadUntil.set(provider, now() + deadMs);
-    },
-    /** Only for tests and diagnostics. */
-    deadProviders() {
-      return [...deadUntil.keys()].filter((provider) => this.isDead(provider));
     },
   };
 }

@@ -1,18 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  extraLookupClaims,
   FATSECRET_FOODS_AT_ONCE,
   FATSECRET_FOODS_PER_REQUEST,
-  fatSecretBarcodeId,
   fatSecretError,
   fatSecretFoodAnswer,
   fatSecretFoodParams,
+  trimFatSecretFood,
+} from '../supabase/functions/_shared/fatsecret';
+import {
+  extraLookupClaims,
+  fatSecretBarcodeId,
   fatSecretFoods,
   fatSecretSearchFoods,
   fatSecretSearchParams,
   parseFoodIds,
-  trimFatSecretFood,
 } from '../supabase/functions/food-lookup/fatsecret';
 
 const serving = { serving_id: '5522', serving_description: '1 container', metric_serving_amount: '150', metric_serving_unit: 'g', is_default: '1', calories: '120', carbohydrate: '6', protein: '16', fat: '3', sodium: '55', serving_url: 'https://example.test' };

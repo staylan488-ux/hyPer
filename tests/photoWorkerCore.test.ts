@@ -97,7 +97,6 @@ describe('createProviderHealth', () => {
     expect(health.isDead('openai')).toBe(true);
     clock += 2;
     expect(health.isDead('openai')).toBe(false);
-    expect(health.deadProviders()).toEqual([]);
   });
 
   it('re-marking extends the window from now', () => {
