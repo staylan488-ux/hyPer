@@ -8,6 +8,8 @@ const calls = {
   failFoods: false,
   failNextFoods: 0,
   failLogs: false,
+  logReads: 0,
+  failLogRead: 0,
   // while set, the logs request has not answered yet
   logsGate: null as Promise<void> | null,
   // food-lookup requests, and whether they fail
@@ -31,11 +33,12 @@ vi.mock('@/lib/supabase', () => ({ supabase: {
     if (table === 'nutrition_logs') {
       return Object.assign(builder, {
         select: (columns: string) => {
+          const read = ++calls.logReads;
           const selected = select(columns);
           const answer = selected.then.bind(selected);
           return Object.assign(selected, {
             then: (...args: Parameters<typeof answer>) => (calls.logsGate ?? Promise.resolve()).then(() => (
-              calls.failLogs
+              calls.failLogs || read === calls.failLogRead
                 ? Promise.resolve({ data: null, error: { message: 'logs unavailable', code: '503' } } as never).then(...args)
                 : answer(...args)
             )),
@@ -100,6 +103,8 @@ beforeEach(() => {
   calls.failFoods = false;
   calls.failNextFoods = 0;
   calls.failLogs = false;
+  calls.logReads = 0;
+  calls.failLogRead = 0;
   calls.logsGate = null;
   calls.lookups = [];
   calls.failLookup = false;
@@ -238,6 +243,54 @@ describe('shared nutrition log query with expected food ids', () => {
 });
 
 describe('adaptive daily intake', () => {
+  it('reads each recurring food just once across 13 weeks', async () => {
+    const days = Array.from({ length: 91 }, (_, i) => new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10));
+    previewTables.foods = Array.from({ length: 28 }, (_, i) => food(`f${i}`, 100));
+    previewTables.nutrition_logs = days.flatMap((date, day) =>
+      Array.from({ length: 8 }, (_, i) => log(`${day}-${i}`, date, `f${(day * 8 + i) % 28}`, 1)));
+
+    expect(await getDailyIntake('u1', days[0])).toEqual(days.map((date) => ({ date, calories: 800 })));
+    expect(calls.logReads).toBe(1);
+    expect(calls.foodsIn).toEqual([28]);
+  });
+
+  it('counts a day split across two pages exactly once, keeping the dates and account bounded', async () => {
+    const entries = Array.from({ length: 999 }, (_, i) => log(`l${i}`, '2026-09-01', 'oats', 1));
+    previewTables.nutrition_logs = [
+      log('late', '2026-09-03', 'eggs', 3),
+      ...entries,
+      log('a', '2026-09-02', 'oats', 1),
+      log('b', '2026-09-02', 'eggs', 2),
+      log('other', '2026-09-02', 'oats', 4, 'someone-else'),
+    ];
+    const { data } = await fetchNutritionLogsWithFoods<{ id: string; food_id: string }, { id: string }>(
+      'u1', { from: '2026-09-01', to: '2026-09-02' }, 'id, food_id', 'id',
+    );
+    expect(data?.map((row) => row.id)).toEqual([...entries.map((row) => row.id), 'a', 'b']);
+    expect(calls.logReads).toBe(2);
+    expect(calls.foodsIn).toEqual([2]);
+  });
+
+  it('keeps every entry when a single imported day fills a page', async () => {
+    previewTables.nutrition_logs = [
+      ...Array.from({ length: 1_001 }, (_, i) => log(`l${i}`, '2026-09-01', 'oats', 1)),
+      log('next', '2026-09-02', 'eggs', 2),
+    ];
+    expect(await getDailyIntake('u1', '2026-09-01')).toEqual([
+      { date: '2026-09-01', calories: 1_001 * 150 },
+      { date: '2026-09-02', calories: 145 },
+    ]);
+    expect(calls.foodsIn).toEqual([2]);
+  });
+
+  it('never uses a partial total when a later page fails', async () => {
+    previewTables.nutrition_logs = Array.from({ length: 1_001 }, (_, i) =>
+      log(`l${i}`, i < 500 ? '2026-09-01' : '2026-09-02', 'oats', 1));
+    calls.failLogRead = 2;
+    await expect(getDailyIntake('u1', '2026-09-01')).rejects.toThrow('logs unavailable');
+    expect(calls.foodsIn).toEqual([]);
+  });
+
   it('matches the previous two-request totals, leaving out days with nothing countable', async () => {
     expect(await getDailyIntake('u1', '2026-09-01')).toEqual([
       { date: '2026-09-01', calories: 150 + 72.5 * 2 },
