@@ -188,6 +188,26 @@ export function dateInTimezone(now: Date, timeZone: string): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Use Fuel's named meal hours on the requested local day. Snacks default to noon. */
+function localMealTime(date: string, meal: MealName, timeZone: string): string {
+  const hour = meal === 'breakfast' ? '08' : meal === 'dinner' ? '18' : '12';
+  const desired = Date.parse(`${date}T${hour}:00:00Z`);
+  const clock = new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  // Correct the UTC guess by the difference on the local clock. Check again
+  // because the first correction can cross a daylight-saving change.
+  let instant = desired;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const p = Object.fromEntries(clock.formatToParts(instant).map(({ type, value }) => [type, value]));
+    const shown = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+    if (shown === desired) return new Date(instant).toISOString();
+    instant += desired - shown;
+  }
+  throw new ToolValidationError('That meal time does not exist on this local date. Provide an explicit logged_at time.');
+}
+
 function parseTimezoneArg(value: unknown, field = 'timezone'): string {
   if (typeof value !== 'string') {
     throw new ToolValidationError(`${field} must be an IANA timezone string (e.g. "America/Los_Angeles").`);
@@ -851,7 +871,11 @@ async function resolveComposedMeal(
   let carbs = 0;
   let fat = 0;
   for (const { food, servings } of encodedIngredients) {
-    if (isDeviceOnlyFoodStub(food)) continue;
+    if (isDeviceOnlyFoodStub(food)) {
+      throw new ToolValidationError(
+        'A saved meal contains a device-only brand food. Log that meal directly or pass inline macros instead.',
+      );
+    }
     calories += food.calories * servings;
     protein += food.protein * servings;
     carbs += food.carbs * servings;
@@ -1571,7 +1595,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         logged_at: {
           type: 'string',
           format: 'date-time',
-          description: 'Optional ISO 8601 timestamp with timezone for when the meal was eaten.',
+          description: 'Optional ISO 8601 timestamp with timezone. Defaults to now for today. On other dates uses local 8 AM for breakfast, 6 PM for dinner and noon for lunch or a snack.',
         },
         items: {
           type: 'array',
@@ -2490,7 +2514,7 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
   if (!updatePastLogs) {
     // Match hyPer's saved-meal snapshot model: insert fresh saved_meal row and retire old row
     // so historical nutrition_logs preserve their original macros.
-    const inserted = await ctx.repo.insertFood({
+    const replacement: NewFoodInsert = {
       user_id: ctx.userId,
       name: nextName,
       calories: nextCalories,
@@ -2501,18 +2525,31 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
       serving_unit: nextServingUnit,
       source: 'saved_meal',
       description: nextDescription,
-    });
+    };
     const oldSource = existing.source || 'saved_meal';
-    await ctx.repo.updateFood(ctx.userId, existing.id, {
-      source: 'manual_entry',
-      external_source: null,
-      external_id: null,
-    });
+    const barcode = existing.external_id && (existing.external_source === 'barcode' || existing.external_source === 'open_food_facts')
+      ? { external_source: existing.external_source, external_id: existing.external_id } : null;
+    const retired = { source: 'manual_entry', external_source: null, external_id: null };
+    let inserted: FoodRow;
+    if (barcode) {
+      // Both rows in one write, old first. A failed correction must never
+      // leave the barcode unassigned. Omit created_at and fdc_id from both.
+      const { id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, description } = existing;
+      inserted = { ...replacement, id: ctx.generateId(), ...barcode };
+      await ctx.repo.saveBarcodeVersions({
+        id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, description: description ?? null, ...retired,
+      }, inserted);
+    } else {
+      inserted = await ctx.repo.insertFood(replacement);
+      await ctx.repo.updateFood(ctx.userId, existing.id, retired);
+    }
 
     const formatted = formatFoodOutput(inserted);
     const action = await recordAgentAction(ctx, 'update_food', `Updated ${formatted.name}`, {
       kind: 'update_food',
-      mode: 'snapshot',
+      // Older apps skip unknown modes. Their ordinary snapshot Undo would
+      // remove the barcode from the replacement without putting it back.
+      ...(barcode ? { mode: 'barcode_snapshot' as const, barcode } : { mode: 'snapshot' as const }),
       food_name: formatted.name,
       new_food_id: inserted.id,
       old_food_id: existing.id,
@@ -2755,7 +2792,7 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
   const meal: MealName = args.meal === undefined ? 'snack' : parseMealArg(args.meal, 'meal');
   const loggedAt = parsedLoggedAt
     ? parsedLoggedAt.iso
-    : (date === todayLocal ? now.toISOString() : `${date}T12:00:00.000Z`);
+    : (date === todayLocal ? now.toISOString() : localMealTime(date, meal, timezone));
 
   const hasItemsArray = args.items !== undefined;
   const hasSingleFields = SINGLE_ITEM_FIELDS.some((key) => args[key] !== undefined);

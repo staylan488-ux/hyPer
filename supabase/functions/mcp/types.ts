@@ -315,16 +315,18 @@ export type AgentUndoPayload =
       food_name: string;
       calories: number;
     }
-  | {
+  | ({
       kind: 'update_food';
-      mode: 'snapshot';
       food_name: string;
       new_food_id: string;
       old_food_id: string;
       old_source: string;
       old_calories: number;
       new_calories: number;
-    }
+    } & (
+      | { mode: 'snapshot'; barcode?: never }
+      | { mode: 'barcode_snapshot'; barcode: { external_source: string; external_id: string } }
+    ))
   | {
       kind: 'update_food';
       mode: 'in_place';
@@ -370,6 +372,8 @@ export interface McpRepository {
   getFoodById(foodId: string): Promise<FoodRow | null>;
   searchUserFoods(userId: string, query: string | null, limit: number): Promise<FoodRow[]>;
   insertFood(food: NewFoodInsert): Promise<FoodRow>;
+  /** Release a unique barcode and assign it to the replacement in one write. */
+  saveBarcodeVersions(previous: FoodRow, replacement: FoodRow): Promise<void>;
   /** Optional bulk insert for multiple foods in one roundtrip. */
   insertFoods?(foods: NewFoodInsert[]): Promise<FoodRow[]>;
   updateFood(userId: string, foodId: string, patch: FoodPatch): Promise<FoodRow | null>;

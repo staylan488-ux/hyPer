@@ -164,6 +164,14 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         db.foods.push(row);
         return row;
       },
+      async saveBarcodeVersions(previous, replacement) {
+        expect(previous.user_id).toBe(callerUserId);
+        expect(replacement.user_id).toBe(callerUserId);
+        expect(Object.keys(previous).sort()).toEqual(Object.keys(replacement).sort());
+        const index = db.foods.findIndex(food => food.id === previous.id);
+        db.foods[index] = { ...db.foods[index], ...previous };
+        db.foods.push(replacement);
+      },
       async updateFood(userId: string, foodId: string, patch: FoodPatch) {
         const found = db.foods.find((f) => f.id === foodId && f.user_id === callerUserId && f.user_id === userId);
         if (!found) return null;
@@ -1388,6 +1396,46 @@ describe('Agent action audit log (before/after undo snapshots)', () => {
 });
 
 describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone defaults & day_totals', () => {
+  it.each(['create_food', 'log_food', 'update_food'])('%s refuses to lose a brand food nested in a saved meal', async (tool) => {
+    const id = 'f3000000-0000-4000-8000-000000000011';
+    const food: Food = {
+      id, user_id: USER_ID, name: 'Shake', calories: 355, protein: 30, carbs: 35, fat: 10,
+      serving_size: 1, serving_unit: 'meal', source: 'saved_meal', fdc_id: null,
+    };
+    const description = encodeMealComposition([
+      createMealIngredient({ ...food, id: 'milk', name: 'Milk', calories: 255, source: 'manual_entry' }, 1, 'milk'),
+      createMealIngredient({ id: 'brand', user_id: USER_ID, ...deviceFoodStub('4411:991') }, 1, 'brand'),
+    ]);
+    const { db, handler } = makeHarness({ foods: [{ ...food, description }] });
+    const result = await callTool(handler, tool, {
+      ...(tool === 'update_food' ? { food_id: id } : { name: 'Breakfast shake' }),
+      ingredients: [{ food_id: id, servings: 1 }],
+    });
+    expect(result.rpc.result?.isError).toBe(true);
+    expect(result.rpc.result?.content[0].text).toMatch(/device-only brand food/);
+    expect(db.logs).toHaveLength(0);
+    expect(db.foods).toEqual([{ ...food, description }]);
+    expect(db.agentActions).toHaveLength(0);
+    // Logging the saved meal itself already has the correct totals.
+    const direct = await callTool(handler, 'log_food', { food_id: id, servings: 1 });
+    expect(direct.rpc.result?.structuredContent?.day_totals).toMatchObject({ calories: 355 });
+  });
+
+  it.each([
+    ['America/Los_Angeles', '2026-11-01', 'dinner', '2026-11-02T02:00:00.000Z'],
+    ['America/Los_Angeles', '2026-03-08', 'breakfast', '2026-03-08T15:00:00.000Z'],
+    ['Pacific/Auckland', '2026-02-01', 'lunch', '2026-01-31T23:00:00.000Z'],
+    ['Asia/Kathmandu', '2026-07-05', 'snack', '2026-07-05T06:15:00.000Z'],
+  ])('places a past meal with no clock time on its local day in %s (%s)', async (timezone, date, meal, expected) => {
+    const { db, handler } = makeHarness({ timezones: new Map([[USER_ID, timezone]]) });
+    const args = { date, meal, name: 'Toast', calories: 100, protein: 4, carbs: 15, fat: 2 };
+    await callTool(handler, 'log_food', args);
+    expect(db.logs[0]).toMatchObject({ date, logged_at: expected });
+    const explicit = date + 'T09:23:00.000Z';
+    await callTool(handler, 'log_food', { ...args, logged_at: explicit });
+    expect(db.logs[1]).toMatchObject({ date, logged_at: explicit });
+  });
+
   it('create_food saves a flat food without logging it and records an undoable agent_action', async () => {
     const { db, handler } = makeHarness();
     const res = await callTool(handler, 'create_food', {
@@ -1513,6 +1561,29 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
       ingredients: [{ food_id: breadId }],
     });
     expect(bad.rpc.result?.isError).toBe(true);
+  });
+
+  it.each(['barcode', 'open_food_facts'])('protects %s corrections from older Undo while keeping past amounts', async (source) => {
+    const barcode = { external_source: source, external_id: '0012345678905' };
+    const saved: FoodRow = {
+      id: 'f4000000-0000-4000-8000-000000000015', user_id: USER_ID, name: 'My yogurt',
+      calories: 130, protein: 15, carbs: 10, fat: 3, serving_size: 150, serving_unit: 'g',
+      source: 'saved_meal', ...barcode,
+    };
+    const { db, handler } = makeHarness({ foods: [saved] });
+    const result = await callTool(handler, 'update_food', { food_id: saved.id, calories: 155 });
+    expect(result.rpc.result?.isError).toBeUndefined();
+    const corrected = db.foods.find((food) => food.external_id === barcode.external_id);
+    expect(corrected).toMatchObject({ ...barcode, source: 'saved_meal', calories: 155 });
+    expect(db.foods.find((food) => food.id === saved.id)).toMatchObject({
+      calories: 130, source: 'manual_entry', external_source: null, external_id: null,
+    });
+    // Installed clients only understand snapshot and in_place. They must
+    // skip the action, since snapshot Undo would clear the barcode.
+    expect(db.agentActions[0].undo_payload).toMatchObject({ kind: 'update_food', mode: 'barcode_snapshot' });
+    expect(normalizeAgentAction(db.agentActions[0])?.undo_payload).toMatchObject({
+      mode: 'barcode_snapshot', old_food_id: saved.id, new_food_id: corrected!.id, barcode,
+    });
   });
 
   it('update_food defaults to snapshot mode (preserving past logs) and supports update_past_logs: true in-place edits', async () => {

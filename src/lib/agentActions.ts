@@ -5,6 +5,7 @@
 // empty list quietly instead of surfacing an error.
 import { format } from 'date-fns';
 
+import { findSavedFoodByBarcode } from '@/lib/savedBarcodeFoods';
 import { supabase } from '@/lib/supabase';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
 
@@ -80,16 +81,18 @@ export type AgentUndoPayload =
       food_name: string;
       calories: number;
     }
-  | {
+  | ({
       kind: 'update_food';
-      mode: 'snapshot';
       food_name: string;
       new_food_id: string;
       old_food_id: string;
       old_source: string;
       old_calories: number;
       new_calories: number;
-    }
+    } & (
+      | { mode: 'snapshot'; barcode?: never }
+      | { mode: 'barcode_snapshot'; barcode: { external_source: string; external_id: string } }
+    ))
   | {
       kind: 'update_food';
       mode: 'in_place';
@@ -267,20 +270,27 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
     const foodName = typeof raw.food_name === 'string' && raw.food_name.trim() ? raw.food_name.trim() : 'Saved food';
     const oldCalories = asFiniteNumber(raw.old_calories) ?? 0;
     const newCalories = asFiniteNumber(raw.new_calories) ?? 0;
-    if (raw.mode === 'snapshot') {
+    if (raw.mode === 'snapshot' || raw.mode === 'barcode_snapshot') {
       const newFoodId = typeof raw.new_food_id === 'string' ? raw.new_food_id.trim() : '';
       const oldFoodId = typeof raw.old_food_id === 'string' ? raw.old_food_id.trim() : '';
       const oldSource = typeof raw.old_source === 'string' && raw.old_source.trim() ? raw.old_source.trim() : 'saved_meal';
-      if (!newFoodId || !oldFoodId) return null;
-      return {
-        kind: 'update_food',
-        mode: 'snapshot',
+      if (!newFoodId || !oldFoodId || newFoodId === oldFoodId) return null;
+      const snapshot = {
+        kind: 'update_food' as const,
         food_name: foodName,
         new_food_id: newFoodId,
         old_food_id: oldFoodId,
         old_source: oldSource,
         old_calories: oldCalories,
         new_calories: newCalories,
+      };
+      const link = raw.barcode;
+      if (raw.mode === 'snapshot' && link === undefined) return { ...snapshot, mode: 'snapshot' };
+      if (!isRecord(link) || (link.external_source !== 'barcode' && link.external_source !== 'open_food_facts')
+        || typeof link.external_id !== 'string' || !link.external_id.trim()) return null;
+      return {
+        ...snapshot, mode: 'barcode_snapshot',
+        barcode: { external_source: link.external_source, external_id: link.external_id },
       };
     }
     if (raw.mode === 'in_place' && isRecord(raw.before)) {
@@ -390,6 +400,50 @@ export async function listAgentActions(
     .filter((row): row is AgentAction => row !== null);
 
   return { actions, tableMissing: false };
+}
+
+async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, { mode: 'barcode_snapshot' }>) {
+  const barcode = edit.barcode;
+  const { data, error } = await supabase.from('foods')
+    .select('id,user_id,name,calories,protein,carbs,fat,source,external_source,external_id')
+    .eq('user_id', userId).in('id', [edit.new_food_id, edit.old_food_id]);
+  if (error) throw error;
+  const current = data?.find(row => row.id === edit.new_food_id);
+  const previous = data?.find(row => row.id === edit.old_food_id);
+  const holds = (row: { external_source: string | null; external_id: string | null }) =>
+    row.external_source === barcode.external_source && row.external_id === barcode.external_id;
+  const retired = !current || (current.source === 'manual_entry' && !current.external_source && !current.external_id);
+  const changed = 'This product has changed. Scan the barcode to review the current product.';
+  // Retry after the move succeeded but marking the action undone failed.
+  if (previous && holds(previous) && previous.source === edit.old_source && retired) return;
+  if (!previous || previous.external_id || previous.external_source || previous.source !== 'manual_entry') {
+    throw new Error(changed);
+  }
+  if (retired) {
+    // Deleting a product leaves old logs intact but releases its barcode.
+    // An edit looks the same on this row. Check for a newer holder first,
+    // including equivalent UPC and EAN forms, just as a fresh scan would.
+    const holder = await findSavedFoodByBarcode(barcode.external_id, userId).catch(() => {
+      throw new Error('Couldn’t check this barcode. Check your connection and try again.');
+    });
+    if (holder) throw new Error(changed);
+    const { data: restored, error: restoreError } = await supabase.from('foods')
+      .update({ source: edit.old_source, ...barcode })
+      .eq('id', previous.id).eq('user_id', userId).eq('source', 'manual_entry')
+      .is('external_source', null).is('external_id', null).select('id').maybeSingle();
+    if (errorCode(restoreError) === '23505') throw new Error(changed);
+    if (restoreError) throw restoreError;
+    if (!restored) throw new Error(changed);
+    return;
+  }
+  if (!current || !holds(current) || current.source !== 'saved_meal') throw new Error(changed);
+  // As on edit, the two versions move together or neither changes.
+  const { error: moveError } = await supabase.from('foods').upsert([
+    { ...current, source: 'manual_entry', external_source: null, external_id: null },
+    { ...previous, source: edit.old_source, ...barcode },
+  ], { onConflict: 'id' });
+  if (errorCode(moveError) === '23505') throw new Error(changed);
+  if (moveError) throw moveError;
 }
 
 /**
@@ -505,7 +559,9 @@ export async function undoAgentAction(
       .eq('user_id', userId);
     if (error) throw error;
   } else if (payload.kind === 'update_food') {
-    if (payload.mode === 'snapshot') {
+    if (payload.mode === 'barcode_snapshot') {
+      await undoBarcodeEdit(userId, payload);
+    } else if (payload.mode === 'snapshot') {
       const { error: retireError } = await supabase
         .from('foods')
         .update({ source: 'manual_entry', external_source: null, external_id: null })
