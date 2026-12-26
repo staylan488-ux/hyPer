@@ -35,6 +35,7 @@ import {
   type SessionLength,
 } from '@/lib/programDesigner';
 import { normalizeExerciseName } from '@/lib/customExercises';
+import { programCandidates } from '@/lib/exerciseSearch';
 import { createTempId, newDraftExercise, type DraftExercise, type DraftSplit } from '@/lib/splitDraft';
 import { SUGGESTED_MOVEMENTS, applyVolumeSuggestion, volumeSuggestions } from '@/lib/volumeSuggestions';
 import type { Exercise } from '@/types';
@@ -255,11 +256,7 @@ export interface FillAnswers {
 
 /** Library rows the builder may add: never retired, never a bodyweight skill, and only dumbbells or bodyweight for a dumbbells-only plan. */
 export function builderLibrary(library: readonly Exercise[], equipment: EquipmentProfile): Exercise[] {
-  return library.filter((exercise) => (
-    !exercise.retired_at
-    && exercise.category !== 'calisthenics'
-    && (equipment === 'full_gym' || fitsDumbbellsOnly(exercise))
-  ));
+  return programCandidates(library).filter((exercise) => equipment === 'full_gym' || fitsDumbbellsOnly(exercise));
 }
 
 export function fitsDumbbellsOnly(exercise: Pick<Exercise, 'equipment'>): boolean {

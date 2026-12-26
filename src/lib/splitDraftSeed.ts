@@ -34,9 +34,11 @@ export function templateSplitDraft(
   for (const exercise of library) {
     // A retired movement is never offered, even when its name matches.
     if (exercise.retired_at) continue;
-    exact.set(exercise.name, exercise);
+    // A built-in template is written against the shared exercise. A private
+    // exercise with the same spelling may train a different muscle.
+    if (!exact.has(exercise.name) || exercise.user_id === null) exact.set(exercise.name, exercise);
     const key = normalizeExerciseName(exercise.name);
-    if (!loose.has(key)) loose.set(key, exercise);
+    if (!loose.has(key) || exercise.user_id === null) loose.set(key, exercise);
   }
 
   const missing: string[] = [];

@@ -23,6 +23,19 @@ function fakeClient(results: Array<{ code?: string; message: string } | null>) {
 }
 
 describe('custom exercises', () => {
+  it('keeps a private name tied to its own history after a shared addition, in either order', async () => {
+    const mine = { ...exercise('mine', 'Dumbbell Shrug'), user_id: 'owner' };
+    const shared = { ...exercise('shared', 'Dumbbell Shrug'), user_id: null };
+    const pending = customExercise('Dumbbell Shrug', 'traps', []);
+    const { client, calls } = fakeClient([]);
+    for (const library of [[shared, mine], [mine, shared]]) {
+      expect(customExercise('  dumbbell-shrug ', 'traps', library)).toBe(mine);
+      const ids = await insertPendingExercises([pending], { client, loadLibrary: async () => library });
+      expect(ids.get(pending.id)).toBe(mine.id);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
   it('reuses a library row for a typed name and otherwise makes a placeholder', () => {
     const library = [exercise('bench', 'Bench Press')];
     expect(customExercise('  bench   PRESS ', 'back', library).id).toBe('bench');

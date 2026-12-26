@@ -92,6 +92,21 @@ describe('movementHowTo', () => {
     expect(named('Pendlay Row')?.rep).toContain('floor');
   });
 
+  it('distinguishes assistance, one-sided setups and opposing forearm movements', () => {
+    for (const name of ['Assisted Dip', 'Assisted Pull-Up']) {
+      expect(named(name)?.setup).toContain('support pad');
+      expect(named(name)?.why).toContain('body weight minus the assistance');
+    }
+    expect(named('Single-Leg Romanian Deadlift')?.setup).toContain('one leg');
+    expect(named('Single-Leg Press')?.setup).toContain('one foot');
+    expect(named('Single-Arm Triceps Pushdown')?.setup).toContain('one handle');
+    expect(named('Cable Hip Abduction')?.setup).toContain('outside ankle');
+    expect(named('Dumbbell Wrist Curl')?.setup).toContain('palms up');
+    expect(named('Reverse Dumbbell Wrist Curl')?.setup).toContain('palms down');
+    expect(named('Seated Back Extension')?.setup).toContain('pelvis');
+    expect(named('Dumbbell Floor Press')?.setup).toContain('floor');
+  });
+
   it('reads a typed-in movement by its name', () => {
     expect(how('Smith Squat', null)?.setup).toContain('ahead of the bar');
     expect(how('seated hamstring curl')?.study).toBe('maeo2021');
@@ -101,11 +116,12 @@ describe('movementHowTo', () => {
   it('says nothing where its lines would be wrong or the name is unknown', () => {
     expect(how('Mystery Lift', 'Barbell')).toBeNull();
     expect(how('Pistol Squat', 'bodyweight')).toBeNull();
-    expect(how('Single-Leg Romanian Deadlift', 'dumbbells')).toBeNull();
+    expect(how('Single-Leg Romanian Deadlift', 'barbell')).toBeNull();
+    expect(how('Barbell Floor Press', 'barbell')).toBeNull();
     expect(how('Handstand Push-Up', 'bodyweight')).toBeNull();
     expect(how('Banded Squat', null)).toBeNull();
     expect(how('Dumbbell Leg Curl', 'dumbbells')).toBeNull();
-    expect(how('Cable Hip Abduction', 'cable')).toBeNull();
+    expect(how('Cable Hip Adduction', 'cable')).toBeNull();
     expect(how('Bench Dips', 'bodyweight')).toBeNull();
   });
 });

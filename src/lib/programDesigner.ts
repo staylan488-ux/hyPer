@@ -129,7 +129,7 @@ const movementByName = new Map(Object.entries(DESIGNER_MOVEMENTS).map(([name, ro
  */
 export function designerMovementMuscles(exerciseName: string): { muscle_group: MuscleGroup; muscle_group_secondary: MuscleGroup | null; is_compound: boolean } | null {
   const row = movementByName.get(normalizeExerciseName(exerciseName));
-  return row ? { muscle_group: row[0] as MuscleGroup, muscle_group_secondary: row[1] as MuscleGroup | null, is_compound: row[2] } : null;
+  return row ? { muscle_group: row[0], muscle_group_secondary: row[1], is_compound: row[2] } : null;
 }
 
 function dumbbellName(row: BlueprintRow): string | null {

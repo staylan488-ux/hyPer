@@ -105,15 +105,18 @@ describe('the fill', () => {
     expect(filled.days[1].exercises.map((exercise) => exercise.target_sets)).toEqual([4, 4, 4]);
   });
 
-  it('trims a session over its cap from the muscle with the most to spare', () => {
+  it.each(['45° Back Extension', 'Hip Thrust'])('trims an overfull session with %s on the other day', (hinge) => {
     const draft = draftOf([['Upper', [
       ['Flat Dumbbell Bench Press', 5], ['Seated Cable Row', 5], ['Lat Pulldown', 5], ['Lateral Raise', 4], ['Tricep Pushdown', 4], ['Dumbbell Curl', 4],
-    ]], ['Lower', [['Leg Press', 4], ['Lying Leg Curl', 4], ['Hip Thrust', 4]]]]);
+    ]], ['Lower', [['Leg Press', 4], ['Lying Leg Curl', 4], [hinge, 4]]]]);
     const filled = fillByMuscle(draft, library, { focus: 'no_focus', equipment: 'full_gym', sessionLength: 'short', experience: 'intermediate' });
     expect(daySets(filled.days[0])).toBeLessThanOrEqual(SESSION_SET_CAPS.short);
     // Back had 10 sets, far past solid; it gave up the most.
     expect(sets(filled, 'back')).toBeLessThan(10);
-    expect(thinMuscles(filled)).toEqual([]);
+    // This deliberately overfull two-day plan has room for a new curl on
+    // Lower only when the hinge contributes hamstring work as well.
+    expect(sets(filled, 'hamstrings')).toBeGreaterThanOrEqual(4);
+    expect(thinMuscles(filled)).toEqual(hinge === 'Hip Thrust' ? ['biceps'] : []);
   });
 
   it('raises a movement without a set range to a plain count, and keeps a set range it had', () => {
@@ -328,10 +331,11 @@ describe('topping up a program that keeps the person\'s own movements', () => {
     for (const day of after.days) expect(daySets(day)).toBeLessThanOrEqual(SESSION_SET_CAPS.moderate);
   });
 
-  it('grows the person\'s own movements, never past 4 sets, takes nothing away, and adds only to a day that had nothing for that muscle', () => {
+  it('grows existing movements up to 4 sets before adding a second movement for that muscle', () => {
     for (const experience of ['intermediate', 'advanced'] as const) {
       const before = mine();
       const after = topUpToAim(before, library, { ...balanced, experience });
+      const extra: string[] = [];
       before.days.forEach((day, dayIndex) => {
         day.exercises.forEach((exercise, at) => {
           const now = after.days[dayIndex].exercises[at];
@@ -341,10 +345,18 @@ describe('topping up a program that keeps the person\'s own movements', () => {
         });
         const had = new Set(day.exercises.map((exercise) => exercise.exercise.muscle_group));
         for (const added of after.days[dayIndex].exercises.slice(day.exercises.length)) {
-          expect(had.has(added.exercise.muscle_group), `${day.day_name} ${added.exercise.name}`).toBe(false);
+          if (had.has(added.exercise.muscle_group)) extra.push(`${day.day_name} ${added.exercise.name} ${added.target_sets}`);
           expect(added.target_sets).toBeGreaterThanOrEqual(2);
         }
       });
+      // Hip thrusts no longer supply two indirect sets. The advanced target
+      // needs a second movement once the three original ones have four each.
+      expect(extra).toEqual(experience === 'advanced' ? ['Legs A Dumbbell Romanian Deadlift 2'] : []);
+      if (experience === 'advanced') {
+        const hamstrings = after.days.flatMap((day) => day.exercises.filter((entry) => entry.exercise.muscle_group === 'hamstrings'));
+        expect(hamstrings.map((entry) => entry.target_sets)).toEqual([4, 2, 4, 4]);
+        expect(sets(after, 'hamstrings')).toBe(14);
+      }
     }
     // Side delts had 5 sets on the two push days: the pull days, where the built-in program also trains them, take a raise each.
     const after = topUpToAim(mine(), library, balanced);

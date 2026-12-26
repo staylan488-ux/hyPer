@@ -43,6 +43,7 @@ let readLibrary = libraryRead();
 type PickerProps = {
   title: string;
   allowCustom?: boolean;
+  selected?: ReadonlySet<string>;
   initialMuscle?: MuscleGroup;
   replacing?: Exercise | null;
   lead?: { title: string; pick: (offered: Exercise[]) => Array<{ exercise: Exercise; line: string }> } | null;
@@ -165,6 +166,56 @@ beforeEach(() => {
 });
 
 afterEach(root.unmount);
+
+describe('shared and private movements in the picker', () => {
+  const show = async (entries: Exercise[], props: Partial<PickerProps> = {}) => {
+    readLibrary = { getExerciseLibrary: async () => entries, peekExerciseLibrary: () => entries };
+    await open({ replacing: null, initialMuscle: undefined, exclude: new Set(), allowCustom: true, ...props });
+  };
+  afterEach(() => { readLibrary = libraryRead(); });
+
+  it('shows both same-name entries and passes the selected id through', async () => {
+    const shared = { ...row('Dumbbell Shrug', 'traps', 'dumbbells'), user_id: null };
+    const mine = { ...shared, id: 'private', user_id: 'owner' };
+    await show([shared, mine]);
+    await act(async () => typeSearch('Dumbbell Shrug'));
+    const choices = Array.from(host.querySelectorAll<HTMLElement>('[data-row^="Dumbbell Shrug"]'));
+    expect(choices).toHaveLength(2);
+    expect(host.textContent).not.toContain('Create');
+    for (const choice of choices) {
+      await act(async () => choice.click());
+      expect(onPick).toHaveBeenLastCalledWith(choice.textContent?.includes('Custom') ? mine : shared);
+    }
+    expect(onPick.mock.calls.map(([exercise]) => exercise.id).sort()).toEqual([shared.id, mine.id]);
+  });
+
+  it('finds the clearer label under either name and picks the original row', async () => {
+    const original = { ...row('Tricep Pushdown', 'triceps', 'cable'), user_id: null };
+    await show([original]);
+    for (const query of ['Tricep Pushdown', 'Straight-Bar Triceps Pushdown']) {
+      await act(async () => typeSearch(query));
+      expect(host.textContent).not.toContain('Create');
+      const result = host.querySelector<HTMLElement>('[data-row^="Straight-Bar Triceps Pushdown"]')!;
+      await act(async () => result.click());
+      expect(onPick.mock.calls.at(-1)?.[0]).toBe(original);
+    }
+  });
+
+  it('keeps the generic leg curl when selected, even when both specific versions are available', async () => {
+    const entries = ['Leg Curl', 'Seated Leg Curl', 'Lying Leg Curl'].map((name) => ({ ...row(name, 'hamstrings', 'machine'), user_id: null }));
+    await show(entries, { exclude: new Set(['Leg Curl']), selected: new Set(['Leg Curl']) });
+    expect(rows().filter((name) => name?.includes('Leg Curl'))).toHaveLength(3);
+  });
+
+  it('includes overhead presses under front delts and hammer curls under forearms', async () => {
+    await show([row('Overhead Barbell Press', 'shoulders', 'barbell', 'triceps'), row('Hammer Curl', 'biceps', 'dumbbells', 'forearms')]);
+    for (const [key, name] of [['front_delts', 'Overhead Barbell Press'], ['forearms', 'Hammer Curl']] as const) {
+      const chip = host.querySelector<HTMLElement>(`[data-chip="${types.MUSCLE_GROUP_LABELS[key]}"]`)!;
+      await act(async () => chip.click());
+      expect(rows()).toContain(name);
+    }
+  });
+});
 
 describe('the movements that could not load', () => {
   afterEach(() => { readLibrary = libraryRead(); });

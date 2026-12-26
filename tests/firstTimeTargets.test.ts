@@ -102,6 +102,23 @@ const library = [pulldown, closeGrip, oneArm, backSquat, frontSquat, hack, legPr
 const session = (date: string, ...sets: Array<[number, number]>): PastSession => ({ workoutId: `w-${date}`, date, sets: sets.map(([weight, reps]) => ({ weight, reps })) });
 
 describe('a close relative', () => {
+  it('keeps weights separate across the new setups', () => {
+    for (const [first, second, equipment] of [
+      ['Dumbbell Wrist Curl', 'Dumbbell Curl', 'Dumbbell'],
+      ['Single-Arm Triceps Pushdown', 'Rope Pushdown', 'Cable'],
+      ['Single-Leg Romanian Deadlift', 'Dumbbell Romanian Deadlift', 'Dumbbell'],
+      ['Cable Woodchop', 'Pallof Press', 'Cable'],
+      ['Push Press', 'Overhead Barbell Press', 'Barbell'],
+      ['Assisted Dip', 'Machine Dip', 'Machine'],
+      ['Power Clean', 'Barbell Deadlift', 'Barbell'],
+    ]) {
+      const a = row('a', first, equipment);
+      const b = row('b', second, equipment);
+      expect(isCloseRelative(a, b), first).toBe(false);
+      expect(isCloseRelative(b, a), second).toBe(false);
+    }
+  });
+
   it('is the same kind of movement on the same bar, dumbbells or cable', () => {
     expect(isCloseRelative(closeGrip, pulldown)).toBe(true);
     expect(isCloseRelative(frontSquat, backSquat)).toBe(true);

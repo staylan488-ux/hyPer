@@ -131,8 +131,8 @@ const BIG_LIFTS: ReadonlySet<MovementPattern> = new Set([
   'squat', 'leg_press', 'lunge', 'press_flat', 'press_decline', 'press_close_grip', 'dip', 'press_overhead', 'row', 'pull_vertical',
 ]);
 
-/** Patterns that are conditioning more than muscle work: never offered as a match. */
-const NEVER_OFFERED: ReadonlySet<MovementPattern> = new Set(['swing']);
+/** Don't suggest an explosive lift as a substitute for controlled reps. */
+const NEVER_OFFERED: ReadonlySet<MovementPattern> = new Set(['swing', 'power_clean', 'push_press']);
 
 const PARTS = Object.keys(MUSCLE_PART_WORDS) as MusclePart[];
 
@@ -165,6 +165,8 @@ function scoreMatch(original: MovementProfile, candidate: MovementProfile): { sc
   const pattern = patternNearness(original.pattern, candidate.pattern);
   const shorter = Math.max(0, original.length - candidate.length);
   let score = WEIGHT.muscles * muscles + WEIGHT.pattern * pattern + WEIGHT.length * (1 - shorter);
+  // Prefer another deadlift setup to a good morning or a pull-through.
+  if (original.hinge && candidate.hinge && original.hinge !== candidate.hinge) score -= 0.05;
   if (candidate.length > original.length) score += LONGER_BONUS * (candidate.length - original.length);
   if (candidate.hardToLoad && !original.hardToLoad) score -= HARD_TO_LOAD_PENALTY;
   if (candidate.rare && !original.rare) score -= RARE_PENALTY;
@@ -254,17 +256,22 @@ export function suggestSwaps<T extends Exercise>(
   limit: number = SWAP_MATCH_LIMIT,
 ): SwapSuggestions<T> {
   const from = movementProfile(original);
-  if (!from) return NONE;
+  if (!from || from.pattern === 'power_clean') return NONE;
   const skills = exerciseCategory(original) === 'calisthenics';
 
   const scored: Scored<T>[] = [];
   const seen = new Set<string>();
+  const originalName = original.name.trim().toLowerCase();
   for (const exercise of candidates) {
     if (exercise.id === original.id || seen.has(exercise.id) || exercise.retired_at) continue;
+    if (exercise.name.trim().toLowerCase() === originalName) continue;
     seen.add(exercise.id);
     if (!skills && exerciseCategory(exercise) === 'calisthenics') continue;
     const profile = movementProfile(exercise);
     if (!profile || NEVER_OFFERED.has(profile.pattern)) continue;
+    // Bracing in a deadlift and assisting a squat are poor substitutes for
+    // deliberately isolating spinal extension or hip adduction.
+    if ((from.pattern === 'lumbar_extension' || from.pattern === 'hip_adduction') && from.pattern !== profile.pattern) continue;
     const { score, coverage } = scoreMatch(from, profile);
     if (coverage >= MIN_COVERAGE) scored.push({ exercise, profile, score, coverage });
   }

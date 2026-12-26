@@ -159,11 +159,10 @@ sets a week to the muscle being specialised and take some from the others).
 
 ### 7. Dumbbells only
 
-Each row names its dumbbell or bodyweight stand-in, or none. The seeded
-library has one hamstring movement for dumbbells (the dumbbell Romanian
+Each row names its dumbbell or bodyweight stand-in, or none. The built-in
+plans use one hamstring movement for dumbbells (the dumbbell Romanian
 deadlift), so hamstrings top out at 8 sets a week on a 4-day or longer
-dumbbell plan, and there is no direct glute movement. Adding a dumbbell leg
-curl or a Nordic curl to the library would lift that.
+dumbbell plan, and there is no direct glute movement in those plans.
 
 ## How the sets are shared out
 

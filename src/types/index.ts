@@ -7,6 +7,7 @@ export type MuscleGroup =
   | 'front_delts'
   | 'biceps'
   | 'triceps'
+  | 'forearms'
   | 'quads'
   | 'hamstrings'
   | 'glutes'
@@ -20,6 +21,8 @@ export type ExerciseCategory = 'gym' | 'calisthenics';
 
 export interface Exercise {
   id: string;
+  /** Null on shared rows. Older copies and some joined reads omit ownership. */
+  user_id?: string | null;
   name: string;
   muscle_group: MuscleGroup;
   muscle_group_secondary: MuscleGroup | null;
@@ -362,6 +365,7 @@ export const MUSCLE_GROUP_LABELS: Record<MuscleGroup, string> = {
   front_delts: 'Front delts',
   biceps: 'Biceps',
   triceps: 'Triceps',
+  forearms: 'Forearms',
   quads: 'Quadriceps',
   hamstrings: 'Hamstrings',
   glutes: 'Glutes',
