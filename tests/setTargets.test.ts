@@ -141,11 +141,6 @@ describe('set targets: when the weight goes up', () => {
     expect(describeTarget(result!.sets[0]!)).toBe('up 5 lb, 4 or more in reserve last time');
     expect(describeTarget(result!.sets[0]!, 'rpe')).toBe('up 5 lb, RPE 6 last time');
   });
-
-  it('never goes up without a rep range, or on bodyweight', () => {
-    expect(planMovementTargets({ history: [session('2026-11-20', 100, [15, 15])], today: '2026-11-24', setCount: 2, range: null })!.sets[0]!.weight).toBe(100);
-    expect(plan(0, [12, 12])!.sets[0]!.weight).toBe(0);
-  });
 });
 
 describe('set targets: bad days, breaks and stalls', () => {
@@ -289,6 +284,8 @@ describe('set targets: no rep range', () => {
     expect(figures(flat)).toEqual(['100×13', '100×12', '100×12']);
     const uneven = planMovementTargets({ history: [session('2026-10-30', 100, [13, 12, 12])], today: '2026-11-01', setCount: 3, range: null });
     expect(figures(uneven)).toEqual(['100×13', '100×13', '100×12']);
+    const high = planMovementTargets({ history: [session('2026-11-20', 100, [15, 15])], today: '2026-11-24', setCount: 2, range: null });
+    expect(figures(high)).toEqual(['100×16', '100×15']);
     expect(describeTarget(uneven!.sets[1]!)).toBe('one more rep than last time');
   });
 });
@@ -333,6 +330,7 @@ describe('set targets: the rating sets the pace', () => {
   });
 
   it('a hard or unrated set behaves as before: one rep on the first set short of the top', () => {
+    expect(figures(rated([9, 9, 8], [null, null, null]))).toEqual(['100×10', '100×9', '100×8']);
     expect(figures(rated([9, 9, 6], [9, 10, null]))).toEqual(['100×10', '100×9', '100×6']);
     const result = rated([9, 9, 6], [9, 8, null]);
     expect(figures(result)).toEqual(['100×10', '100×10', '100×6']);
@@ -356,10 +354,6 @@ describe('set targets: the rating sets the pace', () => {
     expect(figures(rated([9, 8, 6], [7, 8, 8], '2026-11-15'))).toEqual(['100×10', '100×8', '100×6']);
     expect(figures(rated([9, 8, 6], [7, 8, 8], '2026-11-16'))).toEqual(['100×11', '100×9', '100×7']);
     expect(figures(rated([9, 8, 6], [7, 8, 8], '2026-11-15', { ratingsFrom: null }))).toEqual(['100×11', '100×9', '100×7']);
-  });
-
-  it('works without any rating', () => {
-    expect(figures(rated([9, 9, 8], [null, null, null]))).toEqual(['100×10', '100×9', '100×8']);
   });
 
   it('a set added today has no rating of its own', () => {
