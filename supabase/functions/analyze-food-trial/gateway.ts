@@ -268,10 +268,15 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
         const sharedPromise = deps.budget.status(date)
           .then(today => ({ aiEnabled: today.enabled, globalLimitReached: wouldPassBudget(today, RESERVE_USD['food-analysis']) }))
           .catch(() => undefined);
+        // The phone shows only the count and shared limits. Keep the full
+        // breakdown for existing callers without reading past meals for a count.
+        const summaryOnly = body.summaryOnly === true;
+        const status = async (used: number, attempts?: Array<Record<string, unknown>>) =>
+          respond(200, { date, maxAttempts: dailyLimit, attemptsUsed: used, attempts, ...await sharedPromise });
         let attempts: Array<Record<string, unknown>>;
         if (ledger.listPrefix && !ledger.hasLegacyFallback?.(date)) {
-          const rows = await ledger.listPrefix(`${base}/`);
           const slotPrefix = `${base}/slots/`;
+          const rows = await ledger.listPrefix(summaryOnly ? slotPrefix : `${base}/`);
           const resultPrefix = `${base}/results/`;
           const indexedSlots: Array<{ index: number; claim: { requestId: string; createdAt: string; analysisVersion?: string } }> = [];
           const resultById = new Map<string, SavedResponse>();
@@ -288,21 +293,24 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
               if (match && row.value) resultById.set(match[1], row.value as SavedResponse);
             }
           }
+          if (summaryOnly) return status(indexedSlots.length);
           indexedSlots.sort((a, b) => a.index - b.index);
           attempts = indexedSlots.map(({ claim }) => {
             const result = resultById.get(claim.requestId) ?? null;
             return { ...claim, analysisVersion: result?.body.analysisVersion ?? claim.analysisVersion ?? 'legacy-google', status: result?.status ?? null, usage: result?.body.usage ?? null, code: result?.body.code ?? null };
           });
         } else {
-          const slots = await Promise.all(Array.from({ length: dailyLimit }, (_, index) => ledger.read(`${base}/slots/${index}.json`)));
-          attempts = await Promise.all(slots.filter(Boolean).map(async raw => {
+          const slots = (await Promise.all(
+            Array.from({ length: dailyLimit }, (_, index) => ledger.read(`${base}/slots/${index}.json`)),
+          )).filter(Boolean);
+          if (summaryOnly) return status(slots.length);
+          attempts = await Promise.all(slots.map(async raw => {
             const claim = raw as { requestId: string; createdAt: string; analysisVersion?: string };
             const result = await ledger.read(`${base}/results/${claim.requestId}.json`) as SavedResponse | null;
             return { ...claim, analysisVersion: result?.body.analysisVersion ?? claim.analysisVersion ?? 'legacy-google', status: result?.status ?? null, usage: result?.body.usage ?? null, code: result?.body.code ?? null };
           }));
         }
-        const shared = await sharedPromise;
-        return respond(200, { date, maxAttempts: dailyLimit, attemptsUsed: attempts.length, attempts, ...shared });
+        return status(attempts.length, attempts);
       }
       let input: MealInput | ServingInput | CoachInput;
       const isServing = body.action === 'interpret-serving';

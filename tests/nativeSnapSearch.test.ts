@@ -188,6 +188,16 @@ describe('Search: a result being opened claims the sheet', () => {
     await act(async () => root.unmount());
     expect(release).toHaveBeenCalledOnce();
     root = createRoot(document.createElement('div'));
+    await act(async () => { detail.resolve(milk); });
+    expect(chooseFood).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late portion after typing a different search', async () => {
+    await openResult();
+    await act(async () => { root.render(createElement(SearchTab, { query: 'something else' })); });
+    expect(release).toHaveBeenCalledOnce();
+    await act(async () => { detail.resolve(milk); });
+    expect(chooseFood).not.toHaveBeenCalled();
   });
 });
 
@@ -198,6 +208,16 @@ describe('Search: one field for saved meals and USDA', () => {
     serving_size: 1, serving_unit: 'serving', source: 'custom', fdc_id: null,
   });
   afterEach(() => { logger.savedMeals = []; });
+
+  it('keeps the saved meal chosen while a USDA result was opening, even when that lookup fails', async () => {
+    const shake = shakeFor(milk.name);
+    logger.savedMeals = [shake];
+    await openResult();
+    const row = [...pressables].reverse().find((props) => props.accessibilityLabel?.startsWith(`${shake.name}, `));
+    await act(async () => { row!.onPress!(); });
+    await act(async () => { detail.reject(new Error('offline')); });
+    expect(chooseFood.mock.calls).toEqual([[shake]]);
+  });
 
   it('lists matching saved meals first, under Saved, then USDA under Foods', async () => {
     const shake = shakeFor(milk.name);
