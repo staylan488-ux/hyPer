@@ -57,7 +57,7 @@ export function aiLimitOf(error: unknown): 'daily' | 'everyone' | 'paused' | nul
   return null;
 }
 
-/** The stream of steps closed before the outcome arrived: the analysis may still be running. */
+/** No answer arrived. The analysis may still be running. */
 class FollowInterrupted extends Error {}
 
 const INTERRUPTED_MESSAGE = 'Connection interrupted. Your analysis may still be running. Retry the same input on the same UTC date to check it without starting another paid analysis.';
@@ -168,15 +168,25 @@ async function post(
   const { signal, cleanup } = options?.signal
     ? raceAbort(timeoutMs, options.signal)
     : { signal: AbortSignal.timeout(timeoutMs), cleanup: () => {} };
+  // Expo can reject either the request or the read with a plain Error.
+  // Handle only those operations here, never a refusal or an invalid result.
+  const interrupted = (): never => {
+    if (options?.signal?.aborted) throw options.signal.reason ?? abortError();
+    throw new FollowInterrupted('Connection interrupted.');
+  };
   try {
     const response = await fetch(endpoint(), {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, apikey: getSupabaseAnonKey(), 'Content-Type': 'application/json' },
       body: JSON.stringify(onProgress ? { ...body, progress: true } : body),
       signal,
-    });
+    }).catch(interrupted);
     if (!onProgress || !response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
-      return outcome(response.status, await response.json().catch(() => null));
+      const payload = await response.json().catch((error) => {
+        if (error instanceof SyntaxError || !response.ok) return null;
+        return interrupted();
+      });
+      return outcome(response.status, payload);
     }
     options?.onStreamStart?.();
     let result: { status: number; body: unknown } | null = null;
@@ -195,7 +205,7 @@ async function post(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(interrupted);
       if (done) break;
       events.push(decoder.decode(value, { stream: true }));
     }
@@ -373,7 +383,7 @@ export async function analyzeFoodTrial(input: {
     const retryDelayMs = recover.retryDelayMs ?? 1_500;
     const maxPendingMs = recover.maxPendingMs ?? 125_000;
     const immediateForegroundDrop = !pendingOnStart && !sawStream && !recover.wasBackgrounded?.()
-      && !recover.isBackgroundSuspended() && error instanceof TypeError && Date.now() - startedAt < 1_500;
+      && !recover.isBackgroundSuspended() && isTransientNetworkError(error) && Date.now() - startedAt < 1_500;
     const maxNetworkRetries = immediateForegroundDrop ? 1 : 4;
 
     let consecutiveNetworkErrors = 0;
@@ -534,7 +544,7 @@ export async function interpretFoodServing(food: ServingFoodWithCalories, text: 
     // Recompute against the selected record; never trust a returned multiplier or macros.
     return resolveServingInterpretation(food, payload.interpretation);
   } catch (error) {
-    if (error instanceof TypeError || (error instanceof DOMException && ['AbortError', 'TimeoutError'].includes(error.name))) {
+    if (isTransientNetworkError(error)) {
       throw new Error('Connection interrupted. Retry the same description to check this attempt, or enter the amount manually.');
     }
     throw error;
@@ -555,7 +565,7 @@ export async function requestHostedTargetSuggestion(goals: string, context: unkn
     }
     return payload.recommendation as Record<string, unknown>;
   } catch (error) {
-    if (error instanceof TypeError || (error instanceof DOMException && ['AbortError', 'TimeoutError'].includes(error.name))) {
+    if (isTransientNetworkError(error)) {
       throw new Error('Connection interrupted. Ask again with the same goal to check this attempt without starting another.');
     }
     throw error;

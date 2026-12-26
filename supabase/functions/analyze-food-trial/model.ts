@@ -76,8 +76,11 @@ function request(input: MealInput, instruction: string, schema: object, context?
 const mealInstruction = `Produce only JSON. Keep summary<=240 characters and notes<=160. clarification MUST be null. Return all foods in the meal as editable items, including branded foods without exact retrieved labels. Use the best available research and your food knowledge to estimate nutrition when necessary; mark it evidence=estimate. An empty or incomplete web result is not a reason to ask for help or omit a food. Choose the most plausible product/preparation from the user’s context and explain a material assumption briefly. If records conflict, prefer the closest credible match and mark uncertain values as estimates. Never tell the user to confirm, check or upload a label. Default small condiments to a typical serving; preserve explicit amounts from the original description and subsequent answer. Avoid caveat-only summaries: briefly describe the meal and material portion assumption.
 Nutrition numbers MUST be per basisQuantity of the SAME unit as quantity, not totals for quantity. Retain original label serving basis and printed rounding: six pieces with a label per three pieces is quantity=6, unit=piece, basisQuantity=3, unchanged label macros. Application code performs arithmetic. Do not convert volume to mass without a known density.
 Use evidence=label only for an actual legible supplied label, explicit supplied nutrition facts, or exact retrieved product label. A plate photo alone is NOT label evidence. labelSupport origin must identify web/photo/description. For web/description copy exact short quotes proving product identity, serving basis and each macro; for web sourceIndex is the zero-based evidence index. Each nutrient quote must begin with its actual nutrient name and include the associated numeric value and unit from the SAME serving-basis field: e.g. "Calories 180", "Protein 9 g", "Carbs 14 g", "Fats | 10 g". A bare "9 g" or "180 kcal" cannot establish which nutrient or table column it belongs to and will be rejected. Copy the source exactly; do not invent or rearrange a quote to fit this format. Do not substitute per-100-g values for the serving column. If the source does not provide unambiguous named fields for the chosen basis, explain that material limitation instead of claiming a verified label. Photo quotes transcribe the legible nutrition label, never infer it. If unsupported, evidence=estimate and labelSupport.origin=none. Never invent a sourceIndex. Set productIndex for every searched product. Its productQuote must actually name all the planned product/variant terms; a category word alone is insufficient (vegetable samosas cannot support chicken tikka samosas). Brand must be present in the product quote, source title, or manufacturer hostname. amountQuote must copy only the user's explicitly consumed quantity, not a label serving. Keep all material uncertainty visible in summary before saving.`;
-export function buildMealRequest(input: MealInput, evidence: ExtractedSource[] = [], searchedProducts: ProductQuery[] = []) {
-  return request(input, mealInstruction, mealSchema, { searchedProducts, evidence: evidence.map((source, sourceIndex) => ({ sourceIndex, title: source.title, url: source.url, content: source.content })) });
+export function buildMealRequest(input: MealInput, evidence: ExtractedSource[] = [], searchedProducts: (ProductQuery | null)[] = []) {
+  const instruction = searchedProducts.includes(null)
+    ? `${mealInstruction}\nEach position in searchedProducts needs its own item with the original zero-based productIndex. A null position is a food that could not be searched. Estimate it from the original meal, keep its numeric index and use evidence=estimate. Do not skip it or renumber the other products.`
+    : mealInstruction;
+  return request(input, instruction, mealSchema, { searchedProducts, evidence: evidence.map((source, sourceIndex) => ({ sourceIndex, title: source.title, url: source.url, content: source.content })) });
 }
 export function buildPlanningRequest(input: MealInput) {
   return request(input, `${mealInstruction}\nFirst decide: do I need a web search for this, or do I already know enough? For familiar foods such as eggs, rice, fruit, vegetables, plain meat, toast or simple homemade meals, return the COMPLETE meal now from your food knowledge: products=[], needsFoodIdentity=false and populated items. Photo input, cooking oil uncertainty, a missing weight or a typical sauce portion do not by themselves require research. Use evidence=estimate for knowledge-based nutrition; do not invent web sources or label proof. A legible supplied label can also be interpreted directly without web research.\nIf an unfamiliar or specific packaged/restaurant product needs current product-specific nutrition, plan up to TWO public product searches with separate brand/product/variant names. Only in that research case return items=[] and summary='', because the researched meal will be generated afterward. Include only the products where research would materially improve the estimate. Set variant to an empty string when no distinct variant is stated or visible; never invent Regular, Standard, or Default. Never include the user's identity, personal facts, health conditions, diary, amounts eaten or narrative in these fields. For meals with more than two brands, prioritize the main foods and estimate the rest.\nneedsFoodIdentity=true ONLY when the main food cannot be identified at all (e.g. an unreadable photo with no useful description); then products=[] and items=[]. It must be false for known foods with missing quantities, preparation, product variants, conflicting nutrition or unavailable labels, and after the user has already answered or skipped a question. Do not write any question; clarification is always null.`, plannerSchema);
@@ -350,13 +353,20 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
     const clarificationUsed = input.clarificationUsed || /(?:^|\n)Answer:/i.test(input.hint);
     if (plan.needsFoodIdentity === true && !clarificationUsed) return questionResult('What was the main food in this meal?');
     if (!Array.isArray(plan.products) || plan.products.length > 2) throw new Error('Unusable product research plan.');
-    // Validate the whole plan before spending a search credit. Two items can
-    // ask the exact same question: share the search, keep both product indexes.
-    const products = plan.products as ProductQuery[];
+    // Deduplicate public searches, never the positions required in the meal.
+    // A rejected name stays out of progress, search and later model requests.
     const searches = new Map<string, ProductQuery>();
-    for (const product of products) searches.set(productSearchQuery(product), product);
+    const products = plan.products.map((product: ProductQuery) => {
+      try {
+        const query = productSearchQuery(product);
+        searches.set(query, product);
+        return product;
+      } catch {
+        return null;
+      }
+    });
     let evidence: ExtractedSource[] = [];
-    if (products.length) {
+    if (searches.size) {
       // Distinct searches are reserved and sent in product order, then awaited
       // together; allSettled keeps input order for the sourceIndexes below.
       // Research can fail without making the user supply a label. Its reserved
@@ -378,7 +388,7 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
     }
     // A complete knowledge-based meal is already the final answer. Keep its real
     // response metadata and apply the same validation/usage path as researched food.
-    const directMeal = !products.length && plan.items !== undefined && plan.needsFoodIdentity !== true;
+    const directMeal = !plan.products.length && plan.items !== undefined && plan.needsFoodIdentity !== true;
     if (!directMeal) report({ step: 'estimate' });
     const final = directMeal ? planned : await timed('finalizer', () => model(buildMealRequest(input, evidence, products), 'finalizer'));
     const result = parseMealResponse(final, new Date(), Date.now() - started, input, evidence);
@@ -386,7 +396,11 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
     // final response cannot restart the clarification loop or invent an empty meal.
     if (result.clarification || !result.items.length) throw new Error('No meal estimate was returned. Try describing the main food.');
     const rawItems = responseJson(final).items as unknown[];
-    if (!products.every((_, productIndex) => rawItems.some(raw => record(raw).productIndex === productIndex))) {
+    // A single unsearched estimate may be unnumbered. With multiple foods,
+    // a generic side or a repeated index cannot stand in for another product.
+    const singleEstimate = products.length === 1 && products[0] === null
+      && rawItems.length === 1 && record(rawItems[0]).productIndex === null;
+    if (!singleEstimate && !products.every((_, productIndex) => rawItems.some(raw => record(raw).productIndex === productIndex))) {
       throw new Error('Analysis missed part of the meal. Nothing was saved.');
     }
     let approximateProduct = false;

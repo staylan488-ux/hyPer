@@ -59,17 +59,32 @@ describe('patientPost', () => {
     expect(mock).toHaveBeenCalledTimes(1);
   });
 
-  it('throws a non-transient error immediately', async () => {
-    const mock = vi.fn().mockRejectedValue(new Error('worker exploded'));
+  it('reconnects when the iPhone reports a connection drop as a plain error', async () => {
+    const ok = new Response('{}');
+    const mock = vi.fn().mockRejectedValueOnce(new Error('fetch failed: connection lost')).mockResolvedValueOnce(ok);
     vi.stubGlobal('fetch', mock);
-    await expect(post()).rejects.toThrow('worker exploded');
-    expect(mock).toHaveBeenCalledTimes(1);
+    await expect(post()).resolves.toBe(ok);
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it('recognizes its own two-minute timeout even when the phone rejects with a plain error', async () => {
+    vi.useFakeTimers();
+    const ok = new Response('{}');
+    const mock = vi.fn().mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('fetch failed: cancelled')));
+    })).mockResolvedValueOnce(ok);
+    vi.stubGlobal('fetch', mock);
+    const result = patientPost({ url: 'http://localhost/job', body: 'same meal', headers: {} });
+    const settled = expect(result).resolves.toBe(ok);
+    await vi.advanceTimersByTimeAsync(122_000);
+    await settled;
+    expect(mock.mock.calls.map(([, init]) => init.body)).toEqual(['same meal', 'same meal']);
   });
 
   it('says the worker is unreachable within seconds, not after the whole budget', async () => {
     // refused connection / DNS failure / offline: fetch rejects instantly
     vi.useFakeTimers();
-    const mock = vi.fn().mockRejectedValue(new TypeError('Load failed'));
+    const mock = vi.fn().mockRejectedValue(new Error('fetch failed: connection refused'));
     vi.stubGlobal('fetch', mock);
     const result = patientPost({ url: 'http://127.0.0.1:1/x', body: '{}', headers: {} });
     const settled = expect(result).rejects.toBeInstanceOf(WorkerUnreachableError);

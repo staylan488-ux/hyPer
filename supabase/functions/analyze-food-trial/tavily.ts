@@ -22,9 +22,11 @@ export function publicSourceUrl(value: unknown): string | null {
 export function productSearchQuery(value: unknown): string {
   const input = obj(value);
   const fields = ['brand', 'product', 'variant'].map(key => {
-    const v = input[key];
-    if (typeof v !== 'string' || v.length > 80 || v.trim().split(/\s+/).length > 8 || !/^[\p{L}\p{N} '&().,%+-]*$/u.test(v)) throw new Error('Search requires public product names only.');
-    return v.trim();
+    const raw = input[key];
+    if (typeof raw !== 'string' || raw.length > 80) throw new Error('Search requires public product names only.');
+    const name = raw.replace(/[‘’]/g, "'").replace(/[“”"®™]/g, '').trim();
+    if (name.split(/\s+/).length > 8 || !/^[\p{L}\p{N} '&().,%+-]*$/u.test(name)) throw new Error('Search requires public product names only.');
+    return name;
   });
   if (!fields[1] || fields.join(' ').length > 180) throw new Error('Missing product name for search.');
   const description = fields.filter(Boolean).join(' ');
