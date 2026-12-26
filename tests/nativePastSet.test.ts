@@ -13,7 +13,9 @@ const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, 
 const Empty = () => null;
 const last = { id: 'first', exercise_id: 'bench', set_number: 1, weight: 100, reps: 8, rpe: 9, completed: true, completed_at: '2026-10-20T18:50:00Z' };
 const workout = { id: 'past', date: '2026-10-20', completed_at: '2026-10-20T19:00:00Z', sets: [last] };
-const insert = vi.fn(async () => ({ ...last, id: 'added', completed_at: workout.completed_at }));
+const insert = vi.fn<(_workout: string, _exercise: string, _values: object, _id?: string) => Promise<typeof last | null>>(
+  async () => ({ ...last, id: 'added', completed_at: workout.completed_at }),
+);
 const update = vi.fn();
 const leave = vi.fn();
 const setEntry = loadNativeModule('lib/setEntry.ts', {
@@ -60,7 +62,9 @@ async function open(edit = false, bodyweight = false, completed = true) {
     '~/lib/history': {
       useHistoryStore: create(() => ({ workouts: [past] })),
       editPastWorkout: async (_id: string, write: () => Promise<(workout: typeof past) => typeof shown>) => {
-        shown = (await write())(past);
+        const apply = await write().catch(() => null);
+        if (!apply) return false;
+        shown = apply(past);
         return refreshed;
       },
     },
@@ -91,8 +95,23 @@ it('offers the last figures without effort, writing only when a complete set is 
   expect(insert).not.toHaveBeenCalled();
   await act(async () => fields.Reps.onChangeText('7'));
   await act(async () => button.onPress());
-  expect(insert).toHaveBeenCalledWith('past', 'bench', { weight: 100, reps: 7, rpe: null, completed: true, completed_at: workout.completed_at });
+  expect(insert).toHaveBeenCalledWith('past', 'bench', { weight: 100, reps: 7, rpe: null, completed: true, completed_at: workout.completed_at }, expect.any(String));
   expect(shown.sets).toMatchObject([{ id: 'first', reps: 8 }, { id: 'added', reps: 7, completed: true }]);
+  expect(leave).toHaveBeenCalledOnce();
+});
+
+it('keeps one History set through a lost save reply and applies corrected reps to that set', async () => {
+  insert.mockResolvedValueOnce(null);
+  await open();
+  await act(async () => button.onPress());
+  expect(button.title).toBe('Retry');
+  const id = insert.mock.calls[0][3];
+  expect(id).toBeTruthy();
+  insert.mockResolvedValueOnce({ ...last, id: id! });
+  await act(async () => fields.Reps.onChangeText('9'));
+  await act(async () => button.onPress());
+  expect(insert.mock.calls[1][3]).toBe(id);
+  expect(update).toHaveBeenCalledWith(id, expect.objectContaining({ reps: 9 }));
   expect(leave).toHaveBeenCalledOnce();
 });
 

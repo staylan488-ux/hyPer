@@ -88,6 +88,9 @@ type SetSave = {
   slow?: ReturnType<typeof setTimeout>;
 };
 const setSaves = new Map<string, SetSave>();
+// A failed + can mean only its reply was lost. Keep that set's identity
+// until the save is confirmed or a later workout read shows it.
+const pendingLiveAdds = new Map<string, string>();
 
 /** Whether a logged set is still on its way to the server. */
 export const isSetSaving = (setId: string): boolean => setSaves.has(setId);
@@ -131,6 +134,7 @@ export function getWorkoutWriteSeq() {
 export function resetWorkoutSlice() {
   workoutMutationSeq += 1;
   setSaves.clear();
+  pendingLiveAdds.clear();
 }
 
 function writesWorkout<Args extends unknown[], Result>(action: (...args: Args) => Promise<Result>) {
@@ -250,7 +254,7 @@ export interface WorkoutSlice {
   fetchWorkoutsByMonth: (month: Date) => Promise<Workout[]>;
   fetchWorkoutById: (workoutId: string) => Promise<Workout | null>;
   deleteWorkout: (workoutId: string) => Promise<void>;
-  addSetToWorkout: (workoutId: string, exerciseId: string, log?: SetLog) => Promise<WorkoutSet | null>;
+  addSetToWorkout: (workoutId: string, exerciseId: string, log?: SetLog, additionId?: string) => Promise<WorkoutSet | null>;
   removeSetFromWorkout: (workoutId: string, exerciseId: string, setId: string) => Promise<void>;
   addExerciseToWorkout: (workoutId: string, exercise: Exercise) => Promise<WorkoutSet | null>;
   removeExerciseFromWorkout: (workoutId: string, exerciseId: string) => Promise<void>;
@@ -282,7 +286,7 @@ export interface WorkoutSlice {
 
   // Activity & WHOOP workout stats linking
   fetchActivitySessionsByMonth: (month: Date) => Promise<ActivitySession[]>;
-  createActivitySession: (input: ActivitySessionInput) => Promise<ActivitySession | null>;
+  createActivitySession: typeof activityDb.createActivitySession;
   updateActivitySession: (activityId: string, updates: Partial<ActivitySessionInput>) => Promise<ActivitySession | null>;
   deleteActivitySession: (activityId: string) => Promise<void>;
   mergeActivitySessions: (sessions: ActivitySession[]) => Promise<ActivitySession | null>;
@@ -393,6 +397,35 @@ export function createWorkoutSlice(
     };
   };
 
+  // Both start buttons can find an interrupted flexible start. A flexible
+  // workout needs a plan even when it does not have its first movement yet.
+  async function resumeFlexibleWorkout(
+    { workout, hasEmbeddedPlan, plan: embeddedPlan }: ReturnType<typeof readLiveWorkout>,
+    label: string,
+    userId: string,
+    isCurrentAccount: () => boolean,
+  ): Promise<Workout | null> {
+    let plan = hasEmbeddedPlan
+      ? embeddedPlan
+      : await get().fetchWorkoutDayPlanByWorkoutId(workout.id, { throwOnError: true });
+    if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
+
+    if (!plan) {
+      if (!Array.isArray(workout.sets)) throw new Error(START_WORKOUT_ERROR);
+      if (!workout.sets.length && !workout.notes?.trim()) {
+        // Only an empty row is safe to replace with the requested start.
+        const { error } = await supabase.from('workouts').delete()
+          .eq('id', workout.id).eq('user_id', userId).eq('completed', false);
+        if (error || !isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
+        return null;
+      }
+      plan = await get().ensureWorkoutDayPlan(workout.id, label);
+      if (!plan || !isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
+    }
+    set({ currentWorkout: workout, currentWorkoutDayPlan: plan, workoutLoadedForUserId: userId });
+    return workout;
+  }
+
   return {
     ...initialWorkoutData,
 
@@ -455,14 +488,17 @@ export function createWorkoutSlice(
       if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
 
       if (existing && canResumeWorkout(existing as Workout)) {
-        const { workout: resumedWorkout, plan: resumedPlan } = readLiveWorkout(existing);
-        if (!isAbandonedSplitStart(resumedWorkout)) {
-          set({ currentWorkout: resumedWorkout, currentWorkoutDayPlan: resumedPlan, workoutLoadedForUserId: userId });
-          return resumedWorkout;
+        const live = readLiveWorkout(existing);
+        if (live.workout.split_day_id === null) {
+          const resumed = await resumeFlexibleWorkout(live, 'Flexible workout', userId, isCurrentAccount);
+          if (resumed) return resumed;
+        } else if (isAbandonedSplitStart(live.workout)) {
+          // An earlier start saved the workout but never added its sets.
+          await discardStartedWorkout(live.workout.id);
+        } else {
+          set({ currentWorkout: live.workout, currentWorkoutDayPlan: live.plan, workoutLoadedForUserId: userId });
+          return live.workout;
         }
-        // An earlier start saved the workout but never added its sets. Nothing
-        // was logged in it, so replace it with a complete one.
-        await discardStartedWorkout(resumedWorkout.id);
       }
 
       const today = format(new Date(), 'yyyy-MM-dd');
@@ -555,33 +591,10 @@ export function createWorkoutSlice(
       if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
 
       if (existing && canResumeWorkout(existing as Workout)) {
-        const { workout: resumedWorkout, hasEmbeddedPlan, plan: embeddedPlan } = readLiveWorkout(existing);
-        if (resumedWorkout.split_day_id !== null) {
-          return null;
-        }
-
-        const plan = hasEmbeddedPlan
-          ? embeddedPlan
-          : await get().fetchWorkoutDayPlanByWorkoutId(resumedWorkout.id, { throwOnError: true });
-        if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
-        if (plan) {
-          set({ currentWorkout: resumedWorkout, currentWorkoutDayPlan: plan, workoutLoadedForUserId: userId });
-          return resumedWorkout;
-        }
-
-        if (resumedWorkout.sets?.length || resumedWorkout.notes?.trim()) {
-          // Preserve anything already logged; rebuild usable metadata from the
-          // saved sets instead of resuming a session that cannot add movements.
-          const repaired = await get().ensureWorkoutDayPlan(resumedWorkout.id, label);
-          if (!repaired || !isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
-          set({ currentWorkout: resumedWorkout, currentWorkoutDayPlan: repaired, workoutLoadedForUserId: userId });
-          return resumedWorkout;
-        }
-
-        // A timed-out start can leave just the empty workout row. Replace it so
-        // the chosen template, its plan and its sets are created together again.
-        const { error: discardError } = await supabase.from('workouts').delete().eq('id', resumedWorkout.id);
-        if (discardError || !isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
+        const live = readLiveWorkout(existing);
+        if (live.workout.split_day_id !== null) return null;
+        const resumed = await resumeFlexibleWorkout(live, label, userId, isCurrentAccount);
+        if (resumed) return resumed;
       }
 
       let templateItems: FlexiblePlanItem[] = [];
@@ -884,12 +897,18 @@ export function createWorkoutSlice(
       const { currentWorkout } = get();
       if (!currentWorkout) return;
 
-      await addSingleSetForWorkout(currentWorkout.id, exerciseId, {
+      const key = `${currentWorkout.id}:${exerciseId}`;
+      const pending = pendingLiveAdds.get(key);
+      const additionId = pending && !currentWorkout.sets.some((row) => row.id === pending) ? pending : crypto.randomUUID();
+      pendingLiveAdds.set(key, additionId);
+      const saved = await addSingleSetForWorkout(currentWorkout.id, exerciseId, {
         isAccountCurrent,
         access,
+        additionId,
         knownSets: currentWorkout.sets,
         errorLog: 'Error adding workout set:',
       });
+      if (saved && pendingLiveAdds.get(key) === additionId) pendingLiveAdds.delete(key);
     }),
 
     setFlexibleWorkoutLabel: writesWorkout(async (label) => {
@@ -1036,18 +1055,33 @@ export function createWorkoutSlice(
         const { data: createdSets, error: setsError } = await insertPlaceholderSets(workout.id, additions, true);
         if (setsError) throw new Error('Could not add the workout sets. Try again.');
 
+        // An uneven pair can add on one side and remove on the other. Show
+        // confirmed additions first so a failed removal cannot hide them.
+        const afterAdd = get().currentWorkout;
+        if (!isCurrentAccount() || afterAdd?.id !== workout.id) return;
+        if (createdSets.length > 0) {
+          const known = new Set(afterAdd.sets.map((entry) => entry.id));
+          set({
+            currentWorkout: { ...afterAdd, sets: [...afterAdd.sets, ...createdSets.filter((entry) => !known.has(entry.id))] },
+            currentWorkoutDayPlan: updatedPlan,
+          });
+          if (removedIds.length === 0) return;
+        }
+
         const deletedIds = await deleteUncompletedSetsSafely(
           removedIds,
-          'Could not remove the workout sets. Try again.',
+          createdSets.length > 0
+            ? 'The added sets were saved. Check both movements before changing the set count again.'
+            : 'Could not remove the workout sets. Try again.',
         );
 
         // Merge instead of refetching so a set logged meanwhile stays logged.
         const latest = get().currentWorkout;
-        if (isCurrentAccount() && latest?.id === workout.id && (createdSets.length > 0 || deletedIds.length > 0)) {
+        if (isCurrentAccount() && latest?.id === workout.id && deletedIds.length > 0) {
           set({
             currentWorkout: {
               ...latest,
-              sets: [...latest.sets.filter((entry) => !deletedIds.includes(entry.id)), ...createdSets],
+              sets: latest.sets.filter((entry) => !deletedIds.includes(entry.id)),
             },
           });
         }
@@ -1419,12 +1453,13 @@ export function createWorkoutSlice(
       return updated;
     }),
 
-    addSetToWorkout: writesHistory(async (workoutId, exerciseId, log?: SetLog) => {
+    addSetToWorkout: writesHistory(async (workoutId, exerciseId, log?: SetLog, additionId?: string) => {
       const isAccountCurrent = captureAccountScope();
       return addSingleSetForWorkout(workoutId, exerciseId, {
         isAccountCurrent,
         access,
         log,
+        additionId,
         errorLog: 'Error adding set to workout:',
       });
     }),

@@ -3,7 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { captureAccountScope } from '@/lib/accountScope';
 import { findAbsorbableWhoopSession } from '@/lib/whoopImport';
-import { planActivityMerge } from '@/lib/mergeActivities';
+import { planActivityMerge, whoopPieceMetrics } from '@/lib/mergeActivities';
 import { finishedRunToActivity, type FinishedRun } from '@/lib/runTracker';
 import { macroInputFromProfile, type NutritionProfile } from '@/lib/nutritionProfile';
 import {
@@ -173,15 +173,17 @@ export async function fetchLastRunDistance(): Promise<number | null> {
   return data ? Number(data.distance_m) : null;
 }
 
-export async function createActivitySession(input: ActivitySessionInput, expectedUserId?: string): Promise<ActivitySession | null> {
+export async function createActivitySession(input: ActivitySessionInput & { id?: string }, expectedUserId?: string): Promise<ActivitySession | null> {
   const userId = await getSessionUserId();
   if (!userId || (expectedUserId && expectedUserId !== userId)) return null;
 
-  const { data, error } = await supabase
-    .from('activity_sessions')
-    .insert(activitySessionInsertRow(userId, input))
-    .select()
-    .single();
+  const sessions = supabase.from('activity_sessions');
+  // A manual form can retry a committed save. Only send the fields it owns
+  // so the insert defaults cannot erase metrics synced in the meantime.
+  const write = input.id && (input.source ?? 'manual') === 'manual'
+    ? sessions.upsert({ ...input, user_id: userId }, { onConflict: 'id' })
+    : sessions.insert(activitySessionInsertRow(userId, input));
+  const { data, error } = await write.select().single();
 
   if (error || !data) {
     if (error) console.error('Error creating activity session:', error);
@@ -248,6 +250,20 @@ export async function mergeActivitySessions(
 
   const plan = planActivityMerge(sessions);
   if (!plan) return null;
+
+  if (plan.overlayWhoop) {
+    // Read both sides before moving anything. A retry after a partial merge
+    // can find all the pieces already linked to the surviving recording.
+    const { data: pieces, error } = await supabase
+      .from('activity_segments')
+      .select('started_at, ended_at, duration_seconds, strain, avg_hr, max_hr, energy_kcal, distance_m')
+      .eq('user_id', userId)
+      .eq('source', 'whoop')
+      .in('session_id', [plan.keepId, ...plan.absorbIds])
+      .order('started_at');
+    if (error) throw error;
+    Object.assign(plan.patch, whoopPieceMetrics(pieces));
+  }
 
   const { error: relinkError } = await supabase
     .from('activity_segments')

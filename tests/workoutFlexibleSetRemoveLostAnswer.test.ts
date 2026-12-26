@@ -34,6 +34,7 @@ const makeWorkout = (sets: WorkoutSet[]): Workout => ({
 
 let rows: WorkoutSet[];
 let loseDeleteAnswer: boolean;
+let rejectDelete: boolean;
 let readError: boolean;
 
 const ids = (url: URL) => (url.searchParams.get('id') ?? '').replace(/^in\.\(|\)$/g, '').split(',').map((id) => id.replace(/"/g, ''));
@@ -42,6 +43,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   resetAppData();
   loseDeleteAnswer = false;
+  rejectDelete = false;
   readError = false;
   rows = [{ ...makeSet(1), completed: true, weight: 100, reps: 8 }, { ...makeSet(2), completed: true, weight: 100, reps: 8 }, makeSet(3)];
   useAppStore.setState({
@@ -57,6 +59,11 @@ beforeEach(() => {
       const { items } = JSON.parse(String(init?.body)) as { items: FlexiblePlanItem[] };
       return Response.json({ id: 'plan-1', workout_id: 'workout-1', day_label: 'Flex', items });
     }
+    if (url.pathname === '/rest/v1/sets' && method === 'POST') {
+      const created = (JSON.parse(String(init?.body)) as WorkoutSet[]).map((row, i) => ({ ...row, id: `new-${rows.length + i}` }));
+      rows.push(...created);
+      return Response.json(created);
+    }
     if (url.pathname !== '/rest/v1/sets' || !['DELETE', 'GET'].includes(method)) throw new Error(`Unexpected request: ${method} ${url.pathname}`);
     const wanted = ids(url);
     if (method === 'GET') {
@@ -64,6 +71,7 @@ beforeEach(() => {
       return Response.json(rows.filter((row) => wanted.includes(row.id)).map((row) => ({ id: row.id, completed: row.completed })));
     }
     const onlyUnlogged = url.searchParams.get('completed') === 'eq.false';
+    if (rejectDelete) return Response.json({ message: 'offline' }, { status: 400 });
     const deleted = rows.filter((row) => wanted.includes(row.id) && (!onlyUnlogged || !row.completed));
     rows = rows.filter((row) => !deleted.includes(row));
     if (loseDeleteAnswer) {
@@ -81,6 +89,34 @@ const shownIds = () => useAppStore.getState().currentWorkout?.sets.map((set) => 
 const lower = () => useAppStore.getState().updateFlexibleExerciseMeta('bench', { target_sets: 2 });
 
 describe('lowering a flexible movement\'s sets', () => {
+  it.each(['failed', 'reply lost'])('shows the new superset row after the partner removal (%s)', async (failure) => {
+    rows.push({ ...makeSet(1), exercise_id: 'row', id: 'row-1' });
+    const bench = { ...plan, superset_group_id: 'pair' };
+    const row = { ...bench, exercise_id: 'row', exercise_name: 'Row', order: 1, target_sets: 1 };
+    useAppStore.setState({
+      currentWorkout: makeWorkout([...rows]),
+      currentWorkoutDayPlan: { id: 'plan-1', workout_id: 'workout-1', day_label: 'Flex', items: [bench, row] },
+    });
+    const pair = (target: number) => useAppStore.getState().updateFlexibleExerciseMeta('row', { target_sets: target });
+    const plus = () => pair(useAppStore.getState().currentWorkout!.sets.filter((set) => set.exercise_id === 'row').length + 1);
+    rejectDelete = failure === 'failed';
+    loseDeleteAnswer = !rejectDelete;
+    await expect(plus()).rejects.toThrow();
+    const added = rows.find((set) => set.exercise_id === 'row' && set.set_number === 2);
+    expect(added).toBeDefined();
+    expect(shownIds()).toContain(added?.id);
+    expect(useAppStore.getState().currentWorkoutDayPlan?.items.map((item) => item.target_sets)).toEqual([2, 2]);
+    if (rejectDelete) {
+      rejectDelete = false;
+      await plus();
+      expect(rows.filter((set) => set.exercise_id === 'row').map((set) => set.set_number)).toEqual([1, 2, 3]);
+    } else {
+      await pair(2);
+      expect(rows.filter((set) => set.exercise_id === 'row').map((set) => set.set_number)).toEqual([1, 2]);
+    }
+    expect(shownIds()).toEqual(rows.map((set) => set.id));
+  });
+
   it('removes an unlogged set from the server and the workout', async () => {
     await lower();
 

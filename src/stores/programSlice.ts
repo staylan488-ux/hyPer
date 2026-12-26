@@ -484,7 +484,7 @@ export function createProgramSlice(
       if (!trimmed) return { ok: false, reason: 'Template label is required.' };
 
       const userId = await getSessionUserId();
-      if (!userId) return { ok: false, reason: 'Not signed in.' };
+      if (!userId || !isAccountCurrent()) return { ok: false, reason: 'Not signed in.' };
 
       const { flexTemplates } = get();
       const sourceTemplate = flexTemplates.find((template) => template.id === templateId);
@@ -504,25 +504,26 @@ export function createProgramSlice(
       }
 
       if (conflictTemplate && allowOverwrite) {
-        const { error: overwriteError } = await supabase
+        // The confirmation compares names without case, the database does not.
+        // Replace the exact quick start the person agreed to overwrite.
+        const { data: replaced, error: overwriteError } = await supabase
           .from('flex_day_templates')
-          .upsert({
-            user_id: userId,
-            label: trimmed,
-            items: sourceTemplate.items,
-          }, {
-            onConflict: 'user_id,label',
-          });
+          .update({ label: trimmed, items: sourceTemplate.items })
+          .eq('id', conflictTemplate.id)
+          .eq('user_id', userId)
+          .select('id')
+          .maybeSingle();
 
-        if (overwriteError) {
-          console.error('Error overwriting flexible template label:', overwriteError);
+        if (overwriteError || !replaced || !isAccountCurrent()) {
+          if (overwriteError) console.error('Error overwriting flexible template label:', overwriteError);
           return { ok: false, reason: 'Could not overwrite existing template.' };
         }
 
         const { error: cleanupError } = await supabase
           .from('flex_day_templates')
           .delete()
-          .eq('id', templateId);
+          .eq('id', templateId)
+          .eq('user_id', userId);
 
         if (cleanupError) {
           console.error('Error removing original template after overwrite:', cleanupError);
