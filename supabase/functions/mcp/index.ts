@@ -216,6 +216,11 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data as FoodRow;
     },
 
+    async saveBarcodeVersions(previous, replacement) {
+      const { error } = await client.from('foods').upsert([previous, replacement], { onConflict: 'id' });
+      if (error) throw error;
+    },
+
     async insertFoods(foods: NewFoodInsert[]): Promise<FoodRow[]> {
       if (foods.length === 0) return [];
       const { data, error } = await client

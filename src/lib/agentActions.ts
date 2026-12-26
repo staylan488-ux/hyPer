@@ -87,6 +87,7 @@ export type AgentUndoPayload =
       new_food_id: string;
       old_food_id: string;
       old_source: string;
+      barcode?: { external_source: string; external_id: string };
       old_calories: number;
       new_calories: number;
     }
@@ -272,6 +273,13 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
       const oldFoodId = typeof raw.old_food_id === 'string' ? raw.old_food_id.trim() : '';
       const oldSource = typeof raw.old_source === 'string' && raw.old_source.trim() ? raw.old_source.trim() : 'saved_meal';
       if (!newFoodId || !oldFoodId) return null;
+      const link = raw.barcode;
+      let barcode;
+      if (link !== undefined) {
+        if (!isRecord(link) || (link.external_source !== 'barcode' && link.external_source !== 'open_food_facts')
+          || typeof link.external_id !== 'string' || !link.external_id) return null;
+        barcode = { external_source: link.external_source, external_id: link.external_id };
+      }
       return {
         kind: 'update_food',
         mode: 'snapshot',
@@ -279,6 +287,7 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
         new_food_id: newFoodId,
         old_food_id: oldFoodId,
         old_source: oldSource,
+        ...(barcode ? { barcode } : {}),
         old_calories: oldCalories,
         new_calories: newCalories,
       };
@@ -390,6 +399,30 @@ export async function listAgentActions(
     .filter((row): row is AgentAction => row !== null);
 
   return { actions, tableMissing: false };
+}
+
+async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, { mode: 'snapshot' }>) {
+  const barcode = edit.barcode;
+  if (!barcode) throw new Error('Missing the barcode for this correction.');
+  const { data, error } = await supabase.from('foods')
+    .select('id,user_id,name,calories,protein,carbs,fat,source,external_source,external_id')
+    .eq('user_id', userId).in('id', [edit.new_food_id, edit.old_food_id]);
+  if (error) throw error;
+  const current = data?.find(row => row.id === edit.new_food_id);
+  const previous = data?.find(row => row.id === edit.old_food_id);
+  const holds = (row: { external_source: string | null; external_id: string | null }) =>
+    row.external_source === barcode.external_source && row.external_id === barcode.external_id;
+  // Retry after the move succeeded but marking the action undone failed.
+  if (previous && holds(previous) && current?.source === 'manual_entry' && !current.external_id) return;
+  if (!current || !holds(current) || current.source !== 'saved_meal' || !previous || previous.external_id || previous.source !== 'manual_entry') {
+    throw new Error('This food changed since. Undo the newer correction first.');
+  }
+  // As on edit, the two versions move together or neither changes.
+  const { error: moveError } = await supabase.from('foods').upsert([
+    { ...current, source: 'manual_entry', external_source: null, external_id: null },
+    { ...previous, source: edit.old_source, ...barcode },
+  ], { onConflict: 'id' });
+  if (moveError) throw moveError;
 }
 
 /**
@@ -505,7 +538,9 @@ export async function undoAgentAction(
       .eq('user_id', userId);
     if (error) throw error;
   } else if (payload.kind === 'update_food') {
-    if (payload.mode === 'snapshot') {
+    if (payload.mode === 'snapshot' && payload.barcode) {
+      await undoBarcodeEdit(userId, payload);
+    } else if (payload.mode === 'snapshot') {
       const { error: retireError } = await supabase
         .from('foods')
         .update({ source: 'manual_entry', external_source: null, external_id: null })
