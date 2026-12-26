@@ -1121,6 +1121,28 @@ describe('Edit entry: a way out and a way to another food', () => {
 });
 
 describe('native food logger transitions', () => {
+  it.each(['', '0'])('keeps an unfinished ingredient amount "%s" editable when brand details arrive', async (input) => {
+    const h = loggerHarness();
+    const lookup = deferred<Food>();
+    h.refill.mockImplementation(async (foods) => {
+      const brand = await lookup.promise;
+      return { foods: foods.map(food => food.id === 'brand' ? brand : food), incomplete: false };
+    });
+    await h.render();
+    await act(async () => { h.captured.context!.composeMeal(brandShake); });
+    await act(async () => { h.captured.inputs['Amount of Brand food, serving'].onChangeText!(input); });
+    expect(h.captured.buttons['Log meal'].disabled).toBe(true);
+    await act(async () => { lookup.resolve({ ...milk, id: 'brand', name: 'Yogurt', calories: 100 }); });
+    expect(h.captured.inputs['Amount of Yogurt, ml'].value).toBe(input);
+    expect(h.captured.buttons['Log meal'].disabled).toBe(true);
+    await act(async () => { h.captured.inputs['Amount of Yogurt, ml'].onChangeText!('120'); });
+    expect(h.captured.buttons['Log meal'].disabled).toBeFalsy();
+    await h.click('Log meal');
+    expect(h.saveMeal).toHaveBeenCalledWith(expect.objectContaining({
+      ingredients: [expect.objectContaining({ servings: 1 }), expect.objectContaining({ servings: 0.5 })],
+    }), 'user-a', expect.anything());
+  });
+
   it('fills in the open review without undoing a newer portion or time', async () => {
     const h = loggerHarness();
     const lookup = deferred<Food>();
@@ -1131,12 +1153,14 @@ describe('native food logger transitions', () => {
     await h.render();
     await act(async () => { h.captured.context!.composeMeal(brandShake); });
     await act(async () => { h.captured.inputs['Amount of Milk, ml'].onChangeText!('120'); });
+    await act(async () => { h.captured.inputs['Amount of Brand food, serving'].onChangeText!('0.25'); });
     await act(async () => { h.captured.review!.update({ time: '19:25' }); });
     await act(async () => { lookup.resolve({ ...milk, id: 'brand', name: 'Yogurt', calories: 100 }); });
     expect(h.captured.review!.draft).toMatchObject({
-      ingredients: [{ servings: 0.5 }, { food: { name: 'Yogurt' } }], time: '19:25',
+      ingredients: [{ servings: 0.5 }, { servings: 0.25, food: { name: 'Yogurt' } }], time: '19:25',
     });
-    expect(h.text()).toContain('160');
+    expect(h.captured.inputs['Amount of Yogurt, ml'].value).toBe('60');
+    expect(h.text()).toContain('85');
   });
 
   it('shows the saved whole-meal totals at the chosen amount when a brand food is missing', async () => {

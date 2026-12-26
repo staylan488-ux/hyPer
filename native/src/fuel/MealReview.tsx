@@ -375,12 +375,13 @@ export function MealReview({ inPlace = false, details = false, draft, update, us
       <Section title="Ingredients" action={frozen ? undefined : { title: 'Add', symbol: 'plus', onPress: onAddIngredients }}>
         <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
           {draft.ingredients.map((item, index) => (
-            <Animated.View key={isDeviceFoodStub(item.food) ? `missing:${item.id}` : item.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
+            <Animated.View key={item.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
               {index > 0 && !inPlace ? <Hairline /> : null}
               <IngredientRow
                 item={item}
                 inPlace={inPlace}
                 rescales={rescales}
+                unfinished={invalidRows.includes(item.id)}
                 disabled={frozen}
                 onChange={(servings) => update({ ingredients: draft.ingredients.map((part) => (part.id === item.id ? { ...part, servings } : part)) })}
                 onInvalid={(invalid) =>
@@ -435,11 +436,12 @@ export function MealReview({ inPlace = false, details = false, draft, update, us
   );
 }
 
-function IngredientRow({ item, inPlace, rescales, disabled, onChange, onInvalid, onRemove }: {
+function IngredientRow({ item, inPlace, rescales, unfinished, disabled, onChange, onInvalid, onRemove }: {
   inPlace: boolean;
   item: MealIngredient;
   /** Goes up when the meal's Amount rescales every ingredient: the field then shows the new amount. */
   rescales: number;
+  unfinished: boolean;
   disabled: boolean;
   onChange: (servings: number) => void;
   onInvalid: (invalid: boolean) => void;
@@ -448,10 +450,13 @@ function IngredientRow({ item, inPlace, rescales, disabled, onChange, onInvalid,
   const c = useBlanc();
   const large = useLargeText();
   const [value, setValue] = useState(String(amount(item.servings * item.food.serving_size)));
-  const [shown, setShown] = useState(rescales);
-  if (shown !== rescales) {
-    setShown(rescales);
-    setValue(String(amount(item.servings * item.food.serving_size)));
+  // Brand details can replace "1 serving" with "240 ml" mid-edit. Convert
+  // committed portions, but leave unfinished text and its validation together.
+  const size = item.food.serving_size;
+  const [shown, setShown] = useState({ rescales, size });
+  if (shown.rescales !== rescales || shown.size !== size) {
+    setShown({ rescales, size });
+    if (!unfinished) setValue(String(amount(item.servings * size)));
   }
   const [blurred, setBlurred] = useState(false);
   const field = useRef<TextField>(null);
