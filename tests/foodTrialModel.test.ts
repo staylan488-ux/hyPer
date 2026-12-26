@@ -342,6 +342,60 @@ describe('Gemini + independent web food pipeline', () => {
       return JSON.parse(data.slice(data.indexOf('\n') + 1)).sources as { sourceIndex: number; url: string }[];
     };
 
+    const bowl = { brand: 'Fixture', product: 'chicken/rice bowl', variant: '' };
+    const bowlItem = { ...item, name: 'Chicken rice bowl', quantity: 1, unit: 'bowl', basisQuantity: 1,
+      evidence: 'estimate', amountQuote: '', labelSupport: { origin: 'none' } };
+    const bowlInput = { ...input, hint: 'A chicken and rice bowl with Fixture mango chutney' };
+    const bowlFetch = (items: unknown[]) => vi.fn()
+      .mockResolvedValueOnce(json(envelope({ products: [bowl, chutney], items: [] })))
+      .mockResolvedValueOnce(json({ results: [] }))
+      .mockResolvedValueOnce(json(envelope(meal(items))));
+
+    it('rejects a sauce-only estimate when the main dish could not be searched', async () => {
+      const fetcher = bowlFetch([{ ...chutneyItem, productIndex: 0 }]);
+      vi.stubGlobal('fetch', fetcher);
+      await expect(analyzeMeal(bowlInput, 'g', 't')).rejects.toThrow('missed part of the meal');
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps the main dish in the estimate without sharing its rejected search name', async () => {
+      const fetcher = bowlFetch([bowlItem, chutneyItem]);
+      vi.stubGlobal('fetch', fetcher);
+      const progress = vi.fn();
+      const result = await analyzeMeal(bowlInput, 'g', 't', progress);
+      expect(result.items.map(i => i.name)).toEqual(['Chicken rice bowl', 'Fixture mango chutney']);
+      expect(result.usage.webResearch?.searchRequests).toBe(1);
+      expect(progress).toHaveBeenCalledWith({ step: 'search', products: ['Fixture mango chutney'] });
+      expect(JSON.parse(fetcher.mock.calls[1][1].body).query).toBe('Fixture mango chutney nutrition facts serving size');
+      expect(JSON.stringify([progress.mock.calls, fetcher.mock.calls])).not.toContain(bowl.product);
+      const final = JSON.parse(fetcher.mock.calls[2][1].body);
+      const data = final.contents[0].parts.at(-1).text;
+      expect(JSON.parse(data.slice(data.indexOf('\n') + 1)).searchedProducts).toEqual([null, chutney]);
+    });
+
+    it('keeps label evidence on the right food after a rejected name in the first position', async () => {
+      const privatePlan = { products: [{ ...bowl, product: 'my diabetes patient meal' }, plan.products[0]] };
+      const final = meal([{ ...item, name: 'Rice bowl' }, { ...item, productIndex: 1 }]);
+      const fetcher = researchFetch(final, privatePlan);
+      vi.stubGlobal('fetch', fetcher);
+      const progress = vi.fn();
+      const result = await analyzeMeal({ ...input, hint: 'Rice bowl and six Fixture samosas' }, 'g', 't', progress);
+      expect(result.items).toMatchObject([
+        { evidence: 'estimate', sourceIndexes: [] },
+        { name: 'Fixture samosas', evidence: 'label', sourceIndexes: [0] },
+      ]);
+      expect(JSON.stringify([progress.mock.calls, fetcher.mock.calls])).not.toContain('my diabetes patient meal');
+    });
+
+    it('still requires both planned foods when neither can be searched', async () => {
+      const products = [bowl, { ...chutney, product: 'chutney / sauce' }];
+      const fetcher = vi.fn().mockResolvedValueOnce(json(envelope({ products, items: [] })))
+        .mockResolvedValueOnce(json(envelope(meal([bowlItem, { ...chutneyItem, productIndex: 0 }]))));
+      vi.stubGlobal('fetch', fetcher);
+      await expect(analyzeMeal(bowlInput, 'g', 't')).rejects.toThrow('missed part of the meal');
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
     it('pays once for the same public search and keeps both items in the meal', async () => {
       const products = [plan.products[0], { ...plan.products[0], product: ' samosas ' }];
       const fetcher = researchFetch(meal([item, { ...item, productIndex: 1, quantity: 3 }]), { ...plan, products });
