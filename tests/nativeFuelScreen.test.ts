@@ -7,7 +7,7 @@ import { deferred } from './helpers/deferred';
 
 import * as fuelSummary from '@/lib/fuelSummary';
 import * as composition from '@/lib/mealComposition';
-import * as calendar from '@/lib/nutritionCalendar';
+import * as calendar from '@/lib/dates';
 import { captureAccountScope } from '@/lib/accountScope';
 import * as groupsRules from '@/lib/nutritionGroups';
 import * as ledger from '@/lib/nutritionLedger';
@@ -184,7 +184,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     '@/lib/nutritionLogUtils': logUtils,
     '@/lib/fuelSummary': fuelSummary,
     '@/lib/mealComposition': composition,
-    '@/lib/nutritionCalendar': calendar,
+    '@/lib/dates': calendar,
     '@/lib/nutritionDay': { canReorderNutritionGroup: () => false, offersMoveToPreviousDay: () => false },
     '@/lib/nutritionGroups': groupsRules,
     '@/lib/nutritionLedger': ledger,
@@ -1163,7 +1163,7 @@ describe('FuelScreen lifted saved-meals lookup & SignIn selector scoping', () =>
       '@/lib/nutritionLogUtils': logUtils,
       '@/lib/fuelSummary': fuelSummary,
       '@/lib/mealComposition': composition,
-      '@/lib/nutritionCalendar': calendar,
+      '@/lib/dates': calendar,
       '@/lib/nutritionDay': { canReorderNutritionGroup: () => false, offersMoveToPreviousDay: () => false },
       '@/lib/nutritionGroups': groupsRules,
       '@/lib/nutritionLedger': ledger,

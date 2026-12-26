@@ -30,14 +30,14 @@ const log = (date: string, calories: number, protein = 0): Log => ({ date, servi
 const root = testPage();
 const seen: { current: WeeklyNutritionData | null } = { current: null };
 
-function Probe({ lastDay }: { lastDay?: string }) {
+function Probe({ lastDay }: { lastDay: string }) {
   const data = useWeeklyNutrition(lastDay);
   useEffect(() => {
     seen.current = data;
   });
   return null;
 }
-async function read(lastDay?: string) {
+async function read(lastDay: string) {
   await act(async () => { root.render(createElement(Probe, { lastDay })); });
   await act(async () => { for (let tick = 0; tick < 5; tick += 1) await Promise.resolve(); });
   return seen.current!;
@@ -134,7 +134,7 @@ describe('useWeeklyNutrition', () => {
       await read('2026-11-04');
       reopen();
       const land = await open('2026-11-04');
-      expect(seen.current).toMatchObject({ loading: false, refreshing: false, error: null, firstKey: '2026-10-29', lastKey: '2026-11-04' });
+      expect(seen.current).toMatchObject({ loading: false, error: null, firstKey: '2026-10-29', lastKey: '2026-11-04' });
       expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
       await land([log('2026-11-04', 2300, 150)]);
       expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2300, protein: 150 });
@@ -191,11 +191,11 @@ describe('useWeeklyNutrition', () => {
     });
   });
 
-  it('still ends today when no day is given', async () => {
+  it('includes the requested last day when the week crosses a month boundary', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 5, 12));
     logs = [log('2026-11-05', 700)];
-    const week = await read();
+    const week = await read('2026-11-05');
     expect(fetchNutritionLogsWithFoods.mock.calls[0][1]).toEqual({ from: '2026-10-30', to: '2026-11-05' });
     expect(week.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-05', calories: 700, protein: 0 });
   });
@@ -210,7 +210,6 @@ describe('useWeeklyNutrition', () => {
     logs = [log('2026-11-04', 2000, 140)];
     const initial = await read('2026-11-04');
     expect(initial.loading).toBe(false);
-    expect(initial.refreshing).toBe(false);
     expect(initial.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
 
     let finishRefresh!: (result: { data: Log[]; error: null }) => void;
@@ -224,9 +223,8 @@ describe('useWeeklyNutrition', () => {
       await Promise.resolve();
     });
 
-    // Stale-while-revalidate: previous data stays visible, loading stays false, refreshing is true.
+    // Stale-while-revalidate: previous data stays visible, loading stays false.
     expect(seen.current!.loading).toBe(false);
-    expect(seen.current!.refreshing).toBe(true);
     expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
 
     await act(async () => {
@@ -235,7 +233,6 @@ describe('useWeeklyNutrition', () => {
     });
 
     expect(seen.current!.loading).toBe(false);
-    expect(seen.current!.refreshing).toBe(false);
     expect(seen.current!.error).toBeNull();
     expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2450, protein: 165 });
   });
@@ -251,7 +248,6 @@ describe('useWeeklyNutrition', () => {
     });
 
     expect(seen.current!.loading).toBe(false);
-    expect(seen.current!.refreshing).toBe(false);
     expect(seen.current!.error).toContain('Couldn’t load nutrition totals');
     expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
   });

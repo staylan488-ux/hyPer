@@ -6,7 +6,6 @@ import {
   convertWeighInDraft,
   lastWeighInLabel,
   parseWeighIn,
-  weeklyRateLabel,
 } from '@/lib/bodyWeightSummary';
 import { foodTrialUsageLine, usageResetLabel } from '@/lib/foodTrialUsage';
 import { healthSyncMessage } from '@/lib/healthWeights';
@@ -19,7 +18,7 @@ import {
   stepWizardRate,
   switchWizardUnits,
   wizardBodyFatPct,
-  wizardBodyReady,
+  wizardBodyIssue,
   learnedBurnLooksLow,
   wizardBreakdown,
   wizardBurns,
@@ -173,20 +172,6 @@ describe('target rules on You', () => {
 });
 
 describe('body weight words', () => {
-  it('labels the weekly rate with a sign, or nothing without one', () => {
-    expect(weeklyRateLabel(-0.2, 'lb')).toBe('−0.44 lb/wk');
-    expect(weeklyRateLabel(0.1, 'kg')).toBe('+0.10 kg/wk');
-    expect(weeklyRateLabel(null, 'lb')).toBeNull();
-  });
-
-  it('gives a flat rate no sign', () => {
-    expect(weeklyRateLabel(0, 'lb')).toBe('0.00 lb/wk');
-    expect(weeklyRateLabel(-0.001, 'lb')).toBe('0.00 lb/wk');
-    expect(weeklyRateLabel(0.002, 'kg')).toBe('0.00 kg/wk');
-    expect(weeklyRateLabel(-0.004, 'kg')).toBe('0.00 kg/wk');
-    expect(weeklyRateLabel(-0.005, 'kg')).toBe('−0.01 kg/wk');
-  });
-
   it('says when the last weigh-in was, or why there is none', () => {
     const now = new Date();
     now.setHours(8, 0, 0, 0);
@@ -278,17 +263,17 @@ describe('target calculator draft', () => {
   it('never uses the start of an invalid weight or body fat entry as a measurement', () => {
     const draft = initialWizardDraft(profile, 78.4, now);
     for (const weight of ['', '17..4', '7,8.4', '12', '930']) {
-      expect(wizardBodyReady({ ...draft, weight })).toBe(false);
-      expect(wizardBodyReady(switchWizardUnits({ ...draft, weight }, 'metric'))).toBe(false);
+      expect(wizardBodyIssue({ ...draft, weight })).not.toBeNull();
+      expect(wizardBodyIssue(switchWizardUnits({ ...draft, weight }, 'metric'))).not.toBeNull();
     }
-    expect(wizardBodyReady({ ...draft, bodyFat: '1..5' })).toBe(false);
-    expect(wizardBodyReady({ ...draft, heightInches: '14' })).toBe(false);
-    expect(wizardBodyReady({ ...draft, heightInches: '' })).toBe(true);
+    expect(wizardBodyIssue({ ...draft, bodyFat: '1..5' })).not.toBeNull();
+    expect(wizardBodyIssue({ ...draft, heightInches: '14' })).not.toBeNull();
+    expect(wizardBodyIssue({ ...draft, heightInches: '' })).toBeNull();
   });
 
   it('reads weight and body fat typed with a decimal comma', () => {
     const draft = { ...initialWizardDraft(profile, 78.4, now), unitSystem: 'metric' as const, weight: '80,5', bodyFat: '14,5' };
-    expect(wizardBodyReady(draft)).toBe(true);
+    expect(wizardBodyIssue(draft)).toBeNull();
     expect(wizardBodyFatPct(draft)).toBe(14.5);
     expect(wizardOutcome(draft, profile, now)).toMatchObject({ weightKg: 80.5, profile: { body_fat_pct: 14.5 } });
     expect(switchWizardUnits(draft, 'imperial').weight).toBe('177.5');
@@ -321,7 +306,7 @@ describe('target calculator draft', () => {
     for (const fields of [{ heightInches: '13' }, { heightFeet: '', heightInches: '' }, { heightFeet: '0', heightInches: '4' }]) {
       const incomplete = switchWizardUnits({ ...imperial, ...fields }, 'metric');
       expect(incomplete.heightCm).toBe('');
-      expect(wizardBodyReady(incomplete)).toBe(false);
+      expect(wizardBodyIssue(incomplete)).not.toBeNull();
       expect(switchWizardUnits(incomplete, 'imperial')).toMatchObject(fields);
     }
     // Blank inches beside typed feet are 0, as Save reads them.
@@ -362,14 +347,14 @@ describe('target calculator draft', () => {
     const draft = { ...initialWizardDraft(profile, 78.4, now), age: '9', bodyFat: '80' };
     expect(wizardBodyFatPct(draft)).toBe(60);
     expect(wizardBodyFatPct({ ...draft, bodyFat: ' ' })).toBeNull();
-    expect(wizardBodyReady(draft)).toBe(false);
+    expect(wizardBodyIssue(draft)).not.toBeNull();
     // hyPer is for adults: 17 isn't enough, 18 is.
-    expect(wizardBodyReady({ ...draft, age: '17', bodyFat: '' })).toBe(false);
-    expect(wizardBodyReady({ ...draft, age: '18', bodyFat: '' })).toBe(true);
-    expect(wizardBodyReady({ ...draft, age: '18', bodyFat: '80' })).toBe(false);
+    expect(wizardBodyIssue({ ...draft, age: '17', bodyFat: '' })).toBe('hyPer is for people 18 and over.');
+    expect(wizardBodyIssue({ ...draft, age: '18', bodyFat: '' })).toBeNull();
+    expect(wizardBodyIssue({ ...draft, age: '18', bodyFat: '80' })).not.toBeNull();
     const outcome = wizardOutcome({ ...draft, age: '34' }, profile, now);
     expect(outcome.profile).toMatchObject({ birth_year: 1992, height_cm: profile.height_cm, adaptive_enabled: true, phase_started_on: '2026-09-01' });
-    expect(outcome.targets.calories).toBe(outcome.computed.calories);
+    expect(outcome.targets.calories).toBe(wizardResult({ ...draft, age: '34' }, profile).calories);
   });
 });
 
@@ -451,9 +436,9 @@ describe('short status lines', () => {
   });
 
   it('words an Apple Health sync', () => {
-    expect(healthSyncMessage({ imported: 1, latest: null })).toBe('Imported 1 Apple Health weight entry.');
-    expect(healthSyncMessage({ imported: 3, latest: null })).toBe('Imported 3 Apple Health weight entries.');
-    expect(healthSyncMessage({ imported: 0, latest: null })).toBe('Apple Health weight is up to date.');
+    expect(healthSyncMessage({ imported: 1 })).toBe('Imported 1 Apple Health weight entry.');
+    expect(healthSyncMessage({ imported: 3 })).toBe('Imported 3 Apple Health weight entries.');
+    expect(healthSyncMessage({ imported: 0 })).toBe('Apple Health weight is up to date.');
   });
 });
 

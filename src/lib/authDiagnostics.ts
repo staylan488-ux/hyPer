@@ -3,7 +3,6 @@
 // memory (never written to SQLite localStorage or sent anywhere).
 // Entries carry event names, outcomes and durations only — never tokens,
 // emails, user ids or server messages.
-import { isLocalDev, isTestRuntime } from '@/lib/env';
 
 export const AUTH_DIAGNOSTICS_LIMIT = 50;
 
@@ -37,7 +36,6 @@ export function recordAuthDiagnostic(
     const entry: AuthDiagnostic = { at: new Date().toISOString(), event, ...fields };
     entries.push(entry);
     if (entries.length > AUTH_DIAGNOSTICS_LIMIT) entries.splice(0, entries.length - AUTH_DIAGNOSTICS_LIMIT);
-    if (isLocalDev() && !isTestRuntime()) console.info('[auth]', event, fields);
   } catch {
     // Diagnostics must never affect the app.
   }

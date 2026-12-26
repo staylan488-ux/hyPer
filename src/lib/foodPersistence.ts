@@ -1,13 +1,12 @@
 import { supabase } from '@/lib/supabase';
 import { deviceFoodKey, deviceFoodStub, isDeviceFoodStub, keepDeviceFood } from '@/lib/deviceFoods';
 import { getSessionUserId } from '@/lib/sessionUser';
-import { shouldDropColumn } from '@/lib/foodLoggerUtils';
 import type { Food } from '@/types';
 
 export type OneServingFoodValues = { name: string; calories: number; protein: number; carbs: number; fat: number };
 
 /** What a row taking another's place keeps from it: its serving and its barcode. */
-export type KeptFoodFields = {
+type KeptFoodFields = {
   serving_size: number;
   serving_unit: string;
   external_source?: string;
@@ -25,36 +24,22 @@ export async function insertOneServingFood(
   source: 'saved_meal' | 'manual_entry',
   kept?: KeptFoodFields,
 ): Promise<{ id: string | null; error: unknown }> {
-  const payload = {
-    user_id: userId,
-    name: values.name,
-    calories: values.calories,
-    protein: values.protein,
-    carbs: values.carbs,
-    fat: values.fat,
-    source,
-    ...(kept?.external_source && kept.external_id ? { external_source: kept.external_source, external_id: kept.external_id } : {}),
-  };
-
-  let { data, error } = await supabase
+  const { data, error } = await supabase
     .from('foods')
     .insert({
-      ...payload,
+      user_id: userId,
+      name: values.name,
+      calories: values.calories,
+      protein: values.protein,
+      carbs: values.carbs,
+      fat: values.fat,
+      source,
+      ...(kept?.external_source && kept.external_id ? { external_source: kept.external_source, external_id: kept.external_id } : {}),
       serving_size: kept?.serving_size ?? 1,
       serving_unit: kept?.serving_unit ?? 'serving',
     })
     .select('id')
     .single();
-
-  // older databases had no serving columns; schema.sql has them now, so this
-  // stays until production is confirmed to match
-  if (error && shouldDropColumn(error, 'serving_size')) {
-    ({ data, error } = await supabase
-      .from('foods')
-      .insert(payload)
-      .select('id')
-      .single());
-  }
 
   if (error || !data) return { id: null, error };
   return { id: data.id as string, error: null };
@@ -284,34 +269,22 @@ export async function ensureFoodRow(food: Food): Promise<string | null> {
       return null;
     }
 
-    const customPayload = {
-      user_id: userId,
-      name: food.name,
-      calories: food.calories,
-      protein: food.protein,
-      carbs: food.carbs,
-      fat: food.fat,
-      source: food.source,
-      ...(food.description ? { description: food.description } : {}),
-    };
-
-    let { data: newCustomFood, error: customInsertError } = await supabase
+    const { data: newCustomFood, error: customInsertError } = await supabase
       .from('foods')
       .insert({
-        ...customPayload,
+        user_id: userId,
+        name: food.name,
+        calories: food.calories,
+        protein: food.protein,
+        carbs: food.carbs,
+        fat: food.fat,
+        source: food.source,
+        ...(food.description ? { description: food.description } : {}),
         serving_size: food.serving_size || 1,
         serving_unit: food.serving_unit || 'serving',
       })
       .select('id')
       .single();
-
-    if (customInsertError && shouldDropColumn(customInsertError, 'serving_size')) {
-      ({ data: newCustomFood, error: customInsertError } = await supabase
-        .from('foods')
-        .insert(customPayload)
-        .select('id')
-        .single());
-    }
 
     if (customInsertError || !newCustomFood) {
       console.error('Error creating custom food:', customInsertError);

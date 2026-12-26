@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import type { TargetDraft } from '@/lib/settingsUx';
+import { carbShare, type TargetDraft } from '@/lib/settingsUx';
 import {
-  againstBurn, heightOf, labelPlaces, LABEL, layerAt, layerTops, macroMeaning, makesRoom, orbRadius, pulledTo, shareBelow, sharesOf, splitOf,
+  againstBurn, heightOf, labelPlaces, LABEL, layerAt, layerTops, macroMeaning, makesRoom, orbRadius, pulledTo, shareBelow, sharesOf,
   stepTarget, targetReason, undoneWords, unevenKcal, withCalories, withMacro, type Macro,
 } from '../native/src/lib/targetGlass';
 
@@ -53,7 +53,7 @@ describe('the layers', () => {
 });
 
 describe('changing one', () => {
-  const share = splitOf(sample);
+  const share = carbShare(sample);
 
   it('has carbs and fat make room for protein in the split they had, and says it is set by hand', () => {
     const more = stepTarget(sample, 'protein', 1, share)!;
@@ -86,10 +86,10 @@ describe('changing one', () => {
 
   it('steps onto round numbers', () => {
     const odd = draft(2610, 142, 353, 70);
-    expect(stepTarget(odd, 'protein', 1, splitOf(odd))!.protein).toBe(145);
-    expect(stepTarget(odd, 'protein', -1, splitOf(odd))!.protein).toBe(140);
-    expect(stepTarget(odd, 'calories', 1, splitOf(odd))!.calories).toBe(2650);
-    expect(stepTarget(odd, 'calories', -1, splitOf(odd))!.calories).toBe(2600);
+    expect(stepTarget(odd, 'protein', 1, carbShare(odd))!.protein).toBe(145);
+    expect(stepTarget(odd, 'protein', -1, carbShare(odd))!.protein).toBe(140);
+    expect(stepTarget(odd, 'calories', 1, carbShare(odd))!.calories).toBe(2650);
+    expect(stepTarget(odd, 'calories', -1, carbShare(odd))!.calories).toBe(2600);
   });
 
   it('stops where the day has no more room, or there is none left of it', () => {
@@ -108,7 +108,7 @@ describe('changing one', () => {
   });
 
   it('makes numbers that did not add up do so', () => {
-    const uneven = draft(2600, 120, 200, 60), next = stepTarget(uneven, 'protein', 1, splitOf(uneven))!;
+    const uneven = draft(2600, 120, 200, 60), next = stepTarget(uneven, 'protein', 1, carbShare(uneven))!;
     expect(next.protein).toBe(125);
     addsUp(next);
   });

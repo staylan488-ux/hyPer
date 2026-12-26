@@ -5,7 +5,7 @@ import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 
-import * as calendar from '@/lib/nutritionCalendar';
+import * as calendar from '@/lib/dates';
 import * as macros from '@/lib/nutritionMacros';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
@@ -41,7 +41,7 @@ async function openMonthSheet(reads: Array<Promise<Read>>, selected = '2026-11-0
     'expo-symbols': { SymbolView: () => null },
     'react-native': { Pressable: Press, ScrollView: Box, View: Box },
     'react-native-gesture-handler': { Gesture: { Pan: () => pan }, GestureDetector: Box },
-    '@/lib/nutritionCalendar': calendar,
+    '@/lib/dates': calendar,
     '~/lib/accessibility': silentAccessibility,
     '~/lib/haptics': { haptics },
     '~/theme/blanc': { useBlanc: () => ({}) },

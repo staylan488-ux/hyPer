@@ -34,28 +34,14 @@ import {
 import { getFoodAnalysisMode, requestHostedTargetSuggestion } from '@/lib/foodTrial';
 import { patientPost } from '@/lib/patientFetch';
 import { createRequestIdempotencyKey } from '@/lib/requestIdempotency';
-import { getPhotoWorkerSettings, type PhotoWorkerSettings } from '@/lib/photoAnalysis';
+import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
 import type { NutritionProfile } from '@/lib/nutritionProfile';
 import { MIN_AGE } from '@/lib/nutritionWizard';
 import type { WeightTrend } from '@/lib/weightTrend';
 import type { MacroTarget } from '@/types';
+import type { CoachContextInput as CoachContext } from '../../supabase/functions/analyze-food-trial/coach';
 
 export type TargetNumbers = Pick<MacroTarget, 'calories' | 'protein' | 'carbs' | 'fat'>;
-
-export interface CoachContext {
-  sex: string;
-  age: number;
-  height_cm: number;
-  weight_kg: number | null;
-  activity: string;
-  current_goal: string;
-  /** The adaptive engine's learned daily burn - the most valuable field here. */
-  measured_expenditure_kcal: number | null;
-  expenditure_confidence: string | null;
-  /** Actual recent rate of change from the user's weigh-ins; negative = losing. */
-  weight_trend_kg_per_week: number | null;
-  current_targets: { calories: number; protein: number; carbs: number; fat: number } | null;
-}
 
 export function buildCoachContext(
   profile: NutritionProfile,
@@ -122,12 +108,6 @@ export interface CoachRecommendation {
   fat: number;
   rationale: string;
   cautions: string;
-  confidence: number;
-  provider: string;
-  /** True when the model's calories disagreed with its macros and were corrected. */
-  reconciled: boolean;
-  /** The figures brought inside the person's ranges: 'calories', 'protein', 'fat'. Empty when none moved. */
-  held?: string[];
 }
 
 /** Hard rails. The model is prompted to stay inside these; this enforces it. */
@@ -212,7 +192,7 @@ function holdToRails(numbers: TargetNumbers, rails: CoachRails): { numbers: Targ
   return { numbers: { calories: protein * 4 + carbs * 4 + fat * 9, protein, carbs, fat }, held };
 }
 
-export function normalizeCoachResult(raw: unknown, provider = 'unknown', rails: CoachRails | null = null): CoachRecommendation {
+export function normalizeCoachResult(raw: unknown, rails: CoachRails | null = null): CoachRecommendation {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : Number.NaN);
 
@@ -233,16 +213,14 @@ export function normalizeCoachResult(raw: unknown, provider = 'unknown', rails: 
   // floor), while a stray calorie figure is just a summing mistake.
   const kcalFromMacros = protein * 4 + carbs * 4 + fat * 9;
   const drift = Math.abs(calories - kcalFromMacros) / kcalFromMacros;
-  const reconciled = drift > 0.02;
-  calories = clamp(reconciled ? kcalFromMacros : calories, BOUNDS.calories);
+  calories = clamp(drift > 0.02 ? kcalFromMacros : calories, BOUNDS.calories);
 
   // The person's own ranges, when their size is known. The model's reasoning
   // was written for its own figures, so a moved number is said plainly.
   let cautions = String(record.cautions ?? '').trim().slice(0, 600);
-  let held: string[] = [];
   if (rails) {
     const kept = holdToRails({ calories, protein, carbs, fat }, rails);
-    held = kept.held;
+    const { held } = kept;
     ({ calories, protein, carbs, fat } = kept.numbers);
     if (held.length > 0) {
       const names = listWords(held);
@@ -258,24 +236,16 @@ export function normalizeCoachResult(raw: unknown, provider = 'unknown', rails: 
     fat,
     rationale: String(record.rationale ?? '').trim().slice(0, 1200),
     cautions,
-    confidence: Math.max(0, Math.min(1, number(record.confidence) || 0)),
-    provider,
-    reconciled,
-    held,
   };
 }
 
-export async function requestCoachRecommendation(input: {
+async function requestCoachRecommendation(input: {
   goals: string;
   context: CoachContext;
   accessToken: string;
-  settings?: PhotoWorkerSettings;
 }): Promise<CoachRecommendation> {
-  const goals = input.goals.trim();
-  if (goals.length < 5) throw new Error('Describe your goals in a bit more detail.');
-  if (goals.length > 2000) throw new Error('Keep your goals under 2,000 characters.');
-
-  const settings = input.settings || getPhotoWorkerSettings();
+  const { goals } = input;
+  const settings = getPhotoWorkerSettings();
   if (!settings.url) throw new Error('Set the analysis worker URL in Settings first.');
 
   const requestBody = JSON.stringify({
@@ -305,7 +275,7 @@ export async function requestCoachRecommendation(input: {
   if (!response.ok) {
     throw new Error(String(payload?.error ?? `The coach returned ${response.status}.`));
   }
-  return normalizeCoachResult(payload, String(payload?.provider ?? 'unknown'), coachRails(input.context));
+  return normalizeCoachResult(payload, coachRails(input.context));
 }
 
 /**
@@ -322,10 +292,10 @@ export async function requestTargetSuggestion(input: {
   context: CoachContext;
   accessToken: string;
 }): Promise<CoachRecommendation> {
-  if (coachSource() === 'worker') return requestCoachRecommendation(input);
   const goals = input.goals.trim();
   if (goals.length < 5) throw new Error('Describe your goals in a bit more detail.');
   if (goals.length > 2000) throw new Error('Keep your goals under 2,000 characters.');
+  if (coachSource() === 'worker') return requestCoachRecommendation({ ...input, goals });
   const raw = await requestHostedTargetSuggestion(goals, input.context, input.accessToken);
-  return normalizeCoachResult(raw, 'gemini', coachRails(input.context));
+  return normalizeCoachResult(raw, coachRails(input.context));
 }

@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { Alert, Keyboard, ScrollView, View } from 'react-native';
 
 import { readManualFood, type ManualFoodFields } from '@/lib/foodLoggerUtils';
-import { foodBasisLabel } from '@/lib/foodUnits';
+import { foodBasisLabel, formatMacroInput } from '@/lib/foodUnits';
 import { replaceSavedMeal } from '@/lib/savedMeals';
 import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
@@ -27,8 +27,6 @@ const MACROS: { key: Exclude<keyof Draft, 'name'>; label: string; unit: string }
   { key: 'fat', label: 'Fat', unit: 'g' },
 ];
 
-const oneDecimal = (value: unknown) => String(Math.round((Number(value) || 0) * 10) / 10);
-
 /**
  * Edits a saved meal's name and numbers for future logs. The changed meal is
  * saved as a new one and the old one retired, so past logs keep what they
@@ -41,10 +39,10 @@ export default function SavedMealSheet() {
   const [meal] = useState(() => useYouMealsStore.getState().meals?.find((entry) => entry.id === id) ?? null);
   const [initial] = useState<Draft>(() => ({
     name: meal?.name ?? '',
-    calories: oneDecimal(meal?.calories),
-    protein: oneDecimal(meal?.protein),
-    carbs: oneDecimal(meal?.carbs),
-    fat: oneDecimal(meal?.fat),
+    calories: formatMacroInput(meal?.calories ?? 0),
+    protein: formatMacroInput(meal?.protein ?? 0),
+    carbs: formatMacroInput(meal?.carbs ?? 0),
+    fat: formatMacroInput(meal?.fat ?? 0),
   }));
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);

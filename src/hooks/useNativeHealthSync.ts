@@ -5,7 +5,7 @@ import {
   isHealthWeightSyncEnabled,
   syncNativeBodyWeights,
 } from '@/lib/healthWeights';
-import { NativeHealth, hasNativeHealth } from '@/lib/nativeBridge';
+import { NativeHealth } from '@/lib/nativeBridge';
 
 /**
  * Keeps Apple Health weights flowing in once the person turned sync on: on
@@ -21,7 +21,7 @@ export function useNativeHealthSync(userId: string | undefined, onImported?: () 
   });
 
   useEffect(() => {
-    if (!userId || !hasNativeHealth() || !isHealthWeightSyncEnabled()) return;
+    if (!userId || !isHealthWeightSyncEnabled()) return;
     const controller = new AbortController();
     let listener: { remove: () => Promise<void> } | null = null;
     let syncing = false;

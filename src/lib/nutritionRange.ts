@@ -63,17 +63,12 @@ export function fromFirstLogged(days: DailyNutrition[]): DailyNutrition[] {
   return first === -1 ? [] : days.slice(first);
 }
 
-/** A week's bar: the Monday it starts on, each macro's average over its days with that macro logged, and its logged days. */
-export interface WeekAverage extends DailyNutrition {
-  logged: number;
-}
-
 /**
  * Days (oldest first) as Monday-to-Sunday weeks, oldest first, each the
  * average of its logged days: a day with nothing logged never counts as 0.
  * A week with nothing logged is 0 for both, which the chart marks as no entry.
  */
-export function weeklyAverages(days: DailyNutrition[]): WeekAverage[] {
+export function weeklyAverages(days: DailyNutrition[]): DailyNutrition[] {
   const weeks = new Map<string, DailyNutrition[]>();
   for (const day of days) {
     const monday = key(startOfWeek(parseISO(day.date), WEEK));
@@ -85,7 +80,7 @@ export function weeklyAverages(days: DailyNutrition[]): WeekAverage[] {
   };
   return [...weeks.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, list]) => ({ date, calories: average(list, 'calories'), protein: average(list, 'protein'), logged: list.filter(isLogged).length }));
+    .map(([date, list]) => ({ date, calories: average(list, 'calories'), protein: average(list, 'protein') }));
 }
 
 /**

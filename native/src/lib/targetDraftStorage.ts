@@ -20,14 +20,6 @@ export interface StoredTargetDraft {
 
 export const targetDraftKey = (userId: string) => `${PREFIX}:${userId}`;
 
-function storage(): Storage | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function isTargets(value: unknown): value is TargetDraft {
   if (!value || typeof value !== 'object') return false;
   const targets = value as Partial<TargetDraft>;
@@ -36,8 +28,9 @@ function isTargets(value: unknown): value is TargetDraft {
 }
 
 export function readTargetDraft(userId: string): StoredTargetDraft | null {
-  const store = storage(), key = targetDraftKey(userId);
   try {
+    const store = globalThis.localStorage;
+    const key = targetDraftKey(userId);
     const raw = store?.getItem(key);
     if (!store || !raw) return null;
     const { version, draft, base, sent, savedAt } = JSON.parse(raw) as Partial<StoredTargetDraft>;
@@ -53,7 +46,7 @@ export function readTargetDraft(userId: string): StoredTargetDraft | null {
 
 export function writeTargetDraft(userId: string, value: Omit<StoredTargetDraft, 'version'>): void {
   try {
-    storage()?.setItem(targetDraftKey(userId), JSON.stringify({ version: VERSION, ...value } satisfies StoredTargetDraft));
+    globalThis.localStorage?.setItem(targetDraftKey(userId), JSON.stringify({ version: VERSION, ...value } satisfies StoredTargetDraft));
   } catch {
     // Storage full or unavailable: the change is still kept while the app is open.
   }
@@ -61,7 +54,7 @@ export function writeTargetDraft(userId: string, value: Omit<StoredTargetDraft, 
 
 export function clearTargetDraft(userId: string): void {
   try {
-    storage()?.removeItem(targetDraftKey(userId));
+    globalThis.localStorage?.removeItem(targetDraftKey(userId));
   } catch {
     // nothing to clear
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { advanceTrail, sentenceCase, startTrail, trailAnnouncement, type AnalysisTrail } from '@/lib/analysisProgress';
+import { advanceTrail, startTrail, trailAnnouncement, type AnalysisTrail } from '@/lib/analysisProgress';
 import type { AnalysisProgress } from '@/lib/foodTrial';
 import { createSseReader, parseProgress, productLabel, siteLabel, sseEvent } from '../supabase/functions/analyze-food-trial/progress';
 
@@ -38,31 +38,14 @@ describe('analysis trail', () => {
     expect(now(run(words, [{ step: 'compare', pages: 1 }])).at(-1)).toBe('Checking the page found');
   });
 
-  it('puts Gemini’s latest heading under the running step, in sentence case', () => {
-    const trail = run(words, [{ step: 'look' }, { step: 'thought', text: 'Identifying The Samosas' }, { step: 'thought', text: "Checking Trader Joe's Serving Size" }]);
-    expect(trail.lines).toHaveLength(1);
-    expect(trail.lines[0].detail).toBe("Checking Trader Joe's serving size");
-    // a web step keeps its own detail; the next model step starts clean
-    const searching = run(words, [{ step: 'search', products: ['Fixture samosas'] }, { step: 'thought', text: 'Late Heading' }]);
-    expect(searching.lines.at(-1)?.detail).toBe('Fixture samosas');
-    expect(run(words, [{ step: 'thought', text: 'Old' }, { step: 'estimate' }]).lines.at(-1)?.detail).toBeNull();
-  });
-
   it('never repeats a step', () => {
     const once = run(words, [{ step: 'search', products: ['A'] }, { step: 'estimate' }]);
     expect(advanceTrail(once, { step: 'search', products: ['A'] }, words)).toBe(once);
   });
 
-  it('keeps names, acronyms and I while lowering title case', () => {
-    expect(sentenceCase('Estimating The Portion Size')).toBe('Estimating the portion size');
-    expect(sentenceCase('Matching USDA Records For Kirkland Bars', 'kirkland protein bar · Kirkland Signature Protein Bar')).toBe('Matching USDA records for Kirkland bars');
-    expect(sentenceCase("Checking What I'm Missing")).toBe("Checking what I'm missing");
-    expect(sentenceCase('reading the iPhone Photo')).toBe('Reading the iPhone photo');
-  });
-
   it('announces each step once, with the products searched for', () => {
     expect(trailAnnouncement(run(words, [{ step: 'search', products: ['Fixture samosas'] }]))).toBe('Searching the web: Fixture samosas');
-    expect(trailAnnouncement(run(words, [{ step: 'estimate' }, { step: 'thought', text: 'Adding Up' }]))).toBe('Working out portions and macros');
+    expect(trailAnnouncement(run(words, [{ step: 'estimate' }]))).toBe('Working out portions and macros');
   });
 });
 
@@ -77,7 +60,7 @@ describe('analysis steps on the wire', () => {
     expect(parseProgress({ type: 'progress', step: 'search', products: ['A', 'B'] })).toEqual({ step: 'search', products: ['A', 'B'] });
     expect(parseProgress({ step: 'compare', pages: 4 })).toEqual({ step: 'compare', pages: 4 });
     for (const bad of [null, [], { step: 'search', products: [] }, { step: 'search', products: ['a', 'b', 'c'] }, { step: 'compare', pages: -1 },
-      { step: 'compare', pages: 1.5 }, { step: 'read', sites: [7] }, { step: 'thought', text: 'x'.repeat(81) }, { step: 'unknown' }]) {
+      { step: 'compare', pages: 1.5 }, { step: 'read', sites: [7] }, { step: 'thought', text: 'Unused heading' }, { step: 'unknown' }]) {
       expect(parseProgress(bad)).toBeNull();
     }
   });

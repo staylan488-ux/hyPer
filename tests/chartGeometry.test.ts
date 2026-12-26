@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { indexAtX, linearScale, monotonePath, paddedDomain, xAtIndex } from '../src/lib/chartGeometry';
+import { indexAtX, linearScale, monotonePath, xAtIndex } from '../src/lib/chartGeometry';
 
 describe('chart geometry', () => {
   it('scales linearly and survives a degenerate domain', () => {
@@ -10,43 +10,27 @@ describe('chart geometry', () => {
     expect(linearScale([3, 3], [0, 40])(3)).toBe(20);
   });
 
-  it('pads a domain and widens flat series to the minimum span', () => {
-    expect(paddedDomain([80, 80], 0, 2)).toEqual([79, 81]);
-    const [lo, hi] = paddedDomain([70, 80], 0.1, 1);
-    expect(lo).toBeCloseTo(69);
-    expect(hi).toBeCloseTo(81);
-    expect(paddedDomain([], 0.1, 4)).toEqual([0, 4]);
-  });
-
-  it('maps a finger to band columns, clamping outside the chart', () => {
-    expect(indexAtX(0, 280, 7, 'band')).toBe(0);
-    expect(indexAtX(39, 280, 7, 'band')).toBe(0);
-    expect(indexAtX(41, 280, 7, 'band')).toBe(1);
-    expect(indexAtX(280, 280, 7, 'band')).toBe(6);
-    expect(indexAtX(-40, 280, 7, 'band')).toBe(0);
-    expect(indexAtX(900, 280, 7, 'band')).toBe(6);
-  });
-
   it('snaps a finger to the nearest point on line charts', () => {
-    expect(indexAtX(0, 300, 4, 'point')).toBe(0);
-    expect(indexAtX(49, 300, 4, 'point')).toBe(0);
-    expect(indexAtX(51, 300, 4, 'point')).toBe(1);
-    expect(indexAtX(300, 300, 4, 'point')).toBe(3);
-    expect(indexAtX(120, 300, 1, 'point')).toBe(0);
+    expect(indexAtX(0, 300, 4)).toBe(0);
+    expect(indexAtX(49, 300, 4)).toBe(0);
+    expect(indexAtX(51, 300, 4)).toBe(1);
+    expect(indexAtX(300, 300, 4)).toBe(3);
+    expect(indexAtX(-40, 300, 4)).toBe(0);
+    expect(indexAtX(900, 300, 4)).toBe(3);
+    expect(indexAtX(120, 300, 1)).toBe(0);
   });
 
   it('rejects empty or unmeasured charts', () => {
-    expect(indexAtX(10, 300, 0, 'band')).toBeNull();
-    expect(indexAtX(10, 0, 5, 'point')).toBeNull();
-    expect(indexAtX(Number.NaN, 300, 5, 'point')).toBeNull();
+    expect(indexAtX(10, 300, 0)).toBeNull();
+    expect(indexAtX(10, 0, 5)).toBeNull();
+    expect(indexAtX(Number.NaN, 300, 5)).toBeNull();
   });
 
   it('places item centres consistently with the hit test', () => {
     for (let i = 0; i < 7; i += 1) {
-      expect(indexAtX(xAtIndex(i, 280, 7, 'band'), 280, 7, 'band')).toBe(i);
-      expect(indexAtX(xAtIndex(i, 300, 7, 'point'), 300, 7, 'point')).toBe(i);
+      expect(indexAtX(xAtIndex(i, 300, 7), 300, 7)).toBe(i);
     }
-    expect(xAtIndex(0, 300, 1, 'point')).toBe(150);
+    expect(xAtIndex(0, 300, 1)).toBe(150);
   });
 
   it('draws a monotone path that passes through every sample', () => {

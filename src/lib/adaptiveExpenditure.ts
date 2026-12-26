@@ -17,7 +17,7 @@
  * Pure — no I/O, no clock reads beyond an injectable `through`.
  */
 
-import { KCAL_PER_KG_GAINED, KCAL_PER_KG_LOST } from './nutritionCalculator';
+import { KCAL_PER_KG } from './nutritionCalculator';
 import { buildWeightTrend, localIsoDate, type WeightSampleLike } from './weightTrend';
 
 export type ExpenditureConfidence = 'predicted' | 'learning' | 'measured';
@@ -278,8 +278,7 @@ function estimateOver(input: ExpenditureInput, windowDays: number, blendAtGate: 
 
   const slopeKgPerDay = trend.slopeKgPerDay as number;
   const meanIntakeKcal = base.meanIntakeKcal as number;
-  const density = slopeKgPerDay < 0 ? KCAL_PER_KG_LOST : KCAL_PER_KG_GAINED;
-  const measuredKcal = meanIntakeKcal - slopeKgPerDay * density;
+  const measuredKcal = meanIntakeKcal - slopeKgPerDay * KCAL_PER_KG;
 
   const clamped = clamp(
     measuredKcal,

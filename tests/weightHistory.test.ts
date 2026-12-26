@@ -15,7 +15,7 @@ import {
 
 const supabaseMock = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ supabase: { from: supabaseMock.from } }));
-vi.mock('@/lib/nativeBridge', () => ({ hasNativeHealth: () => false, NativeHealth: {} }));
+vi.mock('@/lib/nativeBridge', () => ({ NativeHealth: {} }));
 
 import { getAllBodyWeights, getBodyWeightHistorySince } from '@/lib/healthWeights';
 

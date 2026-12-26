@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRe
 import { Pressable, ScrollView, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
-import { buildCalendarDays } from '@/lib/nutritionCalendar';
+import { buildCalendarDays } from '@/lib/dates';
 import { announce, useLargeText, useReduceMotion } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { useBlanc, type Palette } from '~/theme/blanc';

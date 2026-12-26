@@ -75,16 +75,6 @@ export function searchUsdaFoodsSecure(query: string): Promise<Food[]> {
   return searchUsdaFoods(query, 'server-side', async () => jsonResponse(await invokeFoodLookup({ action: 'search', query })));
 }
 
-// Throws on a failed lookup instead of returning [], for the manual search box.
-export function searchUsdaFoodsSecureStrict(query: string): Promise<Food[]> {
-  return searchUsdaFoods(
-    query,
-    'server-side',
-    async () => jsonResponse(await invokeFoodLookup({ action: 'search', query })),
-    { rethrow: true },
-  );
-}
-
 export function searchUsdaFoodByBarcodeSecure(barcode: string): Promise<Food | null> {
   return searchUsdaFoodByBarcode(barcode, 'server-side', async () => jsonResponse(await invokeFoodLookup({ action: 'barcode', barcode })));
 }
@@ -127,7 +117,7 @@ type CompositeBarcodePayload =
  * Single-roundtrip composite barcode lookup: asks food-lookup to resolve
  * FatSecret (when enabled, respecting `keeps: 'device'`), USDA, and Open Food
  * Facts in priority order. Returns `{ supported: false }` when talking to an
- * older food-lookup deployment or mock that does not recognize `resolve-barcode`
+ * older food-lookup deployment that does not recognize `resolve-barcode`
  * so the caller can fall back cleanly to the 3 legacy actions.
  */
 export async function resolveBarcodeSecure(barcode: string): Promise<CompositeBarcodeLookupResult> {

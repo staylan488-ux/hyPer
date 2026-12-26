@@ -6,10 +6,8 @@ import {
   computeServingsFromAmount,
   describeTargetUnchanged,
   getCompatibleMeasurementUnits,
-  hasMissingColumnError,
   normalizeFoodName,
   numbersNearlyEqual,
-  shouldDropColumn,
   toLocalTimeInput,
 } from '@/lib/foodLoggerUtils';
 
@@ -46,18 +44,6 @@ describe('foodLoggerUtils', () => {
 
   it('returns noon for invalid date inputs', () => {
     expect(toLocalTimeInput('invalid-date', new Date(2026, 1, 14, 8, 0))).toBe('12:00');
-  });
-
-  it('detects missing-column schema errors', () => {
-    const error = { message: 'column nutrition_logs.logged_at does not exist in schema cache' };
-    expect(hasMissingColumnError(error, 'logged_at')).toBe(true);
-    expect(shouldDropColumn(error, 'logged_at')).toBe(true);
-  });
-
-  it('ignores unrelated errors when deciding retries', () => {
-    const error = { message: 'permission denied for table nutrition_logs' };
-    expect(hasMissingColumnError(error, 'logged_at')).toBe(false);
-    expect(shouldDropColumn(error, 'meal_type')).toBe(false);
   });
 
   it('normalizes meal names for consistent matching', () => {

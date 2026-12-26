@@ -1,19 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nativeMock = vi.hoisted(() => ({
-  isNativeIOS: vi.fn(() => true),
   readWeightSamples: vi.fn(),
 }));
 
 const supabaseMock = vi.hoisted(() => ({
   from: vi.fn(),
   upsert: vi.fn(),
-  latest: { measured_at: '2026-01-01T00:00:00.000Z' } as Record<string, unknown> | null,
 }));
 
 vi.mock('@/lib/nativeBridge', () => ({
-  isNativeIOS: nativeMock.isNativeIOS,
-  hasNativeHealth: nativeMock.isNativeIOS,
   NativeHealth: { readWeightSamples: nativeMock.readWeightSamples },
 }));
 
@@ -59,22 +55,11 @@ beforeEach(() => {
     setItem: (key: string, value: string) => { stored.set(key, value); },
     removeItem: (key: string) => { stored.delete(key); },
   });
-  nativeMock.isNativeIOS.mockReturnValue(true);
   nativeMock.readWeightSamples.mockReset();
   supabaseMock.upsert.mockReset();
   supabaseMock.upsert.mockResolvedValue({ error: null });
   supabaseMock.from.mockReset();
-  supabaseMock.from.mockImplementation(() => {
-    const chain = {
-      upsert: supabaseMock.upsert,
-      select: vi.fn(() => chain),
-      eq: vi.fn(() => chain),
-      order: vi.fn(() => chain),
-      limit: vi.fn(() => chain),
-      maybeSingle: vi.fn(async () => ({ data: supabaseMock.latest, error: null })),
-    };
-    return chain;
-  });
+  supabaseMock.from.mockReturnValue({ upsert: supabaseMock.upsert });
 });
 
 function queuePages(...pages: Sample[][]) {
@@ -174,7 +159,6 @@ describe('Apple Health weight catch-up sync', () => {
     expect(supabaseMock.upsert.mock.calls[1][0]).toHaveLength(499);
     expect(supabaseMock.upsert.mock.calls[2][0]).toHaveLength(119);
     expect(result.imported).toBe(1118);
-    expect(result.latest).toBeNull();
   });
 
   it('makes exactly one native call for a short backlog, as before', async () => {
@@ -260,28 +244,16 @@ describe('Apple Health weight catch-up sync', () => {
     expect(result.imported).toBe(4);
   });
 
-  it('does not read Apple Health off iOS and skips latest lookup unless opted in', async () => {
-    nativeMock.isNativeIOS.mockReturnValue(false);
-
-    const result = await syncNativeBodyWeights(USER);
-    expect(nativeMock.readWeightSamples).not.toHaveBeenCalled();
-    expect(supabaseMock.from).not.toHaveBeenCalled();
-    expect(result).toEqual({ imported: 0, latest: null });
-
-    const withLatest = await syncNativeBodyWeights(USER, undefined, { includeLatest: true });
-    expect(withLatest).toEqual({ imported: 0, latest: supabaseMock.latest });
-  });
-
   it('skips re-upserting already-synced samples on foreground resume within 24 hours', async () => {
     const samples = page(0, 3);
     queuePages(samples, samples);
 
     const first = await syncNativeBodyWeights(USER);
-    expect(first).toEqual({ imported: 3, latest: null });
+    expect(first).toEqual({ imported: 3 });
     expect(supabaseMock.upsert).toHaveBeenCalledTimes(1);
 
     const second = await syncNativeBodyWeights(USER);
-    expect(second).toEqual({ imported: 0, latest: null });
+    expect(second).toEqual({ imported: 0 });
     expect(supabaseMock.upsert).toHaveBeenCalledTimes(1);
     expect(supabaseMock.from).toHaveBeenCalledTimes(1);
   });
@@ -294,18 +266,9 @@ describe('Apple Health weight catch-up sync', () => {
     expect((await syncNativeBodyWeights(USER)).imported).toBe(2);
     const second = await syncNativeBodyWeights(USER);
 
-    expect(second).toEqual({ imported: 1, latest: null });
+    expect(second).toEqual({ imported: 1 });
     expect(supabaseMock.upsert).toHaveBeenCalledTimes(2);
     expect(supabaseMock.upsert.mock.calls[1][0]).toHaveLength(1);
     expect(supabaseMock.upsert.mock.calls[1][0][0].external_id).toBe('late-1');
-  });
-
-  it('fetches latest body weight only when includeLatest is requested', async () => {
-    queuePages(page(0, 2));
-
-    const result = await syncNativeBodyWeights(USER, undefined, { includeLatest: true });
-
-    expect(result).toEqual({ imported: 2, latest: supabaseMock.latest });
-    expect(supabaseMock.from).toHaveBeenCalledTimes(2);
   });
 });

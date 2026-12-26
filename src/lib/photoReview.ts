@@ -18,7 +18,6 @@ export interface PhotoReviewItem {
   /** Kept while the item is reviewed: the id it is logged under, so a retry can't log it twice. */
   id: string;
   name: string;
-  searchQuery: string;
   amountGrams: number;
   modelAmountGrams: number;
   modelCalories: number;
@@ -61,7 +60,6 @@ export async function groundPhotoItems(
     return {
       id: crypto.randomUUID(),
       name: item.name,
-      searchQuery: item.search_query,
       amountGrams: item.estimated_grams,
       modelAmountGrams: item.estimated_grams,
       modelCalories: item.calories,
@@ -111,7 +109,7 @@ export function photoItemsInvalid(items: readonly PhotoReviewItem[]): boolean {
 }
 
 /** The food an item logs as, and how many of its servings. */
-export function photoItemFood(item: PhotoReviewItem): { food: Food; servings: number } {
+export function photoItemFood(item: PhotoReviewItem, estimateSource: 'custom' | 'manual_entry' = 'custom'): { food: Food; servings: number } {
   if (item.groundedFood) {
     return { food: item.groundedFood, servings: item.amountGrams / Math.max(1, item.groundedFood.serving_size || 100) };
   }
@@ -124,8 +122,8 @@ export function photoItemFood(item: PhotoReviewItem): { food: Food; servings: nu
       ...totals,
       serving_size: item.amountGrams,
       serving_unit: 'g',
-      // saved as custom, so it appears in Saved
-      source: 'custom',
+      // A standalone estimate appears in Saved. A meal ingredient stays in its meal.
+      source: estimateSource,
       fdc_id: null,
     },
     servings: 1,

@@ -9,7 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { goalLine } from '@/lib/nutritionWizard';
 import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
-import { baseTargets, expenditureSummary, targetModeLabel, type TargetDraft } from '@/lib/settingsUx';
+import { baseTargets, carbShare, expenditureSummary, targetModeLabel, type TargetDraft } from '@/lib/settingsUx';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { announce, speak, useAnnounce, useLargeText, useReduceMotion } from '~/lib/accessibility';
@@ -20,7 +20,7 @@ import {
   beginTargetChange, changeTargets, currentTargets, discardTargetEdits, pendingTargets, saveOverNewerTargets, saveTargetEdits, undoTargetEdit, useTargetEdits, useTargetsInPlace, type Held,
 } from '~/lib/targetEdits';
 import {
-  HEAD, LABEL, labelPlaces, layerAt, layerTops, MACRO_NAMES, MACROS, pulledTo, orbRadius, sharesOf, splitOf, stepTarget, targetReason, undoneWords, unevenKcal, type Macro, type Target,
+  HEAD, LABEL, labelPlaces, layerAt, layerTops, MACRO_NAMES, MACROS, pulledTo, orbRadius, sharesOf, stepTarget, targetReason, undoneWords, unevenKcal, type Macro, type Target,
 } from '~/lib/targetGlass';
 import { resumeAdaptiveTargets } from '~/lib/targetResume';
 import { loadTargets, loadWeights, useAnalysisModeStore, usePullRefresh, useTargetsStore, useWeightStore } from '~/lib/you';
@@ -111,7 +111,7 @@ export function TargetsGlass() {
     haptics.select();
     // What the last thing done here came to has been read.
     useTargetsStore.setState({ message: null });
-    split.current = splitOf(currentTargets());
+    split.current = carbShare(currentTargets());
     beginTargetChange();
     setChosen(which);
   };

@@ -107,7 +107,7 @@ describe('which coach answers', () => {
     // 3,000 kcal disagrees with its own macros (2,510), so the macros win. Then
     // the person's own ranges: at 59 kg with a learned burn of 2,060, the most
     // the calculator would set is 20% over it (2,472) and 2.4 g of protein per kg (142).
-    expect(result).toMatchObject({ calories: 2474, protein: 142, provider: 'gemini', reconciled: true, held: ['calories', 'protein'] });
+    expect(result).toMatchObject({ calories: 2474, protein: 142 });
     expect(result.cautions).toBe('Calories and protein were brought inside the ranges the calculator uses, so the reasoning may name other figures.');
     expect(hosted.ask).toHaveBeenCalledWith('Gain muscle steadily.', coachContext, 't');
   });
@@ -115,7 +115,12 @@ describe('which coach answers', () => {
   it('asks the Mac worker when Food analysis is Your Mac', async () => {
     hosted.mode = 'worker';
     hosted.ask.mockClear();
-    await expect(requestTargetSuggestion({ goals: 'Gain muscle steadily.', context: coachContext, accessToken: 't' })).rejects.toThrow();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'hyper.photo-worker.url' ? 'https://worker.example' : null });
+    try {
+      await expect(requestTargetSuggestion({ goals: 'Gain muscle steadily.', context: coachContext, accessToken: 't' })).rejects.toThrow('worker reached');
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(hosted.ask).not.toHaveBeenCalled();
   });
 });

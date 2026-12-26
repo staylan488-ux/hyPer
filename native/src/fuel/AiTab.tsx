@@ -27,7 +27,7 @@ import {
 import { usageResetLabel } from '@/lib/foodTrialUsage';
 import { portionUnit } from '@/lib/foodUnits';
 import { forgetEstimate, keepEstimate, readKeptEstimate } from '@/lib/keptEstimates';
-import { createMealIngredient } from '@/lib/mealComposition';
+import { createMealIngredient, tryAddIngredients } from '@/lib/mealComposition';
 import { mealFoodsUnconfirmed, saveMealFoods } from '@/lib/saveMealFoods';
 import { useAuthStore } from '@/stores/authStore';
 import { BlancText } from '~/components/BlancText';
@@ -57,7 +57,7 @@ import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 import { AnalysisProgress } from './AnalysisProgress';
 import { useLoggerActions, useLoggerState } from './context';
-import { CAMERA_OFF, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices, type PickedPhoto } from './photoPicker';
+import { CAMERA_OFF, dropPhotoChoices, foodPickerUp, pickCameraPhotoSafely, prepareImage, showPhotoChoices, type PickedPhoto } from './photoPicker';
 import { WhenBlock } from './WhenBlock';
 
 /** A food from the estimate, with a key that stays with it while foods are removed: the id it is logged under, so a retry can't log it twice. */
@@ -85,7 +85,7 @@ export const emptyAi = (hint = ''): AiDraft => ({
   saveStarted: false,
 });
 
-/** True when the AI tab holds work that a new hand-off would replace. */
+/** Whether leaving the AI tab would discard work. */
 export const aiHasDraft = (draft: AiDraft) => Boolean(draft.hint.trim()) || draft.photos.length > 0 || draft.result !== null;
 
 const MAX_PHOTOS = 2;
@@ -111,26 +111,6 @@ function readyWords({ items }: FoodTrialResult): string {
 }
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
-
-async function pickCameraPhotoSafely(): Promise<{ photo: PickedPhoto | null; error?: string }> {
-  try {
-    return { photo: await pickFoodPhoto('camera') };
-  } catch (cause) {
-    return { photo: null, error: cause instanceof Error ? cause.message : 'Could not open the camera.' };
-  }
-}
-
-function tryAddAiIngredients(
-  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
-  items: AiItem[],
-): string | null {
-  try {
-    addIngredients(items.map((item) => createMealIngredient(trialIngredientFood(item), 1)));
-    return null;
-  } catch (cause) {
-    return cause instanceof Error ? cause.message : 'Could not add ingredients.';
-  }
-}
 
 async function requestAiAnalysis({
   clarify,
@@ -268,6 +248,7 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
     if (!photo) return;
     haptics.select();
     setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
+    return photo;
   };
 
   const showAnswer = (answer: FoodTrialResult) => {
@@ -385,17 +366,9 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   const snap = useEffectEvent(async () => {
     // No estimate can be made today: the tab says so instead of opening the camera.
     if (busy !== null || foodPickerUp() || !aiTakesPhoto(draft) || limit !== null || paused) return;
-    setError(null);
-    const picked = await pickCameraPhotoSafely();
-    if (picked.error) {
-      setError(picked.error);
-      return;
-    }
-    const photo = picked.photo;
+    const photo = await addPhoto();
     if (!photo || !live.current) return;
-    haptics.select();
     const photos = [...draft.photos, photo];
-    setDraft((current) => (current.photos.length >= MAX_PHOTOS ? current : { ...current, photos: [...current.photos, photo] }));
     announce('Analyzing meal');
     void analyze({ photos });
   });
@@ -485,7 +458,8 @@ function AiTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest = 0,
   const save = async () => {
     if (busy || !valid) return;
     if (purpose === 'ingredients') {
-      const failure = tryAddAiIngredients(actions.addIngredients, items);
+      const failure = tryAddIngredients(actions.addIngredients, () =>
+        items.map((item) => createMealIngredient(trialIngredientFood(item), 1)));
       if (failure) {
         haptics.error();
         setError(failure);

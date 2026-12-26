@@ -2,21 +2,6 @@
 import { portionUnit, roundestAmount } from '@/lib/foodUnits';
 import { getLogTimestamp } from '@/lib/nutritionLogUtils';
 
-export function sourceLabel(source?: string): string {
-  if (source === 'meal_builder') return 'Meal';
-  if (!source || source === 'manual') return 'Manual';
-  if (source === 'usda') return 'USDA';
-  if (source === 'cronometer_csv') return 'Cronometer';
-  if (source === 'photo_openai') return 'OpenAI photo';
-  if (source === 'photo_anthropic') return 'Claude photo';
-  if (source === 'gemini_label') return 'Gemini · label reviewed';
-  if (source === 'gemini_estimate' || source === 'gemini_trial') return 'Gemini estimate';
-  if (source === 'barcode_fatsecret') return 'FatSecret';
-  if (source === 'barcode_open_food_facts') return 'Open Food Facts';
-  if (source === 'barcode') return 'Barcode';
-  return 'Manual';
-}
-
 type ServingLike = { servings: number; food?: { serving_size?: number | null; serving_unit?: string | null } | null };
 
 /** "150 g" for measured foods, "0.5 meals" for part of a built meal, "1.5 servings" otherwise. */

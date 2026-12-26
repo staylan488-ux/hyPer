@@ -84,19 +84,16 @@ describe('photo analysis transport', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('reports the configured model and reasoning effort for both providers', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      ok: true,
-      providers: ['openai', 'anthropic'],
-      authenticatedProviders: ['openai', 'anthropic'],
-      models: { openai: 'gpt-5.6-sol', anthropic: 'claude-opus-4-8' },
-      efforts: { openai: 'high', anthropic: 'high' },
-    }), { status: 200 })));
-
+  it('shows the providers signed in on the Mac', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ providers: ['openai', 'anthropic'], authenticatedProviders: ['openai'] }));
     const status = await checkPhotoWorker({ url: 'https://worker.example', provider: 'openai' });
+    expect(status).toMatchObject({ ok: true, authenticatedProviders: ['openai'] });
+  });
 
-    expect(status.models).toEqual({ openai: 'gpt-5.6-sol', anthropic: 'claude-opus-4-8' });
-    expect(status.efforts).toEqual({ openai: 'high', anthropic: 'high' });
+  it('returns the connection error if the Mac is unreachable', async () => {
+    vi.stubGlobal('fetch', async () => { throw new Error('Offline'); });
+    const status = await checkPhotoWorker({ url: 'https://worker.example', provider: 'openai' });
+    expect(status).toEqual({ ok: false, authenticatedProviders: [], error: 'Offline' });
   });
 });
 

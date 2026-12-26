@@ -24,7 +24,7 @@ import {
   servingsToLog,
   type MeasurementUnit,
 } from '@/lib/foodUnits';
-import { createMealIngredient } from '@/lib/mealComposition';
+import { createMealIngredient, tryAddIngredients } from '@/lib/mealComposition';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
 import { usualAmountInput } from '@/lib/recentFoods';
 import { chosenFoodLogSource } from '@/lib/saveNutritionEntry';
@@ -49,19 +49,6 @@ import { MealPlates } from './MealPlates';
 import { PortionButton } from './PortionButton';
 import { ServingHelper } from './ServingHelper';
 import { WhenBlock } from './WhenBlock';
-
-function tryAddReviewIngredient(
-  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
-  food: Food,
-  servings: number,
-): string | null {
-  try {
-    addIngredients([createMealIngredient(food, servings)]);
-    return null;
-  } catch (cause) {
-    return cause instanceof Error ? cause.message : 'Could not add ingredient.';
-  }
-}
 
 async function persistFoodReview({
   food,
@@ -201,7 +188,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
   const save = async () => {
     if (servings === null || invalid || helperOpen || calorieDraftInvalid || saving) return;
     if (purpose === 'ingredients') {
-      const failure = tryAddReviewIngredient(actions.addIngredients, food, servings);
+      const failure = tryAddIngredients(actions.addIngredients, () => [createMealIngredient(food, servings)], 'Could not add ingredient.');
       if (failure) {
         haptics.error();
         setError(failure);
@@ -248,6 +235,19 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
     changeAmount(formatMeasurementAmount(value + delta));
   };
   const amountLabel = amountUnit ?? unit;
+  // At larger text sizes the words can wrap below the figure.
+  const entryFigure = editingCalories || inPlace ? null : (
+    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 2, ...(large ? { flexWrap: 'wrap' } : null) }}>
+      <RollingText variant="figure" size={56}>
+        {formatWhole(kcal)}
+      </RollingText>
+      <Animated.View layout={figureLayout} style={large ? { flexShrink: 1 } : undefined}>
+        <BlancText variant="secondary" tone="graphite">
+          {protein > 0 ? `kcal · ${formatWhole(protein)} g protein` : 'kcal'}
+        </BlancText>
+      </Animated.View>
+    </View>
+  );
 
   return (
     <Animated.View entering={inPlace ? reviewEnter : undefined} style={inPlace ? { flexGrow: 1 } : undefined}>
@@ -427,17 +427,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
             </BlancText>
             <SymbolView name="pencil" size={12} tintColor={c.graphite} />
           </View>
-          {/* At the accessibility sizes the words go under the figure when they don't fit beside it. */}
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 2, ...(large ? { flexWrap: 'wrap' } : null) }}>
-            <RollingText variant="figure" size={56}>
-              {formatWhole(kcal)}
-            </RollingText>
-            <Animated.View layout={figureLayout} style={large ? { flexShrink: 1 } : undefined}>
-              <BlancText variant="secondary" tone="graphite">
-                {protein > 0 ? `kcal · ${formatWhole(protein)} g protein` : 'kcal'}
-              </BlancText>
-            </Animated.View>
-          </View>
+          {entryFigure}
           {weightEquivalent ? (
             <BlancText variant="footnote" tone="graphite" style={{ marginTop: 2 }}>
               {weightEquivalent}
@@ -452,17 +442,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
           <BlancText variant="secondary" tone="graphite">
             This entry
           </BlancText>
-          {/* At the accessibility sizes the words go under the figure when they don't fit beside it. */}
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 2, ...(large ? { flexWrap: 'wrap' } : null) }}>
-            <RollingText variant="figure" size={56}>
-              {formatWhole(kcal)}
-            </RollingText>
-            <Animated.View layout={figureLayout} style={large ? { flexShrink: 1 } : undefined}>
-              <BlancText variant="secondary" tone="graphite">
-                {protein > 0 ? `kcal · ${formatWhole(protein)} g protein` : 'kcal'}
-              </BlancText>
-            </Animated.View>
-          </View>
+          {entryFigure}
         </View>
       )}
 

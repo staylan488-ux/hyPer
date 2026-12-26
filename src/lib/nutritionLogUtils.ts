@@ -1,16 +1,7 @@
-import { sumMacros } from '@/lib/nutritionMacros';
-
 export interface NutritionLogDateLike {
   logged_at: string | null;
   created_at?: string | null;
   date: string;
-}
-
-export interface NutritionLogCaloriesLike {
-  servings: number;
-  food: {
-    calories: number;
-  } | null;
 }
 
 export function getLogTimestamp(log: NutritionLogDateLike): number {
@@ -23,8 +14,4 @@ export function getLogDate(log: NutritionLogDateLike): Date {
   if (log.logged_at) return new Date(log.logged_at);
   if (log.created_at) return new Date(log.created_at);
   return new Date(`${log.date}T12:00:00`);
-}
-
-export function sumNutritionLogCalories(logs: NutritionLogCaloriesLike[]): number {
-  return sumMacros(logs).calories;
 }

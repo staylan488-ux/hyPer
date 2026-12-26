@@ -42,9 +42,6 @@ const PREVIEW_SUGGESTION: CoachRecommendation = {
   rationale:
     'Sample suggestion: this example keeps protein steady and adjusts the daily calorie target. With your account, the coach explains suggestions from your profile and what you choose to share.',
   cautions: 'Sample numbers for trying the screen; not personalized.',
-  confidence: 0.7,
-  provider: 'preview',
-  reconciled: false,
 };
 
 /**

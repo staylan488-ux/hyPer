@@ -1,13 +1,16 @@
 // Replaces ../src/lib/nativeBridge.ts (see metro.config.js).
 //
 // Backs the shared bridge's shapes with this app's Expo modules: the run
-// recorder, Apple Health and the barcode scanner. isNativeIOS() (the retired
+// recorder and Apple Health. isNativeIOS() (the retired
 // Capacitor shell) stays false and NativeAuth is unavailable: sign-in uses
 // platform/nativeAuth.ts and the session platform/supabase.ts.
 
 import { HyperHealth } from '../../modules/hyper-health';
 import { runningBundleIdentifier } from '../../modules/hyper-keychain/bundle';
 import { HyperRun } from '../../modules/hyper-run';
+
+export type { NativeWeightSample } from '../../modules/hyper-health';
+export type { RunControl as NativeRunControl, RunSample as NativeRunSample } from '../../modules/hyper-run';
 
 // The app's URL scheme (app.config.js "scheme"): `hyper-native` for the test
 // app that installs beside the released one, `app.hyper.mobile` for the
@@ -19,11 +22,6 @@ export const NATIVE_AUTH_REDIRECT_URL = `${NATIVE_AUTH_CALLBACK_SCHEME}://auth/c
 
 export function isNativeIOS(): boolean {
   return false;
-}
-
-/** Apple Health is read through native/modules/hyper-health. */
-export function hasNativeHealth(): boolean {
-  return true;
 }
 
 /** Runs record through native/modules/hyper-run (background GPS with crash recovery). */
@@ -47,74 +45,6 @@ interface NativeAuthPlugin {
   addListener(eventName: 'authCallback', listener: (event: { callbackUrl: string }) => void): Promise<PluginListenerHandle>;
 }
 
-export interface NativeRunSample {
-  sequence: number;
-  timestampMs: number;
-  latitude: number;
-  longitude: number;
-  horizontalAccuracyM: number;
-  speedMps: number | null;
-  speedAccuracyMps: number | null;
-  courseDegrees: number | null;
-  courseAccuracyDegrees: number | null;
-  altitudeM: number;
-  verticalAccuracyM: number | null;
-  motion: 'moving' | 'stationary' | 'unknown';
-  reducedAccuracy: boolean;
-  simulated: boolean;
-}
-
-export interface NativeRunControl {
-  sequence: number;
-  timestampMs: number;
-  action: 'split' | 'rest' | 'finish';
-}
-
-type LocationAuthorization = 'prompt' | 'denied' | 'restricted' | 'whenInUse' | 'always';
-
-interface NativeRunPlugin {
-  requestPermissions(): Promise<{ location: LocationAuthorization; precise: boolean; motionAvailable: boolean }>;
-  startRecording(options: { runId: string; resume: boolean }): Promise<{ recording: boolean; lastSequence: number }>;
-  stopRecording(options?: { discard?: boolean }): Promise<void>;
-  getStatus(): Promise<{
-    recording: boolean;
-    runId: string | null;
-    lastSequence: number;
-    location: LocationAuthorization;
-    precise: boolean;
-  }>;
-  drainSamples(options: { afterSequence: number }): Promise<{ samples: NativeRunSample[]; lastSequence: number; hasMore: boolean }>;
-  drainControls(options: { afterSequence: number }): Promise<{ controls: NativeRunControl[]; lastSequence: number; hasMore: boolean }>;
-  syncLiveActivity(options: {
-    runId: string;
-    mode: 'free' | 'intervals';
-    distanceM: number;
-    elapsedS: number;
-    livePace: string;
-    averagePace: string;
-    isResting: boolean;
-  }): Promise<void>;
-  shareDiagnostics(options: { filename: string; content: string }): Promise<void>;
-  addListener(eventName: 'locationSample', listener: (sample: NativeRunSample) => void): Promise<PluginListenerHandle>;
-  addListener(eventName: 'locationError', listener: (event: { code: string; message: string }) => void): Promise<PluginListenerHandle>;
-  addListener(eventName: 'runControl', listener: (event: NativeRunControl) => void): Promise<PluginListenerHandle>;
-}
-
-export interface NativeWeightSample {
-  id: string;
-  measuredAt: string;
-  kilograms: number;
-  sourceBundle: string;
-  sourceName: string;
-}
-
-interface NativeHealthPlugin {
-  requestBodyMeasurementAccess(): Promise<{ available: boolean; requested: boolean }>;
-  readWeightSamples(options: { since?: string; limit?: number }): Promise<{ samples: NativeWeightSample[] }>;
-  enableWeightUpdates(): Promise<{ enabled: boolean }>;
-  addListener(eventName: 'weightSamplesChanged', listener: () => void): Promise<PluginListenerHandle>;
-}
-
 /** Every method rejects; each plugin will be replaced by a native module. */
 function unavailable<T extends object>(name: string): T {
   return new Proxy({} as T, {
@@ -127,6 +57,6 @@ function unavailable<T extends object>(name: string): T {
 
 export const NativeAuth = unavailable<NativeAuthPlugin>('HyperAuth');
 // The run recorder through native/modules/hyper-run.
-export const NativeRun: NativeRunPlugin = HyperRun;
+export const NativeRun = HyperRun;
 // HealthKit body weight through native/modules/hyper-health.
-export const NativeHealth: NativeHealthPlugin = HyperHealth;
+export const NativeHealth = HyperHealth;
