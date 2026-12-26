@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { visibilityPage } from './helpers/visibilityPage';
 import { deferred } from './helpers/deferred';
 import { msUntilNextLocalDay, shouldRefreshToday, TODAY_REFRESH_INTERVAL_MS, todayKey } from '@/lib/todayRefresh';
 import { useTodayRefresh, type TodayRefreshState } from '@/hooks/useTodayRefresh';
@@ -28,16 +29,6 @@ const hooks = vi.hoisted(() => {
 
 vi.mock('react', () => ({ useState: hooks.useState, useEffect: hooks.useEffect }));
 
-function browser() {
-  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState });
-  vi.stubGlobal('document', doc);
-  return {
-    doc,
-    show() { doc.visibilityState = 'visible'; doc.dispatchEvent(new Event('visibilitychange')); },
-    hide() { doc.visibilityState = 'hidden'; doc.dispatchEvent(new Event('visibilitychange')); },
-  };
-}
-
 function mount<T>(load: (day: string) => Promise<T>, onNewDay: () => void, seed?: (day: string) => T | null) {
   hooks.reset();
   const render = (): TodayRefreshState<T> => {
@@ -53,12 +44,12 @@ function mount<T>(load: (day: string) => Promise<T>, onNewDay: () => void, seed?
 // Mounted at 23:59 local time on Sep 29.
 const LATE = new Date(2026, 8, 29, 23, 59, 0);
 
-let page: ReturnType<typeof browser>;
+let page: ReturnType<typeof visibilityPage>;
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(LATE);
-  page = browser();
+  page = visibilityPage();
 });
 
 afterEach(() => {

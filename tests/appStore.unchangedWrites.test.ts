@@ -189,14 +189,20 @@ describe('startWorkout reads the day while checking for a workout to resume', ()
     quiet.mockRestore();
   });
 
-  it('rejects with a thrown day read after the workout is saved, as before', async () => {
+  it('never opens an incomplete workout if loading the day unexpectedly throws', async () => {
     answer('workouts', null);
     answer('workouts', inserted);
     const thrown = new Error('socket closed');
     reject('split_exercises', thrown);
 
     await expect(useAppStore.getState().startWorkout('day-1')).rejects.toBe(thrown);
-    expect(backend.writes.map(({ table, op }) => `${table}.${op}`)).toEqual(['workouts.insert']);
+    expect(useAppStore.getState().currentWorkout).toBeNull();
+    const [create, ...cleanup] = backend.writes;
+    expect(create).toMatchObject({ table: 'workouts', op: 'insert' });
+    // Allow a repair of the unfinished start, but no writes to any other workout.
+    if (cleanup.length) expect(cleanup).toEqual([
+      { table: 'workouts', op: 'delete', payload: undefined, filters: [['id', 'workout-new']] },
+    ]);
   });
 
   it('resumes a workout without using the day read, and an unused failed read stays handled', async () => {
