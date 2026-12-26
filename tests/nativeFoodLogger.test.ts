@@ -227,11 +227,15 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     },
   });
   const quickAddStore = loadNativeModule<Record<string, unknown>>('fuel/quickAddStore.ts', { zustand });
-  const contextModule = loadNativeModule<typeof import('../native/src/fuel/context')>('fuel/context.ts', {});
+  const contextModule = loadNativeModule<{
+    useLogger: () => Context;
+    offerReview: (food: Food, servings: number) => void;
+    takeReview: () => { food: Food; servings: number } | null;
+  }>('fuel/context.ts', {});
   const useLogger = contextModule.useLogger;
   const Probe = () => {
     const context = useLogger();
-    useEffect(() => { captured.context = context as unknown as Context; }, [context]);
+    useEffect(() => { captured.context = context; }, [context]);
     return null;
   };
   const lookup = {
@@ -502,7 +506,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   const manualModule = loadNativeModule<NativeModule>('fuel/ManualTab.tsx', imports, { compile });
   imports['~/fuel/ManualTab'] = { ...manualModule, ManualTab: (props: ManualProps) => {
     captured.manual = props;
-    captured.context = useLogger() as unknown as Context;
+    captured.context = useLogger();
     return createElement(manualModule.ManualTab as ComponentType<ManualProps>, props);
   } };
   imports['./MealPlates'] = { MealPlates: Empty };
@@ -552,7 +556,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     const photoModule = loadNativeModule<NativeModule>('fuel/PhotoTab.tsx', imports, { compile });
     imports['~/fuel/PhotoTab'] = { ...photoModule, PhotoTab: (props: PhotoProps) => {
       captured.photo = props;
-      captured.context = useLogger() as unknown as Context;
+      captured.context = useLogger();
       return createElement(photoModule.PhotoTab as ComponentType<PhotoProps>, props);
     } };
   }
@@ -687,7 +691,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     const manualReloaded = loadNativeModule<NativeModule>('fuel/ManualTab.tsx', imports, { compile });
     imports['~/fuel/ManualTab'] = { ...manualReloaded, ManualTab: (props: ManualProps) => {
       captured.manual = props;
-      captured.context = useLogger() as unknown as Context;
+      captured.context = useLogger();
       return createElement(manualReloaded.ManualTab as ComponentType<ManualProps>, props);
     } };
     const reviewReloaded = loadNativeModule<NativeModule>('fuel/MealReview.tsx', imports, { compile });
