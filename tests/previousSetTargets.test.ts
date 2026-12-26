@@ -12,8 +12,10 @@ const database = vi.hoisted(() => {
 
   class Query implements PromiseLike<Result> {
     private chain: Array<[string, ...unknown[]]> = [];
+    private table: string;
 
-    constructor(private table: string) {
+    constructor(table: string) {
+      this.table = table;
       state.calls.push({ table, chain: this.chain });
     }
     private record(method: string, ...args: unknown[]) { this.chain.push([method, ...args]); return this; }
@@ -37,12 +39,13 @@ const database = vi.hoisted(() => {
         const key = String(column);
         if (method === 'eq') rows = rows.filter((row) => row[key] === value);
         if (method === 'neq') rows = rows.filter((row) => row[key] !== value);
-        if (method === 'in') rows = rows.filter((row) => (value as unknown[]).includes(row[key]));
+        if (method === 'in' && !key.startsWith('sets.')) rows = rows.filter((row) => (value as unknown[]).includes(row[key]));
         if (method === 'gt') rows = rows.filter((row) => row[key] != null && String(row[key]) > String(value));
         if (method === 'lt') rows = rows.filter((row) => row[key] != null && String(row[key]) < String(value));
         if (method === 'lte') rows = rows.filter((row) => row[key] != null && String(row[key]) <= String(value));
       }
-      const orders = this.chain.filter(([method]) => method === 'order');
+      const forSets = (opts: unknown) => (opts as { referencedTable?: string } | undefined)?.referencedTable === 'sets';
+      const orders = this.chain.filter(([method, , opts]) => method === 'order' && !forSets(opts));
       rows.sort((a, b) => {
         for (const [, column, options] of orders) {
           const comparison = String(a[String(column)]).localeCompare(String(b[String(column)]));
@@ -50,10 +53,24 @@ const database = vi.hoisted(() => {
         }
         return 0;
       });
-      const limit = this.chain.find(([method]) => method === 'limit')?.[1];
+      const limit = this.chain.find(([method, , opts]) => method === 'limit' && !forSets(opts))?.[1];
       if (typeof limit === 'number') rows = rows.slice(0, limit);
       // The API's own cap: one reply holds at most this many rows.
       rows = rows.slice(0, state.cap);
+      const selection = String(this.chain.find(([method]) => method === 'select')?.[1]);
+      if (this.table === 'workouts' && selection.includes('sets(')) {
+        const ids = this.chain.find(([method, key]) => method === 'in' && key === 'sets.exercise_id')?.[2] as string[];
+        const perWorkout = this.chain.find(([method, , opts]) => method === 'limit' && forSets(opts))?.[1];
+        const sets = state.rows.sets;
+        rows = rows.map((workout) => ({
+          ...workout,
+          sets: sets.filter((set) => set.workout_id === workout.id && ids.includes(String(set.exercise_id)))
+            .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+            .slice(0, Math.min(Number(perWorkout ?? state.cap), state.cap))
+            .map(({ exercise_id, set_number, weight, reps, rpe, completed }) =>
+              ({ exercise_id, set_number, weight, reps, rpe, completed })),
+        }));
+      }
       const answer = Promise.resolve({ data: rows, error: null });
       // As a write between two requests would.
       state.between?.(this.table);
@@ -265,49 +282,37 @@ describe('fetchPreviousSetTargets', () => {
   });
 
   it('keeps unlogged slots in position without using their values as targets', async () => {
-    database.state.results.workouts = { data: [{ id: 'w1' }], error: null };
-    database.state.results.sets = { data: [
+    database.state.results.workouts = { data: [{ id: 'w1', sets: [
       { ...row({ workout_id: 'w1', set_number: 2, weight: 200 }), completed: false },
       { ...row({ workout_id: 'w1', set_number: 3, weight: 185 }), completed: true },
-    ], error: null };
+    ] }], error: null };
     await expect(fetchPreviousSetTargets(params)).resolves.toEqual({ bench: {
       2: { weight: 185, reps: 8, rpe: 8 },
     } });
   });
 
-  it('keeps the query shape and groups the returned sets', async () => {
-    database.state.results.workouts = { data: [{ id: 'w2' }, { id: 'w1' }], error: null };
-    database.state.results.sets = {
-      data: [
-        { workout_id: 'w1', exercise_id: 'bench', set_number: 1, weight: 180, reps: 8, rpe: null, completed: true },
-        { workout_id: 'w2', exercise_id: 'bench', set_number: 1, weight: 185, reps: 8, rpe: 8, completed: true },
-      ],
-      error: null,
-    };
+  it('asks for matching sets inside the latest 30 workouts, keeping workouts without a match', async () => {
+    database.state.results.workouts = { data: [
+      { id: 'w2', sets: [{ exercise_id: 'bench', set_number: 1, weight: 185, reps: 8, rpe: 8, completed: true }] },
+      { id: 'w1', sets: [{ exercise_id: 'bench', set_number: 1, weight: 180, reps: 8, rpe: null, completed: true }] },
+    ], error: null };
 
     await expect(fetchPreviousSetTargets(params)).resolves.toEqual({ bench: { 1: { weight: 185, reps: 8, rpe: 8 } } });
     expect(database.state.calls).toEqual([
       {
         table: 'workouts',
         chain: [
-          ['select', 'id, date'],
+          ['select', 'id, date, sets(exercise_id, set_number, weight, reps, rpe, completed)'],
           ['eq', 'user_id', 'user-1'],
           ['lte', 'date', '2026-09-26'],
+          ['in', 'sets.exercise_id', ['bench', 'row']],
           ['neq', 'id', 'current'],
           ['order', 'date', { ascending: false }],
           ['order', 'created_at', { ascending: false }],
           ['order', 'id', { ascending: false }],
+          ['order', 'id', { ascending: true, referencedTable: 'sets' }],
+          ['limit', 200, { referencedTable: 'sets' }],
           ['limit', 30],
-        ],
-      },
-      {
-        table: 'sets',
-        chain: [
-          ['select', 'id, workout_id, exercise_id, set_number, weight, reps, rpe, completed'],
-          ['in', 'workout_id', ['w2', 'w1']],
-          ['in', 'exercise_id', ['bench', 'row']],
-          ['order', 'id', { ascending: true }],
-          ['limit', 1000],
         ],
       },
     ]);
@@ -325,34 +330,67 @@ describe('fetchPreviousSetTargets', () => {
       }))),
     };
     const targets = await fetchPreviousSetTargets(params);
-    // The newest workout's sets, though the first reply could not hold them.
+    // All 1,200 sets fit because the limit now applies to each workout separately.
     expect(targets?.bench[1].weight).toBe(129);
     expect(targets?.bench[40].weight).toBe(129);
-    expect(database.state.calls.filter((call) => call.table === 'sets')).toHaveLength(2);
+    expect(database.state.calls.map((call) => call.table)).toEqual(['workouts']);
   });
 
-  it('skips no set when an earlier one is deleted between pages', async () => {
-    // 25 older workouts fill the first page exactly; the newest one's sets come next.
-    const workout = (id: string, day: number) => ({ id, user_id: 'user-1', date: `2026-08-${String(day).padStart(2, '0')}`, created_at: `2026-08-${String(day).padStart(2, '0')}T18:00:00.000Z` });
-    const older = Array.from({ length: 25 }, (_, index) => workout(`a${String(index).padStart(2, '0')}`, index + 1));
-    const newest = workout('b00', 30);
-    const setsOf = (id: string, weight: (set: number) => number) => Array.from({ length: 40 }, (_, set) => ({
-      ...row({ workout_id: id, set_number: set + 1, weight: weight(set) }), id: `${id}-${String(set).padStart(2, '0')}`, completed: true,
+  it('never pulls an older target forward when the latest 30 workouts lack that movement', async () => {
+    const workouts = Array.from({ length: 31 }, (_, i) => ({
+      id: String(i).padStart(2, '0'), user_id: 'user-1', date: '2026-09-01',
     }));
     database.state.rows = {
-      workouts: [...older, newest],
-      sets: [...older.flatMap((entry) => setsOf(entry.id, () => 150)), ...setsOf('b00', (set) => 200 + set)],
+      workouts,
+      sets: [
+        { ...row({ workout_id: '00', weight: 160 }), id: 'a' },
+        { ...row({ workout_id: '30', exercise_id: 'curl' }), id: 'b' },
+      ],
     };
-    // An old workout's set is deleted once the first page has been read.
+    expect(await fetchPreviousTraining(params)).toEqual({ targets: {}, history: {} });
+    expect(database.state.calls).toHaveLength(1);
+  });
+
+  it('breaks duplicate set number ties by id, as the separate read did', async () => {
+    database.state.rows = {
+      workouts: [{ id: 'w', user_id: 'user-1', date: '2026-09-01' }],
+      sets: [
+        { ...row({ workout_id: 'w', weight: 200 }), id: 'b' },
+        { ...row({ workout_id: 'w', weight: 170 }), id: 'a' },
+      ],
+    };
+    const result = await fetchPreviousTraining(params);
+    expect(result?.targets.bench[1].weight).toBe(170);
+    expect(result?.history.bench[0].sets[0]?.weight).toBe(170);
+  });
+
+  it('only re-reads oversized workouts and skips no set when an earlier one is deleted between pages', async () => {
+    database.state.rows = {
+      workouts: [
+        { id: 'small', user_id: 'user-1', date: '2026-09-01' },
+        { id: 'large', user_id: 'user-1', date: '2026-09-02' },
+      ],
+      sets: [
+        { ...row({ workout_id: 'small', exercise_id: 'row', weight: 70 }), id: 'a' },
+        ...Array.from({ length: 1_002 }, (_, i) => ({
+          ...row({ workout_id: 'large', set_number: i + 1, weight: i }), id: String(i).padStart(4, '0'),
+        })),
+      ],
+    };
     let pages = 0;
     database.state.between = (table) => {
       if (table !== 'sets' || ++pages !== 1) return;
-      database.state.rows!.sets = database.state.rows!.sets.filter((set) => set.id !== 'a00-00');
+      database.state.rows!.sets = database.state.rows!.sets.filter((set) => set.id !== '0000');
     };
-    const targets = await fetchPreviousSetTargets(params);
-    expect(targets?.bench[1].weight).toBe(200);
-    expect(targets?.bench[2].weight).toBe(201);
+    const result = await fetchPreviousTraining(params);
+    expect(result?.targets.row[1].weight).toBe(70);
+    expect(result?.targets.bench[1_001].weight).toBe(1_000);
+    expect(result?.targets.bench[1_002].weight).toBe(1_001);
+    expect(result?.history.bench[0].sets).toHaveLength(1_002);
     expect(pages).toBe(2);
+    for (const call of database.state.calls.slice(1)) {
+      expect(call.chain).toContainEqual(['in', 'workout_id', ['large']]);
+    }
   });
 
   it('skips the sets query when there are no earlier workouts', async () => {
@@ -362,8 +400,7 @@ describe('fetchPreviousSetTargets', () => {
   });
 
   it('reports no history as an empty map, not a failure', async () => {
-    database.state.results.workouts = { data: [{ id: 'w1' }], error: null };
-    database.state.results.sets = { data: [], error: null };
+    database.state.results.workouts = { data: [{ id: 'w1', sets: [] }], error: null };
     await expect(fetchPreviousSetTargets(params)).resolves.toEqual({});
   });
 
@@ -373,7 +410,7 @@ describe('fetchPreviousSetTargets', () => {
     await expect(fetchPreviousSetTargets(params)).resolves.toBeNull();
     expect(consoleError).toHaveBeenCalledWith('Error loading previous workouts for target-to-beat:', { message: 'offline' });
 
-    database.state.results.workouts = { data: [{ id: 'w1' }], error: null };
+    database.state.results.workouts = { data: [{ id: 'w1', sets: Array(200).fill(row({ workout_id: 'w1' })) }], error: null };
     database.state.results.sets = { data: null, error: { message: 'timeout' } };
     await expect(fetchPreviousSetTargets(params)).resolves.toBeNull();
     expect(consoleError).toHaveBeenCalledWith('Error loading previous sets for target-to-beat:', { message: 'timeout' });
@@ -424,14 +461,10 @@ describe('fetchPreviousTraining', () => {
   });
 
   it('returns last time\'s numbers and each movement\'s sessions from one read', async () => {
-    database.state.results.workouts = { data: [{ id: 'w2', date: '2026-09-20' }, { id: 'w1', date: '2026-09-15' }], error: null };
-    database.state.results.sets = {
-      data: [
-        { workout_id: 'w1', exercise_id: 'bench', set_number: 1, weight: 180, reps: 8, rpe: null, completed: true },
-        { workout_id: 'w2', exercise_id: 'bench', set_number: 1, weight: 185, reps: 8, rpe: 8, completed: true },
-      ],
-      error: null,
-    };
+    database.state.results.workouts = { data: [
+      { id: 'w2', date: '2026-09-20', sets: [{ exercise_id: 'bench', set_number: 1, weight: 185, reps: 8, rpe: 8, completed: true }] },
+      { id: 'w1', date: '2026-09-15', sets: [{ exercise_id: 'bench', set_number: 1, weight: 180, reps: 8, rpe: null, completed: true }] },
+    ], error: null };
     await expect(fetchPreviousTraining({ userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: ['bench'] })).resolves.toEqual({
       targets: { bench: { 1: { weight: 185, reps: 8, rpe: 8 } } },
       history: { bench: [
@@ -439,7 +472,7 @@ describe('fetchPreviousTraining', () => {
         { workoutId: 'w1', date: '2026-09-15', sets: [{ weight: 180, reps: 8, rpe: null }] },
       ] },
     });
-    expect(database.state.calls.map((call) => call.table)).toEqual(['workouts', 'sets']);
+    expect(database.state.calls.map((call) => call.table)).toEqual(['workouts']);
   });
 
   it('is empty with no earlier workouts, and null on an error', async () => {
