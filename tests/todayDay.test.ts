@@ -4,7 +4,7 @@ import { readTodayDone } from '@/lib/todayDay';
 import { readWeekSessionDates } from '@/lib/weekSessions';
 
 type Result = { data: { date: string }[] | null; error: unknown };
-const replies: Result[] = [];
+const replies: (Result | Promise<Result>)[] = [];
 const queries: unknown[][] = [];
 
 vi.mock('@/lib/supabase', () => ({ supabase: {
@@ -72,6 +72,21 @@ describe('Today and this week', () => {
     expect(results).toEqual([{ status: 'rejected', reason: error }, { status: 'rejected', reason: error }]);
     expect(queries).toHaveLength(1);
     await expect(readBoth()).resolves.toEqual([completed, [DAY]]);
+  });
+
+  it('starts a fresh read after finishing even when the pre-workout read is still pending', async () => {
+    let finishOld!: (result: Result) => void;
+    const previous = '2026-09-29';
+    replies.push(new Promise((resolve) => { finishOld = resolve; }), dates(previous), dates(previous, DAY));
+    const before = readBoth();
+    const during = readTodayDone('user-1', DAY, 'live-workout');
+    // Clearing the live workout puts the refresh key back to its pre-workout value.
+    const after = readBoth();
+    finishOld(dates(previous));
+    await expect(before).resolves.toEqual([null, [previous]]);
+    await expect(during).resolves.toBeNull();
+    await expect(after).resolves.toEqual([completed, [previous, DAY]]);
+    expect(queries).toHaveLength(3);
   });
 
   it('checks the exact day if the weekly reply could have cut it off', async () => {
