@@ -18,12 +18,8 @@ import { announce } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { promptDayName, targetsLine } from '~/lib/program';
+import { targetWords } from '~/lib/programTargets';
 import { space, useBlanc } from '~/theme/blanc';
-
-/** "3 × 8–12" or "3–4 sets × 8–12" as VoiceOver should say it: "3 sets of 8 to 12 reps" (Row speaks the range). */
-function spokenTargets(line: string): string {
-  return `${line.replace(/^(\S+)(?: sets)? × /, (_match, sets: string) => `${sets} ${sets === '1' ? 'set' : 'sets'} of `)} reps`;
-}
 
 /** One training day of the draft: its exercises, in order, to change, pair, swap or remove. */
 export default function ProgramDayScreen() {
@@ -176,7 +172,7 @@ function ExerciseRow({ dayId, exercise, partner, canMoveUp, canMoveDown }: {
           chevron
           onPress={open}
           menu={menu}
-          accessibilityLabel={[name, spokenTargets(targetsLine(exercise)), ...notes].filter(Boolean).join(', ')}
+          accessibilityLabel={[name, `${targetWords(targetsLine(exercise))} reps`, ...notes].filter(Boolean).join(', ')}
         />
       </View>
     </SwipeRow>

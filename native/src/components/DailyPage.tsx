@@ -13,7 +13,6 @@ import { BlancText } from './BlancText';
 import { BrandMark, HEADER_MARK_SIZE } from './BrandMark';
 import { Capsule } from './Capsule';
 import { closeOpenSwipeRow } from './SwipeRow';
-import { useWorkoutBarShown } from '~/lib/workoutBar';
 import { tabBarCover, TabRefreshing } from './TabScroll';
 
 export const pageInset = { marginHorizontal: space.gutter };
@@ -29,9 +28,8 @@ export function moveActions(actions?: MoveActions) {
   };
 }
 
-export function usePageHeight(withWorkoutBar = false) {
-  const accessory = useWorkoutBarShown((state) => withWorkoutBar && state.shown);
-  return useWindowDimensions().height - pageTop - tabBarCover(accessory);
+export function usePageHeight() {
+  return useWindowDimensions().height - pageTop - tabBarCover(false);
 }
 
 export function Masthead({ title, children, onLayout }: {

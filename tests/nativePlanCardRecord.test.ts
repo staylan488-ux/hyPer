@@ -110,11 +110,11 @@ describe('Plan card without an active program', () => {
     const saved = { id: 'saved', name: 'Upper lower', is_active: false, days: [] } as unknown as Split;
     programs.setState({ splits: [saved] });
     const hero = todayHero({
-      heroLoading: false, currentWorkout: null, currentWorkoutDayPlan: null,
+      heroLoading: false, currentWorkout: null,
       splits: [saved], todayDone: null, workoutMode: 'split', activeSplit: null,
       schedule: null, scheduleLoading: false, scheduleWorkoutsLoading: false,
       scheduleWorkouts: [], scheduleError: false, retrySchedule: noop,
-      refreshedAt: Date.parse('2026-11-04T12:00:00Z'), dayKey: '2026-11-04', adaptiveSchedulingEnabled: false,
+      dayKey: '2026-11-04', adaptiveSchedulingEnabled: false,
     });
     await show({ hero, next: null, place });
     expect(host.textContent).toContain('No active program');

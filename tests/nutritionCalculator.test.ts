@@ -87,14 +87,12 @@ describe('golden values', () => {
     expect(r.bmr).toBe(1800);
     expect(r.tdee).toBe(3060);
     expect(r.bmrMethod).toBe('mifflin_st_jeor');
-    expect(r.tdeeIsMeasured).toBe(false);
     expect(r.protein).toBe(180);
     expect(r.carbs).toBe(290);
     expect(r.fat).toBe(60);
     expect(r.calories).toBe(2420);
     expect(r.notes).toEqual([]);
     expect(r.projectedKgPerWeek).toBeCloseTo(-0.582, 3);
-    expect(r.effectiveRatePctPerWeek).toBeCloseTo(-0.71, 2);
   });
 
   it('the same lifter at 22% body fat — Cunningham path, fat-mass cap binds', () => {
@@ -115,7 +113,8 @@ describe('golden values', () => {
     expect(r.notes.map((n) => n.code)).toEqual(['deficit_capped_fat_mass']);
     expect(r.requestedRatePctPerWeek).toBe(-0.7);
     // The guard slowed the cut relative to what was asked for.
-    expect(r.effectiveRatePctPerWeek).toBeGreaterThan(-0.7);
+    expect(r.projectedKgPerWeek).toBeGreaterThan(-0.574);
+    expect(r.projectedKgPerWeek).toBeLessThan(0);
   });
 
   it('female maintaining', () => {
@@ -310,8 +309,6 @@ describe('measured expenditure from the adaptive layer', () => {
     const predicted = calculateMacroTargets(LEAN_MALE_CUT);
     const measured = calculateMacroTargets({ ...LEAN_MALE_CUT, expenditureKcal: 3100 });
 
-    expect(predicted.tdeeIsMeasured).toBe(false);
-    expect(measured.tdeeIsMeasured).toBe(true);
     expect(measured.tdee).toBe(3100);
     expect(measured.calories).toBeGreaterThan(predicted.calories);
     // BMR stays predicted — it is the floor, not the expenditure.

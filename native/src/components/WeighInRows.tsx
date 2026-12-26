@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Alert, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -30,11 +30,29 @@ export function measuredLabel(entry: BodyWeightMeasurement, todayKey: string): s
 }
 
 /**
+ * Deletes a typed weigh-in as its row in Recent or All weigh-ins does, with
+ * no question first: it leaves at once (the figure moves to the one before),
+ * and comes back with an alert if the delete fails.
+ */
+export function removeWeighIn(entry: BodyWeightMeasurement) {
+  void deleteWeighIn(entry).then((deleted) => {
+    if (deleted) {
+      haptics.success();
+      // The reading changes under VoiceOver's focus.
+      announce('Weigh-in deleted');
+    } else {
+      haptics.error();
+      Alert.alert('Not deleted', 'Check your connection and try again.');
+    }
+  });
+}
+
+/**
  * Weigh-ins in one card, newest first, one line each as Health's own data
  * lists read: when, in graphite, and the weight at the right in ink, its
  * digits lined up for comparing down the column. At the accessibility text
  * sizes each row stacks the weight over when. A typed one swipes to delete,
- * holds for the same, and a tap asks; Apple Health's stay in Health.
+ * or holds for the same; Apple Health's stay in Health.
  * `footer` ends the card (Body weight's All weigh-ins row).
  */
 export function WeighInRows({
@@ -50,64 +68,17 @@ export function WeighInRows({
   footer?: ReactNode;
 }) {
   const large = useLargeText();
-  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
-
-  const remove = (entry: BodyWeightMeasurement) => {
-    setLeaving((current) => new Set(current).add(entry.id));
-    void deleteWeighIn(entry).then((deleted) => {
-      if (deleted) {
-        haptics.success();
-        // The row folds away from under VoiceOver's focus.
-        announce('Weigh-in deleted');
-      } else {
-        haptics.error();
-        Alert.alert('Not deleted', 'Check your connection and try again.');
-      }
-      setLeaving((current) => {
-        const next = new Set(current);
-        next.delete(entry.id);
-        return next;
-      });
-    });
-  };
-
-  const shown = entries.filter((entry) => !leaving.has(entry.id));
   return (
     <Label style={{ overflow: 'hidden' }} layout={rowLayout}>
-      {shown.map((entry, index) => {
-        const title = `${formatWeight(Number(entry.kilograms), unit)} ${unit}`;
-        const when = measuredLabel(entry, todayKey);
-        const manual = entry.source === 'manual';
-        const actions: { menu?: MenuAction[]; onPress?: () => void } = manual
-          // Delete lives in the swipe and the hold; a plain tap doesn't open a sheet whose only choice is Delete.
-          ? { menu: [{ title: 'Delete weigh-in', symbol: 'trash', destructive: true, removes: true, run: () => remove(entry) }] }
-          : {};
-        const row = (
-          <View>
-            {large ? (
-              // Stacked at the accessibility sizes, so neither the weight nor when is cut short.
-              <Row title={title} detail={when} {...actions} />
-            ) : (
-              <WeighInLine title={title} when={when} {...actions} />
-            )}
-          </View>
-        );
-        return (
-          <Animated.View key={entry.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
-            {index > 0 ? <Hairline /> : null}
-            {manual ? (
-              <SwipeRow name={title} actions={[{ label: 'Delete', destructive: true, onPress: () => remove(entry) }]}>
-                {row}
-              </SwipeRow>
-            ) : (
-              row
-            )}
-          </Animated.View>
-        );
-      })}
+      {entries.map((entry, index) => (
+        <Animated.View key={entry.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
+          {index > 0 ? <Hairline /> : null}
+          <WeighInRow entry={entry} todayKey={todayKey} unit={unit} large={large} />
+        </Animated.View>
+      ))}
       {footer ? (
         <Animated.View layout={rowLayout}>
-          {shown.length > 0 ? <Hairline /> : null}
+          {entries.length > 0 ? <Hairline /> : null}
           {footer}
         </Animated.View>
       ) : null}
@@ -115,12 +86,35 @@ export function WeighInRows({
   );
 }
 
+export function WeighInRow({ entry, todayKey, unit, large }: {
+  entry: BodyWeightMeasurement;
+  todayKey: string;
+  unit: WeightUnit;
+  large: boolean;
+}) {
+  const title = `${formatWeight(Number(entry.kilograms), unit)} ${unit}`;
+  const when = measuredLabel(entry, todayKey);
+  const remove = () => removeWeighIn(entry);
+  // A plain tap does nothing. Only a swipe or hold can delete a manual reading.
+  const menu: MenuAction[] | undefined = entry.source === 'manual'
+    ? [{ title: 'Delete weigh-in', symbol: 'trash', destructive: true, removes: true, run: remove }]
+    : undefined;
+  const row = large
+    ? <Row title={title} detail={when} menu={menu} />
+    : <WeighInLine title={title} when={when} menu={menu} />;
+  return menu ? (
+    <SwipeRow name={title} actions={[{ label: 'Delete', destructive: true, onPress: remove }]}>
+      <View>{row}</View>
+    </SwipeRow>
+  ) : row;
+}
+
 /**
  * One weigh-in on one 52 pt line. A typed one is a button (Row speaks it as
  * one stop); one from Apple Health is grouped here, since the weight beside
  * Row's text would otherwise be a second stop.
  */
-function WeighInLine({ title, when, menu, onPress }: { title: string; when: string; menu?: MenuAction[]; onPress?: () => void }) {
+function WeighInLine({ title, when, menu }: { title: string; when: string; menu?: MenuAction[] }) {
   const label = `${title}, ${when}`;
   const row = (
     <Row
@@ -134,13 +128,10 @@ function WeighInLine({ title, when, menu, onPress }: { title: string; when: stri
         </BlancText>
       }
       menu={menu}
-      onPress={onPress}
     />
   );
   // A typed weigh-in's row speaks for itself with its hold actions; one from Apple Health is grouped here.
-  return onPress || menu ? (
-    row
-  ) : (
+  return menu ? row : (
     <View accessible accessibilityLabel={speak(label)}>
       {row}
     </View>

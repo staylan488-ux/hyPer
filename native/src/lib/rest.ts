@@ -97,7 +97,7 @@ export function restSecondsFor(
   prefs = useRestStore.getState().prefs,
   chosen = useRestStore.getState().chosen,
 ): number {
-  if (exerciseId) return resolveRestSeconds(prefs, exerciseId, DEFAULT_REST_SECONDS, isCompoundMovement);
+  if (exerciseId) return resolveRestSeconds(prefs, exerciseId, isCompoundMovement);
   return chosen ?? getLastUsedRestSeconds(prefs) ?? DEFAULT_REST_SECONDS;
 }
 

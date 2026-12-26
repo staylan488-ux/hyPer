@@ -1,7 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { refillDeviceFoodsFor } from '@/lib/deviceFoodRefill';
 import { normalizeFoodName, numbersNearlyEqual } from '@/lib/foodLoggerUtils';
-import { insertOneServingFood, type KeptFoodFields, type OneServingFoodValues } from '@/lib/foodPersistence';
+import { insertOneServingFood, type OneServingFoodValues } from '@/lib/foodPersistence';
 import type { Food } from '@/types';
 
 // Saved meals are foods rows with one of these sources. Deleting or replacing
@@ -11,21 +11,6 @@ export const SAVED_MEAL_SOURCES = ['saved_meal', 'custom'] as const;
 // Rows fetched before de-duplication; the food logger and Settings share it so
 // both screens list the same meals.
 export const SAVED_MEAL_FETCH_LIMIT = 150;
-
-/** The user's saved-meal rows, newest first, before any de-duplication. */
-export async function listSavedMealRows<Row extends { name?: string | null }>(
-  userId: string,
-  columns: string,
-): Promise<{ data: Row[] | null; error: unknown }> {
-  const { data, error } = await supabase
-    .from('foods')
-    .select(columns)
-    .eq('user_id', userId)
-    .in('source', [...SAVED_MEAL_SOURCES])
-    .order('created_at', { ascending: false })
-    .limit(SAVED_MEAL_FETCH_LIMIT);
-  return { data: data as Row[] | null, error };
-}
 
 /**
  * One entry per meal name (case and spacing ignored). Rows come newest first,
@@ -42,11 +27,6 @@ export function dedupeSavedMealsByName<Row extends { name?: string | null }, T>(
     byName.set(key, mapRow(row));
   }
   return Array.from(byName.values());
-}
-
-/** Inserts a one-serving saved meal and returns its id, or null with the error. */
-export function insertSavedMeal(userId: string, values: OneServingFoodValues, kept?: KeptFoodFields) {
-  return insertOneServingFood(userId, values, 'saved_meal', kept);
 }
 
 /**
@@ -73,12 +53,18 @@ const SAVED_MEAL_COLUMNS = 'id, user_id, name, calories, protein, carbs, fat, se
 
 /** The user's saved meals as foods, one per name, newest first. */
 export async function loadSavedMeals(userId: string): Promise<{ meals: Food[]; error: unknown }> {
-  const { data, error } = await listSavedMealRows<SavedMealRow>(userId, SAVED_MEAL_COLUMNS);
+  const { data, error } = await supabase
+    .from('foods')
+    .select(SAVED_MEAL_COLUMNS)
+    .eq('user_id', userId)
+    .in('source', [...SAVED_MEAL_SOURCES])
+    .order('created_at', { ascending: false })
+    .limit(SAVED_MEAL_FETCH_LIMIT);
   if (error) return { meals: [], error };
   // A built meal's brand ingredients this phone does not hold are read again
   // in the background, so opening the meal shows what is in it.
   refillDeviceFoodsFor(data ?? []);
-  const meals = dedupeSavedMealsByName(data, (meal): Food => ({
+  const meals = dedupeSavedMealsByName(data, (meal: SavedMealRow): Food => ({
     id: meal.id,
     user_id: meal.user_id,
     name: meal.name,
@@ -185,7 +171,7 @@ export async function replaceSavedMeal(
       // keep the durable record until a later retry verifies the actual holder.
       if (holderId && (await setBarcode(userId, holderId, { external_source: null, external_id: null })).error) return failed;
     }
-    const { id } = await insertSavedMeal(userId, values, {
+    const { id } = await insertOneServingFood(userId, values, 'saved_meal', {
       serving_size: Number(row?.serving_size) || 1,
       serving_unit: row?.serving_unit || 'serving',
       ...barcode,

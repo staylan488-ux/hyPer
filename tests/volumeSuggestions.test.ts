@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { MAIN_MUSCLES, programVolume, volumeBand } from '@/lib/muscleVolume';
+import { MAIN_MUSCLES, VOLUME_BAND_EDGES, programVolume, volumeBand } from '@/lib/muscleVolume';
 import { newDraftDay, newDraftExercise, type DraftSplit } from '@/lib/splitDraft';
 import { templateSplitDraft } from '@/lib/splitDraftSeed';
 import { designProgram } from '@/lib/programDesigner';
 import {
   MAX_SUGGESTED_SETS,
   SUGGESTED_MOVEMENTS,
-  applyAllVolumeSuggestions,
   applyVolumeSuggestion,
   volumeSuggestions,
 } from '@/lib/volumeSuggestions';
@@ -32,6 +31,16 @@ function draft(days: Array<{ name: string; moves: Array<[string, number, string?
       newDraftExercise(byName(name), order, { target_sets: sets, target_sets_min: sets, target_sets_max: sets, superset_group_id: superset ?? null })
     )))),
   };
+}
+
+function applyAllVolumeSuggestions(draft: DraftSplit): DraftSplit {
+  let current = draft;
+  for (let step = 0; step < MAIN_MUSCLES.length * VOLUME_BAND_EDGES.solidFrom * 2; step++) {
+    const [first] = volumeSuggestions(current, library);
+    if (!first) return current;
+    current = applyVolumeSuggestion(current, first);
+  }
+  throw new Error('Volume suggestions did not converge');
 }
 
 function lowMain(program: DraftSplit): string[] {
@@ -201,7 +210,7 @@ describe('applying suggestions', () => {
 
   it('a one-day program ends with every main muscle solid', () => {
     const one = draft([{ name: 'Full body', moves: [['Goblet Squat', 3]] }]);
-    const filled = applyAllVolumeSuggestions(one, library);
+    const filled = applyAllVolumeSuggestions(one);
     expect(lowMain(filled)).toEqual([]);
     expect(volumeSuggestions(filled, library)).toEqual([]);
     for (const exercise of filled.days[0].exercises) expect(exercise.target_sets).toBeLessThanOrEqual(MAX_SUGGESTED_SETS);
@@ -209,9 +218,9 @@ describe('applying suggestions', () => {
 
   it('empty days fill up, and a program with no days is left alone', () => {
     const blank: DraftSplit = { ...PUSH_PULL, days: [newDraftDay('Day 1', 0), newDraftDay('Day 2', 1)] };
-    expect(lowMain(applyAllVolumeSuggestions(blank, library))).toEqual([]);
+    expect(lowMain(applyAllVolumeSuggestions(blank))).toEqual([]);
     const none: DraftSplit = { ...PUSH_PULL, days: [] };
-    expect(applyAllVolumeSuggestions(none, library)).toBe(none);
+    expect(applyAllVolumeSuggestions(none)).toBe(none);
   });
 
   it('every built-in program has every main muscle solid as written, so nothing is suggested', () => {

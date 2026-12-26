@@ -13,15 +13,13 @@ export { getCompatibleMeasurementUnits };
 
 /** A macro for an input field: one decimal, no trailing ".0". */
 export function formatMacroInput(value: number): string {
-  const rounded = Math.round((value || 0) * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return String(Math.round((value || 0) * 10) / 10);
 }
 
 /** An amount for an input field: up to two decimals, trailing zeros dropped. */
 export function formatMeasurementAmount(value: number): string {
   if (!Number.isFinite(value)) return '';
-  const rounded = savedHundredths(value) / 100;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
+  return String(savedHundredths(value) / 100);
 }
 
 /**
@@ -82,13 +80,6 @@ export function amountForCalories(food: CalorieBasis, caloriesText: string, unit
   return amountForServings(food, servings, unit);
 }
 
-function formatPreciseAmount(value: number, maxDecimals: number): string {
-  if (!Number.isFinite(value)) return '';
-  const scale = 10 ** maxDecimals;
-  const rounded = Math.round(value * scale) / scale;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(maxDecimals).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
-}
-
 /** Amount text in `unit` for a given serving count; null when the unit cannot convert. */
 export function amountForServings(food: Basis, servings: number, unit: MeasurementUnit): string | null {
   if (!Number.isFinite(servings) || servings <= 0) return null;
@@ -111,9 +102,9 @@ export function amountForServings(food: Basis, servings: number, unit: Measureme
       servingSize: food.serving_size,
       servingUnitRaw: food.serving_unit,
     });
-    if (back !== null && savedHundredths(back) === saved) return formatPreciseAmount(candidate, decimals);
+    if (back !== null && savedHundredths(back) === saved) return String(candidate);
   }
-  return formatPreciseAmount(raw, 4);
+  return Number.isFinite(raw) ? String(Math.round(raw * 10_000) / 10_000) : '';
 }
 
 /**

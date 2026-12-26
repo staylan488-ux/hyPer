@@ -7,7 +7,6 @@ import {
   sessionPlanItems,
   sessionSetRanges,
   sessionSubstitutions,
-  setCountChanges,
   supersetFlows,
   supersetLogBlock,
 } from '@/lib/sessionPlan';
@@ -70,11 +69,10 @@ describe('session plan', () => {
     expect([...map.keys()]).toEqual(['pulldown']);
   });
 
-  it('allows set changes within the planned range, 1 to 12 without a plan', () => {
+  it('reads the planned range and the fixed set count', () => {
     const ranges = sessionSetRanges(sessionExercises(undefined, [dayExercise('row', 0, '[set-range]{"min":2,"max":4}'), dayExercise('bench', 1)]));
-    expect(setCountChanges(ranges.get('row'), [set('row', 1), set('row', 2), set('row', 3)])).toEqual({ canAdd: true, canRemove: true });
-    expect(setCountChanges(ranges.get('bench'), [set('bench', 1), set('bench', 2), set('bench', 3)])).toEqual({ canAdd: false, canRemove: false });
-    expect(setCountChanges(undefined, [set('curl', 1, true), set('curl', 2, true)])).toEqual({ canAdd: true, canRemove: false });
+    expect(ranges.get('row')).toMatchObject({ minSets: 2, maxSets: 4 });
+    expect(ranges.get('bench')).toMatchObject({ minSets: 3, maxSets: 3 });
   });
 });
 

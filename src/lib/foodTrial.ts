@@ -239,8 +239,7 @@ export const previewFoodTrialResult: FoodTrialResult = {
 /**
  * Preview: the steps of a researched meal at about a live pace, so the
  * progress display can be seen without a live service. Sample data, never
- * real research. (The live service sends no thought headings yet, so neither
- * does this.)
+ * real research.
  */
 const PREVIEW_STEPS: [AnalysisProgress, number][] = [
   [{ step: 'look' }, 2500], [{ step: 'search', products: ['Example samosas'] }, 1200], [{ step: 'compare', pages: 6 }, 1800],

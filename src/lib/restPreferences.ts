@@ -9,8 +9,6 @@ export interface RestPreferenceEntry {
 /** Map of exerciseId -> preference entry. */
 export type RestPreferences = Record<string, RestPreferenceEntry>;
 
-type PrefStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-
 /**
  * Where a movement's rest starts when the person has never set one: 90 s for
  * a single-joint movement, 2 min 30 for a multi-joint lift. Rests over a
@@ -30,12 +28,6 @@ export function defaultRestSeconds(isCompound: boolean | null | undefined): numb
 const MIN_REST_SECONDS = 5;
 const MAX_REST_SECONDS = 3600;
 const STORAGE_PREFIX = 'hyper:rest-preferences:';
-
-function getStorage(storage?: PrefStorage | null): PrefStorage | null {
-  if (storage) return storage;
-  if (typeof globalThis === 'undefined') return null;
-  return globalThis.localStorage ?? null;
-}
 
 function keyFor(userId: string): string {
   return `${STORAGE_PREFIX}${userId}`;
@@ -65,8 +57,8 @@ function sanitize(parsed: unknown): RestPreferences {
 
 // ── Cache helpers ──
 
-export function loadRestPreferences(userId: string, storage?: PrefStorage | null): RestPreferences {
-  const target = getStorage(storage);
+export function loadRestPreferences(userId: string): RestPreferences {
+  const target = globalThis.localStorage;
   if (!target || !userId) return {};
   try {
     const raw = target.getItem(keyFor(userId));
@@ -77,8 +69,8 @@ export function loadRestPreferences(userId: string, storage?: PrefStorage | null
   }
 }
 
-function saveLocalCache(userId: string, prefs: RestPreferences, storage?: PrefStorage | null): void {
-  const target = getStorage(storage);
+function saveLocalCache(userId: string, prefs: RestPreferences): void {
+  const target = globalThis.localStorage;
   if (!target || !userId) return;
   target.setItem(keyFor(userId), JSON.stringify(prefs));
 }
@@ -99,18 +91,17 @@ export function getLastUsedRestSeconds(prefs: RestPreferences): number | null {
  * or among single-joint movements, never from a curl onto a squat); else the
  * kind's default. `isCompound` says each movement's kind, or null when it is
  * not known. Without it, or for a movement of unknown kind, the last length
- * set anywhere stands in, then `fallback`.
+ * set anywhere stands in, then the default.
  */
 export function resolveRestSeconds(
   prefs: RestPreferences,
   exerciseId: string,
-  fallback: number = DEFAULT_REST_SECONDS,
   isCompound?: (exerciseId: string) => boolean | null | undefined,
 ): number {
   const own = prefs[exerciseId];
   if (own) return own.restSeconds;
   const kind = isCompound?.(exerciseId);
-  if (!isCompound || kind == null) return getLastUsedRestSeconds(prefs) ?? fallback;
+  if (!isCompound || kind == null) return getLastUsedRestSeconds(prefs) ?? DEFAULT_REST_SECONDS;
   let best: RestPreferenceEntry | null = null;
   for (const [otherId, entry] of Object.entries(prefs)) {
     const otherKind = isCompound(otherId);
@@ -157,13 +148,12 @@ export function saveRestPreference(
   userId: string,
   exerciseId: string,
   seconds: number,
-  storage?: PrefStorage | null,
 ): RestPreferences {
   const restSeconds = clampSeconds(seconds);
   const updatedAt = new Date().toISOString();
-  const next = loadRestPreferences(userId, storage);
+  const next = loadRestPreferences(userId);
   next[exerciseId] = { restSeconds, updatedAt };
-  saveLocalCache(userId, next, storage);
+  saveLocalCache(userId, next);
   void saveToDB(userId, exerciseId, restSeconds, updatedAt);
   return next;
 }
@@ -173,10 +163,7 @@ export function saveRestPreference(
  * movement), persist the merged result, and return it. On any DB failure,
  * returns the cached map as it is by then, with a length saved meanwhile.
  */
-export async function loadRestPreferencesAsync(
-  userId: string,
-  storage?: PrefStorage | null,
-): Promise<RestPreferences> {
+export async function loadRestPreferencesAsync(userId: string): Promise<RestPreferences> {
   if (!userId) return {};
 
   try {
@@ -185,7 +172,7 @@ export async function loadRestPreferencesAsync(
       .select('exercise_id, rest_seconds, updated_at')
       .eq('user_id', userId);
 
-    if (error || !data) return loadRestPreferences(userId, storage);
+    if (error || !data) return loadRestPreferences(userId);
 
     const remote: RestPreferences = {};
     for (const row of data as Array<{ exercise_id: string; rest_seconds: number; updated_at: string }>) {
@@ -193,10 +180,10 @@ export async function loadRestPreferencesAsync(
     }
 
     // The cache as it is now, with a rest length saved while the request was out.
-    const merged = mergeRestPreferences(loadRestPreferences(userId, storage), remote);
-    saveLocalCache(userId, merged, storage);
+    const merged = mergeRestPreferences(loadRestPreferences(userId), remote);
+    saveLocalCache(userId, merged);
     return merged;
   } catch {
-    return loadRestPreferences(userId, storage);
+    return loadRestPreferences(userId);
   }
 }

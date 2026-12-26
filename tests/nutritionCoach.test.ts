@@ -83,16 +83,14 @@ describe('coachTrendKgPerWeek', () => {
 
 describe('normalizeCoachResult', () => {
   it('passes sane numbers through, macro math intact', () => {
-    const out = normalizeCoachResult(sane, 'anthropic');
+    const out = normalizeCoachResult(sane);
     expect(out).toMatchObject({ calories: 2346, protein: 180, carbs: 240, fat: 74 });
     // 180*4 + 240*4 + 74*9 = 2346; the stated 2400 drifted 2.3% so macros won
-    expect(out.reconciled).toBe(true);
   });
 
   it('accepts calories that already agree with the macros', () => {
     const out = normalizeCoachResult({ ...sane, calories: 2346 });
     expect(out.calories).toBe(2346);
-    expect(out.reconciled).toBe(false);
   });
 
   it('corrects calories that disagree wildly with the macros', () => {
@@ -100,7 +98,6 @@ describe('normalizeCoachResult', () => {
     // summing error, not a coaching decision
     const out = normalizeCoachResult({ ...sane, calories: 1200 });
     expect(out.calories).toBe(2346);
-    expect(out.reconciled).toBe(true);
   });
 
   it('clamps an absurdly low recommendation to the floor', () => {
@@ -124,9 +121,8 @@ describe('normalizeCoachResult', () => {
     expect(() => normalizeCoachResult({ rationale: 'trust me' })).toThrow(/usable numbers/);
   });
 
-  it('bounds confidence and truncates prose', () => {
-    const out = normalizeCoachResult({ ...sane, confidence: 7, rationale: 'x'.repeat(5000) });
-    expect(out.confidence).toBe(1);
+  it('truncates long explanations', () => {
+    const out = normalizeCoachResult({ ...sane, rationale: 'x'.repeat(5000) });
     expect(out.rationale.length).toBeLessThanOrEqual(1200);
   });
 });
@@ -139,7 +135,7 @@ describe('holding a suggestion to the calculator’s ranges', () => {
   };
   const rails = coachRails(context)!;
   const suggestion = (numbers: { calories: number; protein_g: number; carbs_g: number; fat_g: number }) =>
-    normalizeCoachResult({ ...numbers, rationale: 'Because.', cautions: '', confidence: 0.8 }, 'gemini', rails);
+    normalizeCoachResult({ ...numbers, rationale: 'Because.', cautions: '', confidence: 0.8 }, rails);
 
   it('works the ranges out from the person, as the calculator would', () => {
     expect(rails.referenceKg).toBe(59);
@@ -159,13 +155,12 @@ describe('holding a suggestion to the calculator’s ranges', () => {
 
   it('leaves a suggestion inside the ranges exactly as it came', () => {
     const out = suggestion({ calories: 2800, protein_g: 110, carbs_g: 420, fat_g: 76 });
-    expect(out).toMatchObject({ calories: 2800, protein: 110, carbs: 420, fat: 76, held: [], cautions: '' });
+    expect(out).toMatchObject({ calories: 2800, protein: 110, carbs: 420, fat: 76, cautions: '' });
   });
 
   it('brings protein inside 1.6 to 2.4 g per kg, and says so', () => {
     const high = suggestion({ calories: 2800, protein_g: 250, carbs_g: 270, fat_g: 80 });
     expect(high.protein).toBe(142);
-    expect(high.held).toEqual(['protein']);
     expect(high.cautions).toBe('Protein was brought inside the ranges the calculator uses, so the reasoning may name other figures.');
     // Carbs take up what protein gave back, so the macros still add up.
     expect(high.calories).toBe(high.protein * 4 + high.carbs * 4 + high.fat * 9);
@@ -178,7 +173,7 @@ describe('holding a suggestion to the calculator’s ranges', () => {
   it('keeps calories between the deepest cut and the largest surplus the calculator allows', () => {
     const crash = suggestion({ calories: 1300, protein_g: 120, carbs_g: 100, fat_g: 47 });
     expect(crash.calories).toBeGreaterThanOrEqual(rails.calories.min - 4);
-    expect(crash.held).toContain('calories');
+    expect(crash.cautions).toMatch(/^Calories .*were brought inside/);
     const dirty = suggestion({ calories: 4500, protein_g: 130, carbs_g: 700, fat_g: 131 });
     expect(dirty.calories).toBeLessThanOrEqual(rails.calories.max + 4);
     expect(dirty.cautions).toMatch(/^Calories .*were brought inside/);
@@ -187,21 +182,21 @@ describe('holding a suggestion to the calculator’s ranges', () => {
   it('keeps fat between 20 and 35% of calories, never under 0.6 g per kg', () => {
     const share = (out: { fat: number; calories: number }) => (out.fat * 9) / out.calories;
     const lean = suggestion({ calories: 2800, protein_g: 120, carbs_g: 540, fat_g: 30 });
-    expect(lean.held).toEqual(['fat']);
+    expect(lean.cautions).toMatch(/^Fat was brought inside/);
     expect(share(lean)).toBeGreaterThan(0.195);
     expect(share(lean)).toBeLessThan(0.21);
     const fatty = suggestion({ calories: 2800, protein_g: 120, carbs_g: 190, fat_g: 173 });
-    expect(fatty.held).toEqual(['fat']);
+    expect(fatty.cautions).toMatch(/^Fat was brought inside/);
     expect(share(fatty)).toBeGreaterThan(0.34);
     expect(share(fatty)).toBeLessThan(0.355);
     // A light person on few calories: 0.6 g per kg wins over the percentage.
     const small = coachRails({ ...context, weight_kg: 100, height_cm: 200, activity: 'sedentary' })!;
-    const out = normalizeCoachResult({ calories: small.calories.min, protein_g: 170, carbs_g: 300, fat_g: 30, rationale: '', cautions: '', confidence: 0.5 }, 'gemini', small);
+    const out = normalizeCoachResult({ calories: small.calories.min, protein_g: 170, carbs_g: 300, fat_g: 30, rationale: '', cautions: '', confidence: 0.5 }, small);
     expect(out.fat).toBeGreaterThanOrEqual(60);
   });
 
   it('adds its note after the coach’s own caution', () => {
-    const out = normalizeCoachResult({ calories: 2800, protein_g: 250, carbs_g: 270, fat_g: 80, rationale: '', cautions: 'Eat slowly.', confidence: 0.5 }, 'gemini', rails);
+    const out = normalizeCoachResult({ calories: 2800, protein_g: 250, carbs_g: 270, fat_g: 80, rationale: '', cautions: 'Eat slowly.', confidence: 0.5 }, rails);
     expect(out.cautions).toBe('Eat slowly. Protein was brought inside the ranges the calculator uses, so the reasoning may name other figures.');
   });
 
@@ -209,8 +204,8 @@ describe('holding a suggestion to the calculator’s ranges', () => {
     expect(coachRails({ ...context, weight_kg: null })).toBeNull();
     expect(coachRails({ ...context, activity: 'unknown' })).toBeNull();
     expect(coachRails(null)).toBeNull();
-    const out = normalizeCoachResult({ calories: 2800, protein_g: 250, carbs_g: 270, fat_g: 80, rationale: '', cautions: '', confidence: 0.5 }, 'gemini', null);
+    const out = normalizeCoachResult({ calories: 2800, protein_g: 250, carbs_g: 270, fat_g: 80, rationale: '', cautions: '', confidence: 0.5 }, null);
     expect(out.protein).toBe(250);
-    expect(out.held).toEqual([]);
+    expect(out.cautions).toBe('');
   });
 });

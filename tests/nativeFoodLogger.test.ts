@@ -70,7 +70,7 @@ const brandShake: Food = {
 const loggedMilk = { id: 'log-milk', date: '2026-11-03', food_id: milk.id, food: milk, servings: 1, logged_at: '2026-11-03T17:00:00Z', group_id: null as string | null, source: 'barcode' as const };
 const photoResult = { items: [], provider: 'openai', model: 'test', summary: 'Fresh plate' };
 const photoItem: photoReview.PhotoReviewItem = {
-  id: 'photo-milk', name: 'Milk', searchQuery: 'milk', amountGrams: 240, modelAmountGrams: 240,
+  id: 'photo-milk', name: 'Milk', amountGrams: 240, modelAmountGrams: 240,
   modelCalories: 120, modelProtein: 8, modelCarbs: 12, modelFat: 5, confidence: 0.8, notes: '',
   groundedFood: null, groundingCandidates: [],
 };
@@ -107,7 +107,7 @@ type ReviewProps = {
   update: (patch: Partial<composition.MealDraft>) => void;
 };
 type ManualDraft = { fields: Record<'name' | 'calories' | 'protein' | 'carbs' | 'fat', string>; selectedSavedMealId: string | null };
-type ManualProps = { draft: ManualDraft; setDraft: (update: (draft: ManualDraft) => ManualDraft) => void; onGeminiHandoff?: (description: string) => void };
+type ManualProps = { draft: ManualDraft; setDraft: (update: (draft: ManualDraft) => ManualDraft) => void; showDescribe: boolean };
 type PhotoDraft = { photos: Record<string, unknown>; items: photoReview.PhotoReviewItem[]; summary: string };
 type PhotoProps = { draft: PhotoDraft; setDraft: (update: (draft: PhotoDraft) => PhotoDraft) => void; cameraRequest?: number };
 type AiDraft = { hint: string; photos: unknown[]; result: unknown; items: Array<foodTrial.TrialFoodItem & { key: string }> };
@@ -236,11 +236,19 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   });
   const quickAddStore = loadNativeModule<Record<string, unknown>>('fuel/quickAddStore.ts', { zustand });
   const contextModule = loadNativeModule<{
-    useLogger: () => Context;
+    useLoggerActions: () => Omit<Context, 'editing' | 'when' | 'selectedKey' | 'savedMeals'>;
+    useLoggerState: () => Pick<Context, 'editing'>;
+    useLoggerDestination: () => Pick<Context, 'when' | 'selectedKey'>;
+    useLoggerSavedMeals: () => Context['savedMeals'];
     offerReview: (food: Food, servings: number) => void;
     takeReview: () => { food: Food; servings: number } | null;
   }>('fuel/context.ts', {});
-  const useLogger = contextModule.useLogger;
+  const useLogger = (): Context => ({
+    ...contextModule.useLoggerActions(),
+    ...contextModule.useLoggerState(),
+    ...contextModule.useLoggerDestination(),
+    savedMeals: contextModule.useLoggerSavedMeals(),
+  });
   const Probe = () => {
     const context = useLogger();
     useEffect(() => { captured.context = context; }, [context]);
@@ -315,7 +323,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   const cameraBack = vi.fn(closeCameraRoot);
   const openSettings = vi.fn();
   const dismissKeyboard = vi.fn();
-  const warmGenericFoods = vi.fn();
+  const prepareGenericFoods = vi.fn();
   const barcodeAvailable = vi.fn(async () => ({ available: false }));
   const scanBarcode = vi.fn<() => Promise<{ rawValue: string; format?: string }>>(async () => ({ rawValue: '0123456789012', format: 'ean13' }));
   // Fuel's addGroup: a new unlabelled meal or snack on the day Fuel shows, or a failure.
@@ -415,7 +423,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     '@/lib/manualFood': { resolveManualFood: resolveFood },
     '@/lib/savedBarcodeFoods': {},
     '@/lib/foodUnits': foodUnits,
-    '@/lib/genericFoods': { prepareGenericFoods: () => {}, warmGenericFoods, searchGenericFoods: () => [] },
+    '@/lib/genericFoods': { prepareGenericFoods, searchGenericFoods: () => [] },
     '@/lib/pendingEntryId': pendingEntry,
     '@/lib/saveMealFoods': { ...mealFoods, saveMealFoods: saveTogether },
     '@/lib/requestGate': requestGate,
@@ -641,7 +649,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     const listImports: Record<string, unknown> = {
       ...imports,
       '@/lib/foodUnits': foodUnits,
-      '@/lib/genericFoods': { prepareGenericFoods: () => {}, warmGenericFoods, searchGenericFoods: () => [] },
+      '@/lib/genericFoods': { prepareGenericFoods, searchGenericFoods: () => [] },
       '@/lib/keptSearches': { readKeptSearch: () => null, keepSearch: noop },
       '@/lib/nutritionLedger': nutritionLedger,
       '@/lib/saveNutritionEntry': saveNutrition,
@@ -818,7 +826,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   return {
     captured, imports, contextModule, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
     token, ground, alert, tap, success, error, saveMeal, refill, resolveDestination, saveFood, saveTogether, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
-    refusePress, announce, when, addGroup, dismissKeyboard, warmGenericFoods, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
+    refusePress, announce, when, addGroup, dismissKeyboard, prepareGenericFoods, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
   };
 }
 
@@ -1552,9 +1560,9 @@ describe('native food logger transitions', () => {
     expect(h.captured.scanCurrent!()).toBe(false);
     expect(h.busy()).toBe(false);
     expect(h.captured.guard!.on).toBe(false);
-    await act(async () => { h.captured.manual!.onGeminiHandoff!('chicken and rice'); });
+    expect(h.captured.manual!.showDescribe).toBe(false);
+    await h.tab('describe');
     expect(h.alert).not.toHaveBeenCalled();
-    // Manual's words arrive on the meal view through Describe's door
     expect(h.captured.picker!.selection).toBe('describe');
     let release!: () => void;
     await act(async () => { release = h.captured.context!.beginBusy(); });
@@ -2280,7 +2288,7 @@ describe('native food logger: Snap a meal', () => {
     const h = loggerHarness();
     await h.render();
     await h.appear();
-    const { pickFoodPhoto } = h.imports['~/fuel/PhotoTab'] as { pickFoodPhoto: (source: 'camera' | 'library') => Promise<unknown> };
+    const { pickFoodPhoto } = h.imports['~/fuel/photoPicker'] as { pickFoodPhoto: (source: 'camera' | 'library') => Promise<unknown> };
     let picking!: Promise<unknown>;
     await act(async () => { picking = pickFoodPhoto('camera'); });
     expect(h.cameraUp()).toBe(true);
@@ -2599,7 +2607,7 @@ describe('native food logger: Snap a meal', () => {
     await h.click('Open Settings');
     expect(h.openSettings).toHaveBeenCalledTimes(2);
     expect(h.analyze).not.toHaveBeenCalled();
-    const { foodPickerUp } = h.imports['~/fuel/PhotoTab'] as { foodPickerUp: () => boolean };
+    const { foodPickerUp } = h.imports['~/fuel/photoPicker'] as { foodPickerUp: () => boolean };
     expect(foodPickerUp()).toBe(false);
   });
 
@@ -3095,7 +3103,7 @@ describe('native food logger holds the sheet while a save runs', () => {
     // Another tab would unmount Manual with its error and retry-safe ids.
     expect(h.captured.picker!.disabled).toBe(true);
     expect(h.captured.buttons['Build a meal']).toBeUndefined();
-    await act(async () => { h.captured.manual!.onGeminiHandoff!('a cup of oats'); });
+    await act(async () => { h.captured.picker!.onSelectionChange('describe'); });
     expect(h.captured.picker!.selection).toBe('manual');
     await act(async () => { write.reject(new Error('offline')); });
     expect(h.text()).toContain('Not logged. Try again.');
@@ -3917,11 +3925,11 @@ describe('auto-slotting by time of day, quick-add group readiness, and late-nigh
     expect(requestIdle).not.toHaveBeenCalled();
     await h.appear();
     expect(requestIdle).toHaveBeenCalledTimes(1);
-    expect(h.warmGenericFoods).not.toHaveBeenCalled();
+    expect(h.prepareGenericFoods).not.toHaveBeenCalled();
 
-    // Once the idle callback fires, warmGenericFoods runs off the opening frame.
+    // Once the idle callback fires, prepareGenericFoods runs off the opening frame.
     idleTasks[0].run();
-    expect(h.warmGenericFoods).toHaveBeenCalledTimes(1);
+    expect(h.prepareGenericFoods).toHaveBeenCalledTimes(1);
 
     // Unmounting cancels the scheduled idle handle cleanly.
     await h.close();
@@ -3973,7 +3981,7 @@ describe('Log food P2 decomposition: render isolation, lazy PhotoTab, and React 
     const listImports: Record<string, unknown> = {
       ...h.imports,
       '@/lib/foodUnits': foodUnits,
-      '@/lib/genericFoods': { prepareGenericFoods: () => {}, warmGenericFoods: h.warmGenericFoods, searchGenericFoods: () => [] },
+      '@/lib/genericFoods': { prepareGenericFoods: h.prepareGenericFoods, searchGenericFoods: () => [] },
       '@/lib/nutritionLedger': nutritionLedger,
       '@/lib/saveNutritionEntry': saveNutrition,
       '@/lib/usdaClient': {},

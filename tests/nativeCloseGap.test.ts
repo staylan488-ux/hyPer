@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RecentLog } from '@/lib/recentFoods';
 import type { Food } from '@/types';
-import { gapEveningStart, gapLogAllTitle, gapPlanFor, gapRowLine, gapWithWords, isGapEvening } from '../native/src/lib/closeGap';
+import { gapEveningStart, gapLogAllTitle, gapPlanFor, gapRowLine, gapWithWords } from '../native/src/lib/closeGap';
 import { askGapSheet, GAP_SHEET_ASK_MS, takeGapSheetAsk } from '../native/src/lib/gapSheetAsk';
 
 // Close the gap on the phone: the same shortfall as the Fuel reminder, the
@@ -19,8 +19,6 @@ describe('the evening', () => {
     expect(gapEveningStart({ enabled: false, minutes: 17 * 60 })).toBe(18 * 60);
     expect(gapEveningStart({ enabled: true, minutes: 17 * 60 })).toBe(17 * 60);
     expect(gapEveningStart({ enabled: true, minutes: 21 * 60 })).toBe(18 * 60);
-    expect(isGapEvening(new Date(2026, 10, 8, 17, 59), { enabled: false, minutes: 1200 })).toBe(false);
-    expect(isGapEvening(new Date(2026, 10, 8, 18, 0), { enabled: false, minutes: 1200 })).toBe(true);
   });
 });
 

@@ -5,7 +5,7 @@ import { RefreshControl, View } from 'react-native';
 import Animated, { LinearTransition } from 'react-native-reanimated';
 
 import { doneOfPlanned, weekLine, type MuscleProgressRow } from '@/lib/muscleProgress';
-import { isMainMuscle, muscleLabel } from '@/lib/muscleVolume';
+import { muscleLabel } from '@/lib/muscleVolume';
 import { TRAINING_WEEK } from '@/lib/workoutSessions';
 import { useAppStore } from '@/stores/appStore';
 import { BlancText } from '~/components/BlancText';
@@ -82,7 +82,6 @@ export default function ProgressScreen() {
         label: muscleLabel(open),
         done: done.get(open) ?? 0,
         planned: planned ? planned.get(open) ?? 0 : null,
-        main: isMainMuscle(open),
       }
     : null;
   // What is done and what is next; never what was missed.

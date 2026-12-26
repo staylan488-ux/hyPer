@@ -1,3 +1,4 @@
+import { createSupersetGroupId } from '@/lib/splitDraft';
 import { supabase } from '@/lib/supabase';
 import { getAccountScopeGeneration } from '@/lib/accountScope';
 import { createKeyedSingleFlight } from '@/lib/singleFlight';
@@ -11,11 +12,7 @@ import type {
   WorkoutSet,
 } from '@/types';
 
-/**
- * Recursive structural equality for store snapshots (primitives, arrays,
- * Dates, RegExps, and plain objects). Replaces `JSON.stringify` deep diffing
- * without allocating serialized copies.
- */
+/** Compares plain store data (primitives, arrays and records) without serializing it. */
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)) {
@@ -33,14 +30,6 @@ export function deepEqual(a: unknown, b: unknown): boolean {
       if (!deepEqual(a[i], b[i])) return false;
     }
     return true;
-  }
-
-  if (a instanceof Date || b instanceof Date) {
-    return a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime());
-  }
-
-  if (a instanceof RegExp || b instanceof RegExp) {
-    return a instanceof RegExp && b instanceof RegExp && a.source === b.source && a.flags === b.flags;
   }
 
   const objA = a as Record<string, unknown>;
@@ -209,13 +198,6 @@ export async function insertDayPlan(plan: Pick<WorkoutDayPlan, 'workout_id' | 'd
   return { plan: data ? toDayPlan(data) : null, error, taken: error?.code === '23505' };
 }
 
-export function randomSupersetGroupId(): string {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 export function resolveWorkoutCompletedAt(
   sets: Array<Pick<WorkoutSet, 'completed' | 'completed_at'>>,
   fallback = new Date().toISOString(),
@@ -241,7 +223,6 @@ export interface PlaceholderSetSpec {
 export async function insertPlaceholderSets(
   workoutId: string,
   specs: PlaceholderSetSpec[],
-  withSelect = false,
 ): Promise<{ data: WorkoutSet[]; error: unknown }> {
   const rows: { workout_id: string; exercise_id: string; set_number: number; completed: boolean }[] = [];
   for (const { exerciseId, from, to } of specs) {
@@ -252,16 +233,11 @@ export async function insertPlaceholderSets(
 
   if (rows.length === 0) return { data: [], error: null };
 
-  if (withSelect) {
-    const { data, error } = await supabase
-      .from('sets')
-      .insert(rows)
-      .select('*, exercise:exercises!exercise_id(*)');
-    return { data: (data || []) as WorkoutSet[], error };
-  }
-
-  const { error } = await supabase.from('sets').insert(rows);
-  return { data: [], error };
+  const { data, error } = await supabase
+    .from('sets')
+    .insert(rows)
+    .select('*, exercise:exercises!exercise_id(*)');
+  return { data: (data || []) as WorkoutSet[], error };
 }
 
 /**
@@ -397,7 +373,7 @@ export function buildAddedSupersetPlanItems(
     if (members.length >= 2) return null;
   }
 
-  const groupId = baseItem.superset_group_id || randomSupersetGroupId();
+  const groupId = baseItem.superset_group_id || createSupersetGroupId();
   const nextItems = items.map((item) => (
     item.exercise_id === baseExerciseId
       ? { ...item, superset_group_id: groupId }
@@ -464,7 +440,6 @@ export function buildRemovedExercisePlanItems(
 
 export interface CurrentWorkoutStoreAccess {
   getCurrentWorkout: () => Workout | null;
-  getCurrentWorkoutDayPlan: () => WorkoutDayPlan | null;
   patchCurrentWorkout: (updater: (current: Workout) => Workout) => void;
   setCurrentWorkoutDayPlan: (plan: WorkoutDayPlan) => void;
   setSessionState: (patch: { currentWorkout?: Workout; currentWorkoutDayPlan?: WorkoutDayPlan }) => void;
@@ -628,7 +603,6 @@ export async function addExerciseForWorkout(
     const { data: createdSets, error: setsError } = await insertPlaceholderSets(
       workoutId,
       [{ exerciseId: exercise.id, from: 1, to: targetSets }],
-      true,
     );
 
     if (setsError) {
@@ -710,7 +684,6 @@ export async function addSupersetForWorkout(
     const { data: createdSets, error: setsError } = await insertPlaceholderSets(
       workoutId,
       [{ exerciseId: partner.id, from: 1, to: targetSets }],
-      true,
     );
 
     if (setsError) {

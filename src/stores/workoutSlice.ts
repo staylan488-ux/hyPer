@@ -9,7 +9,8 @@ import { canResumeWorkout, isAbandonedSplitStart, uniqueWorkoutMovements } from 
 import { runSaveWithRetry, saveWorkoutSet } from '@/lib/saveWorkoutSet';
 import { trackWorkoutSetSave, waitForWorkoutSetSaves } from '@/lib/workoutFinish';
 import { forgetSet, keepSet } from '@/lib/keptSets';
-import { computeWeeklyVolume, trainingWeekRange, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
+import { trainingWeekRange } from '@/lib/dates';
+import { computeWeeklyVolume, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
 import { planSetCountChange } from '@/lib/workoutPlanOps';
 import { planExerciseSubstitution } from '@/lib/exerciseSubstitution';
 import { getExerciseLibrary } from '@/lib/exerciseLibrary';
@@ -119,15 +120,6 @@ const workoutDayPlanFlight = createKeyedSingleFlight<void>();
 // releases the gate, so the next tap can retry normally.
 const workoutStartFlight = createKeyedSingleFlight<Workout | null>();
 
-/**
- * The current workout write sequence. A value saved before a read and compared
- * later tells whether any workout was started, logged, finished or deleted in
- * between (Today uses it to know whether a remembered "done today" still holds).
- */
-export function getWorkoutWriteSeq() {
-  return workoutMutationSeq;
-}
-
 export function resetWorkoutSlice() {
   workoutMutationSeq += 1;
   setSaves.clear();
@@ -208,7 +200,7 @@ async function liveSessionPlan(
   if (currentWorkout.split_day_id === null) return none;
   const plan = await get().ensureWorkoutDayPlan(currentWorkout.id);
   const latest = get().currentWorkout;
-  if (!plan || latest?.id !== currentWorkout.id || latest.completed) return none;
+  if (latest?.id !== currentWorkout.id || latest.completed) return none;
   return { currentWorkout: latest, currentWorkoutDayPlan: plan };
 }
 
@@ -257,7 +249,7 @@ export interface WorkoutSlice {
   syncWorkoutCompletion: (workoutId: string) => Promise<{ totalSets: number; completedSets: number; completed: boolean }>;
   updateWorkoutNotes: (workoutId: string, notes: string | null) => Promise<void>;
   fetchWorkoutDayPlanByWorkoutId: (workoutId: string, options?: { throwOnError?: boolean }) => Promise<WorkoutDayPlan | null>;
-  ensureWorkoutDayPlan: (workoutId: string, fallbackLabel?: string) => Promise<WorkoutDayPlan | null>;
+  ensureWorkoutDayPlan: (workoutId: string, fallbackLabel?: string) => Promise<WorkoutDayPlan>;
   updateWorkoutDayPlanItems: (workoutId: string, items: FlexiblePlanItem[], preloadedPlan?: WorkoutDayPlan) => Promise<WorkoutDayPlan | null>;
   addSupersetToWorkout: (workoutId: string, baseExerciseId: string, partner: Exercise) => Promise<void>;
   clearWorkoutSuperset: (workoutId: string, exerciseId: string) => Promise<void>;
@@ -332,7 +324,6 @@ export function createWorkoutSlice(
 
   const access: CurrentWorkoutStoreAccess = {
     getCurrentWorkout: () => get().currentWorkout,
-    getCurrentWorkoutDayPlan: () => get().currentWorkoutDayPlan,
     patchCurrentWorkout: (updater) => {
       const latest = get().currentWorkout;
       if (latest) set({ currentWorkout: updater(latest) });
@@ -509,7 +500,7 @@ export function createWorkoutSlice(
       if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
       const { data: insertedSets, error: setsError } = splitExercisesError
         ? { data: [] as WorkoutSet[], error: splitExercisesError }
-        : await insertPlaceholderSets(workout.id, planned, true);
+        : await insertPlaceholderSets(workout.id, planned);
       if (setsError) {
         console.error('Error creating workout sets:', setsError);
         await discardStartedWorkout(workout.id);
@@ -573,7 +564,7 @@ export function createWorkoutSlice(
           // Preserve anything already logged; rebuild usable metadata from the
           // saved sets instead of resuming a session that cannot add movements.
           const repaired = await get().ensureWorkoutDayPlan(resumedWorkout.id, label);
-          if (!repaired || !isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
+          if (!isCurrentAccount()) throw new Error(START_WORKOUT_ERROR);
           set({ currentWorkout: resumedWorkout, currentWorkoutDayPlan: repaired, workoutLoadedForUserId: userId });
           return resumedWorkout;
         }
@@ -628,7 +619,6 @@ export function createWorkoutSlice(
           templateItems
             .filter((item) => !item.hidden)
             .map((item) => ({ exerciseId: item.exercise_id, from: 1, to: normalizeTargetSets(item.target_sets) })),
-          true,
         ),
       ]);
 
@@ -1033,7 +1023,7 @@ export function createWorkoutSlice(
           removedIds.push(...deleteIds);
         }
 
-        const { data: createdSets, error: setsError } = await insertPlaceholderSets(workout.id, additions, true);
+        const { data: createdSets, error: setsError } = await insertPlaceholderSets(workout.id, additions);
         if (setsError) throw new Error('Could not add the workout sets. Try again.');
 
         const deletedIds = await deleteUncompletedSetsSafely(
@@ -1751,7 +1741,7 @@ export function createWorkoutSlice(
     updateWorkoutDayPlanItems: writesWorkout(async (workoutId, items, preloadedPlan) => {
       const isCurrentAccount = captureAccountScope();
       const existingPlan = preloadedPlan ?? await get().ensureWorkoutDayPlan(workoutId);
-      if (!existingPlan || !isCurrentAccount()) throw new Error('Could not load the workout plan. Try again.');
+      if (!isCurrentAccount()) throw new Error('Could not load the workout plan. Try again.');
 
       const normalizedItems = normalizeWorkoutPlanItems(items);
       const nextPlan = await updateDayPlanItemsRow(
@@ -1778,7 +1768,6 @@ export function createWorkoutSlice(
     addSupersetToWorkout: writesHistory(async (workoutId, baseExerciseId, partner) => {
       const isAccountCurrent = captureAccountScope();
       const plan = await get().ensureWorkoutDayPlan(workoutId);
-      if (!plan) return;
 
       await addSupersetForWorkout(workoutId, baseExerciseId, partner, {
         isAccountCurrent,
@@ -1807,7 +1796,6 @@ export function createWorkoutSlice(
       const plan = currentPlan?.workout_id === workoutId
         ? currentPlan
         : await get().ensureWorkoutDayPlan(workoutId);
-      if (!plan) throw new Error('Could not load the workout order. Please try again.');
 
       const planAtSave = get().currentWorkoutDayPlan;
       const orderedMap = new Map(exerciseIds.map((id, index) => [id, index]));
@@ -1849,7 +1837,7 @@ export function createWorkoutSlice(
       const plan = currentPlan?.workout_id === workoutId
         ? currentPlan
         : await get().ensureWorkoutDayPlan(workoutId);
-      if (!plan || !isAccountCurrent()) throw new Error('Could not load the workout plan. Try again.');
+      if (!isAccountCurrent()) throw new Error('Could not load the workout plan. Try again.');
       if (!plan.items.some((item) => item.exercise_id === exerciseId && !item.hidden)) {
         throw new Error('This movement is no longer in the workout.');
       }
@@ -1914,7 +1902,7 @@ export function createWorkoutSlice(
       const userId = await getSessionUserId();
       if (!userId || !isAccountCurrent()) return;
 
-      const { weekStart, weekEnd } = trainingWeekRange(new Date());
+      const { start: weekStart, end: weekEnd } = trainingWeekRange(new Date());
 
       // Get all completed sets from this week, regardless of whether
       // the parent workout was explicitly marked complete.

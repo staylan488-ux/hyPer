@@ -2,7 +2,8 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 
-import { readWeekWorkouts, trainingWeekRange } from '@/lib/weekSessions';
+import { trainingWeekRange } from '@/lib/dates';
+import { readWeekWorkouts } from '@/lib/weekSessions';
 import { useAuthStore } from '@/stores/authStore';
 
 import { useAccountDay, useWorkoutsRevision } from './accountData';
@@ -20,7 +21,7 @@ export function useWeekBlocks(dates: readonly string[] | null): WeekBlock[] {
   const dayKey = useAccountDay((state) => state.dayKey);
   const refreshedAt = useAccountDay((state) => state.refreshedAt);
   const revision = useWorkoutsRevision((state) => state.revision);
-  const week = userId ? `${userId}:${trainingWeekRange(dayKey).from}` : null;
+  const week = userId ? `${userId}:${trainingWeekRange(dayKey).start}` : null;
   const trained = dates?.join() ?? '';
   useEffect(() => {
     if (!userId || !week) return;

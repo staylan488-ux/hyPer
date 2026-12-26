@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { logMacro, sumMacros } from '@/lib/nutritionMacros';
-import { sumNutritionLogCalories } from '@/lib/nutritionLogUtils';
 
 const day = [
   { servings: 1.5, food: { calories: 212.4, protein: 17.3, carbs: 20.1, fat: 7.7 } },
@@ -15,7 +14,6 @@ describe('shared macro totals', () => {
     expect(sumMacros(day)).toEqual({
       calories: 831.4075, protein: 55.294500000000006, carbs: 83.3829, fat: 31.3098,
     });
-    expect(sumNutritionLogCalories(day)).toBe(831.4075);
   });
 
   it('accepts DECIMAL values that arrive as strings', () => {

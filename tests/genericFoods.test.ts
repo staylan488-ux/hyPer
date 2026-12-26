@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import index from '@/lib/genericFoodIndex.json';
-import { foodWords, genericFoods, genericFoodToFood, rankGenericFoods, searchGenericFoods, stemFoodWord, warmGenericFoods } from '@/lib/genericFoods';
+import { foodWords, genericFoods, genericFoodToFood, rankGenericFoods, searchGenericFoods, stemFoodWord, prepareGenericFoods } from '@/lib/genericFoods';
 import { buildIndex, serialize, stem } from '../scripts/build-food-index.mjs';
 
 // Log food's search runs over the app's own list of USDA's generic foods
@@ -146,8 +146,8 @@ describe('searching the food list', () => {
   });
 
   it('is quick enough to run on every letter', () => {
-    warmGenericFoods();
-    warmGenericFoods(); // idempotent
+    prepareGenericFoods();
+    prepareGenericFoods(); // idempotent
     const started = performance.now();
     for (const query of ['ch', 'chi', 'chic', 'chick', 'chicke', 'chicken', 'chicken b', 'chicken breast']) rankGenericFoods(query);
     // a few milliseconds each here; the limit only catches a search that has become slow

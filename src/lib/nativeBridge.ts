@@ -145,7 +145,3 @@ export const NativeHealth = unavailable<NativeHealthPlugin>('HyperHealth');
 export function hasNativeRun(): boolean {
   return false;
 }
-/** Whether Apple Health can be read here: the iPhone app only. */
-export function hasNativeHealth(): boolean {
-  return false;
-}

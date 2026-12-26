@@ -27,14 +27,6 @@ export function splitDraftKey(userId: string, splitId: string): string {
   return `${PREFIX}:${userId}:${splitId}`;
 }
 
-function storage(): Storage | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function isDraftSplit(value: unknown): value is DraftSplit {
   if (!value || typeof value !== 'object') return false;
   const draft = value as Partial<DraftSplit>;
@@ -52,10 +44,10 @@ function isDraftSplit(value: unknown): value is DraftSplit {
 }
 
 export function readSplitDraft(userId: string, splitId: string): StoredSplitDraft | null {
-  const store = storage();
-  if (!store) return null;
-  const key = splitDraftKey(userId, splitId);
   try {
+    const store = globalThis.localStorage;
+    if (!store) return null;
+    const key = splitDraftKey(userId, splitId);
     const raw = store.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredSplitDraft>;
@@ -77,7 +69,7 @@ export function readSplitDraft(userId: string, splitId: string): StoredSplitDraf
 export function writeSplitDraft(userId: string, draft: DraftSplit, baseSignature: string | null, now = Date.now()): void {
   const value: StoredSplitDraft = { version: VERSION, draft, savedAt: now, baseSignature };
   try {
-    storage()?.setItem(splitDraftKey(userId, splitDraftId(draft)), JSON.stringify(value));
+    globalThis.localStorage?.setItem(splitDraftKey(userId, splitDraftId(draft)), JSON.stringify(value));
   } catch {
     // Storage full or unavailable: the editor keeps working without the copy.
   }
@@ -85,7 +77,7 @@ export function writeSplitDraft(userId: string, draft: DraftSplit, baseSignature
 
 export function clearSplitDraft(userId: string, splitId: string): void {
   try {
-    storage()?.removeItem(splitDraftKey(userId, splitId));
+    globalThis.localStorage?.removeItem(splitDraftKey(userId, splitId));
   } catch {
     // nothing to clear
   }

@@ -63,7 +63,7 @@ function replayFirstTimes(input: ReplayInput): Row[] {
       return before.length > 0 ? [{ exercise: relative, history: before }] : [];
     });
     const start = startFromRelatives({ range, today: first.date, relatives });
-    const plan = planFirstTime({ setCount: logged.length, range, equipment: exercise.equipment, start, step: start?.step });
+    const plan = planFirstTime({ setCount: logged.length, range, start, step: start?.step });
     rows.push({
       date: first.date,
       exercise: exercise.name,

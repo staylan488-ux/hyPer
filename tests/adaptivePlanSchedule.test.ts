@@ -49,7 +49,7 @@ type History = ReturnType<typeof workout>[];
 
 function projection(start: string, count: number, history: History = [], schedule = fixed, days = splitDays) {
   return Array.from({ length: count }, (_, offset) => (
-    plannedDayForDate(addDays(localDate(start), offset), days, schedule, 0, history)?.day_name ?? 'Rest'
+    plannedDayForDate(addDays(localDate(start), offset), days, schedule, history)?.day_name ?? 'Rest'
   ));
 }
 

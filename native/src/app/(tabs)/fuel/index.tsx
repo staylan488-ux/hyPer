@@ -13,7 +13,7 @@ import { getLogDate } from '@/lib/nutritionLogUtils';
 import { fuelDaySummary, warnsOverTarget, type FuelMacro } from '@/lib/fuelSummary';
 import type { NutritionGoal } from '@/lib/nutritionCalculator';
 import { decodeMealComposition } from '@/lib/mealComposition';
-import { weekDays } from '@/lib/nutritionCalendar';
+import { trainingWeekDays } from '@/lib/dates';
 import { canReorderNutritionGroup, offersMoveToPreviousDay } from '@/lib/nutritionDay';
 import { NO_MEAL, nutritionGroupTitle } from '@/lib/nutritionGroups';
 import { servingLabel, sortLedgerEntries } from '@/lib/nutritionLedger';
@@ -289,7 +289,7 @@ export default function FuelScreen() {
   const todayKey = useTodayKey();
   const live = selected === todayKey;
   const totals = sumMacros(logs);
-  const summary = fuelDaySummary({ totals, target, live, selectedDate, goal });
+  const summary = fuelDaySummary({ totals, target, goal });
   // The diary still owns just one month. Only the strip needs the days on
   // the other side of a month boundary, sharing Fuel's usual read ahead.
   const strip = !adaptive || expanded;
@@ -668,7 +668,7 @@ function WeekStrip({ selected, dayKcal, target, goal, todayKey }: {
   // the existing pages under the native scroll until it finishes sliding.
   const [turn, setTurn] = useState<{ from: Date; to: string } | null>(null);
   const anchor = turn?.to === dayKey(selected) ? turn.from : selected;
-  const days = weekDays(anchor);
+  const days = trainingWeekDays(anchor);
   const now = startOfDay(new Date(`${todayKey}T12:00:00`));
   const dateForWeek = (weeks: number) => {
     const date = addWeeks(anchor, weeks);
@@ -724,7 +724,7 @@ function WeekStrip({ selected, dayKcal, target, goal, todayKey }: {
       {offsets.map((offset) => {
         const current = offset === 0;
         const destination = current ? anchor : dateForWeek(offset);
-        const week = current ? days : weekDays(destination);
+        const week = current ? days : trainingWeekDays(destination);
         return (
           <View
             key={offset}

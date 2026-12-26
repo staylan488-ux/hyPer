@@ -18,7 +18,6 @@ export type ChosenMeta = { source: 'barcode'; barcode: string; provider: Barcode
  * destination edits, or saved-meal reloads.
  */
 export type LoggerActionsValue = {
-  selectedKey: string;
   setWhen: (when: When, options?: { keepAutoGroup?: boolean }) => void;
   /** Imperative snapshot of current `{ when, groups }` for save handlers so hidden tabs never subscribe to them. */
   getDestination: () => QuickAddDestination;
@@ -54,7 +53,6 @@ export type LoggerStateValue = {
   inPlace?: boolean;
   /** Selected ingredients belong to the draft, separate from logged entries. */
   selection?: { byFood: ReadonlyMap<string, MealIngredient>; remove: (id: string) => void };
-  selectedKey: string;
 };
 
 /** Destination state (selected date/time/meal and the page day's meal groups). */
@@ -63,10 +61,6 @@ export type LoggerDestinationValue = {
   /** The page day's meal groups. */
   groups: NutritionGroup[];
   when: When;
-};
-
-export type LoggerContextValue = LoggerActionsValue & LoggerStateValue & LoggerDestinationValue & {
-  savedMeals: Food[] | null;
 };
 
 export const LoggerActionsContext = createContext<LoggerActionsValue | null>(null);
@@ -125,14 +119,6 @@ export function useLoggerSavedMeals(): Food[] | null {
   const value = useContext(LoggerSavedMealsContext);
   if (value === undefined) throw new Error('useLoggerSavedMeals outside the Log food sheet');
   return value;
-}
-
-export function useLogger(): LoggerContextValue {
-  const actions = useLoggerActions();
-  const state = useLoggerState();
-  const destination = useLoggerDestination();
-  const savedMeals = useLoggerSavedMeals();
-  return { ...actions, ...state, ...destination, savedMeals };
 }
 
 /**

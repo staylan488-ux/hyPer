@@ -1,4 +1,4 @@
-import { NativeHealth, hasNativeHealth } from '@/lib/nativeBridge';
+import { NativeHealth } from '@/lib/nativeBridge';
 import {
   buildManualWeightMeasurement,
   normalizeNativeWeightSample,
@@ -9,14 +9,9 @@ import { runSaveWithRetry } from '@/lib/saveWorkoutSet';
 import { supabase } from '@/lib/supabase';
 
 export {
-  HEALTH_WEIGHT_SYNC_ENABLED_KEY,
-  buildManualWeightMeasurement,
   isHealthWeightSyncEnabled,
-  isPlausibleBodyWeightKg,
-  normalizeNativeWeightSample,
   setHealthWeightSyncEnabled,
   type BodyWeightMeasurement,
-  type BodyWeightSource,
 } from '@/lib/healthWeightCore';
 
 const HEALTH_WEIGHT_SYNC_CURSOR_PREFIX = 'hyper:health-weight-sync-cursor:';
@@ -27,12 +22,6 @@ const HEALTH_WEIGHT_SYNCED_IDS_MAX = 500;
 
 export interface HealthWeightSyncResult {
   imported: number;
-  latest: BodyWeightMeasurement | null;
-}
-
-export interface SyncNativeBodyWeightsOptions {
-  /** Fetch the latest measurement after syncing (off by default to avoid redundant reads). */
-  includeLatest?: boolean;
 }
 
 function cursorKey(userId: string): string {
@@ -242,13 +231,8 @@ function checkSyncCancelled(signal?: AbortSignal): void {
 export async function syncNativeBodyWeights(
   userId: string,
   signal?: AbortSignal,
-  options?: SyncNativeBodyWeightsOptions,
 ): Promise<HealthWeightSyncResult> {
   checkSyncCancelled(signal);
-  const includeLatest = options?.includeLatest === true;
-  if (!hasNativeHealth()) {
-    return { imported: 0, latest: includeLatest ? await getLatestBodyWeight(userId) : null };
-  }
 
   const previousCursor = localStorage.getItem(cursorKey(userId));
   let since = previousCursor
@@ -312,14 +296,10 @@ export async function syncNativeBodyWeights(
   }
 
   checkSyncCancelled(signal);
-  return {
-    imported: importedIds.size,
-    latest: includeLatest ? await getLatestBodyWeight(userId) : null,
-  };
+  return { imported: importedIds.size };
 }
 
 export async function enableNativeBodyWeightSync(userId: string): Promise<HealthWeightSyncResult> {
-  if (!hasNativeHealth()) throw new Error('Apple Health is only available in the iPhone app.');
   const access = await NativeHealth.requestBodyMeasurementAccess();
   if (!access.available) throw new Error('Apple Health is unavailable on this device.');
   await NativeHealth.enableWeightUpdates();

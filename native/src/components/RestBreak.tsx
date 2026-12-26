@@ -26,7 +26,7 @@ import { WorkoutGlass } from './WorkoutGlass';
 
 export type SetMoment = { id: string; weight: number; reps: number; text: string };
 
-function speakTime(prefix = '') {
+export function speakTime(prefix = '') {
   const left = restLeft(useRestStore.getState().session, Date.now());
   if (left !== null) announce(`${prefix}${spokenClock(left)} left`);
 }

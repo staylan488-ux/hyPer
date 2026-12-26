@@ -7,7 +7,7 @@ import { describeTargetUnchanged, readManualFood, type ManualFoodFields } from '
 import { describeFoodWithAi, type FoodDescriptionResult } from '@/lib/foodDescription';
 import { foodBasisLabel, formatMacroInput, servingsToLog } from '@/lib/foodUnits';
 import { resolveManualFood, type OneOffFood } from '@/lib/manualFood';
-import { createMealIngredient, decodeMealComposition, mealAmount } from '@/lib/mealComposition';
+import { createMealIngredient, tryAddIngredients, decodeMealComposition, mealAmount } from '@/lib/mealComposition';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
 import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
 import { providerFallbackNote } from '@/lib/photoReview';
@@ -78,24 +78,6 @@ export function manualHasChanges(draft: ManualDraft, base: ManualDraft, savedMea
   const saved = draft.selectedSavedMealId ? savedMeals?.find((meal) => meal.id === draft.selectedSavedMealId) : null;
   const { values, invalid } = readManualFood(draft.fields);
   return !(saved && sameServings && !invalid && foodValuesMatch(saved, values));
-}
-
-function tryAddManualIngredient(
-  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
-  values: ManualValues,
-  servingsValue: number,
-): string | null {
-  try {
-    addIngredients([
-      createMealIngredient(
-        { id: crypto.randomUUID(), user_id: null, ...values, serving_size: 1, serving_unit: 'serving', source: 'manual_entry', fdc_id: null },
-        servingsValue,
-      ),
-    ]);
-    return null;
-  } catch (cause) {
-    return cause instanceof Error ? cause.message : 'Could not add ingredient.';
-  }
 }
 
 async function runDescribeFood(description: string): Promise<
@@ -204,15 +186,11 @@ async function runManualSubmit({
 export type ManualPad = { next?: () => void };
 
 /** Manual entry: the name and macros per serving (on the worker, also an AI estimate into them). */
-export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, onPad }: {
+export function ManualTab({ draft, setDraft, showDescribe, onDescribeText, onPad }: {
   onPad?: (pad: ManualPad | null) => void;
   draft: ManualDraft;
   setDraft: (update: (draft: ManualDraft) => ManualDraft) => void;
-  /**
-   * Gemini mode, where descriptions belong to the meal view behind Describe's
-   * door (this hands one there): the tab then shows no Describe of its own.
-   */
-  onGeminiHandoff?: (description: string) => void;
+  showDescribe: boolean;
   /** Told whether Describe with AI holds typed text, which only this tab keeps (Snap a meal must not drop it). */
   onDescribeText?: (typed: boolean) => void;
 }) {
@@ -373,7 +351,12 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, on
   const submit = async () => {
     if (invalid || !values.name || saving || servingsValue === null) return;
     if (purpose === 'ingredients') {
-      const failure = tryAddManualIngredient(actions.addIngredients, values, servingsValue);
+      const failure = tryAddIngredients(actions.addIngredients, () => [
+        createMealIngredient(
+          { id: crypto.randomUUID(), user_id: null, ...values, serving_size: 1, serving_unit: 'serving', source: 'manual_entry', fdc_id: null },
+          servingsValue,
+        ),
+      ], 'Could not add ingredient.');
       if (failure) {
         haptics.error();
         setError(failure);
@@ -429,7 +412,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, on
       {/* Describe with AI. With Gemini, Describe is its own door in the row
           just above, so Manual opens straight on its fields; on the worker
           (no Describe door) it estimates into them from here. */}
-      {onGeminiHandoff ? null : (
+      {showDescribe && (
       <Section title="Describe with AI" style={{ marginTop: 0 }}>
         <Label>
           {describeOpen ? (
@@ -493,7 +476,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, on
       </Section>
       )}
 
-      <Section title="Food" note="per serving" style={onGeminiHandoff ? { marginTop: 0 } : undefined}>
+      <Section title="Food" note="per serving" style={showDescribe ? undefined : { marginTop: 0 }}>
         <Label>
           <FieldRow
             label="Name"

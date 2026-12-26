@@ -14,6 +14,7 @@ import {
   isMainMuscle,
   lowMainMuscles,
   muscleLabel,
+  muscleRegion,
   plannedMovementSets,
   programVolume,
   volumeMuscle,
@@ -21,7 +22,6 @@ import {
   type MuscleSets,
 } from '@/lib/muscleVolume';
 import {
-  LOWER_BODY,
   MOVEMENT_SETS,
   SESSION_MINUTES,
   SESSION_MUSCLE_SETS,
@@ -36,7 +36,7 @@ import {
 } from '@/lib/programDesigner';
 import { normalizeExerciseName } from '@/lib/customExercises';
 import { createTempId, newDraftExercise, type DraftExercise, type DraftSplit } from '@/lib/splitDraft';
-import { SUGGESTED_MOVEMENTS, applyVolumeSuggestion, volumeSuggestions } from '@/lib/volumeSuggestions';
+import { SUGGESTED_MOVEMENTS, applyVolumeSuggestion, volumeSuggestions, withSets } from '@/lib/volumeSuggestions';
 import type { Exercise } from '@/types';
 
 // ── Limits ──────────────────────────────────────────────────────────
@@ -58,8 +58,8 @@ function floorOf(muscle: string): number {
 
 /** True for a muscle the Emphasis answer does not favour: it gives up sets first and gets room last. */
 function outsideFocus(muscle: string, focus: ProgramFocus): boolean {
-  if (focus === 'upper_focus') return LOWER_BODY.has(muscle);
-  if (focus === 'lower_focus') return !LOWER_BODY.has(muscle) && muscle !== 'core';
+  if (focus === 'upper_focus') return muscleRegion(muscle) === 'lower';
+  if (focus === 'lower_focus') return muscleRegion(muscle) === 'upper';
   return false;
 }
 
@@ -67,19 +67,6 @@ function outsideFocus(muscle: string, focus: ProgramFocus): boolean {
 
 function daySets(exercises: readonly DraftExercise[]): number {
   return exercises.reduce((sum, exercise) => sum + plannedMovementSets(exercise), 0);
-}
-
-/** A new set count; a movement without a set range keeps none. */
-function withSets(exercise: DraftExercise, sets: number): DraftExercise {
-  if (exercise.target_sets_min === exercise.target_sets_max) {
-    return { ...exercise, target_sets: sets, target_sets_min: sets, target_sets_max: sets };
-  }
-  return {
-    ...exercise,
-    target_sets: sets,
-    target_sets_min: Math.min(exercise.target_sets_min, sets),
-    target_sets_max: Math.max(exercise.target_sets_max, sets),
-  };
 }
 
 function replaceDay(draft: DraftSplit, dayIndex: number, exercises: DraftExercise[]): DraftSplit {
@@ -166,11 +153,9 @@ export function trimToCap(draft: DraftSplit, cap: number, focus: ProgramFocus): 
 
 /**
  * Main muscles past the starting count lose sets from their own movements,
- * never taking another muscle under its floor. The count is one number for
- * every muscle, or each muscle's own.
+ * never taking another muscle under its floor.
  */
-export function trimToStartingSets(draft: DraftSplit, startingSets: number | ((muscle: MainMuscle) => number)): DraftSplit {
-  const limit = typeof startingSets === 'number' ? () => startingSets : startingSets;
+function trimToStartingSets(draft: DraftSplit, limit: (muscle: MainMuscle) => number): DraftSplit {
   let current = draft;
   for (let guard = 0; guard < 200; guard += 1) {
     const sets = programVolume(current);
@@ -356,11 +341,6 @@ export function fillByMuscle(draft: DraftSplit, library: readonly Exercise[], an
 /** A muscle within this of its aim has arrived, as in the designer. */
 const AIM_REACHED_WITHIN = 0.5;
 
-function regionOf(muscle: string | null): 'upper' | 'lower' | null {
-  if (!muscle || muscle === 'core') return null;
-  return LOWER_BODY.has(muscle) ? 'lower' : 'upper';
-}
-
 /**
  * A program that holds the person's own movements, taken toward the weekly
  * sets a designed plan gets for the same answers (`weeklySetTarget`: 6, 10 or
@@ -450,7 +430,7 @@ export function topUpToAim(draft: DraftSplit, library: readonly Exercise[], answ
 
     const home = slots.length
       ? [...new Set(slots.filter((slot) => !slot.last).map((slot) => slot.day))]
-      : plan.days.flatMap((day, dayIndex) => (day.exercises.some((exercise) => regionOf(musclesOf(exercise).primary) === regionOf(muscle)) ? [dayIndex] : []));
+      : plan.days.flatMap((day, dayIndex) => (day.exercises.some((exercise) => muscleRegion(musclesOf(exercise).primary) === muscleRegion(muscle)) ? [dayIndex] : []));
     const days = home.filter(fits).sort(byNeed);
     const all = others(muscle);
     for (const exercise of [...all.filter((entry) => !inProgram.has(entry.id)), ...all.filter((entry) => inProgram.has(entry.id))]) {

@@ -133,20 +133,6 @@ let skipCount = 0;
 const nextSkipKey = () => (skipCount += 1);
 
 /**
- * Runs `work` and tells whether it finished without throwing. The try lives
- * out here because the React Compiler can't yet compile a component whose
- * own code branches inside a try.
- */
-async function succeeds(work: () => Promise<void>): Promise<boolean> {
-  try {
-    await work();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Runs `work` and surfaces any thrown error without a try/catch inside a
  * component, so the React Compiler still compiles the caller.
  */
@@ -500,7 +486,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
     const { weight, reps } = setNumbers(draft.weight, draft.reps, bodyweight);
     // Its numbers were changed since and are not complete: finish them on its card.
     if (weight === null || reps === null) return chooseMovement(set.exercise_id);
-    void succeeds(() => logSet(set.id, weight, Math.round(reps), draft.rpe ?? undefined)).then((saved) => {
+    void runCatching(() => logSet(set.id, weight, Math.round(reps), draft.rpe ?? undefined)).then(({ ok: saved }) => {
       if (saved) {
         drafts.setState({ [key]: undefined });
         haptics.success();
@@ -521,7 +507,7 @@ function LiveWorkout({ session }: { session: SessionModel }) {
       const next = wasUp ? afterLoggedSet(session, set, useAppStore.getState().currentWorkout?.sets ?? []).nextExerciseId : null;
       if (next) focus(next);
       const movedOnTo = useFocusStore.getState();
-      void succeeds(() => save).then((saved) => {
+      void runCatching(() => save).then(({ ok: saved }) => {
         if (!saved) {
           if (next && useFocusStore.getState() === movedOnTo) focus(set.exercise_id);
           return;
@@ -984,7 +970,7 @@ function CurrentSetCard({
     if (after.nextExerciseId && (!chosen || chosen === logged.exercise_id)) focus(after.nextExerciseId);
     const movedOnTo = useFocusStore.getState();
 
-    const saved = await succeeds(() => save);
+    const { ok: saved } = await runCatching(() => save);
     // Signed out, or the workout finished, discarded or replaced meanwhile.
     if (!isCurrentAccount() || useAppStore.getState().currentWorkout?.id !== session.workoutId) return;
     if (!saved) {
@@ -1556,8 +1542,6 @@ const WorkoutMovementList = memo(function WorkoutMovementList({
           }))}
           enabled={!reordering}
           revision={orderRevision}
-          // Rules start at the names, past each row's 16 pt mark.
-          ruleInset={18}
           onMove={(key, index) => void moveBlock(key, index)}
           onHold={(key) => openMovement(heldMovement(blocks, key, touchedMovement.current))}
         />

@@ -4,32 +4,6 @@ import type { PreviousWorkoutSetMap } from '@/lib/setAutofill';
 import type { MovementHistoryMap, PastSession } from '@/lib/setTargets';
 import { parseWorkoutNotes } from '@/lib/workoutNotes';
 import { toFiniteNumber, type PreviousSetSummary, type PreviousWorkoutSummary } from '@/lib/workoutProgress';
-import type { WorkoutSet } from '@/types';
-
-/**
- * Stable key for the session's unique exercise ids. The "last time" lookup
- * excludes the current workout, so only this list (not set values or order)
- * can change its result. Exercise ids are UUIDs, so a comma join is safe.
- */
-export function previousTargetExerciseKey(sets: ReadonlyArray<Pick<WorkoutSet, 'exercise_id'>>): string {
-  return Array.from(new Set(sets.map((set) => set.exercise_id))).sort().join(',');
-}
-
-export function exerciseIdsFromKey(key: string): string[] {
-  return key ? key.split(',') : [];
-}
-
-/**
- * Changes when a set is added, removed, completed or un-completed. Train uses
- * it to retry a failed "last time" lookup on the next set log.
- */
-export function previousTargetRetrySignal(sets: ReadonlyArray<Pick<WorkoutSet, 'completed'>>): string {
-  let completed = 0;
-  for (const set of sets) {
-    if (set.completed) completed += 1;
-  }
-  return `${sets.length}:${completed}`;
-}
 
 /** Keeps the newest logged target for each movement's 1-based set position. */
 export function buildPreviousSetTargets(workoutIds: string[], previousSets: PreviousSetSummary[]): PreviousWorkoutSetMap {

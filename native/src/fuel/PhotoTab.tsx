@@ -6,7 +6,7 @@ import { ActivityIndicator, Alert, Linking, Pressable, Image as RNImage, TextInp
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
 import { formatMeasurementAmount } from '@/lib/foodUnits';
-import { createMealIngredient } from '@/lib/mealComposition';
+import { createMealIngredient, tryAddIngredients } from '@/lib/mealComposition';
 import { createRequestGate } from '@/lib/requestGate';
 import { analyzeFoodPhoto, getPhotoWorkerSettings, type PhotoAnalysisAngle, type PhotoAnalysisProvider } from '@/lib/photoAnalysis';
 import {
@@ -16,6 +16,7 @@ import {
   KEEP_ONE_FOOD,
   photoItemsInvalid,
   photoItemStatus,
+  photoItemFood,
   photoItemTotals,
   photoLogsOneEntry,
   photoMealFoods,
@@ -42,11 +43,8 @@ import { isPreviewActive } from '~/platform/previewFlag';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 import { useLoggerActions, useLoggerState } from './context';
-import { CAMERA_OFF, CAMERA_UNAVAILABLE, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices, type PickedPhoto } from './photoPicker';
+import { CAMERA_OFF, dropPhotoChoices, foodPickerUp, pickCameraPhotoSafely, prepareImage, showPhotoChoices, type PickedPhoto } from './photoPicker';
 import { WhenBlock } from './WhenBlock';
-
-export { CAMERA_OFF, CAMERA_UNAVAILABLE, dropPhotoChoices, foodPickerUp, pickFoodPhoto, prepareImage, showPhotoChoices };
-export type { PickedPhoto };
 
 export type PhotoDraft = {
   photos: Partial<Record<PhotoAnalysisAngle, PickedPhoto>>;
@@ -87,14 +85,6 @@ function writeCombinePreference(next: boolean): void {
     globalThis.localStorage?.setItem(COMBINE_MEAL_KEY, next ? '1' : '0');
   } catch {
     // a preference that cannot be kept is still used for this plate
-  }
-}
-
-async function pickWorkerPhotoSafely(): Promise<{ photo: PickedPhoto | null; error?: string }> {
-  try {
-    return { photo: await pickFoodPhoto('camera') };
-  } catch (cause) {
-    return { photo: null, error: cause instanceof Error ? cause.message : 'Could not open the camera.' };
   }
 }
 
@@ -140,34 +130,6 @@ async function runPhotoAnalysis({
   } catch (cause) {
     if (!isCurrent()) return { status: 'stale' };
     return { status: 'error', message: cause instanceof Error ? cause.message : 'Could not analyze photo.' };
-  }
-}
-
-function tryAddPhotoIngredients(
-  addIngredients: (ingredients: ReturnType<typeof createMealIngredient>[]) => void,
-  items: PhotoReviewItem[],
-): string | null {
-  try {
-    addIngredients(
-      items.map((item) =>
-        createMealIngredient(
-          item.groundedFood || {
-            id: `photo-${item.id}`,
-            user_id: null,
-            name: item.name.trim(),
-            ...photoItemTotals(item),
-            serving_size: item.amountGrams,
-            serving_unit: 'g',
-            source: 'manual_entry',
-            fdc_id: null,
-          },
-          item.groundedFood ? item.amountGrams / Math.max(1, item.groundedFood.serving_size || 100) : 1,
-        ),
-      ),
-    );
-    return null;
-  } catch (cause) {
-    return cause instanceof Error ? cause.message : 'Could not add ingredients.';
   }
 }
 
@@ -229,7 +191,7 @@ function PhotoTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest =
 
   const takePhoto = async (angle: PhotoAnalysisAngle) => {
     setError(null);
-    const picked = await pickWorkerPhotoSafely();
+    const picked = await pickCameraPhotoSafely();
     if (picked.error) {
       setError(picked.error);
       return;
@@ -238,6 +200,7 @@ function PhotoTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest =
     if (!photo) return;
     haptics.select();
     setDraft((current) => ({ ...current, photos: { ...current.photos, [angle]: photo } }));
+    return photo;
   };
   // Log food's Photo button: the camera for the next empty view; the analysis waits for Analyze.
   const seenAddPhoto = useRef(addPhotoRequest);
@@ -306,16 +269,8 @@ function PhotoTabContent({ draft, setDraft, cameraRequest = 0, addPhotoRequest =
   const snap = useEffectEvent(async () => {
     const angle: PhotoAnalysisAngle | null = !draft.photos.top ? 'top' : !draft.photos.side ? 'side' : null;
     if (!angle || analyzing || foodPickerUp() || !photoTakesPhoto(draft)) return;
-    setError(null);
-    const picked = await pickWorkerPhotoSafely();
-    if (picked.error) {
-      setError(picked.error);
-      return;
-    }
-    const photo = picked.photo;
+    const photo = await takePhoto(angle);
     if (!photo) return;
-    haptics.select();
-    setDraft((current) => ({ ...current, photos: { ...current.photos, [angle]: photo } }));
     announce('Analyzing meal');
     void analyze({ ...draft.photos, [angle]: photo });
   });
@@ -464,7 +419,10 @@ function PhotoReview({ draft, setDraft }: { draft: PhotoDraft; setDraft: (update
       return;
     }
     if (purpose === 'ingredients') {
-      const failure = tryAddPhotoIngredients(actions.addIngredients, items);
+      const failure = tryAddIngredients(actions.addIngredients, () => items.map((item) => {
+        const { food, servings } = photoItemFood(item, 'manual_entry');
+        return createMealIngredient(food, servings);
+      }));
       if (failure) {
         haptics.error();
         setError(failure);

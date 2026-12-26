@@ -49,7 +49,6 @@ describe('set targets: the worked examples', () => {
       today: '2026-11-05',
       setCount: reps.length,
       range: RANGE,
-      equipment: 'Dumbbell',
     });
     expect(figures(result)).toEqual(want);
     expect(describeTarget(result!.sets[0]!)).toBe(line);
@@ -292,7 +291,7 @@ describe('set targets: no rep range', () => {
 
 describe('set targets: bodyweight', () => {
   it('adds reps only, one more each time', () => {
-    const result = planMovementTargets({ history: [session('2026-10-30', 0, [10, 9, 8])], today: '2026-11-01', setCount: 3, range: RANGE, equipment: 'Bodyweight' });
+    const result = planMovementTargets({ history: [session('2026-10-30', 0, [10, 9, 8])], today: '2026-11-01', setCount: 3, range: RANGE });
     expect(figures(result)).toEqual(['0×11', '0×9', '0×8']);
     expect(describeTarget(result!.sets[0]!)).toBe('one more rep than last time');
   });

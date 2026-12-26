@@ -98,24 +98,6 @@ function StaticTally({ marks, height: tall, compact, accessibilityLabel, style }
   const c = useBlanc();
   const size = compact ? SIZES.compact : SIZES.regular;
   const height = tall ?? (compact ? 12 : 18);
-  return <StaticTallyView c={c} marks={marks} height={height} size={size} accessibilityLabel={accessibilityLabel} style={style} />;
-}
-
-function StaticTallyView({
-  c,
-  marks,
-  height,
-  size,
-  accessibilityLabel,
-  style,
-}: {
-  c: Palette;
-  marks: readonly boolean[];
-  height: number;
-  size: Size;
-  accessibilityLabel: string;
-  style?: ViewStyle;
-}) {
   const groups = groupMarks(marks.length);
   const { span, length, angle } = closingGeometry(height, size);
   return (
@@ -189,7 +171,7 @@ function AnimatedTally({ marks, current, height: tall, compact, drawIn, accessib
   }, [draw, count, landed]);
 
   if (current === null && !draw) {
-    return <StaticTallyView c={c} marks={marks} height={height} size={size} accessibilityLabel={accessibilityLabel} style={style} />;
+    return <StaticTally marks={marks} current={null} height={height} compact={compact} accessibilityLabel={accessibilityLabel} style={style} />;
   }
 
   return (

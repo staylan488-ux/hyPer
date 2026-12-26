@@ -1,7 +1,6 @@
 // Pure: the day's target as one full orb of glass (TargetsGlass). Protein, carbs and fat are its
 // layers, each as big as its share of the calories, and a change to one is made up by the others.
 import {
-  carbShare,
   editTargetField,
   rebalanceMacros,
   targetDrift,
@@ -119,9 +118,6 @@ export function withMacro(draft: TargetDraft, macro: Macro, grams: number, share
 export function withCalories(draft: TargetDraft, calories: number, share: number): TargetDraft {
   return rebalanceMacros(editTargetField(draft, 'calories', String(Math.round(calories))), share, {});
 }
-
-/** The split carbs and fat keep through the changes that follow. */
-export const splitOf = (draft: TargetNumbers) => carbShare(draft);
 
 /** One step up or down, onto the next round number; null when the day has no room for it. */
 export function stepTarget(draft: TargetDraft, target: Target, by: 1 | -1, share: number): TargetDraft | null {

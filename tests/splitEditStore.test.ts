@@ -172,11 +172,20 @@ describe('splitEditStore.reorderExercise keeps supersets together', () => {
 });
 
 describe('splitEditStore removal undo', () => {
+  it('unlinks both movements without removing or moving either one', () => {
+    store().clearExerciseSuperset('day-1', 'c');
+    expect(store().draft!.days[0].exercises.map((entry) => entry.id)).toEqual(['a', 'b', 'c']);
+    expect(draftExercise('day-1', 'b').superset_group_id).toBeNull();
+    expect(draftExercise('day-1', 'c').superset_group_id).toBeNull();
+    expect(store().isDirty).toBe(true);
+  });
+
   it('restores a removed exercise with its superset partner relinked', () => {
     const before = store().draft;
     store().removeExercise('day-1', 'b');
 
     expect(store().undo?.label).toBe('Removed ex-b');
+    expect(draftExercise('day-1', 'c').exercise_order).toBe(1);
     expect(draftExercise('day-1', 'c').superset_group_id).toBeNull();
 
     store().undoRemoval();

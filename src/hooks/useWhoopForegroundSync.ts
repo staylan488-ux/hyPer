@@ -8,14 +8,13 @@ import { shouldAttemptWhoopAutoSync } from '@/lib/whoopForegroundSync';
 
 const lastAttemptByUser = new Map<string, number>();
 
-export function useWhoopForegroundSync(userId: string | undefined, enabled?: boolean): void {
+export function useWhoopForegroundSync(userId: string | undefined): void {
   const fetchWhoopConnection = useAppStore((state) => state.fetchWhoopConnection);
   const syncWhoop = useAppStore((state) => state.syncWhoop);
   const earlyAccess = useAuthStore((state) => state.earlyAccess);
-  const active = Boolean(userId) && (enabled ?? earlyAccess);
 
   useEffect(() => {
-    if (!userId || !active) return;
+    if (!userId || !earlyAccess) return;
     let cancelled = false;
     let syncing = false;
 
@@ -54,5 +53,5 @@ export function useWhoopForegroundSync(userId: string | undefined, enabled?: boo
       stopWatching();
       stopListening();
     };
-  }, [active, fetchWhoopConnection, syncWhoop, userId]);
+  }, [earlyAccess, fetchWhoopConnection, syncWhoop, userId]);
 }

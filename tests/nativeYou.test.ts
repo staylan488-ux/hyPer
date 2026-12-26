@@ -30,7 +30,7 @@ import { loadTargetEdits } from './helpers/targetEdits';
 import { memoryStorage } from './memoryStorage';
 
 type Read = { data: unknown; error: unknown };
-type HealthResult = { imported: number; latest: null };
+type HealthResult = { imported: number };
 type YouModule = {
   connectWhoop: () => Promise<{ ok: boolean; message: string } | null>;
   connectOrSyncHealth: () => Promise<boolean>;
@@ -910,7 +910,7 @@ function weightScreenImports(you: YouModule, seen: Seen) {
   const motion = { blockExit: null, figureLayout: null, rowEnter: null, rowExit: null, rowLayout: null };
   const weighInRows = loadNativeModule('components/WeighInRows.tsx', {
     'date-fns': dateFns,
-    'react-native': { ActionSheetIOS: {}, Alert: {}, View: Wrap },
+    'react-native': { Alert: { alert: (title: string) => { seen.alerts?.push(title); } }, View: Wrap },
     'react-native-reanimated': { default: { View: Wrap } },
     '@/lib/weightDisplayCore': weightDisplayCore,
     '~/lib/accessibility': silentAccessibility,
@@ -922,7 +922,13 @@ function weightScreenImports(you: YouModule, seen: Seen) {
     './BlancText': { BlancText: text },
     './Label': { Label: Wrap },
     './Row': rowMock,
-    './SwipeRow': { SwipeRow: Wrap },
+    './SwipeRow': {
+      dismissOpenSwipeRow: () => {},
+      SwipeRow: (props: PropsWithChildren<SwipeSeen>) => {
+        seen.swipes?.push({ name: props.name, actions: props.actions });
+        return createElement(Fragment, null, props.children);
+      },
+    },
   });
   // The real menu's VoiceOver actions and sheet; the hold itself (iOS's context menu) keeps what it offers.
   const holdMenu = loadNativeModule<Record<string, unknown>>('components/HoldMenu.tsx', {
@@ -1021,13 +1027,7 @@ function weightScreenImports(you: YouModule, seen: Seen) {
         return createElement(Fragment, null, props.children);
       },
     },
-    '~/components/SwipeRow': {
-      dismissOpenSwipeRow: () => {},
-      SwipeRow: (props: PropsWithChildren<SwipeSeen>) => {
-        seen.swipes?.push({ name: props.name, actions: props.actions });
-        return createElement(Fragment, null, props.children);
-      },
-    },
+    '~/components/SwipeRow': { dismissOpenSwipeRow: () => {} },
     '~/components/TabScroll': {
       TabScroll: (props: PropsWithChildren<{ onScroll?: (event: unknown) => void }>) => {
         seen.scrolls?.push(props.onScroll);
@@ -1236,6 +1236,18 @@ describe('Weigh-in rows', () => {
 
 describe('All weigh-ins with a long history', () => {
   afterEach(() => { clock.key = ''; });
+
+  it('restores a swiped weigh-in in the full list and alerts if deletion fails', async () => {
+    const { harness, you } = youWeights();
+    const entry = weighIn('w1', 80, new Date().toISOString());
+    harness.getAllBodyWeights.mockResolvedValue([entry]);
+    harness.deleteManualBodyWeight.mockRejectedValueOnce(new Error('offline'));
+    const seen: Seen = { lists: [], swipes: [], alerts: [] };
+    await mount(createElement(loadWeighInsScreen(you, seen)));
+    await act(async () => { seen.swipes![0].actions[0].onPress(); });
+    expect(seen.alerts).toEqual(['Not deleted']);
+    expect(seen.lists!.at(-1)!.sections[0].data).toEqual([entry]);
+  });
 
   it('virtualizes weigh-ins in SectionList with a bounded initial draw, preserves swipe delete, and compiles under React Compiler', async () => {
     clock.key = '2026-11-05';

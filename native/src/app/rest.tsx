@@ -5,7 +5,7 @@ import { ScrollView, useWindowDimensions, View } from 'react-native';
 import type { RestTimerSession } from '@/lib/restTimer';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
-import { RestAdjustment } from '~/components/RestBreak';
+import { RestAdjustment, speakTime, toggleRest } from '~/components/RestBreak';
 import { RestLengthTrack, SaveRestLength, TRACK_REACH, unsavedRestLength } from '~/components/RestLength';
 import { RollingText } from '~/components/RollingText';
 import { SheetHeader } from '~/components/SheetHeader';
@@ -15,21 +15,14 @@ import { formatClock } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import {
   extendRest,
-  pauseRest,
   restLeft,
   restSecondsFor,
-  resumeRest,
   startRest,
   stopRest,
   useRestStore,
 } from '~/lib/rest';
 import { useSessionModel } from '~/lib/session';
 import { figureLead, restingFigure, space, useBlanc } from '~/theme/blanc';
-
-/** Seconds left on the rest just after a button changed it. */
-function restLeftNow(): number {
-  return restLeft(useRestStore.getState().session, Date.now()) ?? 0;
-}
 
 /**
  * Rest between sets, opened from the timer button in Train's header: start one
@@ -79,17 +72,9 @@ export default function RestSheet() {
     startRest(exerciseId);
     announce(`Rest started, ${spokenClock(length)}`);
   };
-  const pause = () => {
-    pauseRest();
-    announce(`Rest paused, ${spokenClock(restLeftNow())} left`);
-  };
-  const resume = () => {
-    resumeRest();
-    announce(`Rest resumed, ${spokenClock(restLeftNow())} left`);
-  };
   const addTime = () => {
     extendRest(30);
-    announce(`${spokenClock(restLeftNow())} left`);
+    speakTime();
   };
   const end = () => {
     setEnding(rest);
@@ -103,8 +88,7 @@ export default function RestSheet() {
   const magicTap = () => {
     if (finished) return;
     haptics.tap();
-    if (running) pause();
-    else if (paused) resume();
+    if (running || paused) toggleRest();
     else start();
   };
 
@@ -143,9 +127,9 @@ export default function RestSheet() {
             )}
             <View style={stack ? undefined : { flex: 1 }}>
               {running || finished ? (
-                <Capsule title="Pause" variant="quiet" size="large" fill onPress={pause} />
+                <Capsule title="Pause" variant="quiet" size="large" fill onPress={toggleRest} />
               ) : (
-                <Capsule title="Resume" size="large" fill onPress={resume} />
+                <Capsule title="Resume" size="large" fill onPress={toggleRest} />
               )}
             </View>
             <View style={stack ? undefined : { flex: 1 }}>

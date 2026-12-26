@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   activityHasStats,
   findWhoopMatchForWorkout,
-  searchWhoopForWorkout,
   whoopStatsFor,
   workoutHasWhoopStats,
   workoutTimeWindow,
@@ -97,6 +96,15 @@ describe('findWhoopMatchForWorkout', () => {
     expect(findWhoopMatchForWorkout(workout(), [whoop({ source: 'gps' })])).toBeNull();
   });
 
+  it('requires timing and at least 35% overlap with the shorter recording', () => {
+    const bare = workout({ sets: [], created_at: undefined, completed_at: null });
+    expect(findWhoopMatchForWorkout(bare, [whoop()])).toBeNull();
+    const late = whoop({ started_at: at(18, 10), ended_at: at(18, 30) });
+    expect(findWhoopMatchForWorkout(workout(), [late])).toBeNull();
+    const justEnough = whoop({ started_at: at(18, 8), ended_at: at(18, 28) });
+    expect(findWhoopMatchForWorkout(workout(), [justEnough])?.session).toBe(justEnough);
+  });
+
   it('ignores a trivially short record', () => {
     const blip = whoop({ started_at: at(17, 30), ended_at: at(17, 32) });
     expect(findWhoopMatchForWorkout(workout(), [blip])).toBeNull();
@@ -122,39 +130,6 @@ describe('workoutHasWhoopStats', () => {
   it('is false for a plain workout and true once attached', () => {
     expect(workoutHasWhoopStats(workout())).toBe(false);
     expect(workoutHasWhoopStats(workout({ strain: 11.4 }))).toBe(true);
-  });
-});
-
-describe('searchWhoopForWorkout explains an empty result', () => {
-  it('says when no WHOOP activity exists at all', () => {
-    const r = searchWhoopForWorkout(workout(), []);
-    expect(r.reason).toBe('no_whoop_activities');
-    expect(r.match).toBeNull();
-  });
-
-  it('says when every candidate is already attached elsewhere', () => {
-    const r = searchWhoopForWorkout(workout(), [whoop({ dismissed_at: at(19, 0) })]);
-    expect(r.reason).toBe('all_already_attached');
-    expect(r.whoopCount).toBe(1);
-  });
-
-  it('reports the best overlap when nothing clears the bar', () => {
-    const r = searchWhoopForWorkout(workout(), [
-      whoop({ started_at: at(19, 0), ended_at: at(20, 0) }),
-    ]);
-    expect(r.reason).toBe('no_overlap');
-    expect(r.bestRatio).toBeLessThan(0.35);
-  });
-
-  it('says when the workout has no timestamps to match against', () => {
-    const bare = workout({ sets: [] as never, created_at: undefined, completed_at: null });
-    expect(searchWhoopForWorkout(bare, [whoop()]).reason).toBe('no_window');
-  });
-
-  it('reports a match with its overlap', () => {
-    const r = searchWhoopForWorkout(workout(), [whoop()]);
-    expect(r.reason).toBe('match');
-    expect(r.bestRatio).toBeGreaterThan(0.9);
   });
 });
 

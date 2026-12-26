@@ -7,7 +7,7 @@ import { create } from 'zustand';
 
 import * as fuelSummary from '@/lib/fuelSummary';
 import * as composition from '@/lib/mealComposition';
-import * as calendar from '@/lib/nutritionCalendar';
+import * as calendar from '@/lib/dates';
 import * as groupsRules from '@/lib/nutritionGroups';
 import * as ledger from '@/lib/nutritionLedger';
 import * as logUtils from '@/lib/nutritionLogUtils';
@@ -70,7 +70,7 @@ async function renderFuel({ compile = false } = {}) {
     '@/lib/nutritionLogUtils': logUtils,
     '@/lib/fuelSummary': fuelSummary,
     '@/lib/mealComposition': composition,
-    '@/lib/nutritionCalendar': calendar,
+    '@/lib/dates': calendar,
     '@/lib/nutritionDay': { canReorderNutritionGroup: () => false, offersMoveToPreviousDay: () => false },
     '@/lib/nutritionGroups': groupsRules,
     '@/lib/nutritionLedger': ledger,

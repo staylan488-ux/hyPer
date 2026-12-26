@@ -54,6 +54,14 @@ export async function pickFoodPhoto(source: 'camera' | 'library'): Promise<Picke
   }
 }
 
+export async function pickCameraPhotoSafely(): Promise<{ photo: PickedPhoto | null; error?: string }> {
+  try {
+    return { photo: await pickFoodPhoto('camera') };
+  } catch (cause) {
+    return { photo: null, error: cause instanceof Error ? cause.message : 'Could not open the camera.' };
+  }
+}
+
 /** Re-encodes a photo as JPEG at most 2576 px on its long edge, within the worker's size budget. */
 export async function prepareImage(photo: PickedPhoto): Promise<{ imageBase64: string; mimeType: string }> {
   const scale = Math.min(1, MAX_ANALYSIS_IMAGE_DIMENSION / Math.max(photo.width || 1, photo.height || 1));

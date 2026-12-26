@@ -53,14 +53,10 @@ export interface NoteAutosaver {
   schedule: (workoutId: string, exerciseId: string, buildPayload: BuildNotesPayload) => void;
   /** Cancels any pending debounce for the note and saves right away (blur). */
   saveNow: (workoutId: string, exerciseId: string, buildPayload: BuildNotesPayload) => Promise<NoteSaveResult>;
-  /** Drops a pending save without sending it. */
-  cancel: (workoutId: string, exerciseId: string) => void;
   /** Sends every pending save now; resolves once all in-flight saves settle. */
   flushAll: () => Promise<boolean>;
   /** Serialize a plan edit with notes typed before or during that edit. */
   runAfterFlush: <T>(workoutId: string, write: () => Promise<T>) => Promise<T>;
-  /** Records what the server already holds so an unchanged payload is not re-sent. */
-  markPersisted: (workoutId: string, payload: string) => void;
 }
 
 interface PendingSave {
@@ -190,8 +186,6 @@ export function createNoteAutosaver({ debounceMs, save, prepareFlush, onSaved, o
       return run(workoutId, exerciseId, buildPayload);
     },
 
-    cancel,
-
     flushAll,
 
     async runAfterFlush(workoutId, write) {
@@ -200,10 +194,6 @@ export function createNoteAutosaver({ debounceMs, save, prepareFlush, onSaved, o
         if (!isCurrent()) throw new Error('The signed-in account changed.');
         return write();
       });
-    },
-
-    markPersisted(workoutId, payload) {
-      lastPersisted.set(workoutId, payload);
     },
   };
 }

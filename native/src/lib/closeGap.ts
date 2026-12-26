@@ -17,11 +17,6 @@ export const GAP_EVENING = 18 * 60;
 export function gapEveningStart(settings: FuelReminderSettings): number {
   return settings.enabled ? Math.min(settings.minutes, GAP_EVENING) : GAP_EVENING;
 }
-export const isGapEvening = (now: Date, settings: FuelReminderSettings) =>
-  now.getHours() * 60 + now.getMinutes() >= gapEveningStart(settings);
-
-// fuelDaySummary reads the date only for a past day's line.
-const LIVE = new Date(0);
 
 export type GapInput = {
   logs: readonly RecentLog[] | null | undefined;
@@ -43,7 +38,7 @@ export function gapPlanFor({ logs, day, totals, target, goal, hidden, eatenToday
   if (!(totals.calories > 0) && !(totals.protein > 0)) return null;
   const short = fuelShortfall(totals, target, goal);
   if (!short) return null;
-  const { kcalLeft } = fuelDaySummary({ totals, target, live: true, selectedDate: LIVE, goal });
+  const { kcalLeft } = fuelDaySummary({ totals, target, goal });
   return planGapPicks({
     logs,
     todayKey: day,

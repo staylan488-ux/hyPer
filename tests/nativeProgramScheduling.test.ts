@@ -90,7 +90,7 @@ function load() {
     },
     '~/components/HoldMenu': { showActionSheet: noop },
     '~/components/Label': { Label: Wrap },
-    '~/components/ProgramDays': { ProgramDays: () => null },
+    '~/components/ProgramDays': { ProgramDays: () => null, useQuickStarts: () => ({ shown: [] }) },
     '~/components/Row': {
       Hairline: () => null,
       Row: ({ title }: { title: string }) => {

@@ -10,7 +10,8 @@ import { useCurrentDayKey } from '~/lib/accountData';
 import { useHistoryBase } from '~/lib/historyRoutes';
 import { rowEnter } from '~/lib/motion';
 import { liftLine } from '~/lib/movementLines';
-import { filterLifts, type LiftsSummaryState } from '~/lib/records';
+import { searchExercises } from '@/lib/exerciseSearch';
+import type { LiftsSummaryState } from '~/lib/records';
 import { type as typeScale, useBlanc } from '~/theme/blanc';
 
 import { BestMark } from './BestMark';
@@ -64,7 +65,7 @@ export function HistoryLifts({ lifts, loaded, failed, refresh }: Pick<LiftsSumma
     );
   }
 
-  const found = asked ? filterLifts(lifts, asked) : lifts;
+  const found = asked ? searchExercises(lifts, asked) : lifts;
   const today = asked ? [] : found.filter((lift) => lift.trainedToday);
   const others = today.length > 0 ? found.filter((lift) => !lift.trainedToday) : found;
   const rest = whole ? others : others.slice(0, Math.max(0, FIRST - today.length));

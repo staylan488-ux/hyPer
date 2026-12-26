@@ -12,7 +12,7 @@ import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { toLocalTimeInput } from '@/lib/foodLoggerUtils';
 import { getFoodAnalysisMode } from '@/lib/foodTrial';
 import { getCompatibleMeasurementUnits } from '@/lib/foodUnits';
-import { warmGenericFoods } from '@/lib/genericFoods';
+import { prepareGenericFoods } from '@/lib/genericFoods';
 import {
   clearMealDraft,
   decodeMealComposition,
@@ -166,18 +166,11 @@ function validateMealTotals(ingredients: MealIngredient[]): { ok: true } | { ok:
 }
 
 type PhotoTabModule = typeof import('~/fuel/PhotoTab');
-let cachedPhotoTabModule: PhotoTabModule | null = null;
 
-/**
- * Loads the early-access worker PhotoTab lazily so default Gemini users never
- * evaluate or mount the 659-line worker UI.
- */
+// Load the worker screen only when that method is selected.
 function loadPhotoTabModule(): PhotoTabModule {
-  if (!cachedPhotoTabModule) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    cachedPhotoTabModule = require('~/fuel/PhotoTab') as PhotoTabModule;
-  }
-  return cachedPhotoTabModule;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('~/fuel/PhotoTab') as PhotoTabModule;
 }
 
 function LazyPhotoTab(props: ComponentProps<PhotoTabModule['PhotoTab']>) {
@@ -796,7 +789,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   // An idle callback can run before iOS starts the push. Wait for the page
   // to arrive before indexing foods. Search can still prepare it on demand.
   useEffect(() => {
-    if (appeared) return scheduleIdle(warmGenericFoods);
+    if (appeared) return scheduleIdle(prepareGenericFoods);
   }, [appeared]);
 
   // Save as meal names the entries' day; read each render so it follows midnight.
@@ -1174,7 +1167,6 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   // ── Split context values: stable actions, structural state, destination, savedMeals ──
   const loggerActions = useMemo<LoggerActionsValue>(
     () => ({
-      selectedKey,
       setWhen,
       getDestination,
       resolveQuickAddDestination,
@@ -1188,7 +1180,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       beginRead: beginReadClaim,
       beginSave: beginSaveClaim,
     }),
-    [selectedKey, setWhen, getDestination, resolveQuickAddDestination, reloadSavedMeals, chooseFood, addIngredients, composeMeal, enterManually, complete],
+    [setWhen, getDestination, resolveQuickAddDestination, reloadSavedMeals, chooseFood, addIngredients, composeMeal, enterManually, complete],
   );
 
   const activeEditing = savedTarget ? null : editing;
@@ -1198,9 +1190,8 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       editing: activeEditing,
       inPlace,
       selection,
-      selectedKey,
     }),
-    [purpose, activeEditing, selectedKey, inPlace, selection],
+    [purpose, activeEditing, inPlace, selection],
   );
 
   const loggerDestination = useMemo<LoggerDestinationValue>(
@@ -1529,32 +1520,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
         setDraft={updateManual}
         onPad={setManualPad}
         onDescribeText={describedInManual}
-        onGeminiHandoff={
-          gemini
-            ? (description) => {
-                // the hand-off is a tab switch too
-                if (isLoggerSaving()) return;
-                if (getLoggerClaims().busyClaims > 0) {
-                  Alert.alert('Analysis still running', 'Wait for the current AI analysis to finish, then try again.');
-                  return;
-                }
-                const handOff = () => {
-                  setAi(emptyAi(description));
-                  setTab('photo');
-                  // the words arrive through Describe's door
-                  setDoor('describe');
-                };
-                if (!aiHasDraft(ai)) {
-                  handOff();
-                  return;
-                }
-                Alert.alert('Replace the current AI meal?', 'Unsaved work on the AI tab will be discarded.', [
-                  { text: 'Keep', style: 'cancel' },
-                  { text: 'Replace', style: 'destructive', onPress: handOff },
-                ]);
-              }
-            : undefined
-        }
+        showDescribe={!gemini}
       />
     )
     : null;

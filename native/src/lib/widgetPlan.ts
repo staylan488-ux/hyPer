@@ -55,7 +55,7 @@ export function widgetDaysAhead(input: WidgetDaysAheadInput): WidgetPlanDay[] | 
   const { dayKey, workoutMode, activeSplit, schedule, scheduleWorkouts, adaptiveSchedulingEnabled, aheadKnown } = input;
   const base = parseISO(dayKey);
   const plannedOn = workoutMode !== 'flexible' && activeSplit && schedule
-    ? createScheduleResolver(activeSplit.days, schedule, 0, scheduleWorkouts, adaptiveSchedulingEnabled)
+    ? createScheduleResolver(activeSplit.days, schedule, scheduleWorkouts, adaptiveSchedulingEnabled)
     : null;
   // A live or trained day shows before the completions load.
   if (plannedOn && !aheadKnown) return null;

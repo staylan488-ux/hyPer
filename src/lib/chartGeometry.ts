@@ -8,8 +8,6 @@ export interface Point {
   y: number;
 }
 
-export type ScrubLayout = 'band' | 'point';
-
 /** Map a value from one interval onto another. Degenerate domains map to the range midpoint. */
 export function linearScale(domain: [number, number], range: [number, number]) {
   const [d0, d1] = domain;
@@ -18,41 +16,17 @@ export function linearScale(domain: [number, number], range: [number, number]) {
   return (value: number) => (span === 0 ? (r0 + r1) / 2 : r0 + ((value - d0) / span) * (r1 - r0));
 }
 
-/**
- * A y-domain around `values` with breathing room, never narrower than
- * `minSpan` so a flat series does not magnify noise into cliffs.
- */
-export function paddedDomain(values: number[], pad = 0.12, minSpan = 1): [number, number] {
-  const finite = values.filter(Number.isFinite);
-  if (finite.length === 0) return [0, minSpan];
-  let lo = Math.min(...finite);
-  let hi = Math.max(...finite);
-  if (hi - lo < minSpan) {
-    const mid = (lo + hi) / 2;
-    lo = mid - minSpan / 2;
-    hi = mid + minSpan / 2;
-  }
-  const room = (hi - lo) * pad;
-  return [lo - room, hi + room];
-}
-
-/**
- * Which datum a finger at `x` is over. Bands split the width into equal
- * columns (bar charts); points sit on the column edges, first at 0 and last
- * at `width` (line charts), and snap to the nearest.
- */
-export function indexAtX(x: number, width: number, count: number, layout: ScrubLayout): number | null {
+/** The nearest point on a line chart, from the first point at 0 to the last at width. */
+export function indexAtX(x: number, width: number, count: number): number | null {
   if (count <= 0 || !(width > 0) || !Number.isFinite(x)) return null;
   const clamped = Math.min(width, Math.max(0, x));
-  if (layout === 'band') return Math.min(count - 1, Math.floor((clamped / width) * count));
   if (count === 1) return 0;
   return Math.round((clamped / width) * (count - 1));
 }
 
-/** Horizontal centre of item `index` for the given layout. */
-export function xAtIndex(index: number, width: number, count: number, layout: ScrubLayout): number {
+/** Horizontal position of a point on the line. */
+export function xAtIndex(index: number, width: number, count: number): number {
   if (count <= 0) return 0;
-  if (layout === 'band') return ((index + 0.5) / count) * width;
   if (count === 1) return width / 2;
   return (index / (count - 1)) * width;
 }

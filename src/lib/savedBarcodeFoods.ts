@@ -10,8 +10,6 @@ import {
   type SavedBarcodeFoodRow,
 } from '@/lib/savedBarcodeCore';
 
-export { PERSONAL_BARCODE_SOURCE };
-
 /**
  * Owner-scoped exact-barcode lookup against the user's saved foods. Runs
  * before any external provider so a previously scanned or label-captured

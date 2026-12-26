@@ -53,7 +53,6 @@ const SCALE_GAP = 8;
  */
 export function WeightChart({
   points,
-  days,
   calendar,
   span,
   unit,
@@ -62,8 +61,6 @@ export function WeightChart({
   summary,
 }: {
   points: WeightTrendPoint[];
-  /** Without a calendar: the last this many days of `points`, edge to edge. */
-  days?: number;
   /** The calendar days to show, as weightChartWindow gives them. */
   calendar?: WeightChartWindow;
   /** VoiceOver's name for the days shown, after "Body weight trend": "last 3 months". */
@@ -90,9 +87,8 @@ export function WeightChart({
     });
   const { slots, series } = useMemo((): { slots: number; series: WeightChartPoint[] } => {
     if (calendar) return { slots: calendar.slots, series: calendar.series };
-    const shown = days === undefined ? points : points.slice(-days);
-    return { slots: shown.length, series: shown.map((point, index) => ({ ...point, slot: index })) };
-  }, [points, days, calendar]);
+    return { slots: points.length, series: points.map((point, index) => ({ ...point, slot: index })) };
+  }, [points, calendar]);
   const ticks = useMemo(() => (calendar && !compact ? weightChartTicks(calendar.startDay, calendar.slots) : []), [calendar, compact]);
 
   // The sparkline keeps room for its end dot, so the dot is never cut in half.
@@ -115,7 +111,7 @@ export function WeightChart({
     const scale = compact ? null : weightScale(values, { minSpan, plotHeight: bottom - PAD_Y, clearance: DOT_RADIUS + 1.5 });
     const domain = scale ? scale.domain : sparklineDomain(values, minSpan);
     const y = linearScale(domain, compact ? [height - SPARK_PAD_Y, SPARK_PAD_Y] : [bottom, PAD_Y]);
-    const x = (slot: number) => padX + xAtIndex(slot, plotWidth, slots, 'point');
+    const x = (slot: number) => padX + xAtIndex(slot, plotWidth, slots);
     // Dots shrink as the days crowd together, so a year reads as a band around the line.
     const radius = Math.max(1.25, Math.min(DOT_RADIUS, (plotWidth / Math.max(1, slots)) * 0.9));
     const line = series.map((point) => ({ x: x(point.slot), y: y(toUnit(point.ewmaKg)) }));
@@ -161,7 +157,7 @@ export function WeightChart({
   const gesture = useMemo(() => {
     // The day under a finger, or the nearest one with the line: before its first day, after its last or in a break.
     const indexAt = (x: number) => {
-      const slot = indexAtX(x - padX, plotWidth, slots, 'point');
+      const slot = indexAtX(x - padX, plotWidth, slots);
       if (slot === null || series.length === 0) return null;
       return nearestSlot(series, slot);
     };

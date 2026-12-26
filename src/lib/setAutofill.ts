@@ -3,8 +3,6 @@ import type { WorkoutSet } from '@/types';
 export interface AutofillSetValues {
   weight: string;
   reps: string;
-  rpe: string;
-  source: 'current_workout' | 'previous_workout';
 }
 
 /** Targets keyed by exercise and its 1-based set position, not superset round. */
@@ -54,8 +52,6 @@ export function getSetAutofillValues({
     return {
       weight: toInputValue(previousWorkoutSet?.weight ?? null),
       reps: toInputValue(previousWorkoutSet?.reps ?? null),
-      rpe: toInputValue(previousWorkoutSet?.rpe ?? null),
-      source: 'previous_workout',
     };
   }
 
@@ -68,7 +64,5 @@ export function getSetAutofillValues({
   return {
     weight: toInputValue(previousCompletedSet.weight),
     reps: toInputValue(previousCompletedSet.reps),
-    rpe: toInputValue(previousCompletedSet.rpe),
-    source: 'current_workout',
   };
 }

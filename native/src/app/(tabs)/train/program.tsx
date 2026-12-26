@@ -17,7 +17,7 @@ import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { FormNote, ToggleRow } from '~/components/Form';
 import { Label } from '~/components/Label';
-import { ProgramDays } from '~/components/ProgramDays';
+import { ProgramDays, useQuickStarts } from '~/components/ProgramDays';
 import { showActionSheet, type MenuAction } from '~/components/HoldMenu';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
@@ -27,7 +27,7 @@ import { announce, useLargeText } from '~/lib/accessibility';
 import { adaptive } from '~/lib/adaptive';
 import { haptics } from '~/lib/haptics';
 import { rowEnter, rowExit, rowLayout } from '~/lib/motion';
-import { deleteProgram, editProgram, newProgram, planTarget, renameQuickStart, setActiveProgram, startQuickStart, useDeletingPrograms } from '~/lib/program';
+import { deleteProgram, editProgram, newProgram, planTarget, renameQuickStart, setActiveProgram, useDeletingPrograms } from '~/lib/program';
 import { space } from '~/theme/blanc';
 
 import { HyperPlanView } from '../../../../modules/hyper-glass-field';
@@ -250,10 +250,7 @@ function Programs({ splits }: { splits: Split[] }) {
 
 function QuickStarts() {
   const large = useLargeText();
-  const templates = useAppStore((state) => state.flexTemplates);
-  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
-  const [starting, setStarting] = useState<string | null>(null);
-  const shown = templates.filter((template) => !leaving.has(template.id));
+  const { shown, starting, start, remove } = useQuickStarts();
 
   if (shown.length === 0) {
     return (
@@ -266,41 +263,10 @@ function QuickStarts() {
     );
   }
 
-  const start = async (template: FlexDayTemplate) => {
-    if (starting) return;
-    setStarting(template.id);
-    await startQuickStart(template);
-    setStarting(null);
-  };
-
-  // A full swipe deletes with no question, as saved meals do; the row folds
-  // away and comes back if the delete did not take.
-  const remove = (template: FlexDayTemplate) => {
-    setLeaving((current) => new Set(current).add(template.id));
-    void useAppStore
-      .getState()
-      .deleteFlexTemplate(template.id)
-      .then(() => {
-        const still = useAppStore.getState().flexTemplates.some((entry) => entry.id === template.id);
-        if (still) {
-          haptics.error();
-          Alert.alert('Not deleted', 'Check your connection and try again.');
-        } else {
-          haptics.success();
-          announce(`${template.label} deleted`);
-        }
-        setLeaving((current) => {
-          const next = new Set(current);
-          next.delete(template.id);
-          return next;
-        });
-      });
-  };
-
   const menu = (template: FlexDayTemplate): MenuAction[] => [
     { title: 'Start', symbol: 'play', run: () => void start(template) },
     { title: 'Rename', symbol: 'pencil', run: () => renameQuickStart(template) },
-    { title: 'Delete', symbol: 'trash', destructive: true, removes: true, run: () => remove(template) },
+    { title: 'Delete', symbol: 'trash', destructive: true, removes: true, run: () => void remove(template) },
   ];
   // A tap shows what the quick start holds, with the same choices.
   const details = (template: FlexDayTemplate) =>
@@ -330,11 +296,12 @@ function QuickStarts() {
           return (
             <Animated.View key={template.id} entering={rowEnter} exiting={rowExit} layout={rowLayout}>
               {index > 0 ? <Hairline /> : null}
+              {/* A full swipe deletes without asking. */}
               <SwipeRow
                 name={template.label}
                 actions={[
                   { label: 'Rename', onPress: () => renameQuickStart(template) },
-                  { label: 'Delete', destructive: true, onPress: () => remove(template) },
+                  { label: 'Delete', destructive: true, onPress: () => void remove(template) },
                 ]}>
                 <View>
                   <Row

@@ -22,7 +22,6 @@ import {
   fetchWorkoutById,
   hasLinkedWhoopSegments,
 } from '@/lib/activityDb';
-import { buildActivitySegmentRows as whoopBuildActivitySegmentRows } from '@/lib/whoopSyncRunner';
 
 const item = (exerciseId: string, order: number, overrides: Partial<FlexiblePlanItem> = {}): FlexiblePlanItem => ({
   exercise_id: exerciseId,
@@ -80,16 +79,6 @@ describe('deepEqual', () => {
     expect(deepEqual({ a: 1, b: undefined }, { a: 1 })).toBe(false);
     expect(deepEqual({ a: 1, b: undefined }, { a: 1, c: undefined })).toBe(false);
     expect(deepEqual({ a: 1, b: undefined }, { a: 1, b: undefined })).toBe(true);
-  });
-
-  it('compares Date and RegExp instances accurately', () => {
-    expect(deepEqual(new Date('2026-11-04T12:00:00Z'), new Date('2026-11-04T12:00:00Z'))).toBe(true);
-    expect(deepEqual(new Date('2026-11-04T12:00:00Z'), new Date('2026-11-05T12:00:00Z'))).toBe(false);
-    expect(deepEqual(new Date(NaN), new Date(NaN))).toBe(true);
-    expect(deepEqual(new Date('2026-11-04T12:00:00Z'), {})).toBe(false);
-    expect(deepEqual(/abc/g, /abc/g)).toBe(true);
-    expect(deepEqual(/abc/g, /abc/i)).toBe(false);
-    expect(deepEqual(/abc/, {})).toBe(false);
   });
 });
 
@@ -174,7 +163,7 @@ describe('shared workout plan item builders', () => {
   });
 });
 
-describe('activityDb and whoopSyncRunner row helpers', () => {
+describe('activityDb row helpers', () => {
   beforeEach(() => {
     supabaseMock.from.mockReset();
     supabaseMock.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } });
@@ -203,8 +192,7 @@ describe('activityDb and whoopSyncRunner row helpers', () => {
     });
   });
 
-  it('buildActivitySegmentRows omits session_id and is re-exported by whoopSyncRunner', () => {
-    expect(whoopBuildActivitySegmentRows).toBe(buildActivitySegmentRows);
+  it('buildActivitySegmentRows omits session_id', () => {
     const [row] = buildActivitySegmentRows('user-1', [
       {
         source: 'whoop',

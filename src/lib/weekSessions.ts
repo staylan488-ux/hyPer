@@ -1,13 +1,7 @@
-import { trainingWeekRange as trainingWeekBounds } from '@/lib/dates';
+import { trainingWeekRange } from '@/lib/dates';
 import { getAccountScopeGeneration } from '@/lib/accountScope';
 import { supabase } from '@/lib/supabase';
 import type { WorkoutSet } from '@/types';
-
-/** The Monday–Sunday training week containing `dayKey` (yyyy-MM-dd). */
-export function trainingWeekRange(dayKey: string): { from: string; to: string } {
-  const { start, end } = trainingWeekBounds(dayKey);
-  return { from: start, to: end };
-}
 
 export const WEEK_SESSION_LIMIT = 1_000;
 let latestWeek: { key: string; read: Promise<string[]> } | null = null;
@@ -27,7 +21,7 @@ export function readWeekSessionDates(userId: string, dayKey: string, refreshKey:
 
 /** One date per completed workout, including two sessions on the same day. */
 async function fetchWeekSessionDates(userId: string, dayKey: string): Promise<string[]> {
-  const { from, to } = trainingWeekRange(dayKey);
+  const { start: from, end: to } = trainingWeekRange(dayKey);
   const { data, error } = await supabase
     .from('workouts')
     .select('date')
@@ -48,7 +42,7 @@ export type WeekWorkout = {
 
 /** The same workouts with what each was made of, oldest first. */
 export async function readWeekWorkouts(userId: string, dayKey: string): Promise<WeekWorkout[]> {
-  const { from, to } = trainingWeekRange(dayKey);
+  const { start: from, end: to } = trainingWeekRange(dayKey);
   const { data, error } = await supabase
     .from('workouts')
     .select('id, date, sets(id, exercise_id, completed, completed_at)')

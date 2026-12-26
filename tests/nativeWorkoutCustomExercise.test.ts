@@ -11,7 +11,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 type PickerProps = {
-  allowCustom?: boolean;
   extras?: Exercise[];
   action?: { onPress: () => void };
   busyId?: string | null;
@@ -125,12 +124,11 @@ beforeEach(() => {
 afterEach(root.unmount);
 
 describe('Workout exercise picker custom exercises', () => {
-  it('enables allowCustom in live workouts and saves a custom exercise to the library before adding it', async () => {
+  it('saves a custom exercise to the library before adding it to a live workout', async () => {
     await act(async () => {
       root.render(createElement(PickExerciseSheet));
     });
 
-    expect(pickerProps?.allowCustom).toBe(true);
     const pending = customExercises.customExercise('Pendulum Squat', 'quads', []);
     expect(customExercises.isPendingExerciseId(pending.id)).toBe(true);
 

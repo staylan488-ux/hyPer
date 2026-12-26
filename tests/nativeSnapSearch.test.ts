@@ -100,7 +100,7 @@ const loadLists = () => loadNativeModule<{ SearchTab: ComponentType<{ query: str
     // the reason a failed search carries, as the real client reads it
     foodLookupFailure: (error: { reason?: string }) => error.reason ?? 'offline',
     searchFatSecretFoodsSecure: (query: string) => brandSearch(query),
-    searchUsdaFoodsSecureStrict: (query: string) => usda(query),
+    searchUsdaFoodsSecure: (query: string) => usda(query),
     withUsdaPortion: () => detail.promise,
   },
   '@/stores/authStore': { useAuthStore: { getState: () => ({ user }) } },

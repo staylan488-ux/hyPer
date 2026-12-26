@@ -2,10 +2,9 @@ import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { accessibilityLabel, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { router, Stack } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import type { BodyWeightMeasurement } from '@/lib/healthWeights';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
 import { DEFAULT_WEIGHT_RANGE, WEIGHT_RANGES, weightRange, type WeightRangeKey } from '@/lib/weightHistory';
 import { BlancText } from '~/components/BlancText';
@@ -16,38 +15,20 @@ import { RollingText } from '~/components/RollingText';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
 import { TabScroll } from '~/components/TabScroll';
-import { measuredLabel, WeighInRows } from '~/components/WeighInRows';
+import { measuredLabel, removeWeighIn, WeighInRows } from '~/components/WeighInRows';
 import { WeightChart } from '~/components/WeightChart';
-import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
+import { speak, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { adaptive } from '~/lib/adaptive';
 import { haptics } from '~/lib/haptics';
 import { figureLayout, rowLayout } from '~/lib/motion';
 import { bodyWeightLine, weightRangeSummary } from '~/lib/weightRate';
-import { deleteWeighIn, loadWeights, olderWeighInsMissing, setWeightUnit, useAllWeighIns, useHealthStore, usePullRefresh, useWeightStore } from '~/lib/you';
+import { loadWeights, olderWeighInsMissing, setWeightUnit, useAllWeighIns, useHealthStore, usePullRefresh, useWeightStore } from '~/lib/you';
 import { figureLead, restingFigure, space } from '~/theme/blanc';
 
 const RECENT = 6;
 
 const readAll = () => loadWeights({ all: true });
-
-/**
- * Deletes a typed weigh-in as its row in Recent or All weigh-ins does, with
- * no question first: it leaves at once (the figure moves to the one before),
- * and comes back with an alert if the delete fails.
- */
-function removeWeighIn(entry: BodyWeightMeasurement) {
-  void deleteWeighIn(entry).then((deleted) => {
-    if (deleted) {
-      haptics.success();
-      // The figure changes under VoiceOver's focus.
-      announce('Weigh-in deleted');
-    } else {
-      haptics.error();
-      Alert.alert('Not deleted', 'Check your connection and try again.');
-    }
-  });
-}
 
 /**
  * Body weight: the latest weigh-in, the smoothed trend over a month, three

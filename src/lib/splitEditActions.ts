@@ -1,5 +1,4 @@
 import { commitFocusedField } from '@/lib/commitFocusedField';
-import { discardSplitEdit } from '@/lib/discardSplitEdit';
 import { useSplitEditStore, type CreateSplitFn, type SavedSplit } from '@/stores/splitEditStore';
 
 /**
@@ -30,9 +29,4 @@ export async function saveSplitEdit({
     onSaved(saved);
     onClose();
   }
-}
-
-/** Cancel and the sheet's close controls: asks before dropping unsaved edits. */
-export async function cancelSplitEdit(onClose: () => void, confirm: Parameters<typeof discardSplitEdit>[0]): Promise<void> {
-  if (await discardSplitEdit(confirm)) onClose();
 }

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildWeeklyTrainingHours,
   canResumeWorkout,
-  formatWorkoutDuration,
   getWorkoutDurationMs,
   isAbandonedSplitStart,
   resolveEditedSetCompletedAt,
@@ -41,15 +40,11 @@ describe('workoutSessions helpers', () => {
     expect(resolveWorkoutTitle({ exerciseNames: [] })).toBe('Session');
   });
 
-  it('formats workout durations from timestamps', () => {
+  it('calculates workout durations from timestamps', () => {
     expect(getWorkoutDurationMs({
       created_at: '2026-03-10T10:00:00.000Z',
       completed_at: '2026-03-10T11:05:00.000Z',
     })).toBe(65 * 60 * 1000);
-
-    expect(formatWorkoutDuration(45 * 60 * 1000)).toBe('45m');
-    expect(formatWorkoutDuration(65 * 60 * 1000)).toBe('1h 5m');
-    expect(formatWorkoutDuration(null)).toBe('—');
   });
 
   it('caps recorded workout duration at 3 hours', () => {
@@ -57,11 +52,6 @@ describe('workoutSessions helpers', () => {
       created_at: '2026-03-10T10:00:00.000Z',
       completed_at: '2026-03-10T14:30:00.000Z',
     })).toBe(3 * 60 * 60 * 1000);
-
-    expect(formatWorkoutDuration(getWorkoutDurationMs({
-      created_at: '2026-03-10T10:00:00.000Z',
-      completed_at: '2026-03-10T14:30:00.000Z',
-    }))).toBe('3h');
   });
 
   it('aggregates weekly training hours over a rolling 8-week window', () => {
@@ -90,12 +80,10 @@ describe('workoutSessions helpers', () => {
     expect(points.at(-1)).toMatchObject({
       weekStart: '2026-03-09',
       totalMinutes: 90,
-      totalHours: 1.5,
     });
     expect(points.at(-2)).toMatchObject({
       weekStart: '2026-03-02',
       totalMinutes: 45,
-      totalHours: 0.8,
     });
   });
 
@@ -112,7 +100,6 @@ describe('workoutSessions helpers', () => {
     expect(points.at(-1)).toMatchObject({
       weekStart: '2026-03-09',
       totalMinutes: 180,
-      totalHours: 3,
     });
   });
 
@@ -130,12 +117,10 @@ describe('workoutSessions helpers', () => {
     expect(points.at(-2)).toMatchObject({
       weekStart: '2026-03-09',
       totalMinutes: 90,
-      totalHours: 1.5,
     });
     expect(points.at(-1)).toMatchObject({
       weekStart: '2026-03-16',
       totalMinutes: 0,
-      totalHours: 0,
     });
   });
 

@@ -7,7 +7,6 @@ import { create } from 'zustand';
 
 import { useRetryWhenBack, useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { captureAccountScope, getAccountScopeGeneration } from '@/lib/accountScope';
-import { searchExercises } from '@/lib/exerciseSearch';
 import {
   buildLiftSummaries, buildMovementHistory, fetchAllMovementSets, fetchMovementSets, fetchPriorRecords, forgetMovementSets, getMovementCacheVersion, lastMovementSets,
   type AllMovementSetRow, type LiftSummary, type MovementHistory, type MovementRecords, type MovementSetRow,
@@ -123,11 +122,6 @@ export function priorRecordsFor(workoutId: string): Record<string, MovementRecor
   return state.workoutId === workoutId ? state.records : NO_RECORDS;
 }
 
-/** Search keeps the browser's original order for ties and returns the same list when blank. */
-export function filterLifts(lifts: readonly LiftSummary[], query: string): LiftSummary[] {
-  return searchExercises(lifts as LiftSummary[], query);
-}
-
 type LiftsCache = {
   loadedAccountKey: string | null;
   loadedRevision: number | null;
@@ -135,13 +129,12 @@ type LiftsCache = {
   loadedVersion: number | null;
   loadedAt: number;
   rows: AllMovementSetRow[] | null;
-  loading: boolean;
   failed: boolean;
   refreshing: boolean;
 };
 
 const EMPTY_LIFTS: LiftsCache = {
-  loadedAccountKey: null, loadedRevision: null, loadedVersion: null, loadedAt: 0, rows: null, loading: false, failed: false, refreshing: false,
+  loadedAccountKey: null, loadedRevision: null, loadedVersion: null, loadedAt: 0, rows: null, failed: false, refreshing: false,
 };
 export const useLiftsStore = create<LiftsCache>(() => EMPTY_LIFTS);
 /**
@@ -192,7 +185,7 @@ async function loadLifts(account: string | null, revision: number, force = false
   const isCurrent = captureAccountScope();
   useLiftsStore.setState((state) => {
     const previous = state.loadedAccountKey === account ? state : EMPTY_LIFTS;
-    return { ...previous, loadedAccountKey: account, loading: !previous.rows, refreshing: force, failed: false };
+    return { ...previous, loadedAccountKey: account, refreshing: force, failed: false };
   });
   const readOnce = async (attemptForce: boolean): Promise<AllMovementSetRow[] | null> => {
     const versionBefore = getMovementCacheVersion();
@@ -207,7 +200,7 @@ async function loadLifts(account: string | null, revision: number, force = false
     if (id !== liftsRequest || !isCurrent() || historyOwner(account, revision) !== userId) return;
     useLiftsStore.setState({
       ...(found && { rows: found, loadedRevision: revision, loadedVersion: getMovementCacheVersion(), loadedAt: Date.now() }),
-      failed: !found, loading: false, refreshing: false,
+      failed: !found, refreshing: false,
     });
   }).finally(() => {
     if (activeLiftsFetch?.promise === promise) activeLiftsFetch = null;
@@ -219,7 +212,6 @@ async function loadLifts(account: string | null, revision: number, force = false
 export type LiftsSummaryState = {
   lifts: LiftSummary[];
   loaded: boolean;
-  loading: boolean;
   failed: boolean;
   refreshing: boolean;
   refresh: () => Promise<void>;
@@ -242,7 +234,7 @@ export function useLiftsSummary(on = true): LiftsSummaryState {
   useFocusEffect(useCallback(() => { if (on) void loadLifts(account, revision); }, [account, revision, on]));
   const refresh = useCallback(() => loadLifts(account, revision, true), [account, revision]);
   useRetryWhenBack(on && failed, () => loadLifts(account, revision));
-  return { lifts, loaded: rows !== null, loading: Boolean(account && !rows && !failed), failed, refreshing, refresh };
+  return { lifts, loaded: rows !== null, failed, refreshing, refresh };
 }
 
 /** A movement's sets as last read here or for Lifts, to show while its page reads them again. */

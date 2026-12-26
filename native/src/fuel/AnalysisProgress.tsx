@@ -22,7 +22,7 @@ import { useBlanc } from '~/theme/blanc';
 export function AnalysisProgress({ trail, startedAt }: { trail: AnalysisTrail; startedAt: number }) {
   const c = useBlanc();
   const large = useLargeText();
-  // Each new step is said once; the ticking time and Gemini's headings are not.
+  // Announce each step once, without repeating the ticking time.
   useAnnounce(trailAnnouncement(trail));
   const current = trail.lines.at(-1);
   const finished = trail.lines.slice(0, -1);

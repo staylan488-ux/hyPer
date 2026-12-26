@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildActivityInput,
-  formatActivityDuration,
   getActivitySessionDateKey,
   keepUntouchedTiming,
   resolveActivityTitle,
@@ -42,13 +41,6 @@ describe('activitySessions', () => {
     expect(resolveActivityTitle(makeActivity({ title: '  Track intervals  ', activity_type: 'interval_run' }))).toBe('Track intervals');
     expect(resolveActivityTitle(makeActivity({ title: null, activity_type: 'run' }))).toBe('Run');
     expect(resolveActivityTitle(makeActivity({ title: null, activity_type: 'bike_ride' }))).toBe('Bike ride');
-  });
-
-  it('formats activity durations compactly', () => {
-    expect(formatActivityDuration(null)).toBe('-');
-    expect(formatActivityDuration(45)).toBe('1m');
-    expect(formatActivityDuration(3_600)).toBe('1h');
-    expect(formatActivityDuration(5_400)).toBe('1h 30m');
   });
 
   it('groups sessions by their stored calendar date', () => {

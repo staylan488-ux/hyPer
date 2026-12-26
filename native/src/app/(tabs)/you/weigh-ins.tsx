@@ -1,6 +1,6 @@
 import { router, Stack } from 'expo-router';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, RefreshControl, SectionList, View } from 'react-native';
+import { ActivityIndicator, Platform, RefreshControl, SectionList, View } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import type { BodyWeightMeasurement } from '@/lib/healthWeights';
@@ -9,19 +9,18 @@ import { weighInsByMonth } from '@/lib/weightHistory';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
 import { makeGlassScrollStir } from '~/components/GlassField';
-import type { MenuAction } from '~/components/HoldMenu';
 import { Label } from '~/components/Label';
-import { Hairline, Row } from '~/components/Row';
+import { Hairline } from '~/components/Row';
 import { Section } from '~/components/Section';
-import { dismissOpenSwipeRow, SwipeRow } from '~/components/SwipeRow';
+import { dismissOpenSwipeRow } from '~/components/SwipeRow';
 import { tabBarCover } from '~/components/TabScroll';
-import { measuredLabel } from '~/components/WeighInRows';
-import { announce, speak, useAnnounce, useLargeText } from '~/lib/accessibility';
+import { WeighInRow } from '~/components/WeighInRows';
+import { useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
 import { scrollRoomExtra } from '~/lib/scrollRoom';
 import { useWorkoutBarShown } from '~/lib/workoutBar';
-import { deleteWeighIn, loadWeights, useAllWeighIns, usePullRefresh, useWeightStore } from '~/lib/you';
+import { loadWeights, useAllWeighIns, usePullRefresh, useWeightStore } from '~/lib/you';
 import { space } from '~/theme/blanc';
 
 const readAll = () => loadWeights({ all: true });
@@ -92,26 +91,6 @@ export default function WeighInsScreen() {
 
   const months = useMemo(() => weighInsByMonth(everything ?? [], todayKey), [everything, todayKey]);
   const { refreshing, refresh } = usePullRefresh(readAll);
-  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
-
-  const remove = useCallback((entry: BodyWeightMeasurement) => {
-    setLeaving((current) => new Set(current).add(entry.id));
-    void deleteWeighIn(entry).then((deleted) => {
-      if (deleted) {
-        haptics.success();
-        // The row folds away from under VoiceOver's focus.
-        announce('Weigh-in deleted');
-      } else {
-        haptics.error();
-        Alert.alert('Not deleted', 'Check your connection and try again.');
-      }
-      setLeaving((current) => {
-        const next = new Set(current);
-        next.delete(entry.id);
-        return next;
-      });
-    });
-  }, []);
 
   // Only older weigh-ins are missing when the full read failed; a failed refresh keeps the list.
   const note = allFailed
@@ -127,11 +106,10 @@ export default function WeighInsScreen() {
     void readAll();
   }, []);
 
-  // A month's average is always its whole month's; rows mid-deletion drop immediately.
   const sections = useMemo<WeighInSection[]>(() => {
     const list: WeighInSection[] = [];
     for (const month of months) {
-      const data = leaving.size === 0 ? month.entries : month.entries.filter((entry) => !leaving.has(entry.id));
+      const data = month.entries;
       if (data.length === 0) continue;
       list.push({
         key: month.key,
@@ -143,7 +121,7 @@ export default function WeighInsScreen() {
       });
     }
     return list;
-  }, [months, leaving, unit]);
+  }, [months, unit]);
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: WeighInSection }) => (
@@ -156,9 +134,9 @@ export default function WeighInsScreen() {
 
   const renderItem = useCallback(
     ({ item, index }: { item: BodyWeightMeasurement; index: number }) => (
-      <WeighInItem entry={item} divided={index > 0} unit={unit} todayKey={todayKey} large={large} onRemove={remove} />
+      <WeighInItem entry={item} divided={index > 0} unit={unit} todayKey={todayKey} large={large} />
     ),
-    [unit, todayKey, large, remove],
+    [unit, todayKey, large],
   );
 
   const keyExtractor = useCallback((entry: BodyWeightMeasurement) => entry.id, []);
@@ -237,76 +215,17 @@ export default function WeighInsScreen() {
   );
 }
 
-/** One virtualized weigh-in row, matching WeighInRows' layout, swipe and hold actions. */
-const WeighInItem = memo(function WeighInItem({
-  entry,
-  divided,
-  unit,
-  todayKey,
-  large,
-  onRemove,
-}: {
+const WeighInItem = memo(function WeighInItem({ divided, ...props }: {
   entry: BodyWeightMeasurement;
   divided: boolean;
   unit: WeightUnit;
   todayKey: string;
   large: boolean;
-  onRemove: (entry: BodyWeightMeasurement) => void;
 }) {
-  const title = `${formatWeight(Number(entry.kilograms), unit)} ${unit}`;
-  const when = measuredLabel(entry, todayKey);
-  const manual = entry.source === 'manual';
-  const actions: { menu?: MenuAction[] } = manual
-    // Delete lives in the swipe and the hold; a plain tap doesn't open a sheet whose only choice is Delete.
-    ? { menu: [{ title: 'Delete weigh-in', symbol: 'trash', destructive: true, removes: true, run: () => onRemove(entry) }] }
-    : {};
-  const label = `${title}, ${when}`;
-  const row = large ? (
-    // Stacked at the accessibility sizes, so neither the weight nor when is cut short.
-    <Row title={title} detail={when} {...actions} />
-  ) : (
-    <WeighInLine title={title} when={when} label={label} {...actions} />
-  );
   return (
     <Label style={{ overflow: 'hidden' }}>
       {divided ? <Hairline /> : null}
-      {manual ? (
-        <SwipeRow name={title} actions={[{ label: 'Delete', destructive: true, onPress: () => onRemove(entry) }]}>
-          {row}
-        </SwipeRow>
-      ) : (
-        row
-      )}
+      <WeighInRow {...props} />
     </Label>
   );
 });
-
-/**
- * One weigh-in on one 52 pt line. A typed one is a button (Row speaks it as
- * one stop); one from Apple Health is grouped here, since the weight beside
- * Row's text would otherwise be a second stop.
- */
-function WeighInLine({ title, when, label, menu }: { title: string; when: string; label: string; menu?: MenuAction[] }) {
-  const row = (
-    <Row
-      title={when}
-      quiet
-      accessibilityLabel={label}
-      trailing={
-        // The measurement leads the line; its date recedes in graphite.
-        <BlancText variant="bodyStrong" style={{ fontVariant: ['tabular-nums'] }}>
-          {title}
-        </BlancText>
-      }
-      menu={menu}
-    />
-  );
-  // A typed weigh-in's row speaks for itself with its hold actions; one from Apple Health is grouped here.
-  return menu ? (
-    row
-  ) : (
-    <View accessible accessibilityLabel={speak(label)}>
-      {row}
-    </View>
-  );
-}

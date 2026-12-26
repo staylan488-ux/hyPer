@@ -14,12 +14,10 @@ import { formatMinutes } from './format';
 type TrainingHoursCache = {
   userId: string | null;
   hours: TrainingHoursPoint[] | null;
-  /** Monday 'yyyy-MM-dd' week key the cached `hours` were loaded for. */
-  weekKey: string | null;
   failed: boolean;
 };
 
-const EMPTY_CACHE: TrainingHoursCache = { userId: null, hours: null, weekKey: null, failed: false };
+const EMPTY_CACHE: TrainingHoursCache = { userId: null, hours: null, failed: false };
 const useTrainingHoursStore = create<TrainingHoursCache>(() => EMPTY_CACHE);
 let loadSeq = 0;
 
@@ -29,16 +27,14 @@ export function resetTrainingHours() {
   useTrainingHoursStore.setState(EMPTY_CACHE);
 }
 
-async function fetchAndStoreTrainingHours(dayKey: string): Promise<void> {
+async function fetchAndStoreTrainingHours(): Promise<void> {
   const req = ++loadSeq;
   const requestedUserId = useAuthStore.getState().user?.id ?? null;
-  const requestedWeekKey = trainingWeekRange(dayKey).start;
   const points = await fetchTrainingHours().catch(() => null);
   if (req !== loadSeq) return;
   if ((useAuthStore.getState().user?.id ?? null) !== requestedUserId) return;
   if (points) {
-    const loadedWeekKey = points.at(-1)?.weekStart ?? requestedWeekKey;
-    useTrainingHoursStore.setState({ userId: requestedUserId, hours: points, weekKey: loadedWeekKey, failed: false });
+    useTrainingHoursStore.setState({ userId: requestedUserId, hours: points, failed: false });
   } else {
     useTrainingHoursStore.setState((state) => ({
       ...(state.userId === requestedUserId ? state : EMPTY_CACHE),
@@ -63,21 +59,18 @@ export function useTrainingHours() {
 
   const sameUser = cached.userId === userId;
   const hours = sameUser ? cached.hours : null;
-  const weekKey = sameUser ? cached.weekKey : null;
   const failed = sameUser ? cached.failed : false;
-
-  const load = useCallback(() => fetchAndStoreTrainingHours(dayKey), [dayKey]);
 
   const retry = useCallback(async () => {
     useTrainingHoursStore.setState((state) => (state.userId === userId ? { failed: false } : state));
-    await load();
-  }, [load, userId]);
+    await fetchAndStoreTrainingHours();
+  }, [userId]);
 
   useEffect(() => {
-    void load();
-  }, [load, userId, workoutsRevision, historyRevision]);
+    void fetchAndStoreTrainingHours();
+  }, [dayKey, userId, workoutsRevision, historyRevision]);
 
-  return { hours, weekKey, currentWeekKey, failed, load, retry };
+  return { hours, currentWeekKey, failed, load: fetchAndStoreTrainingHours, retry };
 }
 
 /** What VoiceOver hears of a read that failed, which it can't see happen. */

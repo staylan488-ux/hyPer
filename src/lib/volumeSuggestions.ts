@@ -8,7 +8,7 @@
  * tap adds what one movement can take toward about 10.
  */
 import {
-  MAIN_MUSCLES,
+  muscleRegion,
   VOLUME_AIM,
   VOLUME_BAND_EDGES,
   dayVolume,
@@ -21,6 +21,19 @@ import {
 } from '@/lib/muscleVolume';
 import { dayLabel, newDraftExercise, type DraftDay, type DraftExercise, type DraftSplit } from '@/lib/splitDraft';
 import type { Exercise } from '@/types';
+
+/** Changing a fixed count must not switch on a set range. Keep both ends of an existing range when possible. */
+export function withSets(exercise: DraftExercise, sets: number): DraftExercise {
+  if (exercise.target_sets_min === exercise.target_sets_max) {
+    return { ...exercise, target_sets: sets, target_sets_min: sets, target_sets_max: sets };
+  }
+  return {
+    ...exercise,
+    target_sets: sets,
+    target_sets_min: Math.min(exercise.target_sets_min, sets),
+    target_sets_max: Math.max(exercise.target_sets_max, sets),
+  };
+}
 
 /** A suggestion never takes a movement past this many sets. */
 export const MAX_SUGGESTED_SETS = 5;
@@ -86,13 +99,6 @@ export interface VolumeSuggestionOptions {
 /** Sets a day can still take under the options' limit. */
 function roomOn(day: DraftDay, options: VolumeSuggestionOptions): number {
   return options.maxDaySets === undefined ? Infinity : options.maxDaySets - daySets(day);
-}
-
-const LOWER_BODY = new Set(['quads', 'hamstrings', 'glutes', 'calves', 'adductors', 'abductors', 'tibialis', 'hip_flexors']);
-
-function region(muscle: string | null): 'upper' | 'lower' | 'any' {
-  if (!muscle || muscle === 'core') return 'any';
-  return LOWER_BODY.has(muscle) ? 'lower' : 'upper';
 }
 
 function primaryOf(exercise: DraftExercise): string | null {
@@ -165,8 +171,8 @@ function addFor(draft: DraftSplit, muscle: MainMuscle, have: number, need: numbe
     .map((day, index) => ({ day, index, total: daySets(day) }))
     .filter(({ day }) => roomOn(day, options) >= 2);
   const suits = days.filter(({ day }) => day.exercises.some((exercise) => {
-    const area = region(primaryOf(exercise));
-    return area === 'any' || area === region(muscle);
+    const area = muscleRegion(primaryOf(exercise));
+    return area === 'any' || area === muscleRegion(muscle);
   }));
   const pool = (suits.length ? suits : days).sort((a, b) => a.total - b.total || a.index - b.index);
 
@@ -221,16 +227,7 @@ export function applyVolumeSuggestion(draft: DraftSplit, suggestion: VolumeSugge
     if (at < 0) return draft;
     const current = day.exercises[at];
     if (plannedMovementSets(current) !== suggestion.fromSets) return draft;
-    const target = suggestion.toSets;
-    // As in the sets stepper, changing a fixed count shouldn't switch on
-    // Set range. Keep both ends of an existing range when possible.
-    const ranged = current.target_sets_min !== current.target_sets_max;
-    exercises = day.exercises.map((exercise, index) => (index !== at ? exercise : {
-      ...exercise,
-      target_sets: target,
-      target_sets_min: ranged ? Math.min(exercise.target_sets_min, target) : target,
-      target_sets_max: ranged ? Math.max(exercise.target_sets_max, target) : target,
-    }));
+    exercises = day.exercises.map((exercise, index) => index === at ? withSets(exercise, suggestion.toSets) : exercise);
   } else {
     if (day.exercises.some((exercise) => exercise.exercise_id === suggestion.exercise.id)) return draft;
     exercises = [...day.exercises, newDraftExercise(suggestion.exercise, day.exercises.length, {
@@ -243,26 +240,4 @@ export function applyVolumeSuggestion(draft: DraftSplit, suggestion: VolumeSugge
   const days = [...draft.days];
   days[dayIndex] = { ...day, exercises };
   return { ...draft, days };
-}
-
-/**
- * Applies the first suggestion until none remain. Every step raises a low
- * muscle by at least one set and nothing ever falls, so it ends; the step cap
- * only guards against a library that changes underneath.
- */
-export function applyAllVolumeSuggestions(
-  draft: DraftSplit,
-  library: readonly Exercise[],
-  maxSteps = MAIN_MUSCLES.length * VOLUME_BAND_EDGES.solidFrom * 2,
-  options: VolumeSuggestionOptions = {},
-): DraftSplit {
-  let current = draft;
-  for (let step = 0; step < maxSteps; step += 1) {
-    const [first] = volumeSuggestions(current, library, options);
-    if (!first) break;
-    const next = applyVolumeSuggestion(current, first);
-    if (next === current) break;
-    current = next;
-  }
-  return current;
 }

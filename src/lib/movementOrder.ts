@@ -33,11 +33,3 @@ export function heldMovement(blocks: string[][], key: string, touched: string | 
   const block = blocks.find((entry) => entry[0] === key);
   return touched !== null && block?.includes(touched) ? touched : key;
 }
-
-export function movementScrollSpeed(pointerY: number, top: number, bottom: number): number {
-  const edge = Math.min(64, Math.max(0, (bottom - top) / 4));
-  if (!edge) return 0;
-  if (pointerY < top + edge) return -18 * Math.min(1, (top + edge - pointerY) / edge);
-  if (pointerY > bottom - edge) return 18 * Math.min(1, (pointerY - bottom + edge) / edge);
-  return 0;
-}

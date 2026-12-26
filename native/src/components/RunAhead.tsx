@@ -216,7 +216,7 @@ function Beside({ setup, field, stage }: { setup: RunSetup; field: RefObject<Tex
   const [room, setRoom] = useState(0);
   const custom = mode === 'intervals' && autoLap === 'custom';
   const [figure, caption] = mode === 'intervals'
-    ? [autoLap === 'off' ? 'By hand' : `${customOr(autoLap, customMetres)} m`, 'Each split']
+    ? [autoLap === 'off' ? 'By hand' : `${autoLap} m`, 'Each split']
     : [last === null ? null : formatRunDistance(last), 'Last run'];
   // Level with the first stone, or clear of Start while the keyboard is up.
   const y = stage ? Math.min(besidePath(stage, custom ? WORDS_MAX : fontScale), pad > 0 ? height - pad - 66 - 24 - BESIDE / 2 : height) : 0;
@@ -252,8 +252,6 @@ function Beside({ setup, field, stage }: { setup: RunSetup; field: RefObject<Tex
     </Animated.View>
   );
 }
-
-const customOr = (choice: string, custom: string) => (choice === 'custom' ? custom : choice);
 
 /** Custom's own number, typed where it stands. */
 function CustomDistance({ setup, field, size }: { setup: RunSetup; field: RefObject<TextField | null>; size: number }) {
