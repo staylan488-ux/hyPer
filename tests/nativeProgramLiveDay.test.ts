@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -19,8 +19,6 @@ import * as programTargets from '../native/src/lib/programTargets';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The program editor (native/src/app/program-edit/index.tsx) with the real
 // rules in native/src/lib/program.ts. Deleting the live workout's day sets
@@ -62,7 +60,7 @@ const splitEdit = create(() => ({
   live: false, child: null as string | null, renameDay,
 }));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 let header: HeaderItem[] = [];
 let capsules: string[] = [];
@@ -157,15 +155,10 @@ beforeEach(() => {
   app.setState({ currentWorkout: { id: 'w1', split_day_id: 'day-push', completed: false }, workoutLoadedForUserId: 'user-1' });
   splitEdit.setState({ draft: draftOf([push, pull]), live: false, child: null, isDirty: true, restorable: null });
   select.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('opening a day from the program view', () => {
   beforeEach(() => {

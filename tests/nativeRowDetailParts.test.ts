@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // A list row's quiet line given in parts (native/src/components/Row.tsx): on
 // one line only the first part (Fuel's serving amount) is cut short, so the

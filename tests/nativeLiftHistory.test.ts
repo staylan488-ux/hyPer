@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 import { create, type StoreApi } from 'zustand';
@@ -23,8 +23,6 @@ vi.mock('@/lib/supabase', async () => {
   const { createMockClient } = await import('@/preview/mockSupabase');
   return { supabase: createMockClient() };
 });
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type History = {
   useHistoryStore: StoreApi<{

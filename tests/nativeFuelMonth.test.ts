@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, type ComponentType, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 
@@ -10,8 +10,6 @@ import * as macros from '@/lib/nutritionMacros';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import { signalReturns } from './helpers/signalReturns';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Read = { data: { date: string }[] | null; error: unknown };
 

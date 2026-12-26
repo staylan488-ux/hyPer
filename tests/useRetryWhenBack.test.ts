@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useRetryWhenBack, useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { signalReturns } from './helpers/signalReturns';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
 const Page = ({ failed, retry }: { failed: boolean; retry: () => void }) => {

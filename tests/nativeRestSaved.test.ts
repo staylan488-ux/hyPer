@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -13,8 +13,6 @@ import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: () => ({ upsert: async () => ({}) }) } }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // A movement's saved rest, seen, changed and kept from the rest itself and from
 // the movement's page, with the app's own rest store underneath.

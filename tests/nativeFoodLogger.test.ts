@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, Children, createContext, createElement, Fragment, isValidElement, useCallback, useContext, useEffect, useState, type ComponentType, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 import * as zustand from 'zustand';
@@ -36,8 +36,6 @@ import type * as LaunchActions from '../native/src/lib/launchActions';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { signalReturns } from './helpers/signalReturns';
 import { nativeFuelStore } from './helpers/nativeFuelStore';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The real press store, on this React (native/'s zustand would bring its own copy).
 const launchActions = loadNativeModule<typeof LaunchActions>('lib/launchActions.ts', { zustand });

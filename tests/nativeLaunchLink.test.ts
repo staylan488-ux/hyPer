@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -15,8 +15,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 // A tap on a widget, the workout card or the run card can launch the app
 // from cold. The saved session is still being read then, so the router can
 // only show the way in (index); the link waits there until the app opens.
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Screen = 'boot' | 'offline' | 'sign-in' | 'new-password' | 'app';
 

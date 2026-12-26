@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 import * as dateFns from 'date-fns';
 import { create } from 'zustand';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // useFinishedToday (native/src/lib/today.ts): Today's and Train's record of
 // the workout finished today. Browsing an older month in History must not
@@ -27,7 +25,7 @@ const historyStore = create(() => ({ month: november, workouts: [] as Workout[],
 const accountDay = create(() => ({ dayKey: '2026-11-07', refreshedAt: 1 }));
 
 let useFinishedToday: (done: boolean) => Finished;
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 function Probe() {
@@ -65,14 +63,11 @@ beforeEach(() => {
     './launchCache': {},
     './launchSnapshot': {},
   }));
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.restoreAllMocks();
 });
 

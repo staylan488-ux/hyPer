@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type ComponentType, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DailyNutrition } from '@/hooks/useWeeklyNutrition';
@@ -10,8 +10,6 @@ import * as fuelHistory from '../native/src/lib/fuelHistory';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import { signalReturns } from './helpers/signalReturns';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Fuel's history (native/src/app/(tabs)/fuel/history.tsx): the logged days by
 // week, newest first, each week headed by its averages; a day opens in Fuel.

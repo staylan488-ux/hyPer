@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, useEffect, useState, type ComponentType, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 
@@ -13,8 +13,6 @@ import * as keptEstimates from '@/lib/keptEstimates';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import { memoryStorage } from './memoryStorage';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Snap a meal on the AI tab: each new camera request opens the camera once and
 // analyzes the photo with no tap; everything that holds work blocks it.

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
@@ -10,7 +10,6 @@ import * as finishRules from '@/lib/workoutFinish';
 import type { SessionModel } from '../native/src/lib/sessionModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Button = { text: string; onPress?: () => void };
 const session = (workoutId: string) => ({
   workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{ completed: true, exercise_id: 'row' }],
@@ -19,7 +18,7 @@ const session = (workoutId: string) => ({
 let auth: ReturnType<typeof account>;
 const account = () => create(() => ({ user: { id: 'owner' } as { id: string } | null }));
 let resetLeaving: () => void;
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 let buttons: Button[];
 let question: string;
@@ -96,15 +95,10 @@ describe('Finish keeps the confirmed workout and account', () => {
     resetLeaving = module.resetLeaving;
     useFinishWorkout = module.useFinishWorkout;
     leaving = () => module.useLeaving.getState().page;
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    host = root.mount();
     await act(async () => { root.render(createElement(Probe)); });
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it.each(['account', 'workout'])('stops before summarizing if the %s changes during the history read', async (change) => {
     const read = deferred();

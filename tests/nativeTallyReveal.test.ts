@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Session complete (native/src/app/session-done.tsx) reveals the finished
 // session's tally stroke by stroke (native/src/components/Tally.tsx, drawIn).
@@ -45,22 +43,18 @@ const { Tally, DRAW_SPAN } = loadNativeModule<{ Tally: (props: TallyProps) => Re
   { compile: true },
 );
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 
 beforeEach(() => {
   vi.useFakeTimers();
   delays = [];
   reduced = false;
   Object.values(haptics).forEach((haptic) => haptic.mockClear());
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.useRealTimers();
 });
 

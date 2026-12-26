@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { WorkoutSet } from '@/types';
@@ -11,8 +11,6 @@ import * as finishedModel from '../native/src/lib/finished';
 import * as format from '../native/src/lib/format';
 import * as pourModel from '../native/src/lib/pourModel';
 import type { SessionModel } from '../native/src/lib/sessionModel';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The page after Finish in the Adaptive layout (native/src/components/FinishedPiece.tsx):
 // the workout's glass as one finished piece, and beside each part what it was.

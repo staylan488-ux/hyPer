@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { WeeklyNutritionData } from '@/hooks/useWeeklyNutrition';
 import { signalReturns } from './helpers/signalReturns';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // useWeeklyNutrition (src/hooks/useWeeklyNutrition.ts): seven days of calories
 // and protein. Progress asks for the seven ending yesterday, so today (which
@@ -29,8 +27,7 @@ const { invalidateAccountScope } = await import('@/lib/accountScope');
 
 const log = (date: string, calories: number, protein = 0): Log => ({ date, servings: 1, food_id: date, food: { id: date, calories, protein } });
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 const seen: { current: WeeklyNutritionData | null } = { current: null };
 
 function Probe({ lastDay }: { lastDay?: string }) {
@@ -52,14 +49,11 @@ beforeEach(() => {
   logs = [];
   seen.current = null;
   fetchNutritionLogsWithFoods.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.useRealTimers();
 });
 
@@ -122,8 +116,7 @@ describe('useWeeklyNutrition', () => {
 
   describe('opened again', () => {
     const reopen = () => {
-      act(() => root.unmount());
-      root = createRoot(host);
+      root.remount();
       seen.current = null;
     };
     /** Opens it and stops before the read answers. */

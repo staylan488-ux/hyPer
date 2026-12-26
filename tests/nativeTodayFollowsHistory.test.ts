@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
@@ -18,8 +18,6 @@ vi.mock('@/lib/planSchedule', async (original) => ({
 import * as scheduleWorkouts from '@/hooks/useScheduleWorkouts';
 import * as todayModel from '@/lib/todayModel';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // The part of useTodayPlan (native/src/lib/today.ts) read here. Written out:
 // importing its types would bring React Native's global types into the test build.
 type TodayPlan = { hero: todayModel.HeroState };
@@ -33,7 +31,7 @@ const done = (id: string, date: string, dayId: string): ScheduleWorkout => ({
   id, date, split_day_id: dayId, completed: true, created_at: `${date}T17:00:00.000Z`, completed_at: `${date}T18:00:00.000Z`,
 }) as ScheduleWorkout;
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 let useTodayPlan: () => TodayPlan;
 const readTodayDone = vi.fn();
@@ -79,16 +77,11 @@ beforeEach(async () => {
     './launchCache': { useLaunchHint: create(() => ({ seed: null, holdPlan: false })), noteTodayPlan: () => {} },
     './launchSnapshot': { heroFromSeed: () => null, planBasis: () => '', seedHero: () => null },
   }));
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
   await act(async () => { root.render(createElement(Probe)); });
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Today and Train after a History change', () => {
   it('re-reads what was done in place, then plans from it', async () => {

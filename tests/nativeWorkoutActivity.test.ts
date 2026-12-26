@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -9,13 +9,11 @@ import * as workoutProgress from '@/lib/workoutProgress';
 import type { SessionModel } from '../native/src/lib/sessionModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const auth = create<{ user: { id: string } | null }>(() => ({ user: { id: 'user-1' } }));
 const app = create(() => ({ workoutLoadedForUserId: null as string | null, hydratedForUserId: null as string | null }));
 const end = vi.fn();
 const sync = vi.fn();
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 let useWorkoutActivity: (session: SessionModel | null) => void;
 function Probe({ session = null }: { session?: SessionModel | null }) {
   useWorkoutActivity(session);
@@ -39,14 +37,9 @@ describe('workout lock-screen restoration', () => {
       '~/platform/liveActivity': { syncWorkoutActivity: sync, endWorkoutActivity: end },
       './rest': { relabelRest: vi.fn(), restLabel: vi.fn() },
     }));
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('keeps the existing card until the workout read succeeds, then clears it even if program loading failed', async () => {
     await render();
