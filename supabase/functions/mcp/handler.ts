@@ -12,20 +12,6 @@ import type {
 } from './types.ts';
 
 export * from './types.ts';
-export {
-  DEFAULT_MACRO_TARGETS,
-  DEVICE_ONLY_FOOD_NAME,
-  KG_PER_LB,
-  MEAL_COMPOSITION_PREFIX,
-  TOOL_DEFINITIONS,
-  dateInTimezone,
-  decodeMealCompositionForMcp,
-  isDeviceOnlyFoodStub,
-  isValidIanaTimezone,
-  kgToLb,
-  lbToKg,
-  todayUtcDate,
-} from './tools.ts';
 
 export const MCP_SERVER_INFO = {
   name: 'hyPer',

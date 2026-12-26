@@ -12,11 +12,11 @@ import { receiveLaunchPress } from '~/lib/launchActions';
 import { setSkipped } from '~/lib/movement';
 import { startRest, stopRest, useRestStore } from '~/lib/rest';
 import { priorRecordsFor } from '~/lib/records';
-import { liveSessionModel, previousHistoryFor, previousStartsFor, previousTargetsFor, useFocusStore } from '~/lib/session';
+import { liveSessionModel, previousHistoryFor, previousStartsFor, previousTargetsFor } from '~/lib/session';
 import { buildSessionModel } from '~/lib/sessionModel';
 import { useScheduleRevision } from '~/lib/today';
 import { useTargetsStore } from '~/lib/you';
-import { devScrollTrace, readDevLaunch } from '~/platform/devLaunch';
+import { readDevLaunch } from '~/platform/devLaunch';
 import { followDevScreens } from '~/platform/devScreen';
 import { isPreviewActive } from '~/platform/previewFlag';
 
@@ -120,35 +120,9 @@ export function DevLaunchRunner() {
       );
     }
 
-    if (action === 'logFood') {
-      timers.push(setTimeout(() => router.push('/log-food'), 900));
-    }
-
     if (action?.startsWith('launch:')) {
       // A press of the Snap a meal control, an App Shortcut or a quick action, as iOS hands it over.
       receiveLaunchPress({ action: action.slice('launch:'.length), atMs: Date.now() });
-    }
-
-    if (action === 'switchMovement') {
-      // The same path as tapping another movement; the scroll trace shows
-      // whether the screen moves.
-      timers.push(
-        setTimeout(() => {
-          const app = useAppStore.getState();
-          const session = buildSessionModel(app.currentWorkout, { split: app.activeSplit, plan: app.currentWorkoutDayPlan }, null);
-          const other = session?.movements.find(
-            (movement) => movement.exerciseId !== session.current?.movement.exerciseId && movement.done < movement.sets.length,
-          );
-          if (!other) return;
-          devScrollTrace.enabled = true;
-          console.log(`[switch] focusing ${other.name}`);
-          useFocusStore.getState().focus(other.exerciseId);
-          setTimeout(() => {
-            devScrollTrace.enabled = false;
-            console.log('[switch] trace end');
-          }, 2500);
-        }, 2500),
-      );
     }
 
     if (action === 'skipMovement') {

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { formatActivityStartTime, getActivitySessionDateKey, resolveActivityTitle, sortActivitySessionsByStart } from '@/lib/activitySessions';
 import { historyDayKey, historyWorkoutTitle, progressFromSets, type HistoryWorkout } from '@/lib/historyMonth';
 import { getWorkoutDurationMs } from '@/lib/workoutSessions';
@@ -34,14 +35,13 @@ import {
   useHistoryStore,
   workoutsOnDay,
 } from '~/lib/history';
-import { activityActions, useWhoopSync, workoutActions } from '~/lib/historyActions';
+import { activityActions, useWhoopSyncMenu, workoutActions } from '~/lib/historyActions';
 import { activityDetail, dayEntries } from '~/lib/historyDay';
 import { useHistoryBase } from '~/lib/historyRoutes';
 import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { openTrain } from '~/lib/openTrain';
 import { useLiftsSummary } from '~/lib/records';
 import { useSessionModel, type SessionModel } from '~/lib/session';
-import { isPreviewActive } from '~/platform/previewFlag';
 import { useBlanc, type Palette } from '~/theme/blanc';
 
 import { HyperShelfView } from '../../../../modules/hyper-glass-field';
@@ -73,13 +73,10 @@ function HistoryList({ tab, onTab }: { tab: HistoryTab; onTab: (tab: HistoryTab)
   const loaded = useHistoryStore((state) => state.loaded);
   const loading = useHistoryStore((state) => state.loading);
   const failed = useHistoryStore((state) => state.failed);
-  const whoop = useAppStore((state) => state.whoopConnection);
   // The workout running now is not a past one: its row leads back to Train.
   const live = useSessionModel();
-  const { syncing, sync } = useWhoopSync();
-  // Only while the person's own pull runs.
-  const [refreshing, setRefreshing] = useState(false);
-  const syncAvailable = isPreviewActive() || Boolean(whoop);
+  const syncMenu = useWhoopSyncMenu();
+  const { refreshing, refresh } = usePullRefresh(loadHistoryMonth);
 
   useEffect(() => {
     // Left on a today that has passed, it opens on the new today (and reads it).
@@ -106,12 +103,6 @@ function HistoryList({ tab, onTab }: { tab: HistoryTab; onTab: (tab: HistoryTab)
   const onToday = isToday(date);
   useAnnounce(failed && !loading && !byLift ? "Couldn't load this month" : null);
 
-  const refresh = async () => {
-    setRefreshing(true);
-    await loadHistoryMonth();
-    setRefreshing(false);
-  };
-
   return (
     <>
       <Stack.Screen
@@ -130,30 +121,7 @@ function HistoryList({ tab, onTab }: { tab: HistoryTab; onTab: (tab: HistoryTab)
                   },
                 ]
               : []),
-            ...(syncAvailable
-              ? [
-                  {
-                    // Named for what it syncs: a pull down reloads History itself.
-                    type: 'menu' as const,
-                    label: 'History options',
-                    icon: { type: 'sfSymbol' as const, name: 'ellipsis' as const },
-                    menu: {
-                      items: [
-                        {
-                          type: 'action' as const,
-                          label: syncing ? 'Syncing…' : 'Sync WHOOP',
-                          icon: { type: 'sfSymbol' as const, name: 'arrow.triangle.2.circlepath' as const },
-                          disabled: syncing,
-                          onPress: () => {
-                            haptics.tap();
-                            void sync();
-                          },
-                        },
-                      ],
-                    },
-                  },
-                ]
-              : []),
+            ...syncMenu,
           ],
         }}
       />

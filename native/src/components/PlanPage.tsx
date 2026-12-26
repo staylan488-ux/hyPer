@@ -5,6 +5,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { ReduceMotion, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { speak, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
 import { FLICK, flickTo, held, REACH } from '~/lib/historyMotion';
@@ -104,7 +105,7 @@ export function PlanPage({ scene, stops, place, week, whenOf, note, aside, actio
   const large = useLargeText();
   const focused = useIsFocused();
   const covered = tabBarCover(useWorkoutBarShown((state) => state.shown));
-  const [refreshing, setRefreshing] = useState(false);
+  const { refreshing, refresh } = usePullRefresh(onRefresh);
   const { at, front, last, go } = place;
   const text = Math.max(1, Math.min(fontScale, WORDS_MAX));
 
@@ -164,11 +165,6 @@ export function PlanPage({ scene, stops, place, week, whenOf, note, aside, actio
       at.set(withSpring(to, { ...FLICK, velocity: -speed / REACH }));
     });
 
-  const refresh = async () => {
-    setRefreshing(true);
-    await onRefresh();
-    setRefreshing(false);
-  };
   const onWeek = week !== null && front === stops.length;
   const lineOf = (stop: PlanStop) => stopLine(stop, whenOf(stop));
 

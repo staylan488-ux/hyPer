@@ -1,14 +1,8 @@
 import { normalizeCoachInput, type CoachInput } from './coach.ts';
-import { FOOD_TRIAL_MODEL } from './model.ts';
+import { FOOD_TRIAL_MODEL, type MealInput } from './model.ts';
 import { normalizeServingInput, resolveServingLocally, type ServingInput } from './serving.ts';
 import { sseEvent, type ProgressListener } from './progress.ts';
 import { NOT_APPROVED_MESSAGE } from '../_shared/approval.ts';
-
-export interface MealInput {
-  images: { angle: 'top' | 'side'; imageBase64: string; mimeType: string }[];
-  hint: string;
-  clarificationUsed?: boolean;
-}
 
 export interface TrialConfig {
   /** The most paid requests any account may make per UTC date (1–40). Each
@@ -117,7 +111,6 @@ const HASH = /^[0-9a-f]{64}$/;
 // Change the content namespace when the analysis pipeline changes, while retaining
 // the same daily quota objects. A provider change must never refresh the quota.
 export const ANALYSIS_VERSION = 'gemini-tavily-v3';
-export { NOT_APPROVED_MESSAGE };
 export const GLOBAL_QUOTA_MESSAGE = 'Food analysis has reached today’s limit for everyone. It starts over at midnight UTC. You can still enter the meal yourself.';
 export const PAUSED_MESSAGE = 'Food analysis is switched off for now. You can still enter the meal yourself.';
 

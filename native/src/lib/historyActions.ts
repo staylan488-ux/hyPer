@@ -7,8 +7,10 @@ import { Alert } from 'react-native';
 import { captureAccountScope } from '@/lib/accountScope';
 import { formatActivityStartTime, resolveActivityTitle } from '@/lib/activitySessions';
 import { historyWorkoutTitle, type HistoryWorkout } from '@/lib/historyMonth';
+import { useAppStore } from '@/stores/appStore';
 import type { ActivitySession } from '@/types';
 import { showActionSheet } from '~/components/HoldMenu';
+import { isPreviewActive } from '~/platform/previewFlag';
 
 import { announce } from './accessibility';
 import { haptics } from './haptics';
@@ -180,7 +182,8 @@ export function activityActions(activity: ActivitySession, sameDay: readonly Act
 }
 
 /** Reads WHOOP again. A sync that worked shows itself; only a failure needs words, and VoiceOver hears either. */
-export function useWhoopSync() {
+export function useWhoopSyncMenu() {
+  const whoop = useAppStore((state) => state.whoopConnection);
   const [syncing, setSyncing] = useState(false);
   const sync = async () => {
     if (syncing) return;
@@ -195,5 +198,20 @@ export function useWhoopSync() {
       announce(message);
     }
   };
-  return { syncing, sync };
+  if (!isPreviewActive() && !whoop) return [];
+  // Pulling down reloads History itself. Only this action syncs WHOOP.
+  return [{
+    type: 'menu' as const,
+    label: 'History options',
+    icon: { type: 'sfSymbol' as const, name: 'ellipsis' as const },
+    menu: {
+      items: [{
+        type: 'action' as const,
+        label: syncing ? 'Syncing…' : 'Sync WHOOP',
+        icon: { type: 'sfSymbol' as const, name: 'arrow.triangle.2.circlepath' as const },
+        disabled: syncing,
+        onPress: () => { haptics.tap(); void sync(); },
+      }],
+    },
+  }];
 }

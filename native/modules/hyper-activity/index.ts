@@ -1,20 +1,8 @@
 import { requireOptionalNativeModule } from 'expo';
 
 import type { FoodAnalysisActivityPayload } from '@/lib/foodAnalysisActivitySync';
+import type { WorkoutActivityPayload } from '@/lib/workoutActivitySync';
 import type { RestControl } from '../../src/lib/restControls';
-
-export type { FoodAnalysisActivityPayload, RestControl };
-
-/** What the card shows; mirrors ios/WorkoutActivityAttributes.swift. */
-export type WorkoutActivityPayload = {
-  exerciseName: string;
-  detailLine: string;
-  sessionStartedAtEpochMs: number;
-  restStartedAtEpochMs?: number;
-  restEndsAtEpochMs?: number;
-  /** Seconds left on a paused rest. */
-  restPausedSeconds?: number;
-};
 
 type Subscription = { remove: () => void };
 

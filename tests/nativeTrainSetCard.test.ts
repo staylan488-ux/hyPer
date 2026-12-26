@@ -343,7 +343,6 @@ async function open(options: { compile?: boolean; adaptive?: boolean; restAfterL
       '~/lib/weekFit': { useWeekFitLookup: () => undefined },
       '~/lib/warmup': { useBarWeight: () => 45 },
       '~/lib/earlyAccess': { useEarlyAccess: () => false },
-      '~/platform/devLaunch': { devScrollTrace: { enabled: false } },
       '~/theme/blanc': { space: { gutter: 16, inset: 16, section: 26 }, type: { field: {} }, useBlanc: () => ({}) },
       ...options.imports,
     },

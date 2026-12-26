@@ -221,14 +221,6 @@ export async function interpretServing(input: ServingInput, apiKey: string, fetc
         maxOutputTokens: 2048,
       }),
       onEnvelope: (payload) => { usage = { ...mealUsage(payload, new Date(), Date.now() - started), modelCalls: 1 }; },
-      messages: {
-        networkError: 'Serving interpretation did not complete. Try entering servings manually.',
-        oversizedResponse: 'Gemini serving response exceeded its limit.',
-        unusableResponse: 'Gemini returned an unusable serving response.',
-        rateLimited: 'Gemini usage limit reached. Try entering servings manually.',
-        httpError: (status) => `Gemini serving request failed (${status}). Try entering servings manually.`,
-        incomplete: 'Serving interpretation was incomplete. Try entering servings manually.',
-      },
     });
     return { provider: 'gemini', model: FOOD_TRIAL_MODEL, interpretation: resolveServingInterpretation(normalized.food, result), usage };
   } catch (error) {

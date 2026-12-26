@@ -2,6 +2,8 @@
 // answer cache for food-lookup. Kept free of Deno and network imports so tests
 // can run it (index.ts wires in the database).
 
+import { finiteNonNegative, isRecord, type FatSecretFoodPayload } from '../_shared/fatsecret.ts';
+
 export interface LookupStore {
   /** Counts one lookup for the account; false once its minute or day limit is spent. */
   claimLookup(userId: string): Promise<boolean>;
@@ -9,8 +11,8 @@ export interface LookupStore {
   claimOpenFoodFacts(): Promise<boolean>;
   /** A cached answer that has not expired, or null. */
   cacheGet(key: string): Promise<unknown | null>;
-  /** Optional batch lookup for multiple cache keys in one query. */
-  cacheGetMany?(keys: readonly string[]): Promise<Map<string, unknown>>;
+  /** Batch lookup for multiple cache keys in one query. */
+  cacheGetMany(keys: readonly string[]): Promise<Map<string, unknown>>;
   cachePut(key: string, payload: unknown, ttlSeconds: number): Promise<void>;
 }
 
@@ -32,22 +34,8 @@ export type ProviderAnswer =
   /** Anything else is answered once and never cached. */
   | { kind: 'error'; status: number; payload: unknown };
 
-export interface CacheAnswerOptions {
-  /** Pre-fetched batch cache result (avoids a follow-up cacheGet roundtrip). */
-  prefetched?: { hit: true; value: unknown } | { hit: false };
-  /** Offloads cachePut so the HTTP response does not block on cache writes. */
-  waitUntil?: (work: Promise<unknown>) => void;
-}
-
 /** Schedules non-critical background work on EdgeRuntime.waitUntil when available. */
-export function scheduleWaitUntil(
-  work: Promise<unknown>,
-  waitUntil?: (work: Promise<unknown>) => void,
-): boolean {
-  if (typeof waitUntil === 'function') {
-    waitUntil(work);
-    return true;
-  }
+export function scheduleWaitUntil(work: Promise<unknown>): boolean {
   const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void } }).EdgeRuntime;
   if (typeof runtime !== 'undefined' && typeof runtime.waitUntil === 'function') {
     runtime.waitUntil(work);
@@ -66,32 +54,21 @@ export async function cachedBarcodeAnswer(
   key: string,
   fetchAnswer: () => Promise<ProviderAnswer>,
   beforeFetch: () => Promise<boolean> = async () => true,
-  options?: CacheAnswerOptions,
+  prefetched?: ReadonlyMap<string, unknown>,
 ): Promise<{ status: number; payload: unknown; cached: boolean }> {
-  const hit = options?.prefetched !== undefined
-    ? (options.prefetched.hit ? options.prefetched.value : null)
-    : await store.cacheGet(key).catch(() => null);
+  const hit = prefetched ? prefetched.get(key) : await store.cacheGet(key).catch(() => null);
   if (hit !== null && hit !== undefined) return { status: 200, payload: hit, cached: true };
   if (!await beforeFetch()) return { status: 429, payload: { ...PROVIDER_BUSY }, cached: false };
   const answer = await fetchAnswer();
   if (answer.kind === 'error') return { status: answer.status, payload: answer.payload, cached: false };
   const write = store.cachePut(key, answer.payload, CACHE_SECONDS[answer.kind]).catch(() => {});
-  if (!scheduleWaitUntil(write, options?.waitUntil)) await write;
+  if (!scheduleWaitUntil(write)) await write;
   return { status: 200, payload: answer.payload, cached: false };
 }
 
 /* ── Composite barcode resolution helpers (pure, zero Deno/network globals) ── */
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function finiteNonNegative(value: unknown): number | null {
-  const parsed = typeof value === 'number' ? value : Number.parseFloat(String(value ?? ''));
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-}
-
-function validGtinDigits(digits: string): boolean {
+export function validGtinDigits(digits: string): boolean {
   if (![8, 12, 13, 14].includes(digits.length)) return false;
   const check = Number(digits.at(-1));
   let sum = 0;
@@ -101,7 +78,7 @@ function validGtinDigits(digits: string): boolean {
   return (10 - (sum % 10)) % 10 === check;
 }
 
-function expandUpce(digits: string): string | null {
+export function expandUpce(digits: string): string | null {
   if (digits.length !== 8 || !['0', '1'].includes(digits[0])) return null;
   const payload = digits.slice(1, 7);
   const compression = payload[5];
@@ -183,7 +160,7 @@ function openFoodFactsHasProduct(payload: unknown): boolean {
 }
 
 export type CompositeBarcodeResponse =
-  | { resolved: true; provider: 'fatsecret'; configured: true; food: Record<string, unknown> }
+  | { resolved: true; provider: 'fatsecret'; configured: true; food: FatSecretFoodPayload }
   | { resolved: true; provider: 'usda'; payload: unknown }
   | { resolved: true; provider: 'open_food_facts'; payload: unknown }
   | { resolved: true; provider: null };
@@ -198,10 +175,9 @@ export interface CompositeBarcodeDeps {
   usdaEnabled: boolean;
   fetchFatSecretId: () => Promise<ProviderAnswer>;
   /** Always fetched live from FatSecret; food details are never cached server-side. */
-  fetchFatSecretFood: (foodId: string) => Promise<Record<string, unknown> | null>;
+  fetchFatSecretFood: (foodId: string) => Promise<FatSecretFoodPayload | null>;
   fetchUsda: () => Promise<ProviderAnswer>;
   fetchOpenFoodFacts: () => Promise<ProviderAnswer>;
-  waitUntil?: (work: Promise<unknown>) => void;
 }
 
 /**
@@ -220,25 +196,17 @@ export async function resolveCompositeBarcode(deps: CompositeBarcodeDeps): Promi
   const offKey = `open_food_facts:${deps.normalizedBarcode}`;
 
   const cacheKeys = [fatSecretKey, usdaKey, offKey].filter((key): key is string => key !== null);
-  let batchCache: Map<string, unknown> | null | undefined;
-  if (typeof deps.store.cacheGetMany === 'function') {
-    batchCache = await deps.store.cacheGetMany(cacheKeys).catch(() => null);
-  }
+  // A failed batch read is a cache miss for every provider.
+  const batchCache = await deps.store.cacheGetMany(cacheKeys).catch(() => new Map<string, unknown>());
 
-  const prefetchedFor = (key: string): CacheAnswerOptions['prefetched'] => {
-    if (batchCache === undefined) return undefined;
-    if (batchCache === null) return { hit: false };
-    return batchCache.has(key) ? { hit: true, value: batchCache.get(key) } : { hit: false };
-  };
-
-  const runFatSecret = async (): Promise<Record<string, unknown> | null> => {
+  const runFatSecret = async (): Promise<FatSecretFoodPayload | null> => {
     if (!fatSecretKey) return null;
     const idAnswer = await cachedBarcodeAnswer(
       deps.store,
       fatSecretKey,
       deps.fetchFatSecretId,
       undefined,
-      { prefetched: prefetchedFor(fatSecretKey), waitUntil: deps.waitUntil },
+      batchCache,
     );
     if (idAnswer.status !== 200) return null;
     const foodId = String((idAnswer.payload as { food_id?: unknown } | null)?.food_id ?? '');
@@ -254,7 +222,7 @@ export async function resolveCompositeBarcode(deps: CompositeBarcodeDeps): Promi
       usdaKey,
       deps.fetchUsda,
       undefined,
-      { prefetched: prefetchedFor(usdaKey), waitUntil: deps.waitUntil },
+      batchCache,
     );
     if (usdaAnswer.status !== 200) return null;
     return usdaHasExactBarcodeMatch(usdaAnswer.payload, deps.rawBarcode, deps.normalizedBarcode)
@@ -268,7 +236,7 @@ export async function resolveCompositeBarcode(deps: CompositeBarcodeDeps): Promi
   const fatSecretFood = await fatSecretPending;
   if (fatSecretFood) {
     // Allow an in-flight USDA lookup/cache write to settle cleanly without blocking.
-    scheduleWaitUntil(usdaPending, deps.waitUntil);
+    scheduleWaitUntil(usdaPending);
     return { resolved: true, provider: 'fatsecret', configured: true, food: fatSecretFood };
   }
 
@@ -283,7 +251,7 @@ export async function resolveCompositeBarcode(deps: CompositeBarcodeDeps): Promi
     offKey,
     deps.fetchOpenFoodFacts,
     () => deps.store.claimOpenFoodFacts().catch(() => false),
-    { prefetched: prefetchedFor(offKey), waitUntil: deps.waitUntil },
+    batchCache,
   );
   if (offAnswer.status === 200 && openFoodFactsHasProduct(offAnswer.payload)) {
     return { resolved: true, provider: 'open_food_facts', payload: offAnswer.payload };

@@ -76,7 +76,7 @@ export default function YouScreen() {
   const analysis = useAnalysisModeStore((state) => state.mode);
   const allowed = useAiConsentStore((state) => state.granted);
   const early = useEarlyAccess();
-  const { refreshing, refresh } = usePullRefresh(loadYou);
+  const { refreshing, refresh } = usePullRefresh(() => loadYou({ force: true }));
 
   useEffect(() => {
     void loadYou();

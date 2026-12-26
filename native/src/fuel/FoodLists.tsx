@@ -27,10 +27,7 @@ import { type as typeScale, useBlanc } from '~/theme/blanc';
 
 import { useLoggerActions, useLoggerSavedMeals, useLoggerState, type QuickAddState } from './context';
 import { useQuickAddRowState } from './quickAddStore';
-import { saveQuickAdd, useQuickAdd } from './useQuickAdd';
-
-export { saveQuickAdd, useQuickAdd };
-export type AddState = QuickAddState;
+import { useQuickAdd } from './useQuickAdd';
 
 /** What a failed + says: its save did not answer and may have landed (+ retries the same entry), or it was never sent. */
 const QUICK_ADD_FAILED = { error: "Couldn't confirm.", unsent: 'Not logged.' } as const;
@@ -125,12 +122,11 @@ export function spokenMacros(
  * A search or filter field in the quiet fill capsule, iOS 26's rounded search
  * field. `style` places it (it sits 16 points in and 12 down by default).
  */
-export function SearchField({ value, onChange, placeholder, onSubmit, onFocus, editable, style, trailing }: {
+export function SearchField({ value, onChange, placeholder, onFocus, editable, style, trailing }: {
   trailing?: ReactNode;
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
-  onSubmit?: () => void;
   onFocus?: () => void;
   editable?: boolean;
   style?: ViewStyle;
@@ -163,7 +159,6 @@ export function SearchField({ value, onChange, placeholder, onSubmit, onFocus, e
         selectionColor={c.ink}
         value={value}
         onChangeText={onChange}
-        onSubmitEditing={onSubmit}
         onFocus={onFocus}
         editable={editable}
         placeholder={placeholder}
@@ -195,9 +190,9 @@ export function foodLine(food: Food, servings = 1, amount?: string | null, compo
 }
 
 /** One food: tap to review it; the round button logs it at once (one serving unless `servings` says). */
-export function FoodRow({ food, compact, rowHeight, selected, state, opening, onOpen, onAdd, onTakeOut, menu, onLongPress, showBasis, detail, composed, servings = 1 }: {
+export function FoodRow({ food, compact, rowHeight, selected, state, opening, onOpen, onAdd, onTakeOut, menu, showBasis, detail, composed, servings = 1 }: {
   food: Food;
-  state?: AddState;
+  state?: QuickAddState;
   compact?: boolean;
   rowHeight?: number;
   selected?: boolean;
@@ -217,20 +212,19 @@ export function FoodRow({ food, compact, rowHeight, selected, state, opening, on
   onTakeOut?: () => void;
   /** What a hold offers, as iOS's context menu. */
   menu?: MenuAction[];
-  onLongPress?: () => void;
 }) {
   const c = useBlanc();
   const large = useLargeText();
-  // VoiceOver offers the hold menu's items (or the long-press action) and
+  // VoiceOver offers the hold menu's items and
   // the swipe actions the menu does not cover as the row's own.
   const held = menu && menu.length > 0 ? menuAccessibility(menu) : null;
   const heldLabels = new Set(held ? ['More', ...held.actions.map((action) => action.label)] : []);
   const swipe = (useSwipeActions() ?? []).filter((action) => !heldLabels.has(action.label));
   const actions = [
-    ...(held ? held.actions : onLongPress ? [{ name: 'longpress', label: 'More actions' }] : []),
+    ...(held?.actions ?? []),
     ...swipe.map((action) => ({ name: `swipe:${action.label}`, label: action.label })),
   ];
-  const longPress = held ? (hasHoldMenu ? undefined : () => showActionSheet(food.name, menu ?? [])) : onLongPress;
+  const longPress = held && !hasHoldMenu ? () => showActionSheet(food.name, menu ?? []) : undefined;
   const kcal = formatWhole(food.calories * servings);
   // The highlight takes the whole row, the round button's end too, as an iOS cell's does.
   const [pressed, setPressed] = useState(false);
@@ -256,8 +250,7 @@ export function FoodRow({ food, compact, rowHeight, selected, state, opening, on
         onAccessibilityAction={(event) => {
           const name = event.nativeEvent.actionName;
           if (held?.run(name)) return;
-          if (name === 'longpress') onLongPress?.();
-          else swipe.find((action) => `swipe:${action.label}` === name)?.onPress();
+          swipe.find((action) => `swipe:${action.label}` === name)?.onPress();
         }}
         onPressIn={() => setPressed(true)}
         onPressOut={() => setPressed(false)}
@@ -397,7 +390,7 @@ function RoundButton({ symbol, label, busy, done, onPress }: {
  */
 export function quickAddMenu({ purpose, state, logTitle, onAdd, onTakeOut }: {
   purpose: 'log' | 'ingredients';
-  state?: AddState;
+  state?: QuickAddState;
   logTitle: string;
   onAdd: () => void;
   onTakeOut: () => void;

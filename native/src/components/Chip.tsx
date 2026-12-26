@@ -7,16 +7,14 @@ import { useBlanc } from '~/theme/blanc';
 import { BlancText } from './BlancText';
 
 /**
- * A choice capsule: lifted on the fill when selected, as a segmented control's choice; quiet fill otherwise. Choosing ticks
- * (a value change); a hold can offer more, as a VoiceOver action too. Without
- * `selected` it is a quiet action pill (Add RPE, Skip) in the same metrics.
+ * A selected choice sits above the fill and ticks when tapped. Without
+ * `selected` the chip is an action such as Add RPE or Skip.
  */
-export function Chip({ label, selected, onPress, onLongPress, tabular, haptic = true, disabled, accessibilityLabel, accessibilityHint, style, inTrack }: {
+export function Chip({ label, selected, onPress, tabular, haptic = true, disabled, accessibilityLabel, accessibilityHint, style, inTrack }: {
   label: string;
   /** Ink when chosen; leave out for an action pill that is never chosen. */
   selected?: boolean;
   onPress: () => void;
-  onLongPress?: { label: string; run: () => void };
   /** Figures that line up across chips (rest lengths). */
   tabular?: boolean;
   /** False when onPress plays its own haptic. */
@@ -38,10 +36,6 @@ export function Chip({ label, selected, onPress, onLongPress, tabular, haptic = 
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ selected, disabled }}
-      accessibilityActions={onLongPress ? [{ name: 'longpress', label: onLongPress.label }] : undefined}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === 'longpress') onLongPress?.run();
-      }}
       disabled={disabled}
       // 34 points drawn, 44 to touch.
       hitSlop={{ top: 5, bottom: 5 }}
@@ -49,14 +43,6 @@ export function Chip({ label, selected, onPress, onLongPress, tabular, haptic = 
         if (haptic) haptics.select();
         onPress();
       }}
-      onLongPress={
-        onLongPress
-          ? () => {
-              haptics.select();
-              onLongPress.run();
-            }
-          : undefined
-      }
       style={({ pressed }) => [
         {
           ...(large ? { minHeight: 34, paddingVertical: 6 } : { height: 34 }),

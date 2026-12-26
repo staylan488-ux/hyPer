@@ -6,13 +6,7 @@ import { isPreviewActive } from './flag';
 import { getPreviewUser } from './mockSupabase';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
-import {
-  PREVIEW_USER_ID,
-  previewSplit,
-  previewCurrentWorkout,
-  previewMacroTarget,
-  previewWeeklyVolume,
-} from './previewData';
+import { getPreviewData, PREVIEW_USER_ID } from './previewData';
 
 let seeded = false;
 
@@ -27,19 +21,19 @@ export function maybeSeedPreview(): void {
     initialized: true,
   });
 
+  const { split, currentWorkout, macroTarget, weeklyVolume } = getPreviewData();
   const noop = async () => {};
   useAppStore.setState({
-    activeSplit: previewSplit,
-    splits: [previewSplit],
-    currentWorkout: previewCurrentWorkout,
+    activeSplit: split,
+    splits: [split],
+    currentWorkout,
     workoutMode: 'split',
     currentWorkoutDayPlan: null,
     flexTemplates: [],
-    macroTarget: previewMacroTarget,
-    weeklyVolume: previewWeeklyVolume,
+    macroTarget,
+    weeklyVolume,
     // Keep illustrative volume totals. Nutrition, workout and program reads
     // use the real store actions so saved edits survive route remounts.
     calculateWeeklyVolume: noop,
-
   });
 }

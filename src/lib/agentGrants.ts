@@ -9,7 +9,6 @@ export type { AgentAccess };
 
 /** The remote MCP endpoint users paste into Claude, ChatGPT or another MCP app. */
 export const MCP_SERVER_URL = 'https://mcp.thehyper.app';
-export const MCP_SERVER_HOST = 'mcp.thehyper.app';
 
 /** Public instructions only. The static page's selectable copy is checked against this in tests. */
 export const MCP_SETUP_PROMPT = `Connect this assistant to hyPer at ${MCP_SERVER_URL} using remote MCP (Streamable HTTP) and OAuth 2.1 with dynamic client registration.

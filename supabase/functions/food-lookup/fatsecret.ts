@@ -7,17 +7,23 @@
 // food ID; names and numbers pass straight through to the phone, which may
 // keep them.
 
+import {
+  asList,
+  FATSECRET_FOODS_AT_ONCE,
+  FATSECRET_FOODS_PER_REQUEST,
+  fatSecretError,
+  fatSecretFoodAnswer,
+  isRecord,
+  trimFatSecretFood,
+  type FatSecretFoodAnswer,
+  type FatSecretFoodPayload,
+} from '../_shared/fatsecret.ts';
+
 /** Brand results one search returns (FatSecret's own default; its limit is 50). */
 export const FATSECRET_SEARCH_RESULTS = 20;
-/** Foods one lookup by ID may ask for. */
-export const FATSECRET_FOODS_PER_REQUEST = 20;
 /** Foods one counted lookup pays for: a request for more counts as several against the account's limit. */
 export const FATSECRET_FOODS_PER_CLAIM = 5;
-/** FatSecret calls one lookup by ID makes at a time. */
-export const FATSECRET_FOODS_AT_ONCE = 5;
-
-/** FatSecret's "no such ID" and "no food for this barcode": answers, not failures. */
-const NO_SUCH_ID = 106;
+/** FatSecret's "no food for this barcode" is an answer, not a failure. */
 const NO_SUCH_BARCODE = 211;
 
 type Params = Record<string, string>;
@@ -37,75 +43,14 @@ export function fatSecretSearchParams(query: string): Params {
   };
 }
 
-/** One food with every serving, its default one marked. */
-export function fatSecretFoodParams(foodId: string): Params {
-  return { method: 'food.get.v6', food_id: foodId, flag_default_serving: 'true' };
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** FatSecret gives a list of one as the bare item in some answers. */
-function list(value: unknown): unknown[] {
-  if (Array.isArray(value)) return value;
-  return value === undefined || value === null ? [] : [value];
-}
-
-function pick(source: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const key of keys) {
-    const value = source[key];
-    if (typeof value === 'string' || typeof value === 'number') result[key] = value;
-  }
-  return result;
-}
-
-const FOOD_FIELDS = ['food_id', 'food_name', 'brand_name', 'food_type'] as const;
-const SERVING_FIELDS = [
-  'serving_id', 'serving_description', 'metric_serving_amount', 'metric_serving_unit',
-  'measurement_description', 'is_default', 'calories', 'carbohydrate', 'protein', 'fat',
-] as const;
-
-/** A FatSecret food cut down to what the app reads (src/lib/fatSecret.ts), or null when it is no food. */
-export function trimFatSecretFood(food: unknown): Record<string, unknown> | null {
-  if (!record(food) || (typeof food.food_id !== 'string' && typeof food.food_id !== 'number')) return null;
-  const servings = record(food.servings) ? list(food.servings.serving) : [];
-  return {
-    ...pick(food, FOOD_FIELDS),
-    servings: { serving: servings.filter(record).map((serving) => pick(serving, SERVING_FIELDS)) },
-  };
-}
-
-/** The error FatSecret reports inside a 200 answer, or null. */
-export function fatSecretError(payload: unknown): { code: number; message: string } | null {
-  if (!record(payload) || !record(payload.error)) return null;
-  return { code: Number(payload.error.code) || 0, message: String(payload.error.message ?? '') };
-}
-
 /** The foods of a `foods.search` answer; an answer with no results has no list at all. */
-export function fatSecretSearchFoods(payload: unknown): Record<string, unknown>[] {
-  const search = record(payload) && record(payload.foods_search) ? payload.foods_search : null;
-  const results = search && record(search.results) ? list(search.results.food) : [];
+export function fatSecretSearchFoods(payload: unknown): FatSecretFoodPayload[] {
+  const search = isRecord(payload) && isRecord(payload.foods_search) ? payload.foods_search : null;
+  const results = search && isRecord(search.results) ? asList(search.results.food) : [];
   return results.flatMap((food) => {
     const trimmed = trimFatSecretFood(food);
     return trimmed ? [trimmed] : [];
   });
-}
-
-export type FatSecretFoodAnswer =
-  | { kind: 'found'; food: Record<string, unknown> }
-  /** FatSecret no longer has this food. */
-  | { kind: 'missing' }
-  /** Anything else: the food may well exist. */
-  | { kind: 'error'; code: number };
-
-/** What a `food.get` answer says about one food. */
-export function fatSecretFoodAnswer(payload: unknown): FatSecretFoodAnswer {
-  const error = fatSecretError(payload);
-  if (error) return error.code === NO_SUCH_ID ? { kind: 'missing' } : { kind: 'error', code: error.code };
-  const food = trimFatSecretFood(record(payload) ? payload.food : null);
-  return food ? { kind: 'found', food } : { kind: 'error', code: 0 };
 }
 
 export type FatSecretBarcodeId =
@@ -117,7 +62,7 @@ export type FatSecretBarcodeId =
 export function fatSecretBarcodeId(payload: unknown): FatSecretBarcodeId {
   const error = fatSecretError(payload);
   if (error) return error.code === NO_SUCH_BARCODE ? { kind: 'missing' } : { kind: 'error', code: error.code };
-  const id = record(payload) && record(payload.food_id) ? payload.food_id.value : null;
+  const id = isRecord(payload) && isRecord(payload.food_id) ? payload.food_id.value : null;
   const foodId = typeof id === 'string' || typeof id === 'number' ? String(id).trim() : '';
   return /^[1-9]\d{0,19}$/.test(foodId) ? { kind: 'found', foodId } : { kind: 'missing' };
 }
@@ -138,8 +83,8 @@ export function parseFoodIds(value: unknown): string[] | null {
 export async function fatSecretFoods(
   ids: readonly string[],
   getFood: (foodId: string) => Promise<unknown>,
-): Promise<{ foods: Record<string, unknown>[]; missing: string[] }> {
-  const foods: Record<string, unknown>[] = [];
+): Promise<{ foods: FatSecretFoodPayload[]; missing: string[] }> {
+  const foods: FatSecretFoodPayload[] = [];
   const missing: string[] = [];
   const queue = [...ids];
   const worker = async () => {

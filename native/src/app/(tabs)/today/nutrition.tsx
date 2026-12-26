@@ -1,7 +1,8 @@
 import { Stack } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { RefreshControl } from 'react-native';
 
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { NutritionSection } from '~/components/ProgressCharts';
 import { TabScroll } from '~/components/TabScroll';
 import { useCurrentDayKey } from '~/lib/accountData';
@@ -10,12 +11,7 @@ import { useCurrentDayKey } from '~/lib/accountData';
 export default function NutritionScreen() {
   const todayKey = useCurrentDayKey();
   const charts = useRef<{ refetch: () => Promise<void> }>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const refresh = async () => {
-    setRefreshing(true);
-    await charts.current?.refetch().catch(() => {});
-    setRefreshing(false);
-  };
+  const { refreshing, refresh } = usePullRefresh(async () => charts.current?.refetch());
   return (
     <>
       <Stack.Screen options={{ title: 'Calories and protein' }} />

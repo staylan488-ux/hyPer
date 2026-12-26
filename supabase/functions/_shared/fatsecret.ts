@@ -61,11 +61,11 @@ const SERVING_FIELDS = [
   'measurement_description', 'is_default', 'calories', 'carbohydrate', 'protein', 'fat',
 ] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function asList(value: unknown): unknown[] {
+export function asList(value: unknown): unknown[] {
   if (Array.isArray(value)) return value;
   return value === undefined || value === null ? [] : [value];
 }
@@ -79,7 +79,7 @@ function pickPrimitiveFields(source: Record<string, unknown>, keys: readonly str
   return result;
 }
 
-function finiteNonNegative(value: unknown): number | null {
+export function finiteNonNegative(value: unknown): number | null {
   const parsed = typeof value === 'number' ? value : Number.parseFloat(String(value ?? ''));
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
@@ -97,19 +97,6 @@ function servingList(food: FatSecretFoodPayload): FatSecretServing[] {
 function hasCompleteMacros(serving: FatSecretServing): boolean {
   return [serving.calories, serving.carbohydrate, serving.protein, serving.fat]
     .every((value) => finiteNonNegative(value) !== null);
-}
-
-function selectDefaultServing(food: FatSecretFoodPayload): FatSecretServing | null {
-  const valid = servingList(food).filter(hasCompleteMacros);
-  if (valid.length === 0) return null;
-
-  const defaultServing = valid.find((serving) => String(serving.is_default ?? '') === '1');
-  if (defaultServing) return defaultServing;
-
-  return valid.find((serving) => (
-    serving.measurement_description?.trim().toLowerCase() === 'serving'
-    || !/^100\s*g(?:rams?)?$/i.test(serving.serving_description?.trim() || '')
-  )) || valid[0];
 }
 
 function servingBasis(serving: FatSecretServing): { size: number; unit: string } {
@@ -167,17 +154,14 @@ export function fatSecretFoodAnswer(payload: unknown): FatSecretFoodAnswer {
  */
 export function mapFatSecretFoodServing(
   food: FatSecretFoodPayload | null | undefined,
-  servingId?: string,
+  servingId: string,
 ): HydratedFatSecretServing | null {
   const foodId = String(food?.food_id ?? '').trim();
   const foodName = food?.food_name?.trim();
   if (!food || !foodId || !foodName) return null;
 
-  const serving = servingId === undefined
-    ? selectDefaultServing(food)
-    : servingList(food)
-      .filter(hasCompleteMacros)
-      .find((candidate) => String(candidate.serving_id ?? '').trim() === servingId) ?? null;
+  const serving = servingList(food).find((candidate) =>
+    String(candidate.serving_id ?? '').trim() === servingId && hasCompleteMacros(candidate));
   if (!serving) return null;
 
   const calories = finiteNonNegative(serving.calories);
@@ -228,12 +212,10 @@ export function createFatSecretFoodResolver(options: {
   getConfig: () => FatSecretClientConfig;
   send?: typeof fetch;
   now?: () => number;
-  timeoutMs?: number;
   log?: (message: string, error?: unknown) => void;
 }): (foodIds: readonly string[]) => Promise<Record<string, FatSecretFoodPayload>> {
   const send = options.send ?? fetch;
   const now = options.now ?? (() => Date.now());
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const log = options.log ?? (() => {});
 
   let cachedToken: { value: string; expiresAt: number } | null = null;
@@ -260,7 +242,7 @@ export function createFatSecretFoodResolver(options: {
             grant_type: 'client_credentials',
             ...(config.scope ? { scope: config.scope } : {}),
           }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
         });
         if (!response.ok) {
           log(`fatsecret: token request failed (${response.status})`);
@@ -292,7 +274,7 @@ export function createFatSecretFoodResolver(options: {
     const response = await send(url.toString(), {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     if (!response.ok) return { status: response.status, payload: null };
     const payload = await response.json().catch(() => null);

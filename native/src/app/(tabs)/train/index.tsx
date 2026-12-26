@@ -56,7 +56,6 @@ import { useFinishedToday, useTodayPlan } from '~/lib/today';
 import { useWeekFitLookup } from '~/lib/weekFit';
 import { useBarWeight } from '~/lib/warmup';
 import { useEarlyAccess } from '~/lib/earlyAccess';
-import { devScrollTrace } from '~/platform/devLaunch';
 import { usePageHeight } from '~/components/DailyPage';
 import { adaptive } from '~/lib/adaptive';
 import { dayLine } from '~/components/DailyTraining';
@@ -186,10 +185,6 @@ function syncHeaderScroll(
     pastHeader.set(past);
     scheduleOnRN(onThreshold, past);
   }
-}
-
-function logScrollTrace(offsetY: number) {
-  console.log(`[scroll] ${offsetY.toFixed(1)}`);
 }
 
 export default function TrainScreen() {
@@ -395,12 +390,10 @@ function LiveWorkout({ session }: { session: SessionModel }) {
   const headerShown = useSharedValue(1);
   const pastHeader = useSharedValue(false);
   const headerStyle = useAnimatedStyle(() => ({ opacity: headerShown.get() }));
-  const traceScroll = typeof __DEV__ !== 'undefined' && __DEV__ && devScrollTrace.enabled;
   const onScrollY = (y: number) => {
     'worklet';
     scrollOffset.set(y);
     syncHeaderScroll(y, headerSpan.get(), headerShown, pastHeader, setTitleIsMovement);
-    if (traceScroll) scheduleOnRN(logScrollTrace, y);
   };
   // Again whenever the block or the card moves or resizes: a new movement, a
   // longer name, a note arriving or giving way to "Beat last time", the tally above wrapping.

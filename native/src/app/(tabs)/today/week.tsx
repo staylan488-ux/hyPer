@@ -1,14 +1,16 @@
 import { Stack } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, View } from 'react-native';
+import { useEffect } from 'react';
+import { RefreshControl, View } from 'react-native';
 
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { targetForWeekBefore } from '@/lib/targetChanges';
 import { checkInWeekLabel, goalPaceKg, hasCheckIn, paceCall } from '@/lib/weekCheckIn';
 import { formatWeight } from '@/lib/weightDisplayCore';
 import { useAppStore } from '@/stores/appStore';
-import { formatSetCount, muscleLabel } from '@/lib/muscleVolume';
+import { doneOfPlanned } from '@/lib/muscleProgress';
+import { muscleLabel } from '@/lib/muscleVolume';
 import { BlancText } from '~/components/BlancText';
-import { Capsule } from '~/components/Capsule';
+import { LoadFailure, Waiting } from '~/components/ProgressCharts';
 import { Label } from '~/components/Label';
 import { Hairline, Row } from '~/components/Row';
 import { Section } from '~/components/Section';
@@ -20,7 +22,7 @@ import { useCurrentDayKey } from '~/lib/accountData';
 import { formatSet, formatWhole } from '~/lib/format';
 import { loadWeekCheckIn, paceWeekLabel, recordDetail, signedWeight, useWeekCheckIn } from '~/lib/weekCheckIn';
 import { useWeightStore } from '~/lib/you';
-import { space, useBlanc } from '~/theme/blanc';
+import { space } from '~/theme/blanc';
 
 /**
  * Last week (from Monday's card on Today): the training week before this one,
@@ -41,19 +43,13 @@ export default function LastWeekScreen() {
   // Monday's update has since replaced.
   const recordedChange = useAppStore((state) => state.targetChange);
   const weekTarget = targetForWeekBefore(recordedChange, target, dayFromKey(todayKey));
-  const [refreshing, setRefreshing] = useState(false);
+  const { refreshing, refresh } = usePullRefresh(() => loadWeekCheckIn(todayKey));
 
   // Read again on opening, so an edit made in History since shows.
   useEffect(() => {
     void loadWeekCheckIn(todayKey);
   }, [todayKey]);
   useAnnounce(failed ? 'Last week couldn’t load.' : null);
-
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await loadWeekCheckIn(todayKey);
-    setRefreshing(false);
-  }, [todayKey]);
 
   const weight = checkIn?.weight ?? null;
   const paceKg = weight ? goalPaceKg(profile, weight.averageKg) : null;
@@ -64,7 +60,9 @@ export default function LastWeekScreen() {
       <TabScroll restoreTabsOnExit refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         {!checkIn ? (
           <View style={{ marginTop: 24 }}>
-            {failed ? <Failed onRetry={() => void loadWeekCheckIn(todayKey)} /> : loading ? <Waiting /> : null}
+            {failed ? (
+              <LoadFailure size={{ height: 120 }} message="Last week couldn’t load." onRetry={() => void loadWeekCheckIn(todayKey)} />
+            ) : loading ? <Waiting height={120} label="Loading last week" /> : null}
           </View>
         ) : !hasCheckIn(checkIn) ? (
           <Section title={checkInWeekLabel(checkIn.week)} style={{ marginTop: 6 }}>
@@ -140,7 +138,7 @@ export default function LastWeekScreen() {
                   {checkIn.muscles.map((volume, index) => (
                     <View key={volume.muscle_group}>
                       {index > 0 ? <Hairline /> : null}
-                      <Row title={muscleLabel(volume.muscle_group)} value={setsValue(volume.weekly_sets)} />
+                      <Row title={muscleLabel(volume.muscle_group)} value={doneOfPlanned(volume.weekly_sets, null)} />
                     </View>
                   ))}
                 </Label>
@@ -166,32 +164,6 @@ export default function LastWeekScreen() {
   );
 }
 
-/** "12 sets", or "4.5 sets" with a secondary muscle's half sets. */
-function setsValue(sets: number): string {
-  const count = formatSetCount(sets);
-  return `${count} ${count === '1' ? 'set' : 'sets'}`;
-}
-
 function capitalise(words: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-function Waiting() {
-  const c = useBlanc();
-  return (
-    <View style={{ height: 120, alignItems: 'center', justifyContent: 'center' }}>
-      <ActivityIndicator color={c.graphite} accessibilityLabel="Loading last week" />
-    </View>
-  );
-}
-
-function Failed({ onRetry }: { onRetry: () => void }) {
-  return (
-    <View style={{ height: 120, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-      <BlancText variant="secondary" tone="graphite">
-        Last week couldn’t load.
-      </BlancText>
-      <Capsule title="Retry" variant="quiet" onPress={onRetry} />
-    </View>
-  );
 }

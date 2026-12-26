@@ -34,9 +34,9 @@ import { blockExit, rowEnter, rowExit, rowLayout } from '~/lib/motion';
 import { figureLead, restingFigure, space, useBlanc } from '~/theme/blanc';
 
 import { offerReview, type AddedQuickAdd, type PendingQuickAdd, type QuickAddState } from './context';
-import { FoodRow, foodLine, quickAddMenu, saveQuickAdd } from './FoodLists';
+import { FoodRow, foodLine, quickAddMenu } from './FoodLists';
 import { hideRecentFood, loadRecentCache, readHidden, readRecentCache, subscribeRecentCache } from './recent';
-import { useQuickAddMachine, type QuickAddStorage } from './useQuickAdd';
+import { saveQuickAdd, useQuickAddMachine, type QuickAddStorage } from './useQuickAdd';
 
 /** Recent's logs for the picks, read again at most this often while they show. */
 const LOGS_MAX_AGE_MS = 10 * 60_000;

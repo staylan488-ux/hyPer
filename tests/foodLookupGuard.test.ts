@@ -176,6 +176,24 @@ describe('composite barcode resolution (resolve-barcode)', () => {
     expect(fetchOpenFoodFacts).not.toHaveBeenCalled();
   });
 
+  it('keeps looking up a barcode when the batch cache cannot be read', async () => {
+    const store = memoryStore();
+    store.cacheGetMany.mockRejectedValueOnce(new Error('offline'));
+    const result = await resolveCompositeBarcode({
+      store,
+      rawBarcode: BARCODE,
+      normalizedBarcode: BARCODE,
+      gtin13: BARCODE,
+      fatSecretEnabled: false,
+      usdaEnabled: true,
+      fetchFatSecretId: vi.fn(),
+      fetchFatSecretFood: vi.fn(),
+      fetchUsda: async () => ({ kind: 'found', payload: USDA_HIT }),
+      fetchOpenFoodFacts: vi.fn(),
+    });
+    expect(result).toEqual({ resolved: true, provider: 'usda', payload: USDA_HIT });
+  });
+
   it('queries Open Food Facts only when FatSecret and USDA miss (including non-matching USDA GTINs)', async () => {
     const store = memoryStore();
     const wrongUsda = { foods: [{ fdcId: 1, description: 'Wrong product', gtinUpc: '4006381333931' }] };

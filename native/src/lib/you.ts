@@ -39,30 +39,9 @@ import { useFuelStore } from '~/lib/fuel';
 import { resetTargetEdits } from '~/lib/targetEdits';
 import { isPreviewActive } from '~/platform/previewFlag';
 
+export { usePullRefresh } from '@/hooks/usePullRefresh';
+
 const currentUserId = () => useAuthStore.getState().user?.id ?? null;
-
-// ── Pull to refresh ──────────────────────────────────────────────────────
-
-/**
- * Pull to refresh for a You screen: the spinner shows only while the pull's
- * own reload runs (a reload started elsewhere never spins it), and a failed
- * reload leaves what is shown, as each loader does.
- */
-export function usePullRefresh(load: () => Promise<unknown>) {
-  const [refreshing, setRefreshing] = useState(false);
-  const refresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    try {
-      await (load === loadYou ? loadYou({ force: true }) : load());
-    } catch {
-      // Each loader keeps what is shown and says so itself.
-    } finally {
-      setRefreshing(false);
-    }
-  };
-  return { refreshing, refresh };
-}
 
 /**
  * Everything the You page shows: body weight, targets (when not yet read for
@@ -655,25 +634,19 @@ export async function disconnectAgent(grant: AgentGrant): Promise<boolean> {
 type AgentActionsState = {
   /** Recent MCP write actions, newest first; null until the first read lands. */
   actions: AgentAction[] | null;
-  loading: boolean;
   failed: boolean;
-  /** True when the backend does not have public.agent_actions yet. */
-  tableMissing: boolean;
   /** Action IDs whose Undo request is currently in flight. */
   undoingIds: string[];
 };
 
 export const useAgentActionsStore = create<AgentActionsState>(() => ({
   actions: null,
-  loading: false,
   failed: false,
-  tableMissing: false,
   undoingIds: [],
 }));
 
 let agentActionReadsStarted = 0;
 let agentActionReadsShown = 0;
-const agentActionReadsRunning = new Map<number, () => boolean>();
 
 /** Reads recent agent writes for the signed-in account. A failed read keeps what is shown. */
 export async function loadAgentActions(): Promise<void> {
@@ -681,22 +654,15 @@ export async function loadAgentActions(): Promise<void> {
   if (!userId) return;
   const isCurrent = captureAccountScope();
   const read = ++agentActionReadsStarted;
-  agentActionReadsRunning.set(read, isCurrent);
-  useAgentActionsStore.setState({ loading: true });
   try {
-    const { actions, tableMissing } = await listAgentActions(userId);
+    const actions = await listAgentActions(userId);
     if (isCurrent() && read >= agentActionReadsShown) {
       agentActionReadsShown = read;
-      useAgentActionsStore.setState({ actions, failed: false, tableMissing });
+      useAgentActionsStore.setState({ actions, failed: false });
     }
   } catch {
     if (isCurrent() && read >= agentActionReadsShown) {
       useAgentActionsStore.setState({ failed: true });
-    }
-  } finally {
-    agentActionReadsRunning.delete(read);
-    if (isCurrent()) {
-      useAgentActionsStore.setState({ loading: [...agentActionReadsRunning.values()].some((active) => active()) });
     }
   }
 }
@@ -758,7 +724,7 @@ export function resetYou() {
   useHealthStore.setState({ busy: false, message: null });
   revokingAgents.clear();
   useAgentGrantsStore.setState({ grants: null, loading: false, failed: false });
-  useAgentActionsStore.setState({ actions: null, loading: false, failed: false, tableMissing: false, undoingIds: [] });
+  useAgentActionsStore.setState({ actions: null, failed: false, undoingIds: [] });
 }
 
 /** Deletes a typed weigh-in; it leaves the list at once and comes back if the delete fails. */

@@ -5,7 +5,7 @@
 // re-fetch) behave like the real database; a relaunch re-seeds from scratch.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isNativeRuntime } from '@/lib/env';
-import { ensurePreviewTables, getPreviewData, previewTables, PREVIEW_USER_ID } from './previewData';
+import { getPreviewData, previewTables, PREVIEW_USER_ID } from './previewData';
 import { buildYouFixtures } from './youFixtures';
 
 let youFixturesApplied = false;
@@ -145,7 +145,7 @@ function stampRow(row: Row): Row {
 }
 
 type MockResult = { data: unknown; error: { message: string; code: string } | null; count: number; status?: number };
-type MockScenario = { remainingSetFailures: number; delayMs: number };
+type MockScenario = { remainingSetFailures: number };
 
 // Only the relationships queried by the app are simulated. Resolve them fresh
 // from flat rows on every read so editing a program or old set never returns
@@ -244,7 +244,6 @@ class MockBuilder implements PromiseLike<MockResult> {
   private scenario: MockScenario;
 
   constructor(table: string, scenario: MockScenario) {
-    ensurePreviewTables();
     this.table = table;
     this.scenario = scenario;
     if (!previewTables[table]) previewTables[table] = [];
@@ -289,12 +288,7 @@ class MockBuilder implements PromiseLike<MockResult> {
   lte(col: string, val: unknown) { return this.addFilter(col, (v) => (v as number | string) <= (val as number | string)); }
   gt(col: string, val: unknown) { return this.addFilter(col, (v) => (v as number | string) > (val as number | string)); }
   lt(col: string, val: unknown) { return this.addFilter(col, (v) => (v as number | string) < (val as number | string)); }
-  ilike(col: string, pattern: string) { const s = String(pattern).replace(/%/g, '').toLowerCase(); return this.addFilter(col, (v) => String(v ?? '').toLowerCase().includes(s)); }
-  like(col: string, pattern: string) { return this.ilike(col, pattern); }
-  contains() { return this; }
   not() { return this; }
-  filter() { return this; }
-  match(obj: Row) { Object.entries(obj).forEach(([c, v]) => this.eq(c, v)); return this; }
   order(col: string, opts?: { ascending?: boolean }) { this.orderSpecs.push({ col, asc: opts?.ascending !== false }); return this; }
   limit(n: number) { this.limitN = n; return this; }
   range(a: number, b: number) { this.rangeSpec = [a, b]; return this; }
@@ -378,10 +372,7 @@ class MockBuilder implements PromiseLike<MockResult> {
     onfulfilled?: ((value: MockResult) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
   ): Promise<TResult1 | TResult2> {
-    const pending = this.table === 'sets' && this.updateVals?.completed === true && this.scenario.delayMs > 0
-      ? new Promise<MockResult>((resolve) => setTimeout(() => resolve(this.resolve()), this.scenario.delayMs))
-      : Promise.resolve(this.resolve());
-    return pending.then(onfulfilled, onrejected);
+    return Promise.resolve(this.resolve()).then(onfulfilled, onrejected);
   }
 }
 
@@ -437,7 +428,7 @@ export function createMockClient(options?: { setSaveFailures?: number }): Supaba
       // The native app's sample account also has a nutrition profile and
       // weigh-ins for You; WHOOP starts disconnected and saved meals stay as
       // Fuel knows them.
-      const { nutrition_profiles, body_weight_measurements } = buildYouFixtures('populated');
+      const { nutrition_profiles, body_weight_measurements } = buildYouFixtures();
       // Adaptive on, so the calculator offers the learned burn beside the formula.
       // This morning's update raised the adaptive target by 100 kcal (the
       // weight trend slipped while the goal is to hold steady), so Targets (and
@@ -521,7 +512,7 @@ export function createMockClient(options?: { setSaveFailures?: number }): Supaba
       });
     }
   }
-  const scenario: MockScenario = { remainingSetFailures: options?.setSaveFailures ?? 0, delayMs: 0 };
+  const scenario: MockScenario = { remainingSetFailures: options?.setSaveFailures ?? 0 };
   const previewGrantTime = new Date();
   previewGrantTime.setHours(Math.max(0, previewGrantTime.getHours() - 2), 15, 0, 0);
   let previewAccess = { nutrition: 'edit', weight: 'recent_log', workouts: 'off', programs: 'off' };
@@ -582,8 +573,6 @@ export function createMockClient(options?: { setSaveFailures?: number }): Supaba
         ? { data: mockFoodLookup(options?.body), error: null }
         : { data: null, error: { message: `${name} is not available in preview` } },
     },
-    channel: () => ({ on() { return this; }, subscribe() { return this; }, unsubscribe() {} }),
-    removeChannel: () => {},
   };
 
   return client as unknown as SupabaseClient;

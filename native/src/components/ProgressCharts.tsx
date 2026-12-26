@@ -174,6 +174,19 @@ function NothingMark({ onPlot = true, read = false }: { onPlot?: boolean; read?:
   );
 }
 
+export function LoadFailure({ size, message, onRetry }: {
+  size: { height: number } | { minHeight: number };
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <View style={{ ...size, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+      <BlancText variant="secondary" tone="graphite">{message}</BlancText>
+      <Capsule title="Retry" variant="quiet" onPress={onRetry} />
+    </View>
+  );
+}
+
 /**
  * A read still running: one quiet spinner in the space the chart will take,
  * so the card never sits blank. A read that fails says so in its own words.
@@ -433,13 +446,7 @@ export function HoursSection({ title, note, time: { hours, currentWeekKey, faile
             ) : null}
           </>
         ) : failed ? (
-          // Not the blank space of a read still running: what happened, and a way to try again.
-          <View style={{ minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-            <BlancText variant="secondary" tone="graphite">
-              Training time couldn’t load.
-            </BlancText>
-            <Capsule title="Retry" variant="quiet" onPress={() => void retry()} />
-          </View>
+          <LoadFailure size={{ minHeight: 150 }} message="Training time couldn’t load." onRetry={() => void retry()} />
         ) : (
           <Waiting height={150} label="Loading training time" />
         )}

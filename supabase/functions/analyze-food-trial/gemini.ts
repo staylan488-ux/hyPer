@@ -15,16 +15,6 @@ export interface GeminiJsonBodyOptions {
   maxOutputTokens: number;
 }
 
-export interface GeminiJsonCallMessages {
-  networkError: string;
-  oversizedResponse: string;
-  unusableResponse: string;
-  rateLimited: string;
-  httpError: (status: number) => string;
-  incomplete: string;
-  oversizedCandidate?: string;
-}
-
 export interface GeminiJsonCallOptions {
   model: string;
   apiKey: string;
@@ -34,15 +24,12 @@ export interface GeminiJsonCallOptions {
   fetcher?: typeof fetch;
   /** Parse the first STOP candidate's non-thought JSON text (default true). */
   parseCandidateJson?: boolean;
-  /** Optional upper bound on extracted non-thought candidate text length. */
-  maxCandidateTextLength?: number;
   /** Invoked with the parsed envelope (or null) before checking !response.ok. */
   onEnvelope?: (payload: unknown) => void;
   /** Optional custom Error builder for non-2xx HTTP responses. */
   onHttpError?: (status: number, payload: unknown) => Error;
-  /** When true (default), non-JSON 2xx responses throw unusableResponse. */
+  /** Require JSON for successful responses unless the caller parses the response itself. */
   requireJsonEnvelope?: boolean;
-  messages: GeminiJsonCallMessages;
 }
 
 export interface GeminiJsonCallResult {
@@ -101,7 +88,7 @@ export function extractCandidateText(
  */
 export async function callGeminiJson(options: GeminiJsonCallOptions): Promise<GeminiJsonCallResult> {
   const send = options.fetcher ?? fetch;
-  const { messages } = options;
+  const networkError = 'Gemini did not complete. This attempt may have been billed and will not be retried automatically.';
 
   let response: Response;
   try {
@@ -112,17 +99,17 @@ export async function callGeminiJson(options: GeminiJsonCallOptions): Promise<Ge
       signal: AbortSignal.timeout(Math.max(1, options.timeoutMs)),
     });
   } catch {
-    throw new Error(messages.networkError);
+    throw new Error(networkError);
   }
 
   let rawBody: string;
   try {
     rawBody = await response.text();
   } catch {
-    throw new Error(messages.networkError);
+    throw new Error(networkError);
   }
   if (rawBody.length > options.maxResponseBytes) {
-    throw new Error(messages.oversizedResponse);
+    throw new Error('Gemini response exceeded its limit.');
   }
 
   let payload: unknown = null;
@@ -135,7 +122,7 @@ export async function callGeminiJson(options: GeminiJsonCallOptions): Promise<Ge
   }
 
   if (options.requireJsonEnvelope !== false && response.ok && !parsedJson) {
-    throw new Error(messages.unusableResponse);
+    throw new Error('Unusable Gemini response.');
   }
 
   options.onEnvelope?.(payload);
@@ -144,24 +131,19 @@ export async function callGeminiJson(options: GeminiJsonCallOptions): Promise<Ge
     if (options.onHttpError) {
       throw options.onHttpError(response.status, payload);
     }
-    throw new Error(response.status === 429 ? messages.rateLimited : messages.httpError(response.status));
+    throw new Error(response.status === 429 ? 'Gemini usage limit reached.' : `Gemini request failed (${response.status}).`);
   }
 
   if (options.parseCandidateJson === false) {
     return { payload, data: undefined };
   }
 
-  const candidateText = extractCandidateText(
-    payload,
-    messages.incomplete,
-    options.maxCandidateTextLength,
-    messages.oversizedCandidate,
-  );
+  const candidateText = extractCandidateText(payload, 'Gemini response was incomplete or blocked.');
   let data: unknown;
   try {
     data = JSON.parse(candidateText);
   } catch {
-    throw new Error(messages.unusableResponse);
+    throw new Error('Unusable Gemini response.');
   }
   return { payload, data };
 }

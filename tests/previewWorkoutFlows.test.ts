@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockClient } from '@/preview/mockSupabase';
-import { previewExercises, previewTables } from '@/preview/previewData';
+import { getPreviewData, previewTables } from '@/preview/previewData';
 
 vi.mock('@/lib/supabase', () => ({ supabase: {
   auth: { getUser: () => client.auth.getUser(), getSession: () => client.auth.getSession() },
@@ -34,7 +34,7 @@ describe('preview uses real program and workout store paths', () => {
   it('can build the guided dumbbell plan with the sample library', () => {
     const { draft, notice } = guidedDraft({
       daysPerWeek: 3, focus: 'upper_focus', equipment: 'dumbbell_only', experience: 'beginner', sessionLength: 'short',
-    }, previewExercises);
+    }, getPreviewData().exercises);
     expect(notice).toBeNull();
     expect(draft.days).toHaveLength(3);
     for (const day of draft.days) {

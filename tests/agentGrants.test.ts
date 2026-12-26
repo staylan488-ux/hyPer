@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  MCP_SERVER_HOST,
   MCP_SERVER_URL,
   agentConnectedLabel,
   agentDetail,
@@ -19,7 +18,6 @@ import { createMockClient } from '@/preview/mockSupabase';
 describe('agentGrants pure helpers', () => {
   it('exposes the production MCP server address', () => {
     expect(MCP_SERVER_URL).toBe('https://mcp.thehyper.app');
-    expect(MCP_SERVER_HOST).toBe('mcp.thehyper.app');
   });
 
   it('extracts a clean host from http(s) URIs and rejects invalid or non-http schemes', () => {

@@ -78,6 +78,8 @@ function loadPage() {
     'expo-router': { router },
     'react-native': { Alert: { alert } },
     '@/lib/accountScope': { captureAccountScope },
+    '@/stores/appStore': { useAppStore: () => null },
+    '~/platform/previewFlag': { isPreviewActive: () => false },
     '@/lib/activitySessions': {}, '@/lib/historyMonth': {}, '~/components/HoldMenu': {},
     './accessibility': accessibility,
     './haptics': { haptics },

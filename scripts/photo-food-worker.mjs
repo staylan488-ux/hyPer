@@ -140,10 +140,6 @@ let providerAuthCache = { expiresAt: 0, providers: [] };
 // the core module for why it cannot be checked up front.
 const providerHealth = createProviderHealth();
 
-function isProviderDead(provider) {
-  return providerHealth.isDead(provider);
-}
-
 function markProviderDead(provider, requestId) {
   providerHealth.markDead(provider);
   providerAuthCache = { expiresAt: 0, providers: [] };
@@ -183,7 +179,7 @@ function authenticatedProviders(refresh = false) {
     }
   }
   // a provider whose credential just failed for real is not offered again yet
-  const usable = providers.filter((provider) => !isProviderDead(provider));
+  const usable = providers.filter((provider) => !providerHealth.isDead(provider));
   providerAuthCache = { expiresAt: now + 30_000, providers: usable };
   return usable;
 }

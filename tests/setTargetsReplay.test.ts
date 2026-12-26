@@ -6,21 +6,22 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { previewHistoryWorkouts, previewSplit } from '@/preview/previewData';
+import { getPreviewData } from '@/preview/previewData';
 
 import { checkSetTargetReplay, replaySetTargets, summarizeReplay, type ReplayInput } from './helpers/setTargetReplay';
 
 function previewInput(): ReplayInput {
-  const sets = previewHistoryWorkouts.flatMap((workout) => workout.sets);
+  const { historyWorkouts, split } = getPreviewData();
+  const sets = historyWorkouts.flatMap((workout) => workout.sets);
   const exercises = [...new Map(sets.flatMap((set) => (set.exercise ? [[set.exercise.id, set.exercise] as const] : []))).values()];
-  const program = previewSplit.days.flatMap((day) => day.exercises.map((item) => ({
+  const program = split.days.flatMap((day) => day.exercises.map((item) => ({
     split_day_id: day.id,
     exercise_id: item.exercise_id,
     target_reps_min: item.target_reps_min,
     target_reps_max: item.target_reps_max,
     is_active: true,
   })));
-  return { workouts: previewHistoryWorkouts, sets, exercises, program };
+  return { workouts: historyWorkouts, sets, exercises, program };
 }
 
 describe('set target replay', () => {

@@ -35,7 +35,6 @@ import type {
   NutritionGroupRow,
   NutritionLogPatch,
   NutritionLogRow,
-  NutritionProfileRow,
   ProgramDraft,
   WeightUnit,
 } from './types.ts';
@@ -316,6 +315,12 @@ function parsePositiveNumber(value: unknown, field: string, max: number): number
   return value;
 }
 
+function parseServingAmount(value: unknown, field: string, max: number, decimals = 2): number {
+  const amount = roundTo(parsePositiveNumber(value, field, max), decimals);
+  if (amount <= 0) throw new ToolValidationError(`${field} must be greater than 0.`);
+  return amount;
+}
+
 function parseNonNegativeNumber(value: unknown, field: string, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     throw new ToolValidationError(`${field} must be a non-negative finite number.`);
@@ -535,7 +540,6 @@ export function decodeMealCompositionForMcp(
 
 interface HydratedFoodsResult {
   byId: Map<string, FoodRow>;
-  rawById: Map<string, FoodRow>;
   unresolvedStubIds: Set<string>;
   hydratedStubIds: Set<string>;
   resolvedServings: Map<string, HydratedFatSecretServing>;
@@ -553,7 +557,6 @@ async function hydrateFoodsForRead(
   ctx: ToolContext,
 ): Promise<HydratedFoodsResult> {
   const byId = new Map<string, FoodRow>();
-  const rawById = new Map<string, FoodRow>();
   const unresolvedStubIds = new Set<string>();
   const hydratedStubIds = new Set<string>();
   const resolvedServings = new Map<string, HydratedFatSecretServing>();
@@ -564,7 +567,6 @@ async function hydrateFoodsForRead(
 
   for (const row of rows) {
     byId.set(row.id, row);
-    rawById.set(row.id, row);
 
     if (isDeviceOnlyFoodStub(row)) {
       unresolvedStubIds.add(row.id);
@@ -592,30 +594,13 @@ async function hydrateFoodsForRead(
     }
   }
 
-  if (uniqueFatSecretFoodIds.size === 0 || !ctx.resolveFatSecretFoods) {
-    return {
-      byId,
-      rawById,
-      unresolvedStubIds,
-      hydratedStubIds,
-      resolvedServings,
-      usedFatSecret: false,
-    };
-  }
-
   let payloads: Record<string, FatSecretFoodPayload> = {};
-  try {
-    payloads = await ctx.resolveFatSecretFoods([...uniqueFatSecretFoodIds]);
-  } catch (error) {
-    ctx.log?.('mcp: failed to hydrate FatSecret food stubs', error);
-    return {
-      byId,
-      rawById,
-      unresolvedStubIds,
-      hydratedStubIds,
-      resolvedServings,
-      usedFatSecret: false,
-    };
+  if (uniqueFatSecretFoodIds.size && ctx.resolveFatSecretFoods) {
+    try {
+      payloads = await ctx.resolveFatSecretFoods([...uniqueFatSecretFoodIds]);
+    } catch (error) {
+      ctx.log?.('mcp: failed to hydrate FatSecret food stubs', error);
+    }
   }
 
   for (const stub of topLevelStubs) {
@@ -646,7 +631,6 @@ async function hydrateFoodsForRead(
 
   return {
     byId,
-    rawById,
     unresolvedStubIds,
     hydratedStubIds,
     resolvedServings,
@@ -696,15 +680,8 @@ type ParsedIngredientInput =
       servingUnit: string;
     };
 
-const INGREDIENT_INLINE_FIELDS = [
-  'name',
-  'calories',
-  'protein',
-  'carbs',
-  'fat',
-  'serving_size',
-  'serving_unit',
-] as const;
+const MACRO_FIELDS = ['calories', 'protein', 'carbs', 'fat'] as const;
+const INGREDIENT_INLINE_FIELDS = ['name', ...MACRO_FIELDS, 'serving_size', 'serving_unit'] as const;
 
 function parseIngredientInputs(raw: unknown, prefix: string): ParsedIngredientInput[] {
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -723,10 +700,7 @@ function parseIngredientInputs(raw: unknown, prefix: string): ParsedIngredientIn
     }
     const servings = item.servings === undefined
       ? 1
-      : roundTo(parsePositiveNumber(item.servings, `${label}.servings`, MAX_SERVINGS), 3);
-    if (servings <= 0) {
-      throw new ToolValidationError(`${label}.servings must be greater than 0.`);
-    }
+      : parseServingAmount(item.servings, `${label}.servings`, MAX_SERVINGS, 3);
     if (hasFoodId) {
       return { kind: 'existing', foodId: parseUuidArg(item.food_id, `${label}.food_id`), servings };
     }
@@ -742,10 +716,7 @@ function parseIngredientInputs(raw: unknown, prefix: string): ParsedIngredientIn
     const fat = roundTo(parseNonNegativeNumber(item.fat, `${label}.fat`, MAX_MACRO_GRAMS), 1);
     const servingSize = item.serving_size === undefined
       ? 1
-      : roundTo(parsePositiveNumber(item.serving_size, `${label}.serving_size`, MAX_SERVING_SIZE), 2);
-    if (servingSize <= 0) {
-      throw new ToolValidationError(`${label}.serving_size must be greater than 0.`);
-    }
+      : parseServingAmount(item.serving_size, `${label}.serving_size`, MAX_SERVING_SIZE);
     const servingUnit = item.serving_unit === undefined
       ? 'serving'
       : parseNonEmptyString(item.serving_unit, `${label}.serving_unit`, MAX_SERVING_UNIT_LEN);
@@ -1087,6 +1058,22 @@ async function resolveFoodsForLogs(
   return foodById;
 }
 
+/** Round once after counting the servings, in the order the caller displays them. */
+function logTotals(
+  logs: readonly NutritionLogRow[],
+  foodFor: (log: NutritionLogRow, index: number) => FoodRow | null | undefined,
+) {
+  const totals = { calories: 0, protein: 0, carbs: 0, fat: 0 };
+  logs.forEach((log, index) => {
+    const food = foodFor(log, index);
+    if (!food) return;
+    const servings = num(log.servings, 0);
+    for (const field of MACRO_FIELDS) totals[field] += num(food[field]) * servings;
+  });
+  for (const field of MACRO_FIELDS) totals[field] = roundTo(totals[field], 1);
+  return totals;
+}
+
 async function computeDayTotals(
   ctx: ToolContext,
   date: string,
@@ -1103,32 +1090,20 @@ async function computeDayTotals(
   const foodById = await resolveFoodsForLogs(logs, ctx, preloaded?.knownFoods);
   const hydration = await hydrateFoodsForRead([...foodById.values()], ctx);
 
-  let rawCalories = 0;
-  let rawProtein = 0;
-  let rawCarbs = 0;
-  let rawFat = 0;
-  let incomplete = false;
+  return dayTotals(logs, hydration, targetRow);
+}
 
-  for (const log of logs) {
-    const food = hydration.byId.get(log.food_id) ?? null;
-    const servings = num(log.servings, 0);
+function dayTotals(logs: readonly NutritionLogRow[], hydration: HydratedFoodsResult, targetRow: MacroTargetRow | null) {
+  let incomplete = false;
+  const totals = logTotals(logs, (log) => {
+    const food = hydration.byId.get(log.food_id);
     if (food && hydration.unresolvedStubIds.has(food.id)) {
       incomplete = true;
-    } else if (food) {
-      rawCalories += num(food.calories) * servings;
-      rawProtein += num(food.protein) * servings;
-      rawCarbs += num(food.carbs) * servings;
-      rawFat += num(food.fat) * servings;
+      return null;
     }
-  }
-
+    return food;
+  });
   const macroTargets = formatMacroTargets(targetRow);
-  const totals = {
-    calories: roundTo(rawCalories, 1),
-    protein: roundTo(rawProtein, 1),
-    carbs: roundTo(rawCarbs, 1),
-    fat: roundTo(rawFat, 1),
-  };
   const remaining = {
     calories: roundTo(macroTargets.calories - totals.calories, 1),
     protein: roundTo(macroTargets.protein - totals.protein, 1),
@@ -1351,7 +1326,8 @@ const MUSCLE_GROUPS = [
   'chest', 'back', 'shoulders', 'side_delts', 'rear_delts', 'front_delts', 'biceps', 'triceps', 'quads', 'hamstrings',
   'glutes', 'calves', 'core', 'traps', 'adductors', 'lower_back',
 ];
-const historyHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const readOnlyHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const nonIdempotentWriteHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
 export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
@@ -1375,12 +1351,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: {
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: readOnlyHints,
   },
   {
     name: 'search_foods',
@@ -1405,12 +1376,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: {
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: readOnlyHints,
   },
   {
     name: 'create_food',
@@ -1478,12 +1444,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: nonIdempotentWriteHints,
   },
   {
     name: 'update_food',
@@ -1561,12 +1522,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: nonIdempotentWriteHints,
   },
   {
     name: 'log_food',
@@ -1608,12 +1564,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: nonIdempotentWriteHints,
   },
   {
     name: 'update_food_log',
@@ -1711,19 +1662,14 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: nonIdempotentWriteHints,
   },
   {
     name: 'get_nutrition_summary',
     title: 'Nutrition by day',
     description: 'Daily macro totals, coverage and averages for up to 92 inclusive calendar days. Missing days and incomplete days are excluded from averages. Targets are current.',
     inputSchema: { type: 'object', required: ['start_date', 'end_date'], properties: rangeFields, additionalProperties: false },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
   {
     name: 'get_weight_history',
@@ -1734,7 +1680,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       properties: { ...rangeFields, timezone: { type: 'string', description: 'IANA time zone. Defaults to the saved zone or UTC.' }, offset: offsetField },
       additionalProperties: false,
     },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
   {
     name: 'get_workout_history',
@@ -1744,7 +1690,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       type: 'object', required: ['start_date', 'end_date'],
       properties: { ...rangeFields, offset: offsetField }, additionalProperties: false,
     },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
   {
     name: 'update_workout_set',
@@ -1771,7 +1717,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       properties: { program_id: { type: 'string', format: 'uuid', description: 'An id from programs. Omit for the active program.' } },
       additionalProperties: false,
     },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
   {
     name: 'search_exercises',
@@ -1786,7 +1732,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
   {
     name: 'create_program',
@@ -1851,21 +1797,21 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       type: 'object', required: ['start_date', 'end_date'],
       properties: { ...rangeFields, offset: offsetField }, additionalProperties: false,
     },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
   {
     name: 'get_weekly_set_limits',
     title: 'Weekly set limits by muscle',
     description: 'Weekly set limits saved for each muscle group: maintenance (MV), minimum effective (MEV), target range (MAV) and maximum recoverable (MRV). General starting points kept from an earlier version of hyPer. The app no longer shows or uses them, and some accounts have none.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
   {
     name: 'get_nutrition_profile',
     title: 'Nutrition profile',
     description: 'What the calorie and protein targets are worked out from: goal, planned rate of weight change (percent of body weight a week, negative to lose), when the phase started, activity level, and the estimated daily energy expenditure with how sure it is. body holds sex, birth year, height in cm and body fat, and is null unless full weight history is also allowed. Current targets are in get_day_summary.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    annotations: historyHints,
+    annotations: readOnlyHints,
   },
 ];
 
@@ -1921,8 +1867,7 @@ async function runNutritionSummary(raw: unknown, ctx: ToolContext) {
     ctx.repo.getMacroTargets(ctx.userId),
   ]);
   const complete = daily.filter((day) => !day.incomplete);
-  const macros = ['calories', 'protein', 'carbs', 'fat'] as const;
-  const averages = complete.length ? Object.fromEntries(macros.map((key) => {
+  const averages = complete.length ? Object.fromEntries(MACRO_FIELDS.map((key) => {
     const sum = complete.reduce((total, day) => total + num(day[key]), 0);
     return [key, roundTo(sum / complete.length, 1)];
   })) : null;
@@ -2096,41 +2041,21 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
   const explicitDate = args.date === undefined ? null : parseDateArg(args.date, 'date', '');
 
   const canReadWeights = toolAllowed('get_weight_history', ctx.access);
-  let timezone: string;
-  let date: string;
-  let logs: NutritionLogRow[];
-  let rawGroups: NutritionGroupRow[];
-  let targetRow: MacroTargetRow | null;
-  let profileRow: NutritionProfileRow | null;
-  let recentWeights: WeightReading[] | null;
+  // Targets and the profile don't depend on the day, so read them while resolving the time zone.
+  const targetsPromise = ctx.repo.getMacroTargets(ctx.userId);
+  const profilePromise = ctx.repo.getNutritionProfile(ctx.userId);
+  void targetsPromise.catch(() => {});
+  void profilePromise.catch(() => {});
 
-  if (explicitDate !== null) {
-    date = explicitDate;
-    timezone = await resolveUserTimezone(ctx, explicitTz);
-    [logs, rawGroups, targetRow, profileRow, recentWeights] = await Promise.all([
-      ctx.repo.getNutritionLogsForDate(ctx.userId, date),
-      ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
-      ctx.repo.getMacroTargets(ctx.userId),
-      ctx.repo.getNutritionProfile(ctx.userId),
-      canReadWeights ? ctx.repo.getWeightHistory(null, null, timezone, 0) : null,
-    ]);
-  } else {
-    // Overlap date-independent reads with timezone resolution so default-date calls save a roundtrip.
-    const targetsPromise = ctx.repo.getMacroTargets(ctx.userId);
-    const profilePromise = ctx.repo.getNutritionProfile(ctx.userId);
-    void targetsPromise.catch(() => {});
-    void profilePromise.catch(() => {});
-
-    timezone = await resolveUserTimezone(ctx, explicitTz);
-    date = dateInTimezone(ctx.now(), timezone);
-    [logs, rawGroups, targetRow, profileRow, recentWeights] = await Promise.all([
-      ctx.repo.getNutritionLogsForDate(ctx.userId, date),
-      ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
-      targetsPromise,
-      profilePromise,
-      canReadWeights ? ctx.repo.getWeightHistory(null, null, timezone, 0) : null,
-    ]);
-  }
+  const timezone = await resolveUserTimezone(ctx, explicitTz);
+  const date = explicitDate ?? dateInTimezone(ctx.now(), timezone);
+  const [logs, rawGroups, targetRow, profileRow, recentWeights] = await Promise.all([
+    ctx.repo.getNutritionLogsForDate(ctx.userId, date),
+    ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
+    targetsPromise,
+    profilePromise,
+    canReadWeights ? ctx.repo.getWeightHistory(null, null, timezone, 0) : null,
+  ]);
 
   const foodById = await resolveFoodsForLogs(logs, ctx);
   const hydration = await hydrateFoodsForRead([...foodById.values()], ctx);
@@ -2144,42 +2069,13 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     return groupA - groupB || (a.sort_order ?? 0) - (b.sort_order ?? 0) || logTimestampMs(a) - logTimestampMs(b);
   });
 
-  let rawCalories = 0;
-  let rawProtein = 0;
-  let rawCarbs = 0;
-  let rawFat = 0;
-  let hasDeviceStub = false;
-
+  const { day_totals: totals, day_remaining: remaining, macro_targets: macroTargets, day_incomplete } =
+    dayTotals(sortedLogs, hydration, targetRow);
   const entries = sortedLogs.map((log) => {
     const food = hydration.byId.get(log.food_id) ?? null;
     const unresolvedStub = food ? hydration.unresolvedStubIds.has(food.id) : false;
-    const servings = num(log.servings, 0);
-    if (unresolvedStub) {
-      hasDeviceStub = true;
-    } else if (food) {
-      rawCalories += num(food.calories) * servings;
-      rawProtein += num(food.protein) * servings;
-      rawCarbs += num(food.carbs) * servings;
-      rawFat += num(food.fat) * servings;
-    }
     return formatEntryOutput(log, food, { unresolvedStub });
   });
-
-  const macroTargets = formatMacroTargets(targetRow);
-
-  const totals = {
-    calories: roundTo(rawCalories, 1),
-    protein: roundTo(rawProtein, 1),
-    carbs: roundTo(rawCarbs, 1),
-    fat: roundTo(rawFat, 1),
-  };
-
-  const remaining = {
-    calories: roundTo(macroTargets.calories - totals.calories, 1),
-    protein: roundTo(macroTargets.protein - totals.protein, 1),
-    carbs: roundTo(macroTargets.carbs - totals.carbs, 1),
-    fat: roundTo(macroTargets.fat - totals.fat, 1),
-  };
 
   const nutritionProfile = profileRow
     ? {
@@ -2209,7 +2105,7 @@ async function runGetDaySummary(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     groups,
     entries,
     ...(recentWeighIns ? { recent_weigh_ins: recentWeighIns } : {}),
-    ...(hasDeviceStub ? { incomplete: true } : {}),
+    ...(day_incomplete ? { incomplete: true } : {}),
     ...(hydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 
@@ -2332,8 +2228,6 @@ function parseOptionalDescription(value: unknown, field: string): string | null 
   return trimmed.length > 0 ? trimmed : null;
 }
 
-const MACRO_FIELDS = ['calories', 'protein', 'carbs', 'fat'] as const;
-
 async function runCreateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
   const name = parseNonEmptyString(args.name, 'name', MAX_FOOD_NAME_LEN);
@@ -2352,10 +2246,7 @@ async function runCreateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
 
   const servingSize = args.serving_size === undefined
     ? 1
-    : roundTo(parsePositiveNumber(args.serving_size, 'serving_size', MAX_SERVING_SIZE), 2);
-  if (servingSize <= 0) {
-    throw new ToolValidationError('serving_size must be greater than 0.');
-  }
+    : parseServingAmount(args.serving_size, 'serving_size', MAX_SERVING_SIZE);
   const servingUnit = args.serving_unit === undefined
     ? (hasIngredients ? 'meal' : 'serving')
     : parseNonEmptyString(args.serving_unit, 'serving_unit', MAX_SERVING_UNIT_LEN);
@@ -2472,10 +2363,7 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
     : parseNonEmptyString(args.name, 'name', MAX_FOOD_NAME_LEN);
   const nextServingSize = args.serving_size === undefined
     ? Math.max(0.01, roundTo(num(existing.serving_size, 1), 2))
-    : roundTo(parsePositiveNumber(args.serving_size, 'serving_size', MAX_SERVING_SIZE), 2);
-  if (nextServingSize <= 0) {
-    throw new ToolValidationError('serving_size must be greater than 0.');
-  }
+    : parseServingAmount(args.serving_size, 'serving_size', MAX_SERVING_SIZE);
   const nextServingUnit = args.serving_unit === undefined
     ? (existing.serving_unit?.trim() || 'serving')
     : parseNonEmptyString(args.serving_unit, 'serving_unit', MAX_SERVING_UNIT_LEN);
@@ -2650,33 +2538,8 @@ type ParsedLogItem =
       saveAsMeal: boolean;
     };
 
-const SINGLE_ITEM_FIELDS = [
-  'food_id',
-  'servings',
-  'name',
-  'calories',
-  'protein',
-  'carbs',
-  'fat',
-  'serving_size',
-  'serving_unit',
-  'description',
-  'ingredients',
-  'save_as_meal',
-] as const;
-
-const INLINE_ONLY_FIELDS = [
-  'name',
-  'calories',
-  'protein',
-  'carbs',
-  'fat',
-  'serving_size',
-  'serving_unit',
-  'description',
-  'ingredients',
-  'save_as_meal',
-] as const;
+const INLINE_ONLY_FIELDS = [...INGREDIENT_INLINE_FIELDS, 'description', 'ingredients', 'save_as_meal'] as const;
+const SINGLE_ITEM_FIELDS = ['food_id', 'servings', ...INLINE_ONLY_FIELDS] as const;
 
 function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
   const item = asRecord(raw, prefix);
@@ -2691,10 +2554,7 @@ function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
     const foodId = parseUuidArg(item.food_id, `${prefix}.food_id`);
     const servings = item.servings === undefined
       ? 1
-      : roundTo(parsePositiveNumber(item.servings, `${prefix}.servings`, MAX_SERVINGS), 2);
-    if (servings <= 0) {
-      throw new ToolValidationError(`${prefix}.servings must be greater than 0.`);
-    }
+      : parseServingAmount(item.servings, `${prefix}.servings`, MAX_SERVINGS);
     return { kind: 'existing', foodId, servings };
   }
 
@@ -2707,16 +2567,10 @@ function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
   const name = parseNonEmptyString(item.name, `${prefix}.name`, MAX_FOOD_NAME_LEN);
   const servings = item.servings === undefined
     ? 1
-    : roundTo(parsePositiveNumber(item.servings, `${prefix}.servings`, MAX_SERVINGS), 2);
-  if (servings <= 0) {
-    throw new ToolValidationError(`${prefix}.servings must be greater than 0.`);
-  }
+    : parseServingAmount(item.servings, `${prefix}.servings`, MAX_SERVINGS);
   const servingSize = item.serving_size === undefined
     ? 1
-    : roundTo(parsePositiveNumber(item.serving_size, `${prefix}.serving_size`, MAX_SERVING_SIZE), 2);
-  if (servingSize <= 0) {
-    throw new ToolValidationError(`${prefix}.serving_size must be greater than 0.`);
-  }
+    : parseServingAmount(item.serving_size, `${prefix}.serving_size`, MAX_SERVING_SIZE);
   let saveAsMeal = false;
   if (item.save_as_meal !== undefined) {
     if (typeof item.save_as_meal !== 'boolean') {
@@ -2973,33 +2827,13 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
 
   const insertedLogs = await ctx.repo.insertNutritionLogs(logInserts);
 
-  let totalCalories = 0;
-  let totalProtein = 0;
-  let totalCarbs = 0;
-  let totalFat = 0;
-
-  const entries = insertedLogs.map((log, index) => {
-    const resolved = resolvedFoods[index];
-    const food = resolved?.food ?? existingFoodMap.get(log.food_id) ?? null;
-    const servings = num(log.servings, 0);
-    if (food) {
-      totalCalories += num(food.calories) * servings;
-      totalProtein += num(food.protein) * servings;
-      totalCarbs += num(food.carbs) * servings;
-      totalFat += num(food.fat) * servings;
-    }
-    return {
-      ...formatEntryOutput(log, food, { unresolvedStub: false }),
-      created_food: resolved?.createdFood ?? false,
-    };
-  });
-
-  const loggedTotals = {
-    calories: roundTo(totalCalories, 1),
-    protein: roundTo(totalProtein, 1),
-    carbs: roundTo(totalCarbs, 1),
-    fat: roundTo(totalFat, 1),
-  };
+  const loggedFood = (log: NutritionLogRow, index: number) =>
+    resolvedFoods[index]?.food ?? existingFoodMap.get(log.food_id) ?? null;
+  const loggedTotals = logTotals(insertedLogs, loggedFood);
+  const entries = insertedLogs.map((log, index) => ({
+    ...formatEntryOutput(log, loggedFood(log, index), { unresolvedStub: false }),
+    created_food: resolvedFoods[index]?.createdFood ?? false,
+  }));
 
   // Never persist FatSecret food names or single-item macros into public.agent_actions.
   const persistedNameFor = (index: number): string => {
@@ -3082,11 +2916,8 @@ async function runUpdateFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
   }
 
   const nextServings = hasServings
-    ? roundTo(parsePositiveNumber(args.servings, 'servings', MAX_SERVINGS), 2)
+    ? parseServingAmount(args.servings, 'servings', MAX_SERVINGS)
     : undefined;
-  if (nextServings !== undefined && nextServings <= 0) {
-    throw new ToolValidationError('servings must be greater than 0.');
-  }
   const nextDateInput = hasDate ? parseDateArg(args.date, 'date', '') : undefined;
   const nextLoggedAt = hasLoggedAt ? parseIsoTimestampArg(args.logged_at, 'logged_at') : undefined;
   const nextMeal = hasMeal ? parseMealArg(args.meal, 'meal') : undefined;

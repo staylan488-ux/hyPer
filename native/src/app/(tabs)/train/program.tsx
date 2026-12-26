@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Alert, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
 import { saveAdaptiveSplitScheduling } from '@/lib/adaptiveSplitScheduling';
 import { onAppVisible } from '@/lib/appVisibility';
@@ -50,8 +51,10 @@ function ProgramList() {
   // Only what the rows below do not already say: the picker names the mode,
   // the active program's row says Active, and the empty card says there is none.
   const subtitle = flexible ? 'Build each session as you go' : !active && splits.length > 0 ? 'None active' : null;
-  // Only while the person's own pull runs.
-  const [refreshing, setRefreshing] = useState(false);
+  const { refreshing, refresh } = usePullRefresh(async () => {
+    const store = useAppStore.getState();
+    await Promise.allSettled([store.fetchSplits({ force: true }), store.fetchFlexTemplates({ force: true })]);
+  });
 
   useEffect(() => {
     const store = useAppStore.getState();
@@ -67,13 +70,6 @@ function ProgramList() {
       if (!result.ok) Alert.alert('Mode not changed', result.reason ?? 'Try again.');
       else if (next === 'flexible') void useAppStore.getState().fetchFlexTemplates();
     });
-  };
-
-  const refresh = async () => {
-    setRefreshing(true);
-    const store = useAppStore.getState();
-    await Promise.allSettled([store.fetchSplits({ force: true }), store.fetchFlexTemplates({ force: true })]);
-    setRefreshing(false);
   };
 
   // Built once per mode, so the header is not re-sent on every render.

@@ -329,14 +329,6 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
         undefined,
         upstreamDiagnostic(envelope, status, phase),
       ),
-      messages: {
-        networkError: 'Gemini did not complete. This attempt may have been billed; it will not be retried automatically.',
-        oversizedResponse: 'Gemini response exceeded its limit.',
-        unusableResponse: 'Unusable food response.',
-        rateLimited: 'Gemini usage limit reached. Nothing was saved.',
-        httpError: (status) => `Gemini 3.8 Flash request failed (${status}). No other model was used.`,
-        incomplete: 'Analysis was incomplete or blocked. Nothing was saved.',
-      },
     });
     return payload;
   }

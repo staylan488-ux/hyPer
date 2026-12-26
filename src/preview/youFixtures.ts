@@ -1,14 +1,12 @@
-// Sample account states for the phone UX review. No provider credentials.
+// Sample nutrition profile and weight history for the phone.
 import { PREVIEW_USER_ID } from './previewData';
-
-export type YouPreviewState = 'populated' | 'empty';
 
 /** Days before today with a sample weigh-in, newest first. */
 const SAMPLE_WEIGH_IN_DAYS = Array.from({ length: 210 }, (_, index) => index).filter(
   (index) => index < 14 || (index % 7 !== 3 && index % 7 !== 5 && (index < 100 || index >= 110)),
 );
 
-export function buildYouFixtures(state: YouPreviewState, now = new Date()): Record<string, Record<string, unknown>[]> {
+export function buildYouFixtures(now = new Date()): Record<string, Record<string, unknown>[]> {
   const stamp = (days: number) => {
     const date = new Date(now);
     date.setDate(date.getDate() - days);
@@ -16,9 +14,6 @@ export function buildYouFixtures(state: YouPreviewState, now = new Date()): Reco
     // Before breakfast a future sample would hide a weigh-in just logged.
     if (date > now) return now.toISOString();
     return date.toISOString();
-  };
-  if (state === 'empty') return {
-    macro_targets: [], nutrition_profiles: [], body_weight_measurements: [], whoop_connections: [],
   };
   return {
     nutrition_profiles: [{
@@ -36,14 +31,5 @@ export function buildYouFixtures(state: YouPreviewState, now = new Date()): Reco
       kilograms: Number((78.4 - index * 0.02 + [0, 0.2, -0.1, 0.1, -0.2, 0.3, -0.05][index % 7]).toFixed(1)),
       source_bundle: 'app.hyper', source_name: 'hyPer', created_at: stamp(index),
     })),
-    whoop_connections: [{
-      user_id: PREVIEW_USER_ID, whoop_user_id: 'preview-whoop', scopes: 'read:workout',
-      connected_at: stamp(30), last_synced_at: stamp(0), last_sync_status: 'ok', updated_at: stamp(0),
-    }],
   };
 }
-
-export const youSavedMeals = [
-  { id: 'you-meal-bowl', name: 'Chicken & rice bowl', calories: 560, protein: 48, carbs: 62, fat: 13 },
-  { id: 'you-meal-oats', name: 'Overnight oats with berries', calories: 420, protein: 27, carbs: 56, fat: 10 },
-].map((meal) => ({ ...meal, source: 'saved_meal', user_id: PREVIEW_USER_ID, serving_size: 1, serving_unit: 'meal', fdc_id: null }));

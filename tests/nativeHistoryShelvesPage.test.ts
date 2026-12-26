@@ -173,7 +173,7 @@ async function open(state: State = {}, tab: 'days' | 'lifts' = 'days') {
     '~/lib/haptics': { haptics },
     '~/lib/history': { historyActivityName: history.historyActivityName, followToday, loadHistoryBests, loadHistoryMonth, lookAtHistoryDay, prepareHistoryNeighbours, selectHistoryDay, useHistoryStore: store },
     '~/lib/historyActions': {
-      useWhoopSync: () => ({ syncing: false, sync: vi.fn() }),
+      useWhoopSyncMenu: () => [],
       workoutActions: ({ id }: { id: string }, base: string) => ({ open: () => router.push(base === '/train' ? `open ${id}` : `open ${id} in ${base}`), menu: [{ title: 'Open', run: vi.fn() }, { title: 'Delete workout', run: () => remove(id) }] }),
       activityActions: ({ id }: { id: string }) => ({ open: () => router.push(`open ${id}`), menu: [{ title: 'Open', run: vi.fn() }, { title: 'Delete', run: () => remove(id) }] }),
     },
@@ -253,6 +253,7 @@ describe('the shelves', () => {
     const { activityActions } = loadNativeModule<{ activityActions: (item: State, all: State[]) => { remove: () => void; menu: Menu } }>('lib/historyActions.ts', {
       'expo-router': { router }, 'react-native': { Alert: { alert } }, '@/lib/accountScope': { captureAccountScope: () => () => true },
       '@/lib/activitySessions': activitySessions,
+      '@/stores/appStore': { useAppStore: () => null }, '~/platform/previewFlag': { isPreviewActive: () => false },
       '@/lib/historyMonth': historyMonth, '~/components/HoldMenu': {}, './history': history, './historyDay': historyDay,
       './accessibility': silentAccessibility, './haptics': {},
     });

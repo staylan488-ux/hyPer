@@ -23,8 +23,6 @@ export const PREVIEW_USER_ID = 'preview-user';
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-export const PREVIEW_TODAY = ymd(new Date());
-
 type PreviewNutritionGroupRow = {
   id: string;
   user_id: string;
@@ -58,12 +56,7 @@ export interface PreviewData {
   currentWorkout: Workout;
   macroTarget: MacroTarget;
   weeklyVolume: MuscleVolume[];
-  foods: Food[];
-  nutritionGroups: PreviewNutritionGroupRow[];
-  nutritionLogs: PreviewNutritionLogRow[];
   historyWorkouts: Workout[];
-  activitySegments: ActivitySegment[];
-  activitySessions: ActivitySession[];
   tables: Record<string, Record<string, unknown>[]>;
 }
 
@@ -521,79 +514,24 @@ function buildPreviewData(): PreviewData {
     currentWorkout,
     macroTarget,
     weeklyVolume,
-    foods,
-    nutritionGroups,
-    nutritionLogs,
     historyWorkouts,
-    activitySegments,
-    activitySessions,
     tables,
   };
 }
 
 let cachedPreviewData: PreviewData | null = null;
-let previewTablesPopulated = false;
 
 /**
  * Plain mutable table map shared by mockSupabase and tests (structuredClone-safe).
  * Starts empty at module load and is populated on the first call to
- * getPreviewData() / ensurePreviewTables() / createMockClient().
+ * getPreviewData() or createMockClient().
  */
 export const previewTables: Record<string, Record<string, unknown>[]> = {};
 
 export function getPreviewData(): PreviewData {
   if (!cachedPreviewData) {
     cachedPreviewData = buildPreviewData();
-  }
-  if (!previewTablesPopulated) {
-    previewTablesPopulated = true;
     Object.assign(previewTables, cachedPreviewData.tables);
   }
   return cachedPreviewData;
 }
-
-export function ensurePreviewTables(): Record<string, Record<string, unknown>[]> {
-  getPreviewData();
-  return previewTables;
-}
-
-export function isPreviewDataBuilt(): boolean {
-  return cachedPreviewData !== null;
-}
-
-function lazyProxy<T extends object>(seed: T, resolve: () => T): T {
-  return new Proxy(seed, {
-    get: (_target, prop) => {
-      const real = resolve();
-      const value = Reflect.get(real, prop, real);
-      return typeof value === 'function' ? value.bind(real) : value;
-    },
-    set: (_target, prop, value) => {
-      const real = resolve();
-      return Reflect.set(real, prop, value, real);
-    },
-    has: (_target, prop) => Reflect.has(resolve(), prop),
-    deleteProperty: (_target, prop) => Reflect.deleteProperty(resolve(), prop),
-    ownKeys: () => Reflect.ownKeys(resolve()),
-    getOwnPropertyDescriptor: (_target, prop) => Reflect.getOwnPropertyDescriptor(resolve(), prop),
-    getPrototypeOf: () => Reflect.getPrototypeOf(resolve()),
-  });
-}
-
-export const previewExercises: Exercise[] = lazyProxy([] as Exercise[], () => getPreviewData().exercises);
-export const previewSplit: Split = lazyProxy({} as Split, () => getPreviewData().split);
-export const previewCurrentWorkout: Workout = lazyProxy({} as Workout, () => getPreviewData().currentWorkout);
-export const previewMacroTarget: MacroTarget = lazyProxy({} as MacroTarget, () => getPreviewData().macroTarget);
-export const previewWeeklyVolume: MuscleVolume[] = lazyProxy([] as MuscleVolume[], () => getPreviewData().weeklyVolume);
-export const previewFoods: Food[] = lazyProxy([] as Food[], () => getPreviewData().foods);
-export const previewNutritionGroups: PreviewNutritionGroupRow[] = lazyProxy(
-  [] as PreviewNutritionGroupRow[],
-  () => getPreviewData().nutritionGroups,
-);
-export const previewNutritionLogs: PreviewNutritionLogRow[] = lazyProxy(
-  [] as PreviewNutritionLogRow[],
-  () => getPreviewData().nutritionLogs,
-);
-export const previewHistoryWorkouts: Workout[] = lazyProxy([] as Workout[], () => getPreviewData().historyWorkouts);
-export const previewActivitySegments: ActivitySegment[] = lazyProxy([] as ActivitySegment[], () => getPreviewData().activitySegments);
-export const previewActivitySessions: ActivitySession[] = lazyProxy([] as ActivitySession[], () => getPreviewData().activitySessions);

@@ -95,30 +95,12 @@ export function spokenClock(totalSeconds: number): string {
   return parts.filter(Boolean).join(' ');
 }
 
-const UNIT_WORDS: Record<string, string> = {
-  kcal: 'calories',
-  g: 'grams',
-  lb: 'pounds',
-  lbs: 'pounds',
-  kg: 'kilograms',
-  oz: 'ounces',
-  ml: 'milliliters',
-  min: 'minutes',
-  s: 'seconds',
-  sec: 'seconds',
-  '%': 'percent',
-  mi: 'miles',
-  km: 'kilometers',
-  m: 'meters',
-  cm: 'centimeters',
-  ft: 'feet',
-  yr: 'years',
-  yrs: 'years',
-};
-
 /** A unit shown beside a field ("kcal", "g", "%") as VoiceOver should say it. */
 export function spokenUnit(unit: string): string {
-  return UNIT_WORDS[unit.trim()] ?? unit.trim();
+  const key = unit.trim();
+  if (key === '%') return 'percent';
+  // A field's standalone m means meters, like "400 m", and s means seconds.
+  return (UNIT_SPECS[' ' + key] ?? UNIT_SPECS[key])?.many ?? key;
 }
 
 /**

@@ -21,16 +21,13 @@ describe('preview Supabase Edge Functions', () => {
     const dataMod = await import('@/preview/previewData');
     const mockMod = await import('@/preview/mockSupabase');
 
-    expect(dataMod.isPreviewDataBuilt()).toBe(false);
     expect(Object.keys(dataMod.previewTables)).toEqual([]);
 
-    const client = mockMod.createMockClient();
-    expect(client).toBeTruthy();
-    expect(dataMod.isPreviewDataBuilt()).toBe(true);
+    mockMod.createMockClient();
     expect(dataMod.previewTables.splits.length).toBeGreaterThan(0);
     expect(() => structuredClone(dataMod.previewTables)).not.toThrow();
-    expect(Array.isArray(dataMod.previewExercises)).toBe(true);
-    expect(dataMod.previewExercises.find((e) => e.id === 'ex_bench')?.name).toBe('Barbell Bench Press');
-    expect(dataMod.previewSplit.days.length).toBe(4);
+    const { exercises, split } = dataMod.getPreviewData();
+    expect(exercises.find((e) => e.id === 'ex_bench')?.name).toBe('Barbell Bench Press');
+    expect(split.days.length).toBe(4);
   });
 });

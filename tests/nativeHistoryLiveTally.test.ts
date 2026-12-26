@@ -149,7 +149,7 @@ async function open() {
     },
     '~/lib/historyActions': {
       activityActions: () => ({ open: vi.fn(), remove: vi.fn(), merge: null, menu: [] }),
-      useWhoopSync: () => ({ syncing: false, sync: vi.fn() }),
+      useWhoopSyncMenu: () => [],
       workoutActions: () => ({ open: vi.fn(), remove: vi.fn(), menu: [] }),
     },
     '~/lib/historyDay': {

@@ -86,7 +86,7 @@ export function localIsoDate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-function parseLocalIsoDate(iso: string): Date {
+export function parseLocalIsoDate(iso: string): Date {
   const [year, month, day] = iso.split('-').map(Number);
   return new Date(year, month - 1, day);
 }

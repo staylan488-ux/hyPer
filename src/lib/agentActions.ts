@@ -1,116 +1,21 @@
 // Recent AI agent actions (public.agent_actions): read, format, and 1-tap Undo.
-//
-// Like macro_target_changes, the table is optional on pre-migration backends:
-// when agent_actions does not exist yet (PGRST205 / 42P01), reads return an
-// empty list quietly instead of surfacing an error.
 import { format } from 'date-fns';
 
+import type {
+  AgentActionToolName as FoodAndWeightAction,
+  AgentUndoPayload as FoodAndWeightUndo,
+  MealName as AgentMealName,
+} from '../../supabase/functions/mcp/types';
 import { findSavedFoodByBarcode } from '@/lib/savedBarcodeFoods';
 import { supabase } from '@/lib/supabase';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
 
-export type AgentActionToolName =
-  | 'create_program'
-  | 'update_program'
-  | 'update_workout_set'
-  | 'log_food'
-  | 'update_food_log'
-  | 'delete_food_log'
-  | 'log_body_weight'
-  | 'create_food'
-  | 'update_food';
-
-export type AgentMealName = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+export type AgentActionToolName = FoodAndWeightAction | 'create_program' | 'update_program' | 'update_workout_set';
 
 export type AgentUndoPayload =
+  | FoodAndWeightUndo
   | { kind: 'create_program' | 'update_program'; program_id: string }
-  | { kind: 'update_workout_set'; workout_id: string; set_id: string }
-  | {
-      kind: 'log_food';
-      date: string;
-      meal: AgentMealName;
-      log_ids: string[];
-      total_calories: number;
-      item_count: number;
-      first_food_name: string;
-    }
-  | {
-      kind: 'update_food_log';
-      food_name: string;
-      before: {
-        id: string;
-        date: string;
-        logged_at: string | null;
-        servings: number;
-        meal_type: AgentMealName | null;
-        group_id: string | null;
-        sort_order: number;
-      };
-      after: {
-        date: string;
-        logged_at: string | null;
-        servings: number;
-        meal_type: AgentMealName | null;
-      };
-    }
-  | {
-      kind: 'delete_food_log';
-      food_name: string;
-      calories: number;
-      deleted_row: {
-        id: string;
-        date: string;
-        logged_at: string | null;
-        food_id: string;
-        servings: number;
-        meal_type: AgentMealName | null;
-        group_id: string | null;
-        sort_order: number;
-        source: string;
-      };
-    }
-  | {
-      kind: 'log_body_weight';
-      weight_id: string;
-      kilograms: number;
-      measured_at: string;
-    }
-  | {
-      kind: 'create_food';
-      food_id: string;
-      food_name: string;
-      calories: number;
-    }
-  | ({
-      kind: 'update_food';
-      food_name: string;
-      new_food_id: string;
-      old_food_id: string;
-      old_source: string;
-      old_calories: number;
-      new_calories: number;
-    } & (
-      | { mode: 'snapshot'; barcode?: never }
-      | { mode: 'barcode_snapshot'; barcode: { external_source: string; external_id: string } }
-    ))
-  | {
-      kind: 'update_food';
-      mode: 'in_place';
-      food_name: string;
-      food_id: string;
-      old_calories: number;
-      new_calories: number;
-      before: {
-        name: string;
-        calories: number;
-        protein: number;
-        carbs: number;
-        fat: number;
-        serving_size: number;
-        serving_unit: string;
-        description: string | null;
-      };
-    };
+  | { kind: 'update_workout_set'; workout_id: string; set_id: string };
 
 export interface AgentAction {
   id: string;
@@ -361,26 +266,13 @@ function errorCode(error: unknown): string {
   return typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
 }
 
-function errorMessage(error: unknown): string {
-  if (!error || typeof error !== 'object') return String(error ?? '');
-  return typeof (error as { message?: unknown }).message === 'string' ? (error as { message: string }).message : '';
-}
-
-/** True when PostgREST / Postgres reports that public.agent_actions does not exist yet. */
-export function isMissingAgentActionsTableError(error: unknown): boolean {
-  const code = errorCode(error);
-  if (code === 'PGRST205' || code === '42P01') return true;
-  const message = errorMessage(error).toLowerCase();
-  return message.includes('agent_actions') && (message.includes('schema cache') || message.includes('does not exist'));
-}
-
 // ── Reads & 1-tap Undo ───────────────────────────────────────────────────
 
-/** Lists recent agent actions, newest first. Returns tableMissing=true on pre-migration backends. */
+/** Lists recent agent actions, newest first. */
 export async function listAgentActions(
   userId: string,
   limit = MAX_RECENT_AGENT_ACTIONS,
-): Promise<{ actions: AgentAction[]; tableMissing: boolean }> {
+): Promise<AgentAction[]> {
   const { data, error } = await supabase
     .from(TABLE)
     .select('*')
@@ -388,18 +280,11 @@ export async function listAgentActions(
     .order('created_at', { ascending: false })
     .limit(limit);
 
-  if (error) {
-    if (isMissingAgentActionsTableError(error)) {
-      return { actions: [], tableMissing: true };
-    }
-    throw error;
-  }
+  if (error) throw error;
 
-  const actions = (data ?? [])
+  return (data ?? [])
     .map((row) => normalizeAgentAction(row))
     .filter((row): row is AgentAction => row !== null);
-
-  return { actions, tableMissing: false };
 }
 
 async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, { mode: 'barcode_snapshot' }>) {

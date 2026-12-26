@@ -13,7 +13,6 @@ import {
   agentActionTimeLabel,
   formatAgentActionDetail,
   formatAgentActionTitle,
-  isMissingAgentActionsTableError,
   listAgentActions,
   normalizeAgentAction,
   undoAgentAction,
@@ -71,14 +70,6 @@ describe('agentActions pure helpers', () => {
       summary: 'Logged',
       undo_payload: { kind: 'log_food', log_ids: [] },
     })).toBeNull();
-  });
-
-  it('detects missing table errors from PostgREST and Postgres', () => {
-    expect(isMissingAgentActionsTableError({ code: 'PGRST205', message: 'Could not find table' })).toBe(true);
-    expect(isMissingAgentActionsTableError({ code: '42P01', message: 'relation does not exist' })).toBe(true);
-    expect(isMissingAgentActionsTableError({ message: "Could not find the table 'public.agent_actions' in the schema cache" })).toBe(true);
-    expect(isMissingAgentActionsTableError({ code: '42501', message: 'permission denied' })).toBe(false);
-    expect(isMissingAgentActionsTableError(new Error('network timeout'))).toBe(false);
   });
 
   it('formats titles in the preferred weight unit and details with actor, context and timestamp', () => {
@@ -163,7 +154,7 @@ describe('listAgentActions and undoAgentAction', () => {
     fromMock.mockReset();
   });
 
-  it('lists recent actions and quietly reports tableMissing on pre-migration backends', async () => {
+  it('lists recent actions and reports failed reads for retry', async () => {
     fromMock.mockReturnValueOnce(chain({
       data: [{
         id: 'a1',
@@ -179,11 +170,10 @@ describe('listAgentActions and undoAgentAction', () => {
       error: null,
     }));
     const listed = await listAgentActions(USER_ID);
-    expect(listed.tableMissing).toBe(false);
-    expect(listed.actions).toHaveLength(1);
+    expect(listed).toMatchObject([{ id: 'a1', tool_name: 'log_body_weight' }]);
 
     fromMock.mockReturnValueOnce(chain({ data: null, error: { code: 'PGRST205', message: 'not in schema cache' } }));
-    await expect(listAgentActions(USER_ID)).resolves.toEqual({ actions: [], tableMissing: true });
+    await expect(listAgentActions(USER_ID)).rejects.toMatchObject({ code: 'PGRST205' });
 
     fromMock.mockReturnValueOnce(chain({ data: null, error: new Error('offline') }));
     await expect(listAgentActions(USER_ID)).rejects.toThrow('offline');

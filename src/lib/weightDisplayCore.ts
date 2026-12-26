@@ -13,9 +13,6 @@ export function formatWeight(kilograms: number, unit: WeightUnit): string {
   return kgToUnit(kilograms, unit).toFixed(1);
 }
 
-// A signed last-minus-previous delta used to live here. It reported daily water
-// weight as "trend", so it was replaced by the smoothed rate in lib/weightTrend.
-
 export function getPreferredWeightUnit(storage: Pick<Storage, 'getItem'> = localStorage): WeightUnit {
   return storage.getItem(WEIGHT_UNIT_KEY) === 'kg' ? 'kg' : 'lb';
 }

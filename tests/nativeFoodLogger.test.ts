@@ -501,7 +501,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
       aiTakesPhoto: (draft: { photos: unknown[]; result: unknown }) => draft.result === null && draft.photos.length < 2,
       AiTab: (props: AiProps) => { captured.ai = props; return createElement(Probe); },
     },
-    '~/theme/blanc': { useBlanc: () => ({}), paletteFor: () => ({}), space: { gutter: 20 }, type: {} },
+    '~/theme/blanc': { useBlanc: () => ({}), themeFor: () => ({ c: {} }), space: { gutter: 20 }, type: {} },
   };
   if (rowActions) {
     // As SwipeRow does: the row inside (the element VoiceOver focuses) takes the swipe actions as its own.

@@ -23,8 +23,16 @@ import { serializeWorkoutNotes } from '@/lib/workoutNotes';
 import type { Food, NutritionGroup } from '@/types';
 import { NOT_APPROVED, approvalRefusal } from '../supabase/functions/_shared/approval';
 import {
+  DEFAULT_MACRO_TARGETS,
+  DEVICE_ONLY_FOOD_NAME,
+  MEAL_COMPOSITION_PREFIX,
+  dateInTimezone,
+  decodeMealCompositionForMcp,
   groupTitle as mcpGroupTitle,
   isDeviceOnlyFoodStub,
+  isValidIanaTimezone,
+  kgToLb,
+  lbToKg,
   legacyMealTypeForGroup as mcpLegacyMealTypeForGroup,
   normalizeGroupOrder as mcpNormalizeGroupOrder,
 } from '../supabase/functions/mcp/tools';
@@ -37,18 +45,10 @@ import {
   type FatSecretFoodPayload,
 } from '../supabase/functions/_shared/fatsecret';
 import {
-  DEFAULT_MACRO_TARGETS,
-  DEVICE_ONLY_FOOD_NAME,
   LATEST_PROTOCOL_VERSION,
   MCP_CORS_HEADERS,
   MCP_SERVER_INFO,
-  MEAL_COMPOSITION_PREFIX,
   createMcpHandler,
-  dateInTimezone,
-  decodeMealCompositionForMcp,
-  isValidIanaTimezone,
-  kgToLb,
-  lbToKg,
   type AgentAccess,
   type AgentActionRow,
   type BodyWeightRow,
@@ -1055,6 +1055,7 @@ describe('Tool 3: log_food', () => {
       { items: [] },
       { items: [{ name: 'A', calories: 100, protein: 10, carbs: 10, fat: 2 }], name: 'B' },
       { food_id: stubId, name: 'Mixed', calories: 100, protein: 10, carbs: 10, fat: 2 },
+      { name: 'Rounds to zero', calories: 100, protein: 10, carbs: 10, fat: 2, servings: 0.001 },
       { name: 'Zero Servings', calories: 100, protein: 10, carbs: 10, fat: 2, servings: 0 },
       { name: 'Neg Cal', calories: -10, protein: 10, carbs: 10, fat: 2 },
       { name: 'Bad Meal', calories: 100, protein: 10, carbs: 10, fat: 2, meal: 'brunch' },
