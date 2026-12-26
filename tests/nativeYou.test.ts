@@ -682,13 +682,19 @@ describe('Calculate targets opened before the profile is read', () => {
     }));
   });
 
-  it('records no made-up weigh-in when the weights did not load and the default weight is left alone', async () => {
+  it('offers to retry a failed weight read before calculating and never saves a placeholder', async () => {
     const { Sheet, reads, fields, buttons, useAppStore, getNutritionProfile, getAllBodyWeights, recordManualBodyWeight } = calculatorHarness();
     getNutritionProfile.mockResolvedValue(profile);
-    getAllBodyWeights.mockRejectedValue(new Error('offline'));
-    await mount(createElement(Sheet));
+    getAllBodyWeights.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([
+      { id: 'old', kilograms: 95, measured_at: '2024-07-08T07:00:00Z' },
+    ]);
+    const page = await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
-    expect(fields.Weight.value).toBe('77');
+    expect(page.textContent).toContain('last weigh-in');
+    expect(fields.Weight).toBeUndefined();
+    expect(buttons['Save profile and review']).toBeUndefined();
+    await act(async () => { buttons['Try again'].onPress(); });
+    expect(fields.Weight.value).toBe('95');
 
     await act(async () => { buttons['Save profile and review'].onPress(); });
     expect(useAppStore.getState().updateNutritionProfile).toHaveBeenCalled();
@@ -702,6 +708,9 @@ describe('Calculate targets opened before the profile is read', () => {
     await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
 
+    await act(async () => { buttons['Enter weight manually'].onPress(); });
+    expect(fields.Weight.value).toBe('');
+    expect(buttons['Save profile and review'].disabled).toBe(true);
     await act(async () => { (fields.Weight as FieldProps & { onChangeText: (text: string) => void }).onChangeText('80,5'); });
     await act(async () => { buttons['Save profile and review'].onPress(); });
     expect(recordManualBodyWeight).toHaveBeenCalledWith('user-1', 80.5);
