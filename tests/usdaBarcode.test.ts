@@ -2,6 +2,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { searchUsdaFoodByBarcode } from '@/lib/usdaSearch';
 
 describe('USDA barcode lookup', () => {
+  it('skips exact barcode matches without energy and uses the first usable match, including zero', async () => {
+    const incomplete = { fdcId: 1, gtinUpc: '0012345678905', foodNutrients: [{ nutrientName: 'Protein', value: 3 }] };
+    const match = { ...incomplete, fdcId: 2, foodNutrients: [{ nutrientId: 1008, unitName: 'kcal', value: 0 }] };
+    const scan = (foods: unknown[]) => searchUsdaFoodByBarcode('012345678905', 'test-key', async () => Response.json({ foods }));
+    expect(await scan([incomplete])).toBeNull();
+    expect(await scan([incomplete, match])).toMatchObject({ fdc_id: '2', calories: 0 });
+    expect(await scan([{ ...match, foodNutrients: [{ nutrientId: 1062, unitName: 'kJ', value: 418.4 }] }]))
+      .toMatchObject({ calories: expect.closeTo(100) });
+  });
+
   it('uses kcal energy when a kJ energy row appears first', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       foods: [{
@@ -63,7 +73,7 @@ describe('USDA barcode lookup', () => {
   it('queries USDA with expanded UPC-A and accepts an exact UPC-E equivalent', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       foods: [
-        { fdcId: 3, description: 'UPC-E product', gtinUpc: '042100005264', foodNutrients: [] },
+        { fdcId: 3, description: 'UPC-E product', gtinUpc: '042100005264', foodNutrients: [{ nutrientName: 'Energy', value: 42 }] },
       ],
     }), { status: 200 }));
 

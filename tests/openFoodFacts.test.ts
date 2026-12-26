@@ -2,6 +2,27 @@ import { describe, expect, it } from 'vitest';
 import { mapOpenFoodFactsProduct } from '@/lib/openFoodFacts';
 
 describe('Open Food Facts product mapping', () => {
+  it('converts kilojoules on the chosen basis, without mixing serving and 100 g amounts', () => {
+    const product = {
+      product_name: 'Chips', serving_quantity: 30, serving_quantity_unit: 'g',
+      nutriments: { 'energy-kj_serving': '627.6', fat_serving: 8, 'energy-kcal_100g': 500 },
+    };
+    expect(mapOpenFoodFactsProduct({ status: 1, product }, '0041570054161')).toMatchObject({
+      serving_size: 30, calories: 150, fat: 8,
+    });
+    expect(mapOpenFoodFactsProduct({
+      status: 1, product: { ...product, nutriments: { energy_100g: 2092, carbohydrates_100g: 55 } },
+    }, '0041570054161')).toMatchObject({ serving_size: 100, calories: 500, carbs: 55 });
+  });
+
+  it('requires known energy and respects a real zero even when the other basis has more macros', () => {
+    const product = { product_name: 'Seltzer', nutriments: { proteins_100g: 0, fat_100g: 0 } };
+    expect(mapOpenFoodFactsProduct({ status: 1, product }, '0041570054161')).toBeNull();
+    const nutriments = { ...product.nutriments, 'energy-kcal_serving': 0, 'energy-kj_serving': 4 };
+    expect(mapOpenFoodFactsProduct({ status: 1, product: { ...product, nutriments } }, '0041570054161'))
+      .toMatchObject({ calories: 0, serving_unit: 'serving' });
+  });
+
   it('uses labelled per-serving nutrition when available', () => {
     const food = mapOpenFoodFactsProduct({
       code: '0041570054161',

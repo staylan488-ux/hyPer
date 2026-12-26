@@ -398,11 +398,13 @@ describe('an entry changed in the food sheet', () => {
     await settlesUnchanged();
   });
 
-  it('is not brought back when it was deleted elsewhere', async () => {
+  it('never confirms an edit to an entry deleted elsewhere, even before the diary refreshes', async () => {
     const entry = await logged();
     db.tables.nutrition_logs = [];
+    await expect(log(oats, { editingId: entry.id, servings: 2 })).rejects.toThrow(/no longer/i);
+    expect(onDay()[0]).toMatchObject({ id: entry.id, servings: entry.servings });
     await fuel().refresh();
-    await log(oats, { editingId: entry.id, servings: 2 });
+    await expect(log(oats, { editingId: entry.id, servings: 2 })).rejects.toThrow(/no longer/i);
     expect(fuel().logs).toEqual([]);
   });
 });

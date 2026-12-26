@@ -99,6 +99,15 @@ afterEach(() => {
 });
 
 describe('scanning a product again', () => {
+  it('also falls through to Open Food Facts when an older service stops at a USDA match without energy', async () => {
+    server.answer = { ...usda(), payload: { foods: [{ gtinUpc: UPC_A, foodNutrients: [] }] } };
+    server.onRequest = (action) => action === 'open-food-facts-barcode' ? json(openFoodFacts.payload) : undefined;
+    const { result, asked } = await scan();
+    expect(result).toMatchObject({ status: 'found', provider: 'open_food_facts', food: { calories: 210 } });
+    expect(asked).toEqual(['saved', 'resolve-barcode', 'open-food-facts-barcode']);
+    expect((await scan()).asked).toEqual(['saved']);
+  });
+
   it.each([
     ['fatsecret', fatSecret, { external_id: '4411:5522', calories: 120 }],
     ['usda', usda(), { name: 'Exact bar', fdc_id: '2', calories: 120, serving_label: '1 bar' }],
@@ -234,6 +243,14 @@ describe('a scan nobody waits for any more', () => {
 
 describe('phone storage', () => {
   const key = 'hyper:kept-barcodes:user-a';
+
+  it('rechecks an old, possibly missing zero once but remembers a confirmed zero', async () => {
+    const food = { ...product, calories: 0 };
+    localStorage.setItem(key, JSON.stringify([{ code: '00042100005264', at: Date.now(), provider: 'usda', food }]));
+    expect((await scan()).result).toMatchObject({ status: 'found', food: { calories: 120 } });
+    keepBarcode('user-a', UPC_A, food, 'usda');
+    expect(await scan()).toMatchObject({ asked: ['saved'], result: { food: { calories: 0 } } });
+  });
 
   it.each([
     'not json', '{"code":1}', 'null', '[null,1,"x",{}]',

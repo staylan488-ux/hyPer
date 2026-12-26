@@ -13,6 +13,7 @@ import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
 import { providerFallbackNote } from '@/lib/photoReview';
 import { createRequestGate } from '@/lib/requestGate';
 import { bindFoodToBarcode } from '@/lib/savedBarcodeFoods';
+import { MissingFoodEntryError } from '@/lib/saveNutritionEntry';
 import { foodValuesMatch, replaceSavedMeal, savedMealSuggestions } from '@/lib/savedMeals';
 import { getSessionUserId } from '@/lib/sessionUser';
 import type { Food } from '@/types';
@@ -130,6 +131,16 @@ async function runUpdateSavedMeal(
   }
 }
 
+/** Lives as long as the typed draft, including while another tab is open. */
+export function createManualRetry() {
+  let oneOff: OneOffFood | null = null;
+  return {
+    pending: createPendingEntryId(),
+    get cachedOneOff() { return oneOff; },
+    onOneOff(next: OneOffFood | null) { oneOff = next; },
+  };
+}
+
 async function runManualSubmit({
   values,
   selectedSavedMeal,
@@ -138,9 +149,7 @@ async function runManualSubmit({
   editing,
   destination,
   servingsValue,
-  pending,
-  cachedOneOff,
-  onOneOff,
+  retry,
   onCreatedSavedMeal,
   onBarcodeBound,
 }: {
@@ -151,9 +160,7 @@ async function runManualSubmit({
   editing: ReturnType<typeof useLoggerState>['editing'];
   destination: QuickAddDestination;
   servingsValue: number;
-  pending: ReturnType<typeof createPendingEntryId>;
-  cachedOneOff: OneOffFood | null;
-  onOneOff: (next: OneOffFood | null) => void;
+  retry: ReturnType<typeof createManualRetry>;
   onCreatedSavedMeal: (foodId: string) => void;
   onBarcodeBound: () => void;
 }): Promise<{ ok: true } | { ok: false; mealMessage?: string; error?: string; hapticsError: boolean }> {
@@ -169,14 +176,14 @@ async function runManualSubmit({
       saveAsReusable: draft.saveAsReusable,
       savedMeals,
       originalEntry: editing?.food ? { food_id: editing.food_id, food: editing.food } : null,
-      cachedOneOff,
+      cachedOneOff: retry.cachedOneOff,
     });
     if (choice.foodId === null) {
       return choice.error === 'saved_meal'
         ? { ok: false, mealMessage: 'Could not save reusable meal. Please try again.', hapticsError: true }
         : { ok: false, error: SAVE_FAILED, hapticsError: true };
     }
-    if (choice.oneOff) onOneOff(choice.oneOff);
+    if (choice.oneOff) retry.onOneOff(choice.oneOff);
     if (choice.createdSavedMeal) onCreatedSavedMeal(choice.foodId);
     const binding = draft.barcodeBinding;
     // the next scan of this code then resolves from the saved catalog
@@ -192,20 +199,21 @@ async function runManualSubmit({
       when: destination.when,
       groups: destination.groups,
       editingId: editing?.id,
-      pending,
+      pending: retry.pending,
     });
-    onOneOff(null);
+    retry.onOneOff(null);
     return { ok: true };
-  } catch {
-    return { ok: false, error: SAVE_FAILED, hapticsError: true };
+  } catch (failure) {
+    return { ok: false, error: failure instanceof MissingFoodEntryError ? failure.message : SAVE_FAILED, hapticsError: true };
   }
 }
 
 export type ManualPad = { next?: () => void };
 
 /** Manual entry: the name and macros per serving (on the worker, also an AI estimate into them). */
-export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, onPad }: {
+export function ManualTab({ draft, setDraft, retry, onGeminiHandoff, onDescribeText, onPad }: {
   onPad?: (pad: ManualPad | null) => void;
+  retry: ReturnType<typeof createManualRetry>;
   draft: ManualDraft;
   setDraft: (update: (draft: ManualDraft) => ManualDraft) => void;
   /**
@@ -227,8 +235,6 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, on
   const [error, setError] = useState<string | null>(null);
   const [mealMessage, setMealMessage] = useState<{ text: string; alert?: boolean } | null>(null);
   const [updatingMeal, setUpdatingMeal] = useState(false);
-  const [pending] = useState(createPendingEntryId);
-  const oneOff = useRef<OneOffFood | null>(null);
 
   // Describe with AI
   const [describeOpen, setDescribeOpen] = useState(false);
@@ -392,11 +398,7 @@ export function ManualTab({ draft, setDraft, onGeminiHandoff, onDescribeText, on
       editing,
       destination: await (actions.resolveQuickAddDestination ?? actions.getDestination)(),
       servingsValue,
-      pending,
-      cachedOneOff: oneOff.current,
-      onOneOff: (next) => {
-        oneOff.current = next;
-      },
+      retry,
       onCreatedSavedMeal: (foodId) => {
         setDraft((current) => ({ ...current, selectedSavedMealId: foodId }));
         void actions.reloadSavedMeals();

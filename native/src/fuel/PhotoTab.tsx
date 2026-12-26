@@ -190,8 +190,12 @@ async function runPhotoSave({
 }): Promise<string | null> {
   try {
     const foods = photoMealFoods({ items, combine, mealId, summary: draft.summary, provider: draft.provider, replacing: Boolean(editingId) });
-    if (await saveMealFoods({ foods, ...destination, editingId, unconfirmed, onSaved: showSavedEntries })) return null;
-    if (editingId) return SAVE_FAILED;
+    let editFailure = SAVE_FAILED;
+    if (await saveMealFoods({
+      foods, ...destination, editingId, unconfirmed, onSaved: showSavedEntries,
+      onMissingEntry: (message) => { editFailure = message; },
+    })) return null;
+    if (editingId) return editFailure;
     for (const { id } of foods) unconfirmed.add(id);
     return mealFoodsUnconfirmed(foods);
   } catch (cause) {

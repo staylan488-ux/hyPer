@@ -171,7 +171,14 @@ export async function resolveBarcodeSecure(barcode: string): Promise<CompositeBa
   }
   if (payload.provider === 'usda') {
     const food = await searchUsdaFoodByBarcode(barcode, 'server-side', async () => jsonResponse(payload.payload));
-    return { supported: true, found: food ? { food, provider: 'usda' } : null };
+    if (food) return { supported: true, found: { food, provider: 'usda' } };
+    // Older services stop on a matching barcode even without an energy value.
+    try {
+      const fallback = await searchOpenFoodFactsByBarcodeSecure(barcode);
+      return { supported: true, found: fallback ? { food: fallback, provider: 'open_food_facts' } : null };
+    } catch (error) {
+      return { supported: true, found: null, failure: foodLookupFailure(error) };
+    }
   }
   if (payload.provider === 'open_food_facts') {
     const food = mapOpenFoodFactsProduct(payload.payload, barcode);

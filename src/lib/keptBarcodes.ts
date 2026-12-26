@@ -12,7 +12,7 @@ import type { Food } from '@/types';
 
 export type CatalogProvider = Exclude<BarcodeProvider, 'saved'>;
 
-type KeptBarcode = { code: string; at: number; provider: CatalogProvider; food: Food };
+type KeptBarcode = { code: string; at: number; provider: CatalogProvider; food: Food; confirmedZero?: boolean };
 
 /** How long an answer stands before the catalogs are asked again. */
 export const KEPT_BARCODE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -36,6 +36,8 @@ function isKept(value: unknown): value is KeptBarcode {
   return typeof entry?.code === 'string'
     && typeof entry.at === 'number'
     && PROVIDERS.includes(entry.provider as string)
+    // Older USDA and Open Food Facts scans filled absent calories with zero.
+    && (entry.food?.calories !== 0 || entry.provider === 'fatsecret' || entry.confirmedZero === true)
     && validateDetails((entry.food ?? null) as Record<string, unknown> | null) !== null;
 }
 
@@ -73,7 +75,7 @@ export function keepBarcode(userId: string, barcode: string, food: Food, provide
   const code = codeFor(barcode);
   if (!code) return;
   const others = readList(userId).filter((entry) => entry.code !== code);
-  writeList(userId, [{ code, at: Date.now(), provider, food }, ...others].slice(0, KEPT_BARCODE_LIMIT));
+  writeList(userId, [{ code, at: Date.now(), provider, food, confirmedZero: food.calories === 0 }, ...others].slice(0, KEPT_BARCODE_LIMIT));
 }
 
 /** Drops what is kept for a barcode: the person has their own product for it now. */

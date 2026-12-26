@@ -1,6 +1,7 @@
 // Per-account lookup limits, the shared Open Food Facts limit and the barcode
 // answer cache for food-lookup. Kept free of Deno and network imports so tests
 // can run it (index.ts wires in the database).
+import { usdaCalories } from './usda.ts';
 
 export interface LookupStore {
   /** Counts one lookup for the account; false once its minute or day limit is spent. */
@@ -140,7 +141,7 @@ function equivalentBarcodeCandidates(raw: string): Set<string> {
   return candidates;
 }
 
-/** Matches src/lib/usdaSearch.ts exact GTIN equivalence check. */
+/** The app needs both a matching GTIN and a usable energy value. */
 export function usdaHasExactBarcodeMatch(
   payload: unknown,
   rawBarcode: string,
@@ -155,7 +156,7 @@ export function usdaHasExactBarcodeMatch(
   return payload.foods.some((food) => {
     if (!isRecord(food) || typeof food.gtinUpc !== 'string' || !food.gtinUpc) return false;
     for (const candidate of equivalentBarcodeCandidates(food.gtinUpc)) {
-      if (target.has(candidate)) return true;
+      if (target.has(candidate)) return usdaCalories(food.foodNutrients) !== null;
     }
     return false;
   });

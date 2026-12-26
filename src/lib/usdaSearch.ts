@@ -1,5 +1,6 @@
 import type { Food } from '@/types';
 import { barcodeLookupCandidates, barcodesAreEquivalent } from '@/lib/barcodes';
+import { usdaCalories } from '../../supabase/functions/food-lookup/usda';
 
 interface UsdaFoodPortion {
   gramWeight?: number;
@@ -137,8 +138,6 @@ function mapUsdaFood(food: UsdaFood): Food {
     ));
     return nutrient?.value || 0;
   };
-  const caloriesKcal = getNutrient([1008, 2047, 2048], ['208'], ['energy'], 'KCAL');
-  const caloriesKj = caloriesKcal > 0 ? 0 : getNutrient([1062], ['268'], ['energy'], 'KJ');
 
   // Build the per-100 g base first, then apply any serving the search payload already carries.
   // The search response is a more reliable portion source than the detail endpoint:
@@ -147,7 +146,7 @@ function mapUsdaFood(food: UsdaFood): Food {
     id: food.fdcId?.toString() || '',
     user_id: null,
     name: food.description || food.lowercaseDescription || 'Unknown food',
-    calories: caloriesKcal || caloriesKj / 4.184,
+    calories: usdaCalories(nutrients) ?? 0,
     protein: getNutrient([1003], ['203'], ['protein']),
     carbs: getNutrient([1005], ['205'], ['carbohydrate, by difference', 'carbohydrate']),
     fat: getNutrient([1004], ['204'], ['total lipid (fat)', 'fat']),
@@ -204,7 +203,8 @@ export async function searchUsdaFoodByBarcode(
     if (!response.ok) return null;
 
     const data = (await response.json()) as UsdaSearchResponse;
-    const exactMatch = data.foods?.find((food) => food.gtinUpc && barcodesAreEquivalent(barcode, food.gtinUpc));
+    const exactMatch = data.foods?.find((food) => food.gtinUpc && barcodesAreEquivalent(barcode, food.gtinUpc)
+      && usdaCalories(food.foodNutrients) !== null);
     return exactMatch ? mapUsdaFood(exactMatch) : null;
   } catch (error) {
     console.error('USDA barcode lookup error:', error);
