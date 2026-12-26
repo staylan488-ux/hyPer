@@ -234,16 +234,18 @@ describe('buildPreviousSetTargets', () => {
   });
 });
 
+function resetDatabase() {
+  database.state.results = {};
+  database.state.rows = null;
+  database.state.cap = 1000;
+  database.state.between = null;
+  database.state.calls = [];
+}
+
 describe('fetchPreviousSetTargets', () => {
   const params = { userId: 'user-1', workoutId: 'current', date: '2026-09-26', exerciseIds: ['bench', 'row'] };
 
-  beforeEach(() => {
-    database.state.results = {};
-    database.state.rows = null;
-    database.state.cap = 1000;
-    database.state.between = null;
-    database.state.calls = [];
-  });
+  beforeEach(resetDatabase);
 
   it('uses only strictly earlier sessions for morning and evening history, before the query limit', async () => {
     const workout = (id: string, date: string, time: string) => ({ id, user_id: 'user-1', date, created_at: `${date}T${time}:00.000Z` });
@@ -452,13 +454,7 @@ describe('buildMovementHistory', () => {
 });
 
 describe('fetchPreviousTraining', () => {
-  beforeEach(() => {
-    database.state.results = {};
-    database.state.rows = null;
-    database.state.cap = 1000;
-    database.state.between = null;
-    database.state.calls = [];
-  });
+  beforeEach(resetDatabase);
 
   it('returns last time\'s numbers and each movement\'s sessions from one read', async () => {
     database.state.results.workouts = { data: [
@@ -492,10 +488,8 @@ describe('fetchPreviousTraining', () => {
 
 describe('fetchPreviousMovementNotes', () => {
   beforeEach(() => {
+    resetDatabase();
     invalidatePreviousMovementNotesCache();
-    database.state.results = {};
-    database.state.rows = null;
-    database.state.calls = [];
   });
 
   it('skips querying when exerciseIds is empty and caches earlier notes across exercise changes on the same workout', async () => {

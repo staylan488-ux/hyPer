@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as dateFns from 'date-fns';
 import { create } from 'zustand';
@@ -9,8 +9,6 @@ import { todayHero, type HeroState } from '@/lib/todayModel';
 import type { Split } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Today's and Train's plan card for a day already trained
 // (native/src/components/PlanCard.tsx). The day stays as its record, read
@@ -88,7 +86,7 @@ const { PlanCard } = loadNativeModule<{ PlanCard: (props: Props) => ReactNode }>
 const record: Finished = { id: 'w1', title: 'Push', splitDayId: 'push', marks: [true, true, false], sets: 2, minutes: 52, day: '2026-11-07' };
 const done: HeroState = { kind: 'done', title: 'Session complete' };
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function show(props: Props) {
@@ -104,9 +102,7 @@ beforeEach(() => {
   push.mockClear();
   openTrain.mockClear();
   selectHistoryDay.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
 describe('Plan card without an active program', () => {
@@ -139,10 +135,7 @@ describe('Plan card without an active program', () => {
   });
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Plan card for a day already trained', () => {
   it('keeps the day alongside the next exercise session on fixed weekdays', async () => {

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, useEffect, useImperativeHandle, useLayoutEffect, type ComponentType, type PropsWithChildren, type ReactNode, type Ref } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import * as fuelSummary from '@/lib/fuelSummary';
 import * as composition from '@/lib/mealComposition';
@@ -29,8 +30,6 @@ const mealFolds = loadNativeModule<typeof import('../native/src/lib/mealFolds')>
 // meal or snack is made in Log food's destination menu instead. The week strip
 // runs Monday to Sunday and marks every day's food, the chosen day's too; the
 // day's figure, its line and the macros are one card.
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 const Empty = () => null;
@@ -837,15 +836,10 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
   const undo = () => act(async () => { undoBar.props!.onUndo(); });
   const wait = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
   const buttons = (call: number) => alert.mock.calls[call][2] as AlertButton[];
-  function later<T>() {
-    let resolve!: (value: T) => void;
-    const promise = new Promise<T>((done) => { resolve = done; });
-    return { promise, resolve };
-  }
 
   it('holds a newer delete’s Undo behind an older Undo’s failure, then gives it its full time', async () => {
     fakeTimers();
-    const oats = later<boolean>();
+    const oats = deferred<boolean>();
     restoreEntry.mockReturnValueOnce(oats.promise);
     await renderFuel({ milk: true });
     await remove('Oats');
@@ -871,7 +865,7 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
 
   it('leaves a newer delete’s Undo to its own time when an older Undo succeeds meanwhile', async () => {
     fakeTimers();
-    const oats = later<boolean>();
+    const oats = deferred<boolean>();
     restoreEntry.mockReturnValueOnce(oats.promise);
     await renderFuel({ milk: true });
     await remove('Oats');
@@ -887,8 +881,8 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
 
   it('keeps a newer Undo running while an older Undo fails, and puts back only what each was for', async () => {
     fakeTimers();
-    const oats = later<boolean>();
-    const milk = later<boolean>();
+    const oats = deferred<boolean>();
+    const milk = deferred<boolean>();
     restoreEntry.mockReturnValueOnce(oats.promise).mockReturnValueOnce(milk.promise);
     await renderFuel({ milk: true });
     await remove('Oats');
@@ -938,7 +932,7 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
 
   it('holds a newer delete’s Undo behind an older delete’s failure, then gives it its full time', async () => {
     fakeTimers();
-    const oats = later<boolean>();
+    const oats = deferred<boolean>();
     deleteEntry.mockReturnValueOnce(oats.promise);
     await renderFuel({ milk: true });
     await remove('Oats');
@@ -1042,34 +1036,6 @@ describe("Fuel against the real store and a simulated server", () => {
     expect(fuel.useFuelStore.getState().todayTotals.calories).toBe(75);
   });
 
-  it('keeps Undo and its Try again when a delete’s answer is lost after the row went', async () => {
-    const { fuel, server } = serverStore();
-    server.rows.set('log-oats', { id: 'log-oats', user_id: 'user-a', date: TODAY, logged_at: `${TODAY}T08:00:00Z`, food_id: 'oats', servings: 1, group_id: null, sort_order: 0, food: oats } as never);
-    let answerDelete!: () => void;
-    server.deleteEntry.mockImplementationOnce((id) => new Promise<boolean>((resolve) => {
-      // The server deletes the row; its answer is lost on the way back.
-      answerDelete = () => { server.rows.delete(id); resolve(false); };
-    }));
-    server.restoreEntry
-      .mockResolvedValueOnce(false)
-      .mockImplementationOnce(async (log) => { server.rows.set(log.id, log); return true; });
-    await fuel.useFuelStore.getState().loadToday(TODAY);
-    await renderFuel({ fuelModule: fuel });
-
-    await act(async () => { rows.Oats.menu!.find((item) => item.title === 'Delete')!.run!(); });
-    // Undo is asked for before the delete's answer comes back.
-    await act(async () => { undoBar.props!.onUndo(); });
-    await act(async () => { answerDelete(); });
-    await vi.waitFor(() => expect(alert.mock.calls.map(([title]) => title)).toContain('Not put back'));
-    expect(server.rows.has('log-oats')).toBe(false);
-    expect(undoBar.props?.label).toBe('Oats deleted');
-
-    await press('Not put back', 'Try again');
-    await vi.waitFor(() => expect(undoBar.props?.label).toBeNull());
-    expect(server.restoreEntry).toHaveBeenCalledTimes(2);
-    expect(server.rows.has('log-oats')).toBe(true);
-    await vi.waitFor(() => expect(fuel.useFuelStore.getState().logs.map((log) => log.id)).toContain('log-oats'));
-  });
   // Every delete answer, with Undo asked for never, before the answer or after it, and each restore answer.
   const deletes = ['ok', 'failed', 'lost'] as const;
   const restores = ['ok', 'failed', 'lost'] as const;
@@ -1105,6 +1071,11 @@ describe("Fuel against the real store and a simulated server", () => {
     // A failed answer says only what is known: never "Not deleted".
     expect(alert.mock.calls.map(([title]) => title)).not.toContain('Not deleted');
     expect(alert.mock.calls.some(([title]) => title === "Couldn't confirm the delete")).toBe(deleted !== 'ok');
+    if (timing === 'before' && restored !== 'ok') {
+      // A queued Undo can already need another try while the delete warning is up.
+      expect(alert.mock.calls.map(([title]) => title)).toContain('Not put back');
+      expect(undoBar.props?.label).toBe('Oats deleted');
+    }
     if (deleted !== 'ok') await press("Couldn't confirm the delete", 'OK');
 
     if (timing !== 'before') {
@@ -1125,9 +1096,11 @@ describe("Fuel against the real store and a simulated server", () => {
     if (restored !== 'ok') {
       await vi.waitFor(() => expect(alert.mock.calls.map(([title]) => title)).toContain('Not put back'));
       expect(undoBar.props?.label).toBe('Oats deleted');
+      expect(server.rows.has(row.id)).toBe(deleted === 'failed' || restored === 'lost');
       await press('Not put back', 'Try again');
     }
     await vi.waitFor(() => expect(undoBar.props?.label).toBeNull());
+    expect(server.restoreEntry).toHaveBeenCalledTimes(restored === 'ok' ? 1 : 2);
     expect(server.rows.has(row.id)).toBe(true);
     await vi.waitFor(() => expect(fuel.useFuelStore.getState().todayLoadedForUserId).toBe('user-a'));
     await vi.waitFor(() => expect(fuel.useFuelStore.getState().logs.filter((log) => log.id === row.id)).toHaveLength(1));

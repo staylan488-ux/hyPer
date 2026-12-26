@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type ComponentType, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import * as zustand from 'zustand';
 
 import * as keptSearches from '@/lib/keptSearches';
@@ -9,8 +10,6 @@ import type { Food } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import { memoryStorage } from './memoryStorage';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Snap a meal refuses while a lookup runs (log-food.tsx's sheetSnap). Opening a
 // USDA result reads its portion first, so Search claims the sheet until the
@@ -20,13 +19,6 @@ import { memoryStorage } from './memoryStorage';
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 const Empty = () => null;
 const noop = () => {};
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 
 // Search keeps results on the phone and portions for the session, so each case looks up a food of its own.
 let serial = 0;

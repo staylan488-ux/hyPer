@@ -5,21 +5,18 @@ import type { TrialFoodItem } from '@/lib/foodTrial';
 const label: TrialFoodItem = { name: 'Samosas', quantity: 6, unit: 'piece', basisQuantity: 3, calories: 200, protein: 8, carbs: 20, fat: 10, evidence: 'label', notes: 'Label per three pieces', sourceIndexes: [], amountConfirmed: false };
 
 describe('Gemini meal review validation', () => {
-  it('allows a reviewed label amount without an extra confirmation checkbox', () => {
+  it('accepts labels and estimates alone or together without an extra confirmation', () => {
+    const estimate: TrialFoodItem = { ...label, evidence: 'estimate' };
+    expect(isValidTrialReview([estimate])).toBe(true);
+    expect(isValidTrialReview([label, estimate])).toBe(true);
     expect(isValidTrialReview([label])).toBe(true);
     expect(isValidTrialReview([{ ...label, amountConfirmed: true }])).toBe(true);
-  });
-  it('allows estimates to be reviewed without claiming a measured portion', () => {
-    expect(isValidTrialReview([{ ...label, evidence: 'estimate' }])).toBe(true);
   });
   it('prevents empty or incomplete analyses from saving', () => {
     expect(isValidTrialReview([])).toBe(false);
     for (const patch of [{ name: ' ' }, { unit: '' }, { quantity: 0 }, { basisQuantity: 0 }, { calories: -1 }, { protein: NaN }, { fat: Infinity }]) {
       expect(isValidTrialReview([{ ...label, amountConfirmed: true, ...patch }])).toBe(false);
     }
-  });
-  it('supports mixed label and photo estimates without redundant confirmations', () => {
-    expect(isValidTrialReview([label, { ...label, evidence: 'estimate' }])).toBe(true);
   });
   it('prevents multiple foods from overwriting the same past entry', () => {
     const confirmed = { ...label, amountConfirmed: true };

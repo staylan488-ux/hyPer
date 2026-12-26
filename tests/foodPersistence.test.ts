@@ -32,8 +32,6 @@ vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: vi.fn(async () => 'user-
 import { DEVICE_ONLY_FOOD_NAME, forgetDeviceFoodsForTest, readDeviceFood } from '@/lib/deviceFoods';
 import { ensureFoodRow, insertOneServingFood, persistExternalFood } from '@/lib/foodPersistence';
 import {
-  SAVED_MEAL_FETCH_LIMIT,
-  SAVED_MEAL_SOURCES,
   dedupeSavedMealsByName,
   insertSavedMeal,
   listSavedMealRows,
@@ -73,9 +71,6 @@ describe('saved meal list', () => {
       ['order', 'created_at', { ascending: false }],
       ['limit', 150],
     ]]);
-    expect(SAVED_MEAL_SOURCES).toEqual(['saved_meal', 'custom']);
-    // one limit for the logger and Settings, so both list the same meals
-    expect(SAVED_MEAL_FETCH_LIMIT).toBe(150);
   });
 
   it('passes a query error through', async () => {

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -15,8 +15,6 @@ import * as pourModel from '../native/src/lib/pourModel';
 // Today in the Adaptive layout: each part is a few words and what to do next,
 // beside the thing being made (native/src/components/DayScene.tsx,
 // DailyTraining.tsx, WeekShelf.tsx). Finishing is in nativeSessionDone.test.ts.
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 const View = ({ children, accessibilityElementsHidden }: Props) => createElement('div', { 'aria-hidden': accessibilityElementsHidden ? 'true' : undefined }, children);

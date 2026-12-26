@@ -3,7 +3,7 @@
 // a past workout, and what is left in that movement's menu.
 import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -16,8 +16,6 @@ import * as format from '../native/src/lib/format';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 const Box = ({ children }: Props) => createElement('div', null, children);
@@ -33,21 +31,16 @@ const Press = ({ children, accessibilityLabel, accessibilityHint, accessibilityR
 const router = { push: vi.fn(), navigate: vi.fn(), back: vi.fn() };
 const haptics = { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() };
 let rowOpen = false;
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 const show = (node: ReactNode) => act(async () => { root.render(node); });
 
 beforeEach(() => {
   vi.clearAllMocks();
   rowOpen = false;
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe("Train's masthead", () => {
   it('says History in words, not with a clock to guess at', async () => {

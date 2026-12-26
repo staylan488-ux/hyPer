@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -10,7 +10,6 @@ import type { Split, SplitDay } from '@/types';
 import * as widgetRules from '../native/src/lib/widgetPlan';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const DAY = '2026-11-03';
 const setSnapshot = vi.fn<(json: string) => Promise<void>>();
 const clear = vi.fn<() => Promise<void>>();
@@ -45,8 +44,7 @@ const split = {
 } as unknown as Split;
 const schedule: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-26', mode: 'fixed', weekdays: [1, 3, 5] };
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 let useWidgetSnapshot: () => void;
 function Probe() {
   useWidgetSnapshot();
@@ -82,13 +80,10 @@ describe('home-screen widget snapshot readiness', () => {
       './today': { useTodayPlan: () => todayPlan() },
       './widgetPlan': widgetRules,
     }));
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
   });
   afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
+    root.unmount();
     vi.useRealTimers();
   });
 

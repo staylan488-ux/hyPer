@@ -5,7 +5,6 @@ import {
   isOAuthMetadataPath,
   resolveMcpUpstreamUrl,
   resolveOAuthUpstreamUrl,
-  rewriteOAuthServerMetadata,
   type WorkerEnv,
 } from '../cloudflare/worker';
 
@@ -85,16 +84,15 @@ describe('thehyper.app Cloudflare Worker gateway', () => {
 
     expect(response.status).toBe(200);
     const body = await response.json() as Record<string, unknown>;
-    expect(body).toEqual(
-      rewriteOAuthServerMetadata(
-        { registration_endpoint: 'https://x', response_types_supported: ['code'] },
-        'https://mcp.thehyper.app',
-      ),
-    );
-    expect(body.issuer).toBe('https://mcp.thehyper.app');
-    expect(body.authorization_endpoint).toBe('https://mcp.thehyper.app/oauth/authorize');
-    expect(body.token_endpoint).toBe('https://mcp.thehyper.app/oauth/token');
-    expect(body.registration_endpoint).toBe('https://mcp.thehyper.app/oauth/clients/register');
+    expect(body).toEqual({
+      issuer: 'https://mcp.thehyper.app',
+      authorization_endpoint: 'https://mcp.thehyper.app/oauth/authorize',
+      token_endpoint: 'https://mcp.thehyper.app/oauth/token',
+      registration_endpoint: 'https://mcp.thehyper.app/oauth/clients/register',
+      jwks_uri: 'https://mcp.thehyper.app/.well-known/jwks.json',
+      userinfo_endpoint: 'https://mcp.thehyper.app/oauth/userinfo',
+      response_types_supported: ['code'],
+    });
     expect(JSON.stringify(body)).not.toContain('supabase.co');
   });
 
@@ -102,10 +100,9 @@ describe('thehyper.app Cloudflare Worker gateway', () => {
     expect(resolveOAuthUpstreamUrl('/oauth/authorize', '?client_id=c1', UPSTREAM_AUTH)).toBe(
       `${UPSTREAM_AUTH}/oauth/authorize?client_id=c1`,
     );
-    expect(resolveOAuthUpstreamUrl('/oauth/token', '', UPSTREAM_AUTH)).toBe(`${UPSTREAM_AUTH}/oauth/token`);
-    expect(resolveOAuthUpstreamUrl('/oauth/clients/register', '', UPSTREAM_AUTH)).toBe(
-      `${UPSTREAM_AUTH}/oauth/clients/register`,
-    );
+    for (const path of ['/oauth/token', '/oauth/clients/register', '/oauth/userinfo', '/.well-known/jwks.json']) {
+      expect(resolveOAuthUpstreamUrl(path, '', UPSTREAM_AUTH)).toBe(UPSTREAM_AUTH + path);
+    }
     expect(resolveOAuthUpstreamUrl('/admin/users', '', UPSTREAM_AUTH)).toBeNull();
 
     const { env } = makeEnv();

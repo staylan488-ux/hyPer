@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -10,7 +10,6 @@ import type { SessionModel } from '../native/src/lib/sessionModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { signalReturns } from './helpers/signalReturns';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const empty: MovementRecords = { estMax: null, heaviest: null, mostReps: null };
 let app = create(() => ({ historyRevision: 0 }));
 const read = vi.fn<typeof fetchPriorRecords>();

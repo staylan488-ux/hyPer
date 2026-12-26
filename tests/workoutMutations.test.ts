@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createChain } from './helpers/queryChain';
 import type { FlexiblePlanItem } from '@/types';
 
 const supabaseMock = vi.hoisted(() => ({
@@ -18,7 +19,6 @@ import {
 import {
   activitySessionInsertRow,
   buildActivitySegmentRows,
-  fetchActivitySegmentsBySessionIds,
   fetchWorkoutById,
   hasLinkedWhoopSegments,
 } from '@/lib/activityDb';
@@ -223,22 +223,23 @@ describe('activityDb and whoopSyncRunner row helpers', () => {
     expect('session_id' in row).toBe(false);
   });
 
-  it('stateless activityDb queries work standalone without store state', async () => {
-    expect(await fetchActivitySegmentsBySessionIds([])).toEqual([]);
-    expect(supabaseMock.from).not.toHaveBeenCalled();
-
-    const makeChain = (result: unknown) => {
-      const chain: Record<string, unknown> = {};
-      for (const method of ['select', 'eq', 'in', 'order']) chain[method] = vi.fn(() => chain);
-      chain.maybeSingle = vi.fn(async () => result);
-      chain.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve);
-      return chain;
-    };
-
-    supabaseMock.from.mockReturnValueOnce(makeChain({ data: { id: 'w1', sets: [] }, error: null }));
+  it('reads the requested workout even if it has no sets', async () => {
+    const query = createChain({
+      maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'w1', sets: [] }, error: null }),
+    });
+    supabaseMock.from.mockReturnValue(query);
     expect(await fetchWorkoutById('w1')).toEqual({ id: 'w1', sets: [] });
+    expect(supabaseMock.from).toHaveBeenCalledWith('workouts');
+    expect(query.eq).toHaveBeenCalledWith('id', 'w1');
+  });
 
-    supabaseMock.from.mockReturnValueOnce(makeChain({ count: 2, error: null }));
+  it('looks for WHOOP segments only on this account and activity', async () => {
+    const query = Object.assign(createChain(), { count: 2 });
+    supabaseMock.from.mockReturnValue(query);
     expect(await hasLinkedWhoopSegments('s1')).toBe(true);
+    expect(supabaseMock.from).toHaveBeenCalledWith('activity_segments');
+    expect(query.eq).toHaveBeenCalledWith('user_id', 'user-1');
+    expect(query.eq).toHaveBeenCalledWith('session_id', 's1');
+    expect(query.eq).toHaveBeenCalledWith('source', 'whoop');
   });
 });

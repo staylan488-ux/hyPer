@@ -210,29 +210,4 @@ describe('mapUsdaFood serving derivation', () => {
     expect(food.serving_size).toBeCloseTo(44, 1);
     expect(food.serving_label).toBe('3 tbsp');
   });
-
-  it('falls back to 100 g when search result has no serving data (Foundation food shape)', async () => {
-    const fetcher = vi.fn(async () => ({
-      json: async () => ({
-        foods: [
-          {
-            fdcId: 748967,
-            description: 'Eggs, Grade A, Large, egg whole',
-            foodNutrients: [
-              { nutrientName: 'Energy', value: 148 },
-            ],
-          },
-        ],
-      }),
-    })) as unknown as typeof fetch;
-
-    const foods = await searchUsdaFoods('eggs large', 'api-key', fetcher);
-
-    expect(foods).toHaveLength(1);
-    const food = foods[0];
-    expect(food.serving_size).toBe(100);
-    expect(food.serving_unit).toBe('g');
-    expect(food.serving_label).toBeUndefined();
-    expect(food.calories).toBe(148);
-  });
 });

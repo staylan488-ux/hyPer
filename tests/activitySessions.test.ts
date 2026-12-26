@@ -40,6 +40,7 @@ function makeActivity(overrides: Partial<ActivitySession>): ActivitySession {
 describe('activitySessions', () => {
   it('uses a trimmed custom title before the activity label', () => {
     expect(resolveActivityTitle(makeActivity({ title: '  Track intervals  ', activity_type: 'interval_run' }))).toBe('Track intervals');
+    expect(resolveActivityTitle(makeActivity({ title: null, activity_type: 'run' }))).toBe('Run');
     expect(resolveActivityTitle(makeActivity({ title: null, activity_type: 'bike_ride' }))).toBe('Bike ride');
   });
 

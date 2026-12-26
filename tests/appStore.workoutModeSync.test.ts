@@ -9,21 +9,18 @@ type Result = { data: unknown; error: unknown };
 const backend = vi.hoisted(() => {
   const reads: Array<() => Promise<Result>> = [];
   const saves: Array<() => Promise<Result>> = [];
-  const sent: unknown[] = [];
   const ok = () => Promise.resolve({ data: null, error: null });
+  const upsert = vi.fn(() => (saves.shift() ?? ok)());
   const from = (table: string) => {
     if (table !== 'program_preferences') throw new Error(`Unexpected table: ${table}`);
     const query: Record<string, unknown> = {};
     for (const method of ['select', 'eq']) query[method] = () => query;
     query.maybeSingle = () => (reads.shift() ?? ok)();
-    query.upsert = (row: unknown) => {
-      sent.push(row);
-      return (saves.shift() ?? ok)();
-    };
+    query.upsert = upsert;
     return query;
   };
   const getSession = vi.fn(async () => ({ data: { session: { user: { id: 'user-1' } } }, error: null }));
-  return { reads, saves, sent, client: { from, auth: { getSession } } };
+  return { reads, saves, upsert, client: { from, auth: { getSession } } };
 });
 
 vi.mock('@/lib/supabase', () => ({ supabase: backend.client }));
@@ -52,7 +49,6 @@ beforeEach(() => {
   signedIn('user-1');
   backend.reads.length = 0;
   backend.saves.length = 0;
-  backend.sent.length = 0;
   resetAppData();
   useAppStore.setState({ workoutMode: 'split' });
 });
@@ -72,9 +68,9 @@ describe('a workout mode switch whose cloud save failed', () => {
     await useAppStore.getState().fetchWorkoutMode();
     await flush();
     expect(mode()).toBe('flexible');
-    expect(backend.sent).toEqual([
-      { user_id: 'user-1', workout_mode: 'flexible' },
-      { user_id: 'user-1', workout_mode: 'flexible' },
+    expect(backend.upsert.mock.calls).toEqual([
+      [{ user_id: 'user-1', workout_mode: 'flexible' }, { onConflict: 'user_id' }],
+      [{ user_id: 'user-1', workout_mode: 'flexible' }, { onConflict: 'user_id' }],
     ]);
 
     // Sent: a later change made on another device is followed again.
@@ -82,7 +78,7 @@ describe('a workout mode switch whose cloud save failed', () => {
     await useAppStore.getState().fetchWorkoutMode();
     await flush();
     expect(mode()).toBe('split');
-    expect(backend.sent).toHaveLength(2);
+    expect(backend.upsert).toHaveBeenCalledTimes(2);
   });
 
   it('stays pending while the cloud keeps refusing it', async () => {
@@ -98,7 +94,7 @@ describe('a workout mode switch whose cloud save failed', () => {
     await useAppStore.getState().fetchWorkoutMode();
     await flush();
     expect(mode()).toBe('flexible');
-    expect(backend.sent).toHaveLength(3);
+    expect(backend.upsert).toHaveBeenCalledTimes(3);
   });
 
   it('wins over a read that started before it', async () => {
@@ -125,7 +121,7 @@ describe('a workout mode switch whose cloud save failed', () => {
     await flush();
 
     expect(mode()).toBe('split');
-    expect(backend.sent).toHaveLength(1);
+    expect(backend.upsert).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -134,16 +130,17 @@ describe('workout mode saves', () => {
     const releaseFirst = holdSave();
     const first = useAppStore.getState().setWorkoutMode('flexible');
     await flush();
+    expect(mode()).toBe('flexible');
     const second = useAppStore.getState().setWorkoutMode('split');
     await flush();
-    expect(backend.sent).toHaveLength(1);
+    expect(backend.upsert).toHaveBeenCalledTimes(1);
 
     releaseFirst();
-    await Promise.all([first, second]);
+    await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }]);
 
-    expect(backend.sent).toEqual([
-      { user_id: 'user-1', workout_mode: 'flexible' },
-      { user_id: 'user-1', workout_mode: 'split' },
+    expect(backend.upsert.mock.calls).toEqual([
+      [{ user_id: 'user-1', workout_mode: 'flexible' }, { onConflict: 'user_id' }],
+      [{ user_id: 'user-1', workout_mode: 'split' }, { onConflict: 'user_id' }],
     ]);
     expect(mode()).toBe('split');
 
@@ -151,6 +148,6 @@ describe('workout mode saves', () => {
     cloudMode('split');
     await useAppStore.getState().fetchWorkoutMode();
     await flush();
-    expect(backend.sent).toHaveLength(2);
+    expect(backend.upsert).toHaveBeenCalledTimes(2);
   });
 });
