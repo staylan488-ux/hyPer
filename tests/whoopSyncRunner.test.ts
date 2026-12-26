@@ -6,7 +6,7 @@ import { runWhoopSyncForCurrentUser } from '@/lib/whoopSyncRunner';
 
 const client = createMockClient();
 const confirmations: string[] = [];
-let incomplete = false;
+let failure: 'short' | 'lost' | null = null;
 let laps = 1;
 const lap = (index: number) => ({
   id: `lap-${index}`, sport_name: 'running', timezone_offset: '-04:00',
@@ -33,11 +33,11 @@ vi.mock('@/lib/supabase', () => ({ supabase: {
         if (table === 'activity_sessions') return {
           single: async () => {
             const { data, error } = await selected.single();
-            return { data: data && { id: data.id }, error };
+            return { data: failure === 'lost' ? null : data && { id: data.id }, error };
           },
         };
         return selected.then(({ data, error }) => ({
-          data: incomplete ? [] : data?.map(({ id }) => ({ id })), error,
+          data: (failure === 'short' ? data?.slice(1) : data)?.map(({ id }) => ({ id })), error,
         }));
       },
     });
@@ -55,7 +55,7 @@ beforeEach(() => {
   previewTables.activity_segments = [];
   previewTables.activity_sessions = [];
   confirmations.length = 0;
-  incomplete = false;
+  failure = null;
   laps = 1;
 });
 
@@ -83,14 +83,28 @@ describe('WHOOP save confirmations', () => {
     expect(readWhoopReconciliation('runner').pendingFromIso).toBeNull();
   });
 
-  it('stops and keeps the import pending if a save is unconfirmed', async () => {
+  it.each([1, 2])('keeps the import pending if one of %i lap confirmations is missing', async (count) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    incomplete = true;
+    laps = count;
+    failure = 'short';
     expect(await runWhoopSyncForCurrentUser()).toBeNull();
     expect(previewTables.activity_sessions).toEqual([]);
     expect(readWhoopReconciliation('runner').pendingFromIso).toBeTruthy();
-    incomplete = false;
+    failure = null;
     expect(await runWhoopSyncForCurrentUser()).toMatchObject({ created: 1 });
+    expect(readWhoopReconciliation('runner').pendingFromIso).toBeNull();
+  });
+
+  it('repairs an activity whose confirmation was lost without making a second run', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failure = 'lost';
+    expect(await runWhoopSyncForCurrentUser()).toBeNull();
+    expect(readWhoopReconciliation('runner').pendingFromIso).toBeTruthy();
+    expect(previewTables.activity_sessions).toHaveLength(1);
+    failure = null;
+    expect(await runWhoopSyncForCurrentUser()).not.toBeNull();
+    expect(previewTables.activity_sessions).toHaveLength(1);
+    expect(previewTables.activity_segments[0].session_id).toBe(previewTables.activity_sessions[0].id);
     expect(readWhoopReconciliation('runner').pendingFromIso).toBeNull();
   });
 });
