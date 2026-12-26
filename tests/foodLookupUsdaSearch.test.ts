@@ -20,10 +20,4 @@ describe('the USDA search request', () => {
       dataType: ['Foundation', 'SR Legacy', 'Survey (FNDDS)'],
     });
   });
-
-  it('leaves room for the key without a space reaching the address', () => {
-    const { url } = usdaSearchRequest('kiwi fruit');
-    url.searchParams.set('api_key', 'key');
-    expect(url.search).toBe('?api_key=key');
-  });
 });

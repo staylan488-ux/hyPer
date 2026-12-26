@@ -102,7 +102,7 @@ describe('hosted food trial transport', () => {
     const fetcher = vi.fn<FetchStub>(async () => new Response('{}'));
     vi.stubGlobal('fetch', fetcher);
     await getFoodTrialStatus('token');
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ action: 'status' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ action: 'status', summaryOnly: true });
   });
 });
 
@@ -121,10 +121,30 @@ describe('serving interpretation transport', () => {
     const fetcher = vi.fn<FetchStub>();
     vi.stubGlobal('fetch', fetcher);
     const juice = { name: 'Orange Juice', serving_size: 1, serving_unit: 'serving', serving_label: '1 cup' };
+    expect(servingNeedsAi(juice, '272 ML')).toBe(false);
+    expect(servingNeedsAi(juice, 'a big glass, mostly ice')).toBe(true);
     const result = await interpretFoodServing(juice, '272 ML', 'token');
     expect(result.status === 'resolved' && result.servings).toBeCloseTo(1.15, 2);
     expect(await interpretFoodServing(food, 'I ate 6 pieces', 'token')).toMatchObject({ servings: 1.2 });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('keeps decimal commas, leading decimals and mixed fractions on the phone', async () => {
+    const oats = { name: 'Oats', serving_size: 1, serving_unit: 'cup', calories: 140 };
+    const token = vi.fn(async () => 'test-token');
+    const fetcher = vi.fn<FetchStub>();
+    vi.stubGlobal('fetch', fetcher);
+    for (const [text, servings] of [
+      ['1,5 cups', 1.5], ['0,25 cups', 0.25], ['.5 cup', 0.5], ['1½ cups', 1.5],
+      ['2 ¼ cups', 2.25], ['I had 1,5 servings', 1.5], ['125,5 cal', 0.896], ['1,200.5 cal', 8.575],
+    ] as const) {
+      expect(servingNeedsAi(oats, text)).toBe(false);
+      expect(await interpretFoodServing(oats, text, token)).toMatchObject({ status: 'resolved', servings });
+    }
+    expect(token).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    for (const text of ['1,000 cups', '1,2,3 cups', '1.2,3 cal', '1½ cups and a bit', '1½–2 cups', '1,5 handfuls']) {
+      expect(servingNeedsAi(oats, text)).toBe(true);
+    }
   });
   it('keeps a measured glass on-device and requests a token only for an ambiguous amount', async () => {
     const glass = { name: 'Orange juice (no pulp)', serving_size: 1, serving_unit: 'glass (8 fl oz)' };
@@ -144,11 +164,6 @@ describe('serving interpretation transport', () => {
     expect(await interpretFoodServing(glass, 'some juice', token)).toMatchObject({ status: 'clarification' });
     expect(token).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledOnce();
-  });
-  it('knows which amounts need the AI, so only those ask permission first', () => {
-    const juice = { name: 'Orange Juice', serving_size: 1, serving_unit: 'serving', serving_label: '1 cup' };
-    expect(servingNeedsAi(juice, '272 ML')).toBe(false);
-    expect(servingNeedsAi(juice, 'a big glass, mostly ice')).toBe(true);
   });
   it('preserves ambiguity without a multiplier and never retries a network failure', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ provider: 'gemini', model: previewFoodTrialResult.model,

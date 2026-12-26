@@ -25,12 +25,6 @@ describe('getSessionUserId', () => {
     expect(supabaseMock.auth.getUser).not.toHaveBeenCalled();
   });
 
-  it('returns null when signed out', async () => {
-    supabaseMock.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
-
-    await expect(getSessionUserId()).resolves.toBeNull();
-  });
-
   const expired = JSON.stringify({ user: { id: 'user-1' }, access_token: 'a', refresh_token: 'r', expires_at: 1 });
 
   it('still names the person when an expired sign-in could not be refreshed for lack of a connection', async () => {
@@ -51,11 +45,12 @@ describe('getSessionUserId', () => {
     await expect(getSessionUserId()).resolves.toBeNull();
   });
 
-  it('never falls back to the auth store user', async () => {
+  it('returns null when signed out, even with a stale user in the app', async () => {
+    supabaseMock.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    await expect(getSessionUserId()).resolves.toBeNull();
+
     const { useAuthStore } = await import('@/stores/authStore');
     useAuthStore.setState({ user: { id: 'stale-user' } as never });
-    supabaseMock.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
-
     await expect(getSessionUserId()).resolves.toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -14,8 +14,6 @@ import { signalReturns } from './helpers/signalReturns';
 // The live workout's lookup, for a movement the recent read has nothing on:
 // one wider read tells "trained long ago" from "never trained", and only the
 // second is a first time (docs/set-targets.md, "The first time").
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const frontSquat = { id: 'front', name: 'Front Squat', equipment: 'Barbell' };
 const backSquat = { id: 'squat', name: 'Barbell Back Squat', equipment: 'Barbell' };
@@ -56,8 +54,7 @@ type Lookup = {
   previousHistoryFor: (workoutId: string) => MovementHistoryMap;
 };
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 let live: SessionModel;
 let lookup: Lookup;
 let visible: () => void;
@@ -103,14 +100,9 @@ describe('the lookup for a movement with no recent history', () => {
       './lineup': { programDay: () => null, resetLineup, startingItems },
       './sessionModel': { sessionModelCache: () => () => live },
     });
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('keeps upcoming numbers on a failed read, retries on foreground and forgets deleted history', async () => {
     let training!: Upcoming;

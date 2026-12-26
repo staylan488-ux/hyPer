@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -15,8 +15,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 // A tap on a widget, the workout card or the run card can launch the app
 // from cold. The saved session is still being read then, so the router can
 // only show the way in (index); the link waits there until the app opens.
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Screen = 'boot' | 'offline' | 'sign-in' | 'new-password' | 'app';
 
@@ -94,13 +92,6 @@ describe('links that launch the app', () => {
     }));
   });
 
-  it('exchanges a password reset link like a confirmation, and the session says which', async () => {
-    expect(redirectSystemPath({ path: 'app.hyper.mobile://auth/callback?code=reset-code', initial: true })).toBe('/');
-    expect(exchangeCodeForSession).toHaveBeenCalledWith('reset-code');
-    await vi.waitFor(() => expect(exchangeCodeForSession).toHaveReturned());
-    expect(authLink.useAuthLinkError.getState().message).toBeNull();
-  });
-
   it('says on sign-in when a link has expired or was used', async () => {
     exchangeCodeForSession.mockResolvedValue({ data: { session: null }, error: { message: 'invalid flow state, no valid flow state found' } });
     redirectSystemPath({ path: 'app.hyper.mobile://auth/callback?code=old-code', initial: false });
@@ -165,9 +156,16 @@ describe('links that launch the app', () => {
     expect(redirectSystemPath({ path: 'app.hyper.mobile://log-food', initial: false })).toBe('app.hyper.mobile://log-food');
   });
 
-  it('still exchanges the email confirmation and keeps no launch link for it', () => {
+  it('exchanges an email link once, clears the last error and leaves routing to the session', async () => {
+    // A reset and a confirmation have the same callback. The session picks the screen.
+    authLink.useAuthLinkError.getState().set(authLink.AUTH_LINK_FAILED);
+    const exchanged = Promise.resolve({ data: {}, error: null });
+    exchangeCodeForSession.mockReturnValueOnce(exchanged);
     expect(redirectSystemPath({ path: 'app.hyper.mobile://auth/callback?code=pkce-code', initial: true })).toBe('/');
-    expect(exchangeCodeForSession).toHaveBeenCalledWith('pkce-code');
+    await exchanged;
+    expect(exchangeCodeForSession).toHaveBeenCalledExactlyOnceWith('pkce-code');
+    expect(getSession).not.toHaveBeenCalled();
+    expect(authLink.useAuthLinkError.getState().message).toBeNull();
     expect(launchLink.pendingLaunchLink()).toBeNull();
   });
 });

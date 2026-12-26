@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -9,8 +9,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 
 // You's Fuel reminder card through its real rules, with the Form rows,
 // Capsule and Label stubbed to record what the card hands them.
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 
@@ -40,7 +38,7 @@ const openSettings = vi.fn(async () => {});
 // The app coming back to the front.
 let backToFront: (() => void) | null = null;
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 let FuelReminderSetting: () => ReactNode;
 
@@ -86,15 +84,10 @@ beforeEach(() => {
     './Label': { Label: Wrap },
     './Row': { Hairline: () => null },
   }));
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 const GAINING = 'Reminds you when calories or protein are well below today’s targets. Stops once you reach them.';
 const PROTEIN = 'Reminds you when protein is well below today’s target. Stops once you reach it.';

@@ -46,10 +46,12 @@ const mass: Record<string, number> = { mg: 0.001, g: 1, kg: 1000, oz: 28.3495231
 const volume: Record<string, number> = { ml: 1, l: 1000, tsp: 4.92892159375, tbsp: 14.78676478125, 'fl oz': 29.5735295625, cup: 236.5882365 };
 const dimension = (unit: string): 'mass' | 'volume' | undefined => mass[unit] ? 'mass' : volume[unit] ? 'volume' : undefined;
 const inBase = (quantity: number, unit: string) => quantity * (mass[unit] ?? volume[unit]);
-const numberPattern = '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:\\.\\d+)?|[¼½¾⅓⅔⅛⅜⅝⅞])';
+const fractions: Record<string, number> = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': 0.125, '⅜': 0.375, '⅝': 0.625, '⅞': 0.875 };
+const fractionPattern = `[${Object.keys(fractions).join('')}]`;
+const numberPattern = `(?:\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?|${fractionPattern})`;
 function amount(value: string): number {
-  const fractions: Record<string, number> = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': 0.125, '⅜': 0.375, '⅝': 0.625, '⅞': 0.875 };
-  if (fractions[value]) return fractions[value];
+  const fraction = fractions[value.slice(-1)];
+  if (fraction) return Number(value.slice(0, -1)) + fraction;
   return value.trim().split(/\s+/).reduce((sum, part) => {
     const [numerator, denominator] = part.split('/').map(Number);
     return sum + (denominator === undefined ? numerator : denominator > 0 ? numerator / denominator : NaN);
@@ -152,9 +154,12 @@ const NUMBER_WORDS: Record<string, number> = {
   a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
   half: 0.5, 'half a': 0.5, 'half an': 0.5, 'a half': 0.5, quarter: 0.25, 'a quarter': 0.25, 'a quarter of a': 0.25,
 };
+// Extra ways to type one amount, never used to interpret a product label.
+// Three digits after a comma could mean thousands, so leave those alone.
+const typedNumber = `(?:${numberPattern}|\\d+,\\d{1,2}|\\.\\d+|\\d+\\s*${fractionPattern})`;
 const AMOUNT_TEXT = new RegExp(
   '^(?:(?:i\\s+)?(?:ate|had|drank|drink|eat|used|poured|consumed|took)\\s+)?(?:(?:about|around|roughly|approximately|exactly|just)\\s+)?'
-  + `(${numberPattern}|${Object.keys(NUMBER_WORDS).sort((a, b) => b.length - a.length).join('|')})`
+  + `(${typedNumber}|${Object.keys(NUMBER_WORDS).sort((a, b) => b.length - a.length).join('|')})`
   + '\\s*(?:of\\s+an?\\s+)?([a-z][a-z.]*(?:\\s+[a-z.]+)?)(?:\\s+of\\s+[a-z]+(?:\\s+[a-z]+){0,3})?$',
 );
 
@@ -167,7 +172,7 @@ export function resolveServingLocally(food: ServingFood, text: string): ServingI
   const cleaned = text.toLowerCase().replace(/[“”"]/g, '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '');
   const match = /\b(and|plus|with|or|per|each)\b/.test(cleaned) ? null : cleaned.match(AMOUNT_TEXT);
   if (!match) return null;
-  const quantity = NUMBER_WORDS[match[1]] ?? amount(match[1]);
+  const quantity = NUMBER_WORDS[match[1]] ?? amount(match[1].replace(',', '.'));
   return resolveEnteredAmount(food, quantity, match[2]);
 }
 

@@ -25,7 +25,7 @@ export interface WhoopFetchBatchResult {
 export interface WhoopSyncPorts {
   fetchBatch: (params: WhoopFetchBatchParams) => Promise<WhoopFetchBatchResult>;
   data: {
-    upsertSegments: (inputs: ActivitySegmentInput[]) => Promise<ActivitySegment[]>;
+    upsertSegments: (inputs: ActivitySegmentInput[]) => Promise<Pick<ActivitySegment, 'id'>[]>;
     // window reads must INCLUDE dismissed/user-edited sessions so tombstones
     // hold, and ALL sources so whoop metrics can enrich GPS/manual hosts and
     // any legacy imported activity
@@ -36,8 +36,8 @@ export interface WhoopSyncPorts {
     fetchSessionsByIds: (ids: string[]) => Promise<ActivitySession[]>;
     // every whoop segment linked to these sessions, wherever it starts
     fetchWhoopSegmentsBySessionIds: (sessionIds: string[]) => Promise<ActivitySegment[]>;
-    createSession: (input: ActivitySessionInput) => Promise<ActivitySession | null>;
-    updateSession: (sessionId: string, patch: Partial<ActivitySessionInput>) => Promise<ActivitySession | null>;
+    createSession: (input: ActivitySessionInput) => Promise<Pick<ActivitySession, 'id'> | null>;
+    updateSession: (sessionId: string, patch: Partial<ActivitySessionInput>) => Promise<Pick<ActivitySession, 'id'> | null>;
     deleteSession: (sessionId: string) => Promise<void>;
     // false = the link write failed; reconciliation must remain pending.
     linkSegmentsToSession: (segmentIds: string[], sessionId: string) => Promise<boolean | void>;

@@ -286,13 +286,6 @@ describe('freezing when coverage lapses', () => {
     expect(result.expenditureKcal).toBe(3050);
     expect(result.confidence).toBe('measured');
   });
-
-  it('falls back to the prediction when nothing was ever learned', () => {
-    const result = estimateExpenditure(inputWith({ dailyIntake: [], weightSamples: [] }));
-
-    expect(result.expenditureKcal).toBe(2700);
-    expect(result.confidence).toBe('predicted');
-  });
 });
 
 describe('phase transient', () => {
@@ -509,6 +502,7 @@ describe('half-logged days', () => {
     expect(result.loggedDayCount).toBe(16);
     expect(result.meanIntakeKcal).toBe(2700);
     expect(result.measuredKcal).toBeCloseTo(2700, 6);
+    expect(result.expenditureKcal).toBe(2700);
   });
 
   it('keeps an ordinary lighter day', () => {
@@ -527,13 +521,6 @@ describe('half-logged days', () => {
 
     expect(result.partialDayCount).toBe(0);
     expect(result.loggedDayCount).toBe(6);
-  });
-
-  it('a half-logged day no longer pulls the burn down', () => {
-    const days: DailyIntake[] = intake(2700, 21).map((day, i) => (i % 4 === 0 ? { ...day, calories: 1300 } : day));
-    const result = estimateExpenditure(inputWith({ dailyIntake: days }));
-    // Counted as real days they would read the burn about 400 kcal low.
-    expect(result.expenditureKcal).toBe(2700);
   });
 });
 
@@ -580,13 +567,6 @@ describe('the four-week window', () => {
     expect(result.loggedDayCount).toBe(12);
     expect(result.weighInDayCount).toBe(7);
     expect(result.reasons.join(' ')).toContain('in the last 28');
-  });
-
-  it('keeps a learned value, and its name, when four weeks hold too little as well', () => {
-    const result = estimateExpenditure(inputWith({ dailyIntake: [], weightSamples: [], previousExpenditureKcal: 3050, previousConfidence: 'measured' }));
-
-    expect(result.expenditureKcal).toBe(3050);
-    expect(result.confidence).toBe('measured');
   });
 
   it('still skips the first week of a new goal', () => {

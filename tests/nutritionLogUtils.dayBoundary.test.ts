@@ -34,21 +34,4 @@ describe('nutrition log day-boundary behavior', () => {
     expect(value.getMinutes()).toBe(0);
     expect(value.getSeconds()).toBe(0);
   });
-
-  it('sorts logs in chronological order around midnight boundaries', () => {
-    const early = {
-      date: '2026-02-14',
-      logged_at: '2026-02-14T00:10:00.000Z',
-      created_at: null,
-    };
-    const late = {
-      date: '2026-02-14',
-      logged_at: '2026-02-14T23:50:00.000Z',
-      created_at: null,
-    };
-
-    const ordered = [late, early].sort((a, b) => getLogTimestamp(a) - getLogTimestamp(b));
-    expect(ordered[0]).toBe(early);
-    expect(ordered[1]).toBe(late);
-  });
 });

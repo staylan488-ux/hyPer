@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import Animated, { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { getLogDate } from '@/lib/nutritionLogUtils';
 import { fuelDaySummary, warnsOverTarget, type FuelMacro } from '@/lib/fuelSummary';
 import type { NutritionGoal } from '@/lib/nutritionCalculator';
@@ -261,13 +262,6 @@ export default function FuelScreen() {
   // Bulking, going past a target is a good day, not a red one.
   const goal = useAppStore((state) => state.nutritionProfile?.goal);
   const { selected, logs, groups, loaded, status } = useFuelDay();
-  // Near a month's edge the next step can cross it: that month is read once this day has settled.
-  const beside = loaded ? fuelMonthBeside(selected) : null;
-  useFocusEffect(useCallback(() => {
-    if (!beside) return;
-    const timer = setTimeout(() => prepareFuelMonth(beside), 800);
-    return () => clearTimeout(timer);
-  }, [beside]));
   const savedMeals = useKnownSavedMeals(userId);
   const savedMealsByName = useMemo(() => indexSavedMeals(savedMeals), [savedMeals]);
   // The latest delete's Undo, for a few seconds; leaving Fuel lets it go.
@@ -296,12 +290,33 @@ export default function FuelScreen() {
   const live = selected === todayKey;
   const totals = sumMacros(logs);
   const summary = fuelDaySummary({ totals, target, live, selectedDate, goal });
-  // Each day's kcal in the loaded month, for the week strip's marks.
+  // The diary still owns just one month. Only the strip needs the days on
+  // the other side of a month boundary, sharing Fuel's usual read ahead.
+  const strip = !adaptive || expanded;
+  const beside = loaded ? fuelMonthBeside(selected, strip) : null;
+  const returns = useSignalReturns();
+  const [edge, setEdge] = useState<{ userId: string; month: string; logs: FoodLog[] } | null>(null);
+  useFocusEffect(useCallback(() => {
+    if (!beside || strip) return;
+    const timer = setTimeout(() => void prepareFuelMonth(beside), 800);
+    return () => clearTimeout(timer);
+  }, [beside, strip]));
+  useEffect(() => {
+    if (!strip || !beside || !userId) return;
+    let current = true;
+    void prepareFuelMonth(beside, true).then((logs) => {
+      if (current && logs) setEdge({ userId, month: beside, logs });
+    });
+    return () => { current = false; };
+  }, [beside, strip, userId, monthLogs, returns]);
+  const edgeLogs = edge && edge.userId === userId && edge.month === beside ? edge.logs : null;
   const dayKcal = useMemo(() => {
     const byDay = new Map<string, number>();
-    for (const log of monthLogs) byDay.set(log.date, (byDay.get(log.date) ?? 0) + (logMacro(log, 'calories') ?? 0));
+    for (const log of edgeLogs ? monthLogs.concat(edgeLogs) : monthLogs) {
+      byDay.set(log.date, (byDay.get(log.date) ?? 0) + (logMacro(log, 'calories') ?? 0));
+    }
     return byDay;
-  }, [monthLogs]);
+  }, [monthLogs, edgeLogs]);
   const lateNight = useLateNight(live, logs);
   // The capped figure and the words beside it outgrow one line from the larger
   // standard sizes on; then the words go under the figure.
@@ -483,7 +498,7 @@ export default function FuelScreen() {
 
           </>
         )}
-        {!adaptive || expanded ? (
+        {strip ? (
         <Animated.View entering={adaptive ? rowEnter : undefined} exiting={adaptive ? blockExit : undefined}>
         <WeekStrip selected={selectedDate} dayKcal={dayKcal} target={kcalTarget} goal={goal} todayKey={todayKey} />
 
@@ -552,12 +567,16 @@ export default function FuelScreen() {
                 <MacroColumn macro="fat" value={totals.fat} target={target?.fat || null} loaded={loaded} goal={goal} place="last" />
               </View>
             )}
-            {/* Today in the evening, well short: one row that opens the usual foods that close the gap. */}
-            {userId ? <GapRow userId={userId} day={todayKey} active={live && loaded} totals={totals} target={target} goal={goal} dayLogs={logs} /> : null}
           </Label>
         )}
 
         </Animated.View>
+        ) : null}
+        {/* The reminder must be able to open the picks even with totals folded. */}
+        {userId ? (
+          <Label>
+            <GapRow userId={userId} day={todayKey} active={live && loaded} totals={totals} target={target} goal={goal} dayLogs={logs} />
+          </Label>
         ) : null}
         <Animated.View layout={adaptive ? rowLayout : undefined}>
         {adaptive && loaded ? (

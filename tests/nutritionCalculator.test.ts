@@ -67,6 +67,12 @@ const ALL_FIXTURES: Array<[string, MacroTargetInput]> = [
   ['female maintain', FEMALE_MAINTAIN],
   ['lean bulk with body fat', LEAN_BULK_WITH_BODY_FAT],
   ['heavy male cut', HEAVY_MALE_CUT],
+  ['low expenditure cut', {
+    sex: 'female', age: 60, heightCm: 145, weightKg: 45, activity: 'sedentary', goal: 'cut', ratePctPerWeek: -1,
+  }],
+  ['hard cut with known body fat', {
+    sex: 'male', age: 50, heightCm: 160, weightKg: 90, bodyFatPct: 30, activity: 'sedentary', goal: 'cut', ratePctPerWeek: -1,
+  }],
 ];
 
 describe('golden values', () => {
@@ -192,30 +198,26 @@ describe('golden values', () => {
     expect(r.carbs).toBe(240);
     expect(r.fat).toBe(55);
     expect(r.calories).toBe(2195);
+
+    const faster = calculateMacroTargets({ ...HEAVY_MALE_CUT, ratePctPerWeek: -1 });
+    expect(faster.notes.map((n) => n.code)).toContain('deficit_capped_percent');
+    expect(faster.calories).toBe(r.calories);
+    expect(faster.calories).toBeGreaterThanOrEqual(faster.tdee * 0.75 - 15);
   });
 });
 
 describe('macro / calorie consistency', () => {
-  it.each(ALL_FIXTURES)('%s: 4P + 4C + 9F equals calories exactly', (_label, input) => {
+  it.each(ALL_FIXTURES)('%s: rounded macros add up to the calories and displayed shares add up to 100%', (_label, input) => {
     const r = calculateMacroTargets(input);
     expect(r.protein * 4 + r.carbs * 4 + r.fat * 9).toBe(r.calories);
-  });
+    for (const grams of [r.protein, r.carbs, r.fat]) {
+      expect(grams).toBeGreaterThanOrEqual(0);
+      expect(grams % 5).toBe(0);
+    }
 
-  it.each(ALL_FIXTURES)('%s: macros are whole multiples of 5 g', (_label, input) => {
-    const r = calculateMacroTargets(input);
-    expect(r.protein % 5).toBe(0);
-    expect(r.carbs % 5).toBe(0);
-    expect(r.fat % 5).toBe(0);
-  });
-
-  it.each(ALL_FIXTURES)('%s: displayed macro percentages sum to exactly 100', (_label, input) => {
-    const pct = macroCaloriePercentages(calculateMacroTargets(input));
-    expect(pct.protein + pct.carbs + pct.fat).toBe(100);
-  });
-
-  it.each(ALL_FIXTURES)('%s: each displayed percentage is within a point of its true share', (_label, input) => {
-    const r = calculateMacroTargets(input);
+    expect(r.fat * 9).toBeGreaterThanOrEqual(r.calories * 0.2 - 20);
     const pct = macroCaloriePercentages(r);
+    expect(pct.protein + pct.carbs + pct.fat).toBe(100);
     const exact = (kcal: number) => (kcal / r.calories) * 100;
     expect(Math.abs(pct.protein - exact(r.protein * 4))).toBeLessThan(1);
     expect(Math.abs(pct.carbs - exact(r.carbs * 4))).toBeLessThan(1);
@@ -232,12 +234,6 @@ describe('macro / calorie consistency', () => {
 });
 
 describe('safety guards', () => {
-  it('caps the deficit at 25% of expenditure when body fat is unknown', () => {
-    const r = calculateMacroTargets({ ...HEAVY_MALE_CUT, ratePctPerWeek: -1 });
-    expect(r.notes.map((n) => n.code)).toContain('deficit_capped_percent');
-    expect(r.calories).toBeGreaterThanOrEqual(r.tdee * 0.75 - 15);
-  });
-
   it('caps the deficit by fat mass when body fat is known', () => {
     // 8% body fat on 70 kg is 5.6 kg of fat mass -> a 174 kcal/day ceiling.
     const r = calculateMacroTargets({
@@ -267,7 +263,8 @@ describe('safety guards', () => {
       ratePctPerWeek: -1,
     });
     expect(r.notes.map((n) => n.code)).toContain('calorie_floor');
-    expect(r.calories).toBeGreaterThanOrEqual(r.bmr - 15);
+    expect(r.calories).toBeGreaterThanOrEqual(Math.max(1200, r.bmr - 15));
+    expect(r.carbs).toBe(135);
   });
 
   it('caps the surplus at 20% of expenditure', () => {
@@ -288,9 +285,9 @@ describe('safety guards', () => {
     expect(r.calories - r.tdee).toBeLessThanOrEqual(r.tdee * 0.2 + 15);
   });
 
-  it('caps protein at 40% of calories', () => {
-    // Very tall, at the BMI-27.5 protein basis, on a cut floored at RMR:
-    // 2.2 x 110 = 242 g would be 44% of the 2205 kcal target.
+  it('caps protein at 40% while honoring the minimum fat target', () => {
+    // At about 2,315 kcal before rounding, 242 g protein exceeds the cap.
+    // The 0.6 g/kg minimum sets fat at 66 g before rounding.
     const r = calculateMacroTargets({
       sex: 'male',
       age: 30,
@@ -302,33 +299,9 @@ describe('safety guards', () => {
     });
     expect(r.notes.map((n) => n.code)).toContain('protein_capped_percent');
     expect(r.protein * 4).toBeLessThanOrEqual(r.calories * 0.4 + 20);
-  });
-
-  it('holds fat at or above 20% of calories on a hard cut', () => {
-    const r = calculateMacroTargets({
-      sex: 'male',
-      age: 50,
-      heightCm: 160,
-      weightKg: 90,
-      bodyFatPct: 30,
-      activity: 'sedentary',
-      goal: 'cut',
-      ratePctPerWeek: -1,
-    });
+    expect(r.notes.map((n) => n.code)).toContain('fat_floor');
+    expect(r.fat).toBe(65);
     expect(r.fat * 9).toBeGreaterThanOrEqual(r.calories * 0.2 - 20);
-  });
-
-  it('never returns negative carbs', () => {
-    const r = calculateMacroTargets({
-      sex: 'female',
-      age: 60,
-      heightCm: 145,
-      weightKg: 45,
-      activity: 'sedentary',
-      goal: 'cut',
-      ratePctPerWeek: -1,
-    });
-    expect(r.carbs).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -376,18 +349,16 @@ describe('rate resolution', () => {
 });
 
 describe('directional sanity', () => {
-  it('orders calories cut < maintain < lean bulk < bulk', () => {
-    const at = (goal: MacroTargetInput['goal']) =>
-      calculateMacroTargets({ ...LEAN_MALE_CUT, goal }).calories;
-
-    expect(at('cut')).toBeLessThan(at('maintain'));
-    expect(at('maintain')).toBeLessThan(at('lean_bulk'));
-    expect(at('lean_bulk')).toBeLessThan(at('bulk'));
-  });
-
-  it('maintain lands within rounding distance of expenditure', () => {
-    const r = calculateMacroTargets({ ...LEAN_MALE_CUT, goal: 'maintain' });
-    expect(Math.abs(r.calories - r.tdee)).toBeLessThanOrEqual(15);
+  it('orders calories by goal and asks for more protein on a cut than at maintenance', () => {
+    const at = (goal: MacroTargetInput['goal']) => calculateMacroTargets({ ...LEAN_MALE_CUT, goal });
+    const cut = at('cut');
+    const maintain = at('maintain');
+    const leanBulk = at('lean_bulk');
+    expect(cut.calories).toBeLessThan(maintain.calories);
+    expect(maintain.calories).toBeLessThan(leanBulk.calories);
+    expect(leanBulk.calories).toBeLessThan(at('bulk').calories);
+    expect(Math.abs(maintain.calories - maintain.tdee)).toBeLessThanOrEqual(15);
+    expect(cut.protein).toBeGreaterThan(maintain.protein);
   });
 
   it('TDEE rises monotonically with activity level', () => {
@@ -396,12 +367,6 @@ describe('directional sanity', () => {
     for (let i = 1; i < tdees.length; i += 1) {
       expect(tdees[i]).toBeGreaterThan(tdees[i - 1]);
     }
-  });
-
-  it('a cut asks for more protein than maintenance at the same bodyweight', () => {
-    const cut = calculateMacroTargets({ ...LEAN_MALE_CUT, goal: 'cut' });
-    const maintain = calculateMacroTargets({ ...LEAN_MALE_CUT, goal: 'maintain' });
-    expect(cut.protein).toBeGreaterThan(maintain.protein);
   });
 
   it('males have a higher BMR than females at identical measurements', () => {

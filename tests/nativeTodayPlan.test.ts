@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as zustand from 'zustand';
 
@@ -8,8 +8,6 @@ import type { PlanSchedule, ScheduleWorkout } from '@/lib/planSchedule';
 import * as todayModel from '@/lib/todayModel';
 import type { Split, SplitDay } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // useTodayPlan (native/src/lib/today.ts): on a day already trained, the next
 // session is planned from the completions, so it waits for them.
@@ -30,8 +28,7 @@ let saved: PlanSchedule | null = schedule;
 
 type Plan = { next: string | null; upNext: SplitDay | null | undefined; aheadKnown: boolean; hero: todayModel.HeroState };
 let plan: Plan | null = null;
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 
 async function render() {
   const { useTodayPlan } = loadNativeModule<{ useTodayPlan: () => Plan }>('lib/today.ts', {
@@ -71,15 +68,10 @@ beforeEach(() => {
   trainedToday = { title: 'Lower A' };
   saved = schedule;
   completions.setState({ workouts: [], loading: true, error: false });
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Today’s plan on a day already trained', () => {
   it('keeps the completed session without scheduling an inactive program in Flexible mode', async () => {

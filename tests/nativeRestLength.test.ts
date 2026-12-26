@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -8,8 +8,6 @@ import * as restTimer from '@/lib/restTimer';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The rest sheet (native/src/app/rest.tsx) has one way to change the length:
 // the track of lengths, ending in Custom, which opens the prompt to type one
@@ -77,7 +75,7 @@ let left: number | null = null;
 // A tabular "1" leads by more than a proportional one; the stand-in tells them apart.
 const figureLead = vi.fn((_text: string, _size: number, opts?: { tabular?: boolean }) => (opts?.tabular === false ? -3 : -10));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function open({ realChip = false, focused = true, adaptive = false } = {}) {
@@ -149,14 +147,11 @@ beforeEach(() => {
   rest = null;
   left = null;
   figureLead.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.useRealTimers();
 });
 

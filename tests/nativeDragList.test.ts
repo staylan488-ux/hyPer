@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { nativeGestures } from './helpers/nativeGestures';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The live workout's movement list (native/src/components/DragList.tsx) on a
 // small model of Reanimated 4's two threads, as react-native-reanimated's
@@ -194,7 +192,7 @@ type DragListProps = {
   onDragging?: (dragging: boolean) => void;
 };
 let DragList: (props: DragListProps) => ReactElement;
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 const onMove = vi.fn();
 
@@ -270,14 +268,9 @@ beforeEach(async () => {
     },
     './SwipeRow': { dismissOpenSwipeRow: vi.fn(), holdRowPresses: vi.fn(), releaseRowPresses: vi.fn() },
   }));
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('DragList', () => {
   it('keeps every row\'s height when the rows lay out together', () => {

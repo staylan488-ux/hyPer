@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { normalizeExerciseName } from '@/lib/customExercises';
-import { MAIN_MUSCLES, addMovementSets, type MuscleSets } from '@/lib/muscleVolume';
+import { MAIN_MUSCLES, addMovementSets, plannedMovementSets, programVolume, type MuscleSets } from '@/lib/muscleVolume';
 import { PROGRAM_BLUEPRINTS } from '@/lib/programBlueprints';
 import {
   SESSION_SET_CAPS,
@@ -13,6 +13,7 @@ import {
   weeklySetTarget,
   type ProgramDesignAnswers,
 } from '@/lib/programDesigner';
+import { BEGINNER_STARTING_SETS, thinMuscles } from '@/lib/programFill';
 import { guidedDraft } from '@/lib/programQuestions';
 import type { SplitTemplate } from '@/types';
 
@@ -67,6 +68,15 @@ const line = (plan: SplitTemplate) => plan.days.map((day) => (
   `${day.day_name}: ${day.exercises.map((exercise) => `${exercise.name} ${exercise.sets}x${exercise.reps_min}-${exercise.reps_max}`).join(', ')}`
 ));
 
+// Generate each plan and open the editor independently. All comparisons below
+// read these same results, including the ones that change a single answer.
+const plans = ALL.map((answers) => {
+  const plan = designProgram(answers);
+  return { answers, plan, ...facts(plan), ...guidedDraft(answers, library) };
+});
+const byAnswers = new Map(plans.map((entry) => [key(entry.answers), entry]));
+const forAnswers = (answers: ProgramDesignAnswers) => byAnswers.get(key(answers))!;
+
 describe('the built-in programs', () => {
   it('is one program for each day count the builder offers', () => {
     expect(PROGRAM_BLUEPRINTS.map((blueprint) => [blueprint.days.length, blueprint.name])).toEqual([
@@ -83,10 +93,7 @@ describe('the built-in programs', () => {
     ]);
   });
 
-  it('gives the day count asked for, and the nearest program for any other', () => {
-    for (const daysPerWeek of DAYS) {
-      for (const focus of FOCUSES) expect(designProgram({ ...base, daysPerWeek, focus }).days_per_week, `${daysPerWeek} ${focus}`).toBe(daysPerWeek);
-    }
+  it('uses the nearest program outside the available day counts', () => {
     expect(programBlueprintFor(2).name).toBe('Full Body');
     expect(programBlueprintFor(7).name).toBe('Push/Pull/Legs');
   });
@@ -117,10 +124,20 @@ describe('the built-in programs', () => {
 });
 
 describe('a designed plan, for every set of answers', () => {
-  const plans = ALL.map((answers) => ({ answers, plan: designProgram(answers) }));
+  it('builds the requested day count in the plan and the editor for all 216 combinations', () => {
+    expect(byAnswers.size).toBe(216);
+    for (const { answers, plan, draft } of plans) {
+      expect(plan.days_per_week, key(answers)).toBe(answers.daysPerWeek);
+      expect(draft.days, key(answers)).toHaveLength(answers.daysPerWeek);
+    }
+  });
 
   it('fits every session inside its length', () => {
-    for (const { answers, plan } of plans) {
+    for (const { answers, plan, draft } of plans) {
+      for (const day of draft.days) {
+        const planned = day.exercises.reduce((sum, row) => sum + plannedMovementSets(row), 0);
+        expect(planned, key(answers)).toBeLessThanOrEqual(SESSION_SET_CAPS[answers.sessionLength]);
+      }
       for (const day of plan.days) expect(daySets(day), `${key(answers)} ${day.day_name}`).toBeLessThanOrEqual(SESSION_SET_CAPS[answers.sessionLength]);
     }
   });
@@ -142,8 +159,7 @@ describe('a designed plan, for every set of answers', () => {
   });
 
   it('trains every main muscle on two days or more, with 4 sets a week or more', () => {
-    for (const { answers, plan } of plans) {
-      const { sets, days } = facts(plan);
+    for (const { answers, sets, days } of plans) {
       for (const muscle of MAIN_MUSCLES) {
         expect(sets(muscle), `${key(answers)} ${muscle}`).toBeGreaterThanOrEqual(4);
         expect(days(muscle), `${key(answers)} ${muscle}`).toBeGreaterThanOrEqual(2);
@@ -160,9 +176,8 @@ describe('a designed plan, for every set of answers', () => {
   });
 
   it('keeps a balanced plan balanced', () => {
-    for (const { answers, plan } of plans) {
+    for (const { answers, sets } of plans) {
       if (answers.focus !== 'no_focus') continue;
-      const { sets } = facts(plan);
       // Muscles that share their days stay within half again of each other.
       const upper = MAIN_MUSCLES.filter((muscle) => !LOWER.has(muscle)).map(sets);
       expect(Math.max(...upper), key(answers)).toBeLessThanOrEqual(1.5 * Math.min(...upper));
@@ -174,8 +189,7 @@ describe('a designed plan, for every set of answers', () => {
   });
 
   it('never plans far past a muscle’s aim', () => {
-    for (const { answers, plan } of plans) {
-      const { sets } = facts(plan);
+    for (const { answers, sets } of plans) {
       // Glutes also get half a set from every squat, lunge and deadlift, so they can run past a low aim.
       for (const muscle of MAIN_MUSCLES.filter((name) => name !== 'glutes')) {
         expect(sets(muscle), `${key(answers)} ${muscle}`).toBeLessThanOrEqual(weeklySetTarget(muscle, answers) + 3);
@@ -193,9 +207,46 @@ describe('a designed plan, for every set of answers', () => {
     }
   });
 
+  it('keeps distinct, active movements that fit the equipment in each editor day', () => {
+    for (const { answers, draft } of plans) {
+      for (const day of draft.days) {
+        const label = [key(answers), day.day_name].join(' ');
+        expect(new Set(day.exercises.map((row) => row.exercise_id)).size, label).toBe(day.exercises.length);
+        expect(day.exercises.filter((row) => row.exercise.retired_at), label).toEqual([]);
+        if (answers.equipment === 'dumbbell_only') {
+          expect(day.exercises.filter((row) => !['dumbbells', 'bodyweight'].includes(row.exercise.equipment ?? '')), label).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it('keeps beginner volume near the starting target in the editor and below intermediate', () => {
+    const balanced: number[] = [];
+    let beginner = 0;
+    let intermediate = 0;
+    for (const { answers, draft } of plans) {
+      if (answers.experience === 'advanced') continue;
+      const volume = programVolume(draft);
+      for (const muscle of MAIN_MUSCLES) {
+        const sets = volume.get(muscle) ?? 0;
+        if (answers.experience === 'intermediate') {
+          intermediate += sets;
+          continue;
+        }
+        beginner += sets;
+        if (answers.focus === 'no_focus') balanced.push(sets);
+        // One movement can bring two sets at once or work several muscles.
+        const aim = Math.max(BEGINNER_STARTING_SETS, weeklySetTarget(muscle, answers));
+        expect(sets, [key(answers), muscle].join(' ')).toBeLessThanOrEqual(aim + 2);
+      }
+    }
+    expect(mean(balanced)).toBeLessThanOrEqual(BEGINNER_STARTING_SETS + 0.5);
+    expect(beginner).toBeLessThan(intermediate);
+  });
+
   it('reaches the editor unchanged: nothing left out, nothing added, no muscle named as low', () => {
-    for (const { answers, plan } of plans) {
-      const { draft, notice } = guidedDraft(answers, library);
+    for (const { answers, plan, draft, notice } of plans) {
+      expect(thinMuscles(draft), key(answers)).toEqual([]);
       expect(notice, key(answers)).toBeNull();
       expect(draft.description, key(answers)).toBe(plan.description);
       expect(draft.days.map((day) => day.exercises.map((exercise) => [exercise.exercise?.name, exercise.target_sets])), key(answers))
@@ -209,7 +260,7 @@ describe('what each answer changes', () => {
     expect(WEEKLY_SET_TARGETS).toEqual({ beginner: 6, intermediate: 10, advanced: 14 });
     for (const daysPerWeek of DAYS) {
       for (const equipment of EQUIPMENT) {
-        const totals = LEVELS.map((experience) => facts(designProgram({ ...base, daysPerWeek, equipment, experience, sessionLength: 'long' })).total);
+        const totals = LEVELS.map((experience) => forAnswers({ ...base, daysPerWeek, equipment, experience, sessionLength: 'long' }).total);
         expect(totals[1], `${daysPerWeek} ${equipment}`).toBeGreaterThan(totals[0]);
         expect(totals[2], `${daysPerWeek} ${equipment}`).toBeGreaterThanOrEqual(totals[1]);
       }
@@ -218,7 +269,7 @@ describe('what each answer changes', () => {
 
   it('a beginner starts near 6 sets a muscle, whatever the days and the session length', () => {
     for (const answers of ALL.filter((each) => each.experience === 'beginner' && each.focus === 'no_focus')) {
-      const counts = MAIN_MUSCLES.map(facts(designProgram(answers)).sets);
+      const counts = MAIN_MUSCLES.map(forAnswers(answers).sets);
       expect(mean(counts), key(answers)).toBeLessThanOrEqual(6.5);
       expect(Math.max(...counts), key(answers)).toBeLessThanOrEqual(8);
     }
@@ -226,7 +277,7 @@ describe('what each answer changes', () => {
 
   it('an intermediate with the room lands on about 10', () => {
     for (const daysPerWeek of [4, 5, 6]) {
-      const counts = MAIN_MUSCLES.map(facts(designProgram({ ...base, daysPerWeek, sessionLength: 'long' })).sets);
+      const counts = MAIN_MUSCLES.map(forAnswers({ ...base, daysPerWeek, sessionLength: 'long' }).sets);
       for (const count of counts) {
         expect(count, String(daysPerWeek)).toBeGreaterThanOrEqual(8);
         expect(count, String(daysPerWeek)).toBeLessThanOrEqual(11);
@@ -236,7 +287,7 @@ describe('what each answer changes', () => {
 
   it('a longer session never holds less, and stops growing once every aim is met', () => {
     for (const answers of ALL.filter((each) => each.sessionLength === 'short')) {
-      const [short, moderate, long] = LENGTHS.map((sessionLength) => facts(designProgram({ ...answers, sessionLength })).total);
+      const [short, moderate, long] = LENGTHS.map((sessionLength) => forAnswers({ ...answers, sessionLength }).total);
       expect(moderate, key(answers)).toBeGreaterThanOrEqual(short);
       expect(long, key(answers)).toBeGreaterThanOrEqual(moderate);
     }
@@ -246,9 +297,9 @@ describe('what each answer changes', () => {
 
   it('an emphasis moves sets to that half of the body and keeps the other half above the minimum', () => {
     for (const answers of ALL.filter((each) => each.focus === 'no_focus')) {
-      const balanced = facts(designProgram(answers)).sets;
-      const upper = facts(designProgram({ ...answers, focus: 'upper_focus' })).sets;
-      const lower = facts(designProgram({ ...answers, focus: 'lower_focus' })).sets;
+      const balanced = forAnswers(answers).sets;
+      const upper = forAnswers({ ...answers, focus: 'upper_focus' }).sets;
+      const lower = forAnswers({ ...answers, focus: 'lower_focus' }).sets;
       const top = MAIN_MUSCLES.filter((muscle) => !LOWER.has(muscle));
       const legs = MAIN_MUSCLES.filter((muscle) => LOWER.has(muscle));
       expect(mean(top.map(upper)), key(answers)).toBeGreaterThan(mean(legs.map(upper)));

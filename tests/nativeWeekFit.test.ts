@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -11,8 +11,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 
 // The week Train keeps ready for the Add list: the other workouts' sets and
 // the planned week, both landed before the list may lead with what fits.
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Module = {
   useWeekFitLookup: (session: SessionModel) => void;
@@ -39,8 +37,7 @@ const session = (workoutId = 'live') => ({
   ],
 }) as unknown as SessionModel;
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 let weekFit: Module;
 let live: SessionModel;
 const app = create(() => ({ activeSplit: split as typeof split | null, workoutMode: 'split', currentWorkout: { id: 'live' } }));
@@ -76,14 +73,9 @@ describe('the week kept ready for the Add list', () => {
       },
       './today': { useTodayPlan: () => todayPlan() },
     }, { compile: true });
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('holds the other workouts’ sets and the program’s week once both have landed', async () => {
     expect(weekFit.weekFitFor('live')).toBeNull();
