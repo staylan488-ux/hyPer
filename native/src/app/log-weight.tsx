@@ -17,7 +17,7 @@ import { useAnnounce, useLargeText } from '~/lib/accessibility';
 import { useCurrentDayKey } from '~/lib/accountData';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
-import { logWeighIn, setWeightUnit, useWeightStore, weighInTime } from '~/lib/you';
+import { logWeighIn, setWeightUnit, useLatestWeighIn, useWeightStore, weighInTime } from '~/lib/you';
 import { space, useBlanc } from '~/theme/blanc';
 
 /**
@@ -26,8 +26,7 @@ import { space, useBlanc } from '~/theme/blanc';
  */
 export default function LogWeightSheet() {
   const c = useBlanc();
-  const latest = useWeightStore((state) => state.history[0] ?? null);
-  const failedHistory = useWeightStore((state) => state.failed);
+  const { latest, loading, failed } = useLatestWeighIn();
   const unit = useWeightStore((state) => state.unit);
   // A sheet left open past midnight stops calling yesterday "today".
   const todayKey = useCurrentDayKey();
@@ -112,7 +111,7 @@ export default function LogWeightSheet() {
         {/* At the accessibility text sizes the unit switch sits under the last weigh-in. */}
         <View style={large ? { alignItems: 'flex-start', marginTop: 10, gap: 10 } : { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, gap: 12 }}>
           <BlancText variant="footnote" tone="graphite" style={large ? undefined : { flex: 1 }}>
-            {lastWeighInLabel(latest, failedHistory, todayKey)}
+            {!latest && loading ? 'Loading history…' : lastWeighInLabel(latest, failed, todayKey)}
           </BlancText>
           {/* A host that matched its contents both ways shrank the segmented control to its smallest. */}
           <Host ignoreSafeArea="all" matchContents={{ vertical: true }} style={{ width: 110 }}>

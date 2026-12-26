@@ -45,7 +45,7 @@ import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { figureLayout } from '~/lib/motion';
-import { loadWeights, useTargetsLoaded, useWeightStore } from '~/lib/you';
+import { loadWeights, useLatestWeighIn, useTargetsLoaded } from '~/lib/you';
 import { type as typeScale, useBlanc } from '~/theme/blanc';
 
 /**
@@ -62,21 +62,18 @@ type SetupProps = { onProfileSaved?: (weighInFailed: boolean) => void };
 export default function TargetsCalculateSheet({ onProfileSaved }: SetupProps) {
   const c = useBlanc();
   const profileRead = useTargetsLoaded('profile');
-  const [weightsRead, setWeightsRead] = useState(() => !useWeightStore.getState().loading);
+  const { latest, loading } = useLatestWeighIn();
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState<TargetReview | null>(null);
-  const ready = profileRead.loaded && weightsRead;
+  const ready = profileRead.loaded && !loading;
 
-  useEffect(() => {
-    if (!weightsRead) void loadWeights().finally(() => setWeightsRead(true));
-  }, [weightsRead]);
   // Once open it stays open: a later reload of the weights keeps what is typed.
   useEffect(() => {
     if (ready) setOpen(true);
   }, [ready]);
 
   if (review) return <TargetsEditor review={review} />;
-  if (ready || open) return <Calculator onReview={setReview} onProfileSaved={onProfileSaved} />;
+  if (ready || open) return <Calculator latestKg={latest ? Number(latest.kilograms) : null} onReview={setReview} onProfileSaved={onProfileSaved} />;
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 48 }}>
       <SheetHeader title={onProfileSaved ? 'Set up profile' : 'Calculate targets'} />
@@ -96,15 +93,12 @@ export default function TargetsCalculateSheet({ onProfileSaved }: SetupProps) {
   );
 }
 
-function Calculator({ onReview, onProfileSaved }: SetupProps & { onReview: (review: TargetReview) => void }) {
+function Calculator({ latestKg, onReview, onProfileSaved }: SetupProps & { latestKg: number | null; onReview: (review: TargetReview) => void }) {
   const c = useBlanc();
   const profile = useAppStore((state) => state.nutritionProfile);
   // The latest weigh-in as the form opened. An Apple Health import can reload
   // the weights while it is open; only a typed change records a weigh-in.
-  const [openedKg] = useState(() => {
-    const latest = useWeightStore.getState().history[0];
-    return latest ? Number(latest.kilograms) : null;
-  });
+  const [openedKg] = useState(latestKg);
   const [initial] = useState(() => initialWizardDraft(profile, openedKg));
   const [draft, setDraft] = useState<WizardDraft>(initial);
   // Next on the number pad walks age, weight, height and body fat in order.

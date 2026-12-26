@@ -66,7 +66,7 @@ const { default: TargetsCoachSheet } = loadNativeModule<{ default: () => ReturnT
   '~/lib/leaveGuard': { useLeaveGuard: () => {} },
   '~/lib/targetEdits': { pendingTargets: () => unsaved },
   '~/platform/previewFlag': { isPreviewActive: () => false },
-  '~/lib/you': { useWeightStore: create(() => ({ history: [] })) },
+  '~/lib/you': { useLatestWeighIn: () => ({ latest: { kilograms: 95 }, loading: false }) },
   '~/components/TargetsEditor': {
     TargetsEditor: ({ review }: { review: { draft: { calories: number }; coach: { rationale: string } } }) =>
       createElement('p', null, review.draft.calories, ' ', review.coach.rationale),
@@ -129,6 +129,15 @@ describe('Suggest targets', () => {
     await act(async () => { root.render(createElement(TargetsCoachSheet)); });
     await act(async () => host.querySelector('button')!.click());
     expect(host.textContent).toBe('2160 Sample rationale');
+  });
+
+  it('includes the last known weight even without enough recent measurements for a trend', async () => {
+    getSession.mockResolvedValue({ data: { session: { access_token: 'test', user: { id: 'sample' } } } });
+    suggest.mockResolvedValue({ calories: 2160, protein: 150, carbs: 255, fat: 60, rationale: 'Sample rationale' });
+    await act(async () => { root.render(createElement(TargetsCoachSheet)); });
+    await act(async () => host.querySelector('button')!.click());
+    expect(buildCoachContext.mock.lastCall![1]).toBe(95);
+    expect(buildCoachContext.mock.lastCall![3]).toMatchObject({ trendKgPerWeek: null });
   });
 
   it('starts from the targets on Targets, with a change there that is not saved yet', async () => {
