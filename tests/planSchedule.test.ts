@@ -502,7 +502,7 @@ describe('exact weekdays plan the days picked and rest the others', () => {
     ]);
   });
 
-  it('precomputes lookup maps in createScheduleResolver matching plannedDayForDate across fixed and flex history', () => {
+  it('keeps the saved calendar or follows a late Pull session when planning two weeks ahead', () => {
     const history = [
       { id: 'w1', date: '2026-11-02', split_day_id: 'd0', completed: true, created_at: '2026-11-02T17:00:00.000Z' },
       { id: 'w2', date: '2026-11-05', split_day_id: 'd1', completed: true, created_at: '2026-11-05T17:00:00.000Z' },
@@ -510,14 +510,20 @@ describe('exact weekdays plan the days picked and rest the others', () => {
     const fixed = buildPlanSchedule({ id: 'split-1', days }, { startDate: '2026-11-02', mode: 'fixed', weekdays: [1, 3, 5], flexDayIndex: 0 });
     const flex = buildPlanSchedule({ id: 'split-1', days }, { startDate: '2026-11-02', mode: 'flex', weekdays: [], flexDayIndex: 0 });
 
-    for (const schedule of [fixed, flex]) {
-      for (const adaptive of [true, false]) {
-        const resolve = createScheduleResolver(days, schedule, 0, history, adaptive);
-        for (let offset = -1; offset < 14; offset += 1) {
-          const date = new Date(2026, 10, 2 + offset);
-          expect(resolve(date)?.id ?? null).toBe(plannedDayForDate(date, days, schedule, 0, history, adaptive)?.id ?? null);
-        }
-      }
-    }
+    const calendar = (schedule: PlanSchedule, adaptive: boolean) => {
+      const resolve = createScheduleResolver(days, schedule, 0, history, adaptive);
+      return Array.from({ length: 15 }, (_, i) => resolve(new Date(2026, 10, 1 + i))?.day_name ?? 'rest');
+    };
+
+    const week = ['Push', 'rest', 'Pull', 'rest', 'Legs', 'rest', 'rest'];
+    expect(calendar(fixed, false)).toEqual(['rest', ...week, ...week]);
+    expect(calendar(fixed, true)).toEqual([
+      'rest', 'Push', 'rest', 'Pull', 'Pull', 'rest', 'Legs', 'rest',
+      'rest', 'Push', 'rest', 'Pull', 'rest', 'Legs', 'rest',
+    ]);
+    // A flexible program waits for Legs until it is logged, on either setting.
+    const flexible = ['rest', 'Push', 'Pull', 'Pull', 'Pull', ...Array(10).fill('Legs')];
+    expect(calendar(flex, true)).toEqual(flexible);
+    expect(calendar(flex, false)).toEqual(flexible);
   });
 });
