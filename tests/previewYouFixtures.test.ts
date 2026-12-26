@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { buildYouFixtures, youSavedMeals } from '@/preview/youFixtures';
+import { buildYouFixtures } from '@/preview/youFixtures';
 import { PREVIEW_USER_ID } from '@/preview/previewData';
 
-describe('You preview account states', () => {
+describe('You preview account', () => {
   it('leaves a morning weigh-in newer than the sample, even just after midnight', () => {
     const now = new Date(2026, 11, 15, 0, 29);
-    const rows = buildYouFixtures('populated', now).body_weight_measurements;
+    const rows = buildYouFixtures(now).body_weight_measurements;
     expect(Date.parse(String(rows[0].measured_at))).toBeLessThanOrEqual(now.getTime());
   });
 
-  it('provides months of weight history, calculator inputs and a connected service', () => {
+  it('provides months of weight history and calculator inputs', () => {
     const now = new Date('2026-09-06T12:00:00Z');
-    const tables = buildYouFixtures('populated', now);
+    const tables = buildYouFixtures(now);
     const weighIns = tables.body_weight_measurements;
     // Every day of the last two weeks, and months more for the full history.
     expect(new Set(weighIns.map((row) => row.measured_at)).size).toBe(weighIns.length);
@@ -21,13 +21,5 @@ describe('You preview account states', () => {
     expect((now.getTime() - times.at(-1)!) / 86_400_000).toBeGreaterThan(180);
     expect(tables.body_weight_measurements.every((row) => row.user_id === PREVIEW_USER_ID && Number(row.kilograms) > 0)).toBe(true);
     expect(tables.nutrition_profiles[0]).toMatchObject({ adaptive_enabled: false, unit_system: 'metric' });
-    expect(tables.whoop_connections[0].last_synced_at).toBeTruthy();
-    expect(youSavedMeals.every((meal) => meal.source === 'saved_meal' && meal.user_id === PREVIEW_USER_ID)).toBe(true);
-  });
-
-  it('leaves onboarding destinations empty and disconnected', () => {
-    expect(buildYouFixtures('empty')).toEqual({
-      macro_targets: [], nutrition_profiles: [], body_weight_measurements: [], whoop_connections: [],
-    });
   });
 });

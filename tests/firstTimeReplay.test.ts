@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { closeRelatives, startFromRelatives } from '@/lib/firstTimeTargets';
 import { buildMovementHistory } from '@/lib/previousSetTargets';
 import { liveSetTarget, planFirstTime, setReachesTarget, type LoggedSet, type RepRange, type SetTarget } from '@/lib/setTargets';
-import { previewHistoryWorkouts, previewSplit } from '@/preview/previewData';
+import { getPreviewData } from '@/preview/previewData';
 
 import type { ReplayInput } from './helpers/setTargetReplay';
 
@@ -28,16 +28,17 @@ type Row = {
 };
 
 function previewInput(): ReplayInput {
-  const sets = previewHistoryWorkouts.flatMap((workout) => workout.sets);
+  const { historyWorkouts, split } = getPreviewData();
+  const sets = historyWorkouts.flatMap((workout) => workout.sets);
   const exercises = [...new Map(sets.flatMap((set) => (set.exercise ? [[set.exercise.id, set.exercise] as const] : []))).values()];
-  const program = previewSplit.days.flatMap((day) => day.exercises.map((item) => ({
+  const program = split.days.flatMap((day) => day.exercises.map((item) => ({
     split_day_id: day.id,
     exercise_id: item.exercise_id,
     target_reps_min: item.target_reps_min,
     target_reps_max: item.target_reps_max,
     is_active: true,
   })));
-  return { workouts: previewHistoryWorkouts, sets, exercises, program };
+  return { workouts: historyWorkouts, sets, exercises, program };
 }
 
 function replayFirstTimes(input: ReplayInput): Row[] {

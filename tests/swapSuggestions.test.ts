@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { movementProfile } from '@/lib/movementProfiles';
 import { SWAP_MATCH_LIMIT, SWAP_NOTES, suggestSwaps, swapNoteLine } from '@/lib/swapSuggestions';
-import { previewExercises } from '@/preview/previewData';
+import { getPreviewData } from '@/preview/previewData';
 import type { Exercise, MuscleGroup } from '@/types';
 
 const root = join(__dirname, '..');
@@ -139,8 +139,9 @@ describe('suggestSwaps', () => {
   });
 
   it('has matches to show in the sample account a development build opens on', () => {
-    const squat = previewExercises.find((exercise) => exercise.name === 'Back Squat')!;
-    const { matches, note } = suggestSwaps(squat, previewExercises);
+    const { exercises } = getPreviewData();
+    const squat = exercises.find((exercise) => exercise.name === 'Back Squat')!;
+    const { matches, note } = suggestSwaps(squat, exercises);
     expect(matches.map((match) => match.exercise.name)).toEqual(['Hack Squat', 'Smith Machine Squat', 'Front Squat', 'Leg Press', 'Bulgarian Split Squat']);
     expect(note).toBe(SWAP_NOTES.machines);
   });

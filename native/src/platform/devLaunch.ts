@@ -14,9 +14,6 @@ import { Settings } from 'react-native';
 
 export type DevLaunch = { route?: string; then?: string; action?: string; skipIntro?: boolean };
 
-/** Debug only: while enabled, the workout screen logs every scroll offset to Metro. */
-export const devScrollTrace = { enabled: false };
-
 export function readDevLaunch(): DevLaunch {
   if (!__DEV__) return {};
   try {
