@@ -130,7 +130,7 @@ describe('partial workout deletions keep live row identities accurate', () => {
     await expect(useAppStore.getState().removeSetFromWorkout('workout-1', 'exercise-1', 'exercise-1-set-2'))
       .rejects.toThrow('Could not save');
 
-    expect(useAppStore.getState().currentWorkout?.sets.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    expect(useAppStore.getState().currentWorkout).toEqual(makeWorkout(rows));
     expect(useAppStore.getState().currentWorkout?.sets.find((row) => row.exercise_id === 'exercise-2'))
       .toMatchObject({ completed: true, weight: 100, reps: 8 });
   });
@@ -160,7 +160,13 @@ describe('partial workout deletions keep live row identities accurate', () => {
 
     await useAppStore.getState().removeSetFromWorkout('workout-1', 'exercise-1', 'exercise-1-set-2');
 
-    expect(useAppStore.getState().currentWorkout?.sets.find((row) => row.id === 'exercise-1-set-5')?.set_number).toBe(5);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1);
+    const numbers = (sets: WorkoutSet[]) => sets.filter((row) => row.exercise_id === 'exercise-1')
+      .map((row) => [row.id, row.set_number]);
+    expect(numbers(rows)).toEqual([
+      ['exercise-1-set-1', 1], ['exercise-1-set-3', 2], ['exercise-1-set-4', 3], ['exercise-1-set-5', 5],
+    ]);
+    expect(numbers(useAppStore.getState().currentWorkout!.sets)).toEqual(numbers(rows));
     expect(useAppStore.getState().currentWorkout?.sets.find((row) => row.exercise_id === 'exercise-2'))
       .toMatchObject({ completed: true, weight: 200, reps: 5 });
   });

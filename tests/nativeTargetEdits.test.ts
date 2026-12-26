@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -11,8 +11,6 @@ import { readTargetDraft, targetDraftKey } from '../native/src/lib/targetDraftSt
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { loadTargetEdits, type TargetEditsModule } from './helpers/targetEdits';
 import { memoryStorage } from './memoryStorage';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // How a change to the daily targets reaches the account (native/src/lib/
 // targetEdits.ts, targetResume.ts): kept on the phone until it does, never over

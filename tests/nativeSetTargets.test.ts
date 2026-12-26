@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MovementHistoryMap } from '@/lib/setTargets';
-import type { Exercise, Split, Workout, WorkoutSet } from '@/types';
+import type { Exercise, WorkoutSet } from '@/types';
+import { exercise, sampleSession } from './helpers/sampleSession';
 
 import { summarize } from '../native/src/lib/finished';
 import { buildSessionModel } from '../native/src/lib/sessionModel';
@@ -9,70 +10,11 @@ import { countTargets, firstTimeHint, isLastSet, sessionTargets, setTargetFor, t
 
 // The live workout's set targets: what Train fills in, says and counts.
 
-const exercise = (id: string, name: string, equipment: string | null = null): Exercise => ({
-  id,
-  name,
-  muscle_group: 'chest',
-  muscle_group_secondary: null,
-  equipment,
-  is_compound: true,
-});
-
 const press = exercise('press', 'Incline Dumbbell Press', 'Dumbbell');
 const dip = exercise('dip', 'Dip', 'Bodyweight');
 const fresh = exercise('fresh', 'New Movement');
 
-const split: Split = {
-  id: 'split-1',
-  user_id: 'user-1',
-  name: 'Upper',
-  description: null,
-  days_per_week: 3,
-  is_active: true,
-  days: [
-    {
-      id: 'day-1',
-      split_id: 'split-1',
-      day_name: 'Upper A',
-      day_order: 1,
-      exercises: [press, dip, fresh].map((row, index) => ({
-        id: `plan-${row.id}`,
-        split_day_id: 'day-1',
-        exercise_id: row.id,
-        exercise: row,
-        target_sets: 3,
-        target_reps_min: 8,
-        target_reps_max: 12,
-        exercise_order: index + 1,
-        notes: null,
-      })),
-    },
-  ],
-};
-
-const set = (row: Exercise, setNumber: number, weight: number | null, reps: number | null, completed: boolean): WorkoutSet => ({
-  id: `${row.id}-${setNumber}`,
-  workout_id: 'workout-1',
-  exercise_id: row.id,
-  exercise: row,
-  set_number: setNumber,
-  weight,
-  reps,
-  rpe: null,
-  completed,
-  completed_at: completed ? '2026-11-12T16:00:00.000Z' : null,
-});
-
-const workout = (sets: WorkoutSet[]): Workout => ({
-  id: 'workout-1',
-  user_id: 'user-1',
-  split_day_id: 'day-1',
-  date: '2026-11-12',
-  notes: null,
-  completed: false,
-  created_at: '2026-11-12T15:30:00.000Z',
-  sets,
-});
+const { split, set, workout } = sampleSession([press, dip, fresh], { date: '2026-11-12', reps: [8, 12] });
 
 const history: MovementHistoryMap = {
   press: [{ workoutId: 'w1', date: '2026-11-08', sets: [{ weight: 60, reps: 10 }, { weight: 60, reps: 9 }, { weight: 60, reps: 8 }] }],
@@ -158,7 +100,8 @@ describe('set targets in a live workout', () => {
     const session = model(unlogged(press));
     const targets = sessionTargets(session, broken);
     const movement = session.movements[0];
-    expect(() => movement.sets.map((entry) => setTargetFor(entry, movement.sets, targets))).not.toThrow();
+    expect(targets.has('press')).toBe(false);
+    expect(movement.sets.map((entry) => setTargetFor(entry, movement.sets, targets))).toEqual([null, null, null]);
   });
 });
 

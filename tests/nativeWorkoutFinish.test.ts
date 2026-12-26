@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
 
 import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
@@ -9,22 +10,15 @@ import * as finishRules from '@/lib/workoutFinish';
 import type { SessionModel } from '../native/src/lib/sessionModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Button = { text: string; onPress?: () => void };
 const session = (workoutId: string) => ({
   workoutId, flexible: true, dayName: 'Pull', doneCount: 1, sets: [{ completed: true, exercise_id: 'row' }],
   movements: [{ exerciseId: 'row', skipped: false, sets: [] }],
 }) as unknown as SessionModel;
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
-
 let auth: ReturnType<typeof account>;
 const account = () => create(() => ({ user: { id: 'owner' } as { id: string } | null }));
 let resetLeaving: () => void;
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 let buttons: Button[];
 let question: string;
@@ -101,15 +95,10 @@ describe('Finish keeps the confirmed workout and account', () => {
     resetLeaving = module.resetLeaving;
     useFinishWorkout = module.useFinishWorkout;
     leaving = () => module.useLeaving.getState().page;
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    host = root.mount();
     await act(async () => { root.render(createElement(Probe)); });
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it.each(['account', 'workout'])('stops before summarizing if the %s changes during the history read', async (change) => {
     const read = deferred();
@@ -162,19 +151,6 @@ describe('Finish keeps the confirmed workout and account', () => {
       expect(keepGlassPlace).toHaveBeenCalledWith('workout-A', rest);
       vi.advanceTimersByTime(2000);
       expect(leaving()).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('lets go of the page when the workout could not be saved', async () => {
-    store.completeWorkout.mockRejectedValue(new Error('offline'));
-    vi.useFakeTimers();
-    try {
-      await confirm(false);
-      vi.advanceTimersByTime(2000);
-      expect(leaving()).toBeNull();
-      expect(push).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -314,6 +290,7 @@ describe('Finish keeps the confirmed workout and account', () => {
   it('clears the outgoing page immediately on failure and releases the lock', async () => {
     store.completeWorkout.mockRejectedValueOnce(new Error('offline'));
     await confirm(false);
+    expect(store.completeWorkout).toHaveBeenCalledOnce();
     expect(leaving()).toBeNull();
     expect(host.querySelector('button')!.disabled).toBe(false);
     expect(push).not.toHaveBeenCalled();

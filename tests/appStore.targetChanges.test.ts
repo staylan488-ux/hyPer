@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MacroTarget } from '@/types';
+import { createChain, fromTables } from './helpers/queryChain';
 
 const supabaseMock = vi.hoisted(() => ({
   from: vi.fn(),
@@ -33,24 +34,15 @@ import { localIsoDate } from '@/lib/weightTrend';
 
 type Result = { data: unknown; error: unknown };
 
-/** A query chain whose every step returns itself, ending in the given answers. */
 function chain(end: { single?: () => Result; maybeSingle?: () => Result } = {}) {
-  const c: Record<string, ReturnType<typeof vi.fn>> = {};
-  for (const step of ['select', 'insert', 'update', 'upsert', 'eq', 'neq', 'order', 'limit']) {
-    c[step] = vi.fn(() => c);
-  }
-  c.single = vi.fn(async () => (end.single ? end.single() : { data: null, error: null }));
-  c.maybeSingle = vi.fn(async () => (end.maybeSingle ? end.maybeSingle() : { data: null, error: null }));
-  return c;
+  const query = createChain();
+  if (end.single) query.single.mockImplementation(end.single);
+  if (end.maybeSingle) query.maybeSingle.mockImplementation(end.maybeSingle);
+  return query;
 }
 
 function routeTables(tables: Record<string, ReturnType<typeof chain>>) {
-  supabaseMock.from.mockImplementation((table: string) => {
-    const found = tables[table];
-    // A table the backend doesn't have, as PostgREST would answer it.
-    if (!found) throw new Error(`relation "public.${table}" does not exist`);
-    return found;
-  });
+  supabaseMock.from.mockImplementation(fromTables(tables));
 }
 
 function dayOffset(days: number, hour = 12): Date {
@@ -191,25 +183,19 @@ describe('recording a target change', () => {
     expect(useAppStore.getState().targetChange?.id).toBe('change-9');
   });
 
-  it('goes on exactly as before when the backend has no change table', async () => {
-    const profiles = profilesTable();
-    routeTables({ nutrition_profiles: profiles, macro_targets: macroTargetsTable() });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    await expect(useAppStore.getState().refreshAdaptiveTargets()).resolves.toBe('updated');
-
-    expect(useAppStore.getState().targetChange).toBeNull();
-    expect(useAppStore.getState().nutritionProfile?.expenditure_updated_at).toEqual(expect.any(String));
-    expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
-  });
-
-  it('goes on when the insert is refused', async () => {
+  it('stamps the weekly update without a warning if the change table is missing', async () => {
     const changes = chain({ single: () => ({ data: null, error: { code: 'PGRST205', message: 'not found' } }) });
     routeTables({ nutrition_profiles: profilesTable(), macro_targets: macroTargetsTable(), macro_target_changes: changes });
-
-    await expect(useAppStore.getState().refreshAdaptiveTargets()).resolves.toBe('updated');
-    expect(useAppStore.getState().targetChange).toBeNull();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(useAppStore.getState().refreshAdaptiveTargets()).resolves.toBe('updated');
+      expect(changes.insert).toHaveBeenCalledTimes(1);
+      expect(useAppStore.getState().targetChange).toBeNull();
+      expect(useAppStore.getState().nutritionProfile?.expenditure_updated_at).toEqual(expect.any(String));
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('records nothing when the target came out the same', async () => {
@@ -244,18 +230,18 @@ describe('fetchTargetChange', () => {
     expect(useAppStore.getState().targetChange).toEqual(change);
   });
 
-  it('stays quiet on a backend without the table', async () => {
-    routeTables({});
+  it('stays empty without the change table and keeps an existing change while offline', async () => {
+    const changes = chain();
+    changes.maybeSingle
+      .mockResolvedValueOnce({ data: null, error: { code: 'PGRST205', message: 'not found' } })
+      .mockResolvedValueOnce({ data: null, error: { message: 'offline' } });
+    routeTables({ macro_target_changes: changes });
     await expect(useAppStore.getState().fetchTargetChange()).resolves.toBeUndefined();
     expect(useAppStore.getState().targetChange).toBeNull();
-  });
 
-  it('keeps what is shown when the read fails', async () => {
     useAppStore.setState({ targetChange: change });
-    routeTables({ macro_target_changes: chain({ maybeSingle: () => ({ data: null, error: { message: 'offline' } }) }) });
-
     await useAppStore.getState().fetchTargetChange();
-
+    expect(changes.maybeSingle).toHaveBeenCalledTimes(2);
     expect(useAppStore.getState().targetChange).toBe(change);
   });
 });

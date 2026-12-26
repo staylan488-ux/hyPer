@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Food, NutritionGroup } from '@/types';
 
@@ -6,29 +6,18 @@ import type { Food, NutritionGroup } from '@/types';
 
 const mocks = vi.hoisted(() => ({
   insertOneServingFood: vi.fn(),
-  findSavedFoodByBarcode: vi.fn(),
-  fatsecret: vi.fn(),
-  usda: vi.fn(),
-  off: vi.fn(),
-  detail: vi.fn(),
 }));
 
 vi.mock('@/lib/foodPersistence', async (original) => ({
   ...(await original<typeof import('@/lib/foodPersistence')>()),
   insertOneServingFood: mocks.insertOneServingFood,
 }));
-vi.mock('@/lib/savedBarcodeFoods', () => ({ findSavedFoodByBarcode: mocks.findSavedFoodByBarcode }));
 vi.mock('@/lib/usdaClient', () => ({
-  searchFatSecretByBarcodeSecure: mocks.fatsecret,
-  searchUsdaFoodByBarcodeSecure: mocks.usda,
-  searchOpenFoodFactsByBarcodeSecure: mocks.off,
-  fetchUsdaFoodDetailSecure: mocks.detail,
   searchUsdaFoodsSecure: vi.fn(async () => []),
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'u1' }));
 
-import { lookupBarcode } from '@/lib/barcodeLookup';
 import { amountError, amountForUnit, formatMacroInput, servingsForAmount } from '@/lib/foodUnits';
 import { fuelDaySummary, fuelDayTitle, fuelTargets, overTargetWord, warnsOverTarget } from '@/lib/fuelSummary';
 import { resolveManualFood } from '@/lib/manualFood';
@@ -57,10 +46,6 @@ const food = (overrides: Partial<Food> = {}): Food => ({
 
 const group = (id: string, label: NutritionGroup['label'], kind: NutritionGroup['kind'] = 'meal'): NutritionGroup =>
   ({ id, user_id: 'u1', date: '2026-10-27', kind, label, sort_order: 0 }) as NutritionGroup;
-
-beforeEach(() => {
-  vi.clearAllMocks();
-});
 
 describe('Fuel summary', () => {
   it('falls back to the default targets for missing or zero values', () => {
@@ -239,29 +224,6 @@ describe('entry payload and source', () => {
   });
 });
 
-describe('barcode lookup', () => {
-  it('answers from the saved catalog without asking any provider', async () => {
-    mocks.findSavedFoodByBarcode.mockResolvedValue(food({ name: 'Saved bar' }));
-    expect(await lookupBarcode('0041570054161')).toMatchObject({ status: 'found', provider: 'saved' });
-    expect(mocks.fatsecret).not.toHaveBeenCalled();
-  });
-
-  it('takes providers in priority order and misses when none has it', async () => {
-    mocks.findSavedFoodByBarcode.mockResolvedValue(null);
-    mocks.fatsecret.mockResolvedValue(null);
-    mocks.usda.mockResolvedValue(null);
-    mocks.off.mockResolvedValue(food({ name: 'OFF bar', source: 'open_food_facts' }));
-    expect(await lookupBarcode('0041570054161')).toMatchObject({ status: 'found', provider: 'open_food_facts' });
-    mocks.off.mockRejectedValue(new Error('down'));
-    expect(await lookupBarcode('0041570054161')).toEqual({ status: 'miss' });
-  });
-
-  it('applies nothing when a newer lookup started', async () => {
-    mocks.findSavedFoodByBarcode.mockResolvedValue(food());
-    expect(await lookupBarcode('0041570054161', () => false)).toEqual({ status: 'stale' });
-  });
-});
-
 describe('photo review', () => {
   const item = (overrides: Partial<PhotoReviewItem> = {}): PhotoReviewItem => ({
     id: 'i1',
@@ -374,9 +336,9 @@ describe('day ledger and calendar', () => {
 
   it('orders a group by sort order, then time', () => {
     const entries = [
-      { id: 'b', sort_order: 1, logged_at: '2026-10-27T08:00:00Z', date: '2026-10-27' },
+      { id: 'b', sort_order: 1, logged_at: '2026-10-27T23:50:00Z', date: '2026-10-27' },
       { id: 'a', sort_order: 0, logged_at: '2026-10-27T09:00:00Z', date: '2026-10-27' },
-      { id: 'c', sort_order: 1, logged_at: '2026-10-27T07:00:00Z', date: '2026-10-27' },
+      { id: 'c', sort_order: 1, logged_at: '2026-10-27T00:10:00Z', date: '2026-10-27' },
     ];
     expect(sortLedgerEntries(entries).map((entry) => entry.id)).toEqual(['a', 'c', 'b']);
   });

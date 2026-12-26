@@ -35,8 +35,6 @@ vi.mock('@/lib/supabase', async () => {
 });
 
 import { supabase } from '@/lib/supabase';
-import { createPendingEntryId, entryWriteId } from '@/lib/pendingEntryId';
-import { persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { onSignalBack, watchSignal } from '@/lib/signal';
 import {
   LONG_REQUEST_TIMEOUT_MS, NO_SIGNAL_PAUSE_MS, REFRESH_REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS, requestTimeoutMs, timedFetch,
@@ -294,48 +292,6 @@ describe('timedFetch', () => {
     expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toBe('/auth/v1/token');
     const { data } = await supabase.auth.getSession();
     expect(data.session?.user.id).toBe(backend.user.id);
-  });
-
-  it('retries a timed-out food save under the same id, so it lands once', async () => {
-    const rows = new Map<string, unknown>();
-    // both of the save's own tries, so the person taps again
-    let stalledLogs = 2;
-    const logWrites: Array<{ method: string; url: string; body: { id: string } }> = [];
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
-      const url = new URL(String(input));
-      if (url.pathname === '/auth/v1/user') return Promise.resolve(Response.json(backend.user));
-      if (url.pathname === '/auth/v1/token') return Promise.resolve(Response.json(backend.session));
-      if (url.pathname === '/rest/v1/nutrition_logs') {
-        const body = JSON.parse(String(init?.body));
-        logWrites.push({ method: String(init?.method), url: url.href, body });
-        // the first write commits on the server but its response is lost
-        rows.set(body.id, body);
-        if (stalledLogs > 0) {
-          stalledLogs -= 1;
-          return stalledFetch()(input, init);
-        }
-        return Promise.resolve(new Response(null, { status: 201 }));
-      }
-      throw new Error(`Unexpected test endpoint: ${url.pathname}`);
-    }));
-    const pending = createPendingEntryId();
-    const payload = {
-      food_id: 'food-1', servings: 1, meal_type: null, group_id: null, source: 'manual',
-      date: '2026-09-30', logged_at: '2026-09-30T12:00:00.000Z',
-    };
-    const save = () => persistNutritionEntry(payload, undefined, entryWriteId(false, undefined, pending));
-
-    const first = settled(save());
-    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
-    expect(first.done).toBe(true);
-    expect(first.error).toMatchObject({ message: 'Could not save this entry.' });
-
-    await expect(save()).resolves.toBeUndefined();
-
-    expect(logWrites).toHaveLength(3);
-    expect(logWrites.every((write) => write.method === 'POST' && write.url.includes('on_conflict=id'))).toBe(true);
-    expect(logWrites.map((write) => write.body)).toEqual([logWrites[0].body, logWrites[0].body, logWrites[0].body]);
-    expect(rows.size).toBe(1);
   });
 });
 

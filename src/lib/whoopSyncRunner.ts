@@ -117,12 +117,16 @@ export async function runWhoopSyncForCurrentUser(options?: {
             upsertSegments: async (inputs) => {
               requireCurrentAccount();
               // Omit session_id so re-ingestion preserves existing links.
+              // Only confirm the saves here. The window read below supplies
+              // the full records, including the original WHOOP measurements.
               const { data, error } = await supabase.from('activity_segments')
-                .upsert(buildActivitySegmentRows(userId, inputs), { onConflict: 'user_id,source,external_id' }).select();
+                .upsert(buildActivitySegmentRows(userId, inputs), { onConflict: 'user_id,source,external_id' }).select('id');
               if (error) throw error;
               requireCurrentAccount();
-              if (!data || data.length !== inputs.length) throw new Error('WHOOP segment upsert was incomplete');
-              return data as ActivitySegment[];
+              if (!data || data.length !== inputs.length || data.some((row) => !row.id)) {
+                throw new Error('WHOOP segment upsert was incomplete');
+              }
+              return data;
             },
             fetchWhoopSegmentsInWindow: (fromIso, toIso) =>
               readWindow<ActivitySegment>('activity_segments', fromIso, toIso),
@@ -175,14 +179,14 @@ export async function runWhoopSyncForCurrentUser(options?: {
               const { data, error } = await supabase
                 .from('activity_sessions')
                 .insert(activitySessionInsertRow(userId, input))
-                .select()
+                .select('id')
                 .single();
               requireCurrentAccount();
-              if (error || !data) {
+              if (error || !data?.id) {
                 if (error) console.error('Error creating activity session:', error);
                 return null;
               }
-              return data as ActivitySession;
+              return data;
             },
             updateSession: async (sessionId, patch) => {
               requireCurrentAccount();
@@ -191,14 +195,14 @@ export async function runWhoopSyncForCurrentUser(options?: {
                 .update({ ...patch, updated_at: new Date().toISOString() })
                 .eq('id', sessionId)
                 .eq('user_id', userId)
-                .select()
+                .select('id')
                 .single();
               requireCurrentAccount();
-              if (error || !data) {
+              if (error || !data?.id) {
                 if (error) console.error('Error updating activity session:', error);
                 return null;
               }
-              return data as ActivitySession;
+              return data;
             },
             deleteSession: async (sessionId) => {
               requireCurrentAccount();

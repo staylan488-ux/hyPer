@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -9,8 +9,6 @@ import * as format from '../native/src/lib/format';
 import * as controls from '../native/src/lib/restControls';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Rest = {
   useRestStore: { getState: () => { session: timer.RestTimerSession | null }; setState: (value: { session: timer.RestTimerSession }) => void };

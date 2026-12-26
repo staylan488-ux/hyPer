@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -13,12 +13,12 @@ import * as volumeSuggestions from '@/lib/volumeSuggestions';
 import * as setRangeNotes from '@/lib/setRangeNotes';
 import * as splitDraft from '@/lib/splitDraft';
 import type { DraftDay, DraftSplit } from '@/lib/splitDraft';
+import type { StoredSplitDraft } from '@/lib/splitDraftStorage';
 import type { Split, Workout } from '@/types';
 import * as programTargets from '../native/src/lib/programTargets';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The program editor (native/src/app/program-edit/index.tsx) with the real
 // rules in native/src/lib/program.ts. Deleting the live workout's day sets
@@ -38,6 +38,8 @@ const pull = day('day-pull', 'Pull', 1);
 const program = { id: 'split-1', name: 'Push Pull', days: [push, pull] } as unknown as Split;
 const draftOf = (days: DraftDay[]): DraftSplit => ({ id: 'split-1', name: 'Push Pull', description: null, days_per_week: 2, days });
 
+const routerPush = vi.fn();
+const getExerciseLibrary = vi.fn(async (): Promise<object[]> => []);
 const alert = vi.fn();
 const prompt = vi.fn();
 const renameDay = vi.fn();
@@ -53,17 +55,18 @@ const app = create(() => ({
 }));
 const splitEdit = create(() => ({
   draft: draftOf([push, pull]) as DraftSplit | null,
-  isDirty: true, saving: false, error: null, undo: null, restorable: null, baseSignature: null,
+  isDirty: true, saving: false, error: null, undo: null, restorable: null as StoredSplitDraft | null, baseSignature: null,
   removeDay,
   live: false, child: null as string | null, renameDay,
 }));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 let header: HeaderItem[] = [];
+let capsules: string[] = [];
 const menus = new Map<string, MenuItem[]>();
 
-function load() {
+function load(dayId?: string) {
   const program = loadNativeModule<Record<string, unknown>>('lib/program.ts', {
     'expo-router': { router: { push: noop } },
     'react-native': { Alert: { alert, prompt } },
@@ -83,18 +86,18 @@ function load() {
     '@expo/ui/swift-ui/modifiers': { pickerStyle: noop, tag: noop },
     'date-fns': dates,
     'expo-router': {
-      router: { back: noop, push: noop },
+      router: { back: noop, push: routerPush },
       Stack: { Screen: ({ options }: { options: { unstable_headerRightItems?: () => HeaderItem[] } }) => {
         header = options.unstable_headerRightItems?.() ?? [];
         return null;
       } },
       useIsFocused: () => true,
-      useLocalSearchParams: () => ({ mode: 'edit' }),
+      useLocalSearchParams: () => ({ mode: 'edit', day: dayId }),
     },
     'expo-symbols': { SymbolView: Empty },
     'react-native': { Alert: { alert }, Keyboard: { dismiss: noop }, ScrollView: Wrap, TextInput: Empty, View: Wrap },
     'react-native-reanimated': { default: { View: Wrap } },
-    '@/lib/exerciseLibrary': { getExerciseLibrary: async () => [], peekExerciseLibrary: () => [] },
+    '@/lib/exerciseLibrary': { getExerciseLibrary, peekExerciseLibrary: () => dayId ? null : [] },
     '@/lib/muscleProgress': muscleProgress,
     '@/lib/muscleVolume': muscleVolume,
     '@/lib/volumeSuggestions': volumeSuggestions,
@@ -108,7 +111,7 @@ function load() {
     '@/stores/authStore': { useAuthStore: create(() => ({ user: { id: 'user-1' } })) },
     '@/stores/splitEditStore': { useSplitEditStore: splitEdit },
     '~/components/BlancText': { BlancText: Wrap },
-    '~/components/Capsule': { Capsule: Empty },
+    '~/components/Capsule': { Capsule: ({ title }: { title: string }) => { capsules.push(title); return null; } },
     '~/components/Form': { FieldRow: Empty, FormNote: Wrap },
     '~/components/Label': { Label: Wrap },
     '~/components/Row': {
@@ -133,8 +136,8 @@ function load() {
   });
 }
 
-async function open() {
-  const { default: ProgramEditScreen } = load();
+async function open(dayId?: string) {
+  const { default: ProgramEditScreen } = load(dayId);
   await act(async () => { root.render(createElement(ProgramEditScreen)); });
 }
 const swipe = (name: string) => host.querySelector<HTMLButtonElement>(`[data-swipe="${name}:Remove"]`)!;
@@ -142,22 +145,49 @@ const save = () => act(async () => { header.find((item) => item.label === 'Save'
 
 beforeEach(() => {
   alert.mockClear();
+  routerPush.mockClear();
+  capsules = [];
   prompt.mockClear();
   renameDay.mockClear();
   saveSplitEdit.mockClear();
   removeDay.mockClear();
   menus.clear();
   app.setState({ currentWorkout: { id: 'w1', split_day_id: 'day-push', completed: false }, workoutLoadedForUserId: 'user-1' });
-  splitEdit.setState({ draft: draftOf([push, pull]), live: false, child: null });
+  splitEdit.setState({ draft: draftOf([push, pull]), live: false, child: null, isDirty: true, restorable: null });
   select.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+afterEach(root.unmount);
+
+describe('opening a day from the program view', () => {
+  beforeEach(() => {
+    app.setState({ currentWorkout: null });
+    splitEdit.setState({ isDirty: false });
+  });
+
+  it('opens that day in the editor', async () => {
+    await open(pull.id);
+    expect(routerPush).toHaveBeenCalledWith({ pathname: '/program-edit/day', params: { id: pull.id } });
+  });
+
+  it('stays on the program while kept unsaved edits wait for Restore or Discard', async () => {
+    // A change made inside the day would otherwise overwrite the kept draft.
+    splitEdit.setState({
+      restorable: { version: 1, draft: draftOf([pull]), savedAt: Date.parse('2026-11-07T10:00:00Z'), baseSignature: null },
+    });
+    await open(pull.id);
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(capsules).toEqual(expect.arrayContaining(['Discard them', 'Restore']));
+  });
+
+  it('reads the library for its suggestions again once the signal is back', async () => {
+    getExerciseLibrary.mockClear().mockRejectedValueOnce(new Error('offline'));
+    await open(pull.id);
+    expect(getExerciseLibrary).toHaveBeenCalledTimes(1);
+    await signalReturns({ reads: true });
+    expect(getExerciseLibrary).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('building a program', () => {

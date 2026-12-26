@@ -6,7 +6,7 @@
 import { format, addDays, parseISO } from 'date-fns';
 import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
@@ -18,8 +18,6 @@ import * as movementGlass from '../native/src/lib/movementGlass';
 import * as movementLines from '../native/src/lib/movementLines';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 type Button = { text: string; style?: string; onPress?: () => void };

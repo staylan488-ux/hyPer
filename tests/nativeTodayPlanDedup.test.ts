@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, useEffect, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 import { create } from 'zustand';
@@ -34,8 +34,6 @@ import * as launchSnapshot from '../native/src/lib/launchSnapshot';
 import type { TodaySeed } from '../native/src/lib/launchSnapshot';
 import * as sessionModel from '../native/src/lib/sessionModel';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type TodayPlan = {
   hero: todayModel.HeroState;
@@ -153,13 +151,12 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
     fetchCurrentWorkout: vi.fn(),
   }));
   const hint = create<{ seed: TodaySeed | null; holdPlan: boolean }>(() => ({ seed: null, holdPlan: false }));
-  const readTodayDone = vi.fn<(userId: string, dayKey: string) => Promise<{ title: string } | null>>();
+  const readTodayDone = vi.fn<(userId: string, dayKey: string, refreshKey: string) => Promise<{ title: string } | null>>();
   const noteTodayPlan = vi.fn<(seed: TodaySeed) => void>();
   const loadHistoryMonth = vi.fn(async () => {});
 
   let mod: TodayModule;
-  let root: Root;
-  let host: HTMLDivElement;
+  const root = testPage();
   let latestByConsumer: Record<string, TodayPlan>;
 
   function Consumer({ name }: { name: string }) {
@@ -224,15 +221,10 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
       { compile: true },
     );
 
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
   });
 
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('reads the latest workout once when the finished cards return after a second session today', async () => {
     readTodayDone.mockResolvedValue({ title: 'Upper A' });
@@ -271,6 +263,9 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
     expect(mocks.loadScheduleWorkouts).toHaveBeenCalledTimes(1);
     expect(readTodayDone).toHaveBeenCalledTimes(1);
     expect(mocks.readWeekSessionDates).toHaveBeenCalledTimes(1);
+    // Both readers must identify this as the same refresh to share its request.
+    expect(readTodayDone.mock.calls[0]).toEqual(mocks.readWeekSessionDates.mock.calls[0]);
+    expect(readTodayDone.mock.calls[0]).toHaveLength(3);
     expect(noteTodayPlan).toHaveBeenCalledTimes(1);
 
     // Every consumer sees the exact same resolved plan (Upper A done on Nov 2 -> Lower A up next).
@@ -475,8 +470,7 @@ describe('TabsLayout NativeTabs render isolation', () => {
   let nativeTabsRenders = 0;
   let lastAccessoryMounted = false;
   let TabsLayout: () => ReactNode;
-  let root: Root;
-  let host: HTMLDivElement;
+  const root = testPage();
 
   beforeEach(() => {
     nativeTabsRenders = 0;
@@ -583,15 +577,10 @@ describe('TabsLayout NativeTabs render isolation', () => {
       { compile: true },
     ));
 
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
   });
 
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('never re-renders NativeTabs on food logs, logged sets, or navigation that does not toggle the workout bar', async () => {
     await act(async () => {

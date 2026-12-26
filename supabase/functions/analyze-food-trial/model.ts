@@ -355,14 +355,17 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
     const products: ProductQuery[] = plan.products.filter(value => {
       try { productSearchQuery(value); return true; } catch { return false; }
     });
+    const searches = new Map<string, ProductQuery>();
+    for (const product of products) searches.set(productSearchQuery(product), product);
     let evidence: ExtractedSource[] = [];
     if (products.length) {
-      // Both searches are reserved and sent in product order, then awaited
+      // Distinct searches are reserved and sent in product order, then awaited
       // together; allSettled keeps input order for the sourceIndexes below.
       // Research can fail without making the user supply a label. Its reserved
       // usage remains accounted for; continue to the planned finalizer, no retry.
-      report({ step: 'search', products: products.map(productLabel) });
-      const settled = await timed('search', () => Promise.allSettled(products.map(product => research.search(product))));
+      const queries = [...searches.values()];
+      report({ step: 'search', products: queries.map(productLabel) });
+      const settled = await timed('search', () => Promise.allSettled(queries.map(product => research.search(product))));
       const sources = settled.flatMap(r => r.status === 'fulfilled' ? r.value : []); // Finalizer estimates from available evidence.
       const unique = [...new Map(sources.map(s => [s.url, s])).values()];
       if (unique.length) {

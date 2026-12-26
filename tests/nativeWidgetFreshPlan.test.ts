@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dateFns from 'date-fns';
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 
@@ -17,8 +17,6 @@ import type { Split, SplitDay, Workout, WorkoutMode } from '@/types';
 import * as launchSnapshot from '../native/src/lib/launchSnapshot';
 import * as widgetRules from '../native/src/lib/widgetPlan';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The widget keeps the days ahead between logged sets (lib/widgets.ts), on top
 // of the app's own plan and completion reads: everything that changes those

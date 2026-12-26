@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const read = vi.hoisted(() => ({ impl: (() => Promise.resolve<string[]>([])) as (userId: string, dayKey: string) => Promise<string[]> }));
@@ -8,9 +8,7 @@ vi.mock('@/lib/weekSessions', () => ({ readWeekSessionDates: (userId: string, da
 
 import { useWeekSessions, type WeekSessions } from '@/hooks/useWeekSessions';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 function Probe({ refresh }: { refresh: number }) {
@@ -27,14 +25,11 @@ const render = async (refresh = 0) => {
 
 describe('useWeekSessions', () => {
   beforeEach(() => {
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    host = root.mount();
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
+    root.unmount();
     vi.restoreAllMocks();
   });
 

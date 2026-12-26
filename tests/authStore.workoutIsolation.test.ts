@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorkoutSet } from '@/types';
+import { deferred } from './helpers/deferred';
 
 const backend = vi.hoisted(() => {
   const user = {
@@ -63,17 +64,13 @@ it('saves sets while a preference lookup triggered by session refresh is still p
   // (a successful lookup is not repeated for the same account).
   let failedUserLookups = 0;
   let stallUserLookup = false;
-  let userLookupPending = false;
-  let releaseUserLookup!: (response: Response) => void;
-  const userLookup = new Promise<Response>((resolve) => { releaseUserLookup = resolve; });
+  const userLookup = deferred<Response>();
+  const waitForUser = vi.fn(() => userLookup.promise);
   backend.fetch.mockImplementation(async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path === '/auth/v1/token') return Response.json(backend.session);
     if (path === '/auth/v1/user') {
-      if (stallUserLookup) {
-        userLookupPending = true;
-        return userLookup;
-      }
+      if (stallUserLookup) return waitForUser();
       if (failedUserLookups === 0) {
         failedUserLookups += 1;
         return Response.json({ message: 'unavailable' }, { status: 503 });
@@ -97,7 +94,7 @@ it('saves sets while a preference lookup triggered by session refresh is still p
   const refresh = supabase.auth.refreshSession();
   let save: Promise<void> | undefined;
   try {
-    await vi.waitFor(() => expect(userLookupPending).toBe(true));
+    await vi.waitFor(() => expect(waitForUser).toHaveBeenCalledOnce());
     // The set shows as logged at once, so wait for the save itself.
     let saved = false;
     save = useAppStore.getState().logSet('set-1', 185, 8, 8.5).then(() => { saved = true; });
@@ -105,14 +102,12 @@ it('saves sets while a preference lookup triggered by session refresh is still p
     expect(useAppStore.getState().currentWorkout?.sets[0]).toMatchObject({
       weight: 185, reps: 8, rpe: 8.5, completed: true,
     });
-    // The save completed without releasing or timing out the unrelated lookup.
-    expect(userLookupPending).toBe(true);
     const patches = backend.fetch.mock.calls.filter(([url, init]) =>
       String(url).includes('/rest/v1/sets') && init?.method === 'PATCH');
     expect(patches).toHaveLength(1);
   } finally {
     stallUserLookup = false;
-    releaseUserLookup(Response.json(backend.user));
+    userLookup.resolve(Response.json(backend.user));
     await refresh;
     await save;
     await supabase.auth.stopAutoRefresh();

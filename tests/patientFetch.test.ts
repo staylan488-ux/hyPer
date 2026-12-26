@@ -4,7 +4,7 @@ import { WorkerUnreachableError, patientPost } from '@/lib/patientFetch';
 
 const abortError = () => new DOMException('aborted', 'AbortError');
 
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function post(overrides: Partial<Parameters<typeof patientPost>[0]> = {}) {
   return patientPost({
@@ -81,13 +81,6 @@ describe('patientPost', () => {
     expect(mock.mock.calls.map(([, init]) => init.body)).toEqual(['same meal', 'same meal']);
   });
 
-  it('gives up once the budget is spent', async () => {
-    const mock = vi.fn().mockRejectedValue(abortError());
-    vi.stubGlobal('fetch', mock);
-    await expect(post({ totalBudgetMs: 60, retryDelayMs: 10 })).rejects.toThrow();
-    expect(mock.mock.calls.length).toBeGreaterThanOrEqual(2);
-  });
-
   it('says the worker is unreachable within seconds, not after the whole budget', async () => {
     // refused connection / DNS failure / offline: fetch rejects instantly
     vi.useFakeTimers();
@@ -127,7 +120,8 @@ describe('patientPost', () => {
     expect(mock).toHaveBeenCalledTimes(12);
   });
 
-  it('never fails fast on timeouts - a hang looks like a long job', async () => {
+  it('keeps retrying timeouts until the full budget runs out', async () => {
+    vi.useFakeTimers();
     const mock = vi.fn().mockRejectedValue(abortError());
     vi.stubGlobal('fetch', mock);
     const result = post({
@@ -136,9 +130,15 @@ describe('patientPost', () => {
       totalBudgetMs: 60,
       retryDelayMs: 5,
     });
-    await expect(result).rejects.not.toBeInstanceOf(WorkerUnreachableError);
-    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    const finished = vi.fn();
+    void result.then(finished, finished);
+    const timedOut = expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(55);
+    expect(finished).not.toHaveBeenCalled();
     expect(mock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    await vi.advanceTimersByTimeAsync(5);
+    await timedOut;
+    await expect(result).rejects.not.toBeInstanceOf(WorkerUnreachableError);
   });
 
   it('replaces a raw network error with a plain message when the budget runs out', async () => {

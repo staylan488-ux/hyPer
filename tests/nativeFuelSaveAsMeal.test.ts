@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type ComponentType, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -30,8 +30,6 @@ vi.mock('@/stores/authStore', () => ({
     subscribe: () => () => {},
   }),
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type MenuAction = { title: string };
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);

@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zustand from 'zustand';
 import { create } from 'zustand';
 
 import * as todayRefresh from '@/lib/todayRefresh';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const DAY = '2026-11-04';
 const refreshAdaptiveTargets = vi.fn(async () => 'skipped');
@@ -37,8 +35,7 @@ function useTodayRefresh(load: (day: string) => Promise<string>) {
   return { dayKey: DAY, refreshedAt: 1, loading: true };
 }
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 let useAccountData: () => void;
 function Probe() {
   useAccountData();
@@ -59,14 +56,9 @@ beforeEach(() => {
     '@/stores/appStore': { useAppStore: app },
     './fuel': { useFuelStore: fuel },
   }));
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('adaptive targets after the account load', () => {
   it('re-learns from this launch’s own profile and target reads', async () => {

@@ -94,13 +94,6 @@ describe('adaptive plan scheduling', () => {
     expect(JSON.stringify({ history, fixed, splitDays })).toBe(original);
   });
 
-  it('reconstructs the same schedule from persisted workout and schedule data after reload', () => {
-    const history = [workout('2026-09-01', 2)];
-    const restored = JSON.parse(JSON.stringify({ history, schedule: fixed, days: splitDays }));
-    expect(projection('2026-09-02', 20, restored.history, restored.schedule, restored.days))
-      .toEqual(projection('2026-09-02', 20, history));
-  });
-
   it('uses actual split ids and saved weekday spacing without relying on workout names', () => {
     const renamed = splitDays.map((day, index) => ({ ...day, day_name: `Session ${index + 1}` }));
     const schedule = { ...fixed, weekdays: [5, 6, 1, 2], anchorDay: 5 };
@@ -128,19 +121,14 @@ describe('adaptive plan scheduling', () => {
     expect(projection('2026-09-01', 5, history, schedule, days)).toEqual(['Day 8', 'Day 9', 'Day 1', 'Day 2', 'Day 3']);
   });
 
-  it('uses the latest started session on a shared date regardless of response order', () => {
+  it('orders same-day workouts by start time, breaking ties by id in either response order', () => {
     const earlier = workout('2026-09-01', 2, { created_at: '2026-09-01T08:00:00Z' });
     const later = workout('2026-09-01', 0, { created_at: '2026-09-01T18:00:00Z' });
-    const expected = ['Upper A', 'Lower A', 'Rest', 'Upper B'];
-    expect(projection('2026-09-01', 4, [later, earlier])).toEqual(expected);
-    expect(projection('2026-09-01', 4, [earlier, later])).toEqual(expected);
-  });
-
-  it('breaks identical date and creation-time ties deterministically by workout id', () => {
     const first = workout('2026-09-01', 2, { id: 'a' });
     const second = workout('2026-09-01', 0, { id: 'z' });
-    expect(projection('2026-09-01', 4, [first, second])).toEqual(projection('2026-09-01', 4, [second, first]));
-    expect(projection('2026-09-01', 4, [first, second])).toEqual(['Upper A', 'Lower A', 'Rest', 'Upper B']);
+    for (const history of [[earlier, later], [later, earlier], [first, second], [second, first]]) {
+      expect(projection('2026-09-01', 4, history)).toEqual(['Upper A', 'Lower A', 'Rest', 'Upper B']);
+    }
   });
 
   it('honors a deliberate schedule reset instead of reapplying an older workout anchor', () => {

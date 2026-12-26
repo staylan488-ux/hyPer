@@ -2,24 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { logMacro, sumMacros } from '@/lib/nutritionMacros';
 import { sumNutritionLogCalories } from '@/lib/nutritionLogUtils';
 
-interface Food { calories: number; protein: number; carbs: number; fat: number }
-
-// The reducer Fuel and Today used before the shared helper.
-function previousReducer(logs: Array<{ servings: number; food: Food | null }>) {
-  return logs.reduce(
-    (acc, log) => {
-      const food = log.food;
-      return {
-        calories: acc.calories + (food?.calories || 0) * log.servings,
-        protein: acc.protein + (food?.protein || 0) * log.servings,
-        carbs: acc.carbs + (food?.carbs || 0) * log.servings,
-        fat: acc.fat + (food?.fat || 0) * log.servings,
-      };
-    },
-    { calories: 0, protein: 0, carbs: 0, fat: 0 },
-  );
-}
-
 const day = [
   { servings: 1.5, food: { calories: 212.4, protein: 17.3, carbs: 20.1, fat: 7.7 } },
   { servings: 0.33, food: { calories: 95.25, protein: 0.4, carbs: 25.13, fat: 0.31 } },
@@ -29,8 +11,11 @@ const day = [
 ];
 
 describe('shared macro totals', () => {
-  it('matches the previous page reducer exactly on normal data', () => {
-    expect(sumMacros(day)).toEqual(previousReducer(day));
+  it('sums fractional servings without rounding each food first', () => {
+    expect(sumMacros(day)).toEqual({
+      calories: 831.4075, protein: 55.294500000000006, carbs: 83.3829, fat: 31.3098,
+    });
+    expect(sumNutritionLogCalories(day)).toBe(831.4075);
   });
 
   it('accepts DECIMAL values that arrive as strings', () => {
@@ -51,17 +36,5 @@ describe('shared macro totals', () => {
       { servings: 1, food: { calories: Number.NaN, protein: 'n/a', carbs: 5, fat: Number.POSITIVE_INFINITY } },
       { servings: 1, food: { calories: 125, protein: 6 } },
     ])).toEqual({ calories: 125, protein: 6, carbs: 5, fat: 0 });
-  });
-
-  it('keeps the meal-group calorie total identical when built on the shared helper', () => {
-    const previousGroupTotal = (logs: typeof day) => logs.reduce((total, log) => {
-      const calories = Number(log.food?.calories);
-      const servings = Number(log.servings);
-      if (!Number.isFinite(calories) || !Number.isFinite(servings)) return total;
-      return total + calories * servings;
-    }, 0);
-
-    expect(sumNutritionLogCalories(day)).toBe(previousGroupTotal(day));
-    expect(sumNutritionLogCalories(day)).toBe(sumMacros(day).calories);
   });
 });

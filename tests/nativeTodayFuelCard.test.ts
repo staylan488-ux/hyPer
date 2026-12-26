@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -17,8 +17,6 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 
 // Fuel's store module is loaded for its real totals rule; nothing reaches the backend.
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Today's Fuel block (native/src/app/(tabs)/today/index.tsx) asks for a
 // calorie target only once the saved one is known to be missing, and never
@@ -100,7 +98,7 @@ const totals = { calories: 1200, protein: 90, carbs: 0, fat: 0 };
 const selectDay = vi.fn();
 const fuelStore = create(() => ({ selected: DAY, select: selectDay, todayKey: DAY, todayLoadedKey: DAY as string | null, todayTotals: totals }));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 const shown = () => host.textContent ?? '';
 
@@ -193,23 +191,17 @@ beforeEach(() => {
   appStore.setState({ macroTarget: null, macroTargetLoadedForUserId: null, macroTargetLoadFailed: false, weeklyVolume: [] });
   selectDay.mockClear();
   fuelStore.setState({ selected: DAY, todayKey: DAY, todayLoadedKey: DAY, todayTotals: totals });
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Today’s corner mark', () => {
   it('is back at rest once Today closes, so it shows when Today opens again', async () => {
     await open();
     // Scrolled until the P stepped back, then signed out.
     markAtRest.value = 0;
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     expect(markAtRest.value).toBe(1);
   });
 

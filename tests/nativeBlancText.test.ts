@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -9,8 +9,6 @@ import { getRestTimerRemainingSeconds, type RestTimerSession } from '@/lib/restT
 import * as format from '../native/src/lib/format';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
@@ -158,7 +156,7 @@ const { AnalysisProgress } = loadNativeModule<{
   { compile: true },
 );
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 beforeEach(() => {
@@ -169,14 +167,11 @@ beforeEach(() => {
   sectionRenders = 0;
   textRenders = 0;
   restStore.setState({ session: null });
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.useRealTimers();
 });
 

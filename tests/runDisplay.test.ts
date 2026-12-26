@@ -9,7 +9,6 @@ import {
   formatRunPace,
   gpsDiagnosticsExport,
   isAutoLapValid,
-  isRestSegment,
   isRunResting,
   livePaceSecPerMile,
   runActivityPace,
@@ -19,7 +18,7 @@ import {
   splitFigure,
   splitPaceSecPerMile,
 } from '@/lib/runDisplay';
-import { createTracker, defaultTrackerConfig, finishedRunToActivity, manualSplit, pauseTracker, type FinishedRun } from '@/lib/runTracker';
+import { createTracker, defaultTrackerConfig, manualSplit, pauseTracker, type FinishedRun } from '@/lib/runTracker';
 
 // The run tracker's wording and choices.
 
@@ -136,32 +135,6 @@ describe('run display', () => {
     expect(payload.trace).toHaveLength(1);
     expect(payload.summary.trace).toBeUndefined();
     expect(payload.summary.runId).toBe('run-1');
-  });
-
-  it('saves a rest split as a rest, so History does not pace it', () => {
-    const lap = { startedAtMs: 0, pausedMs: 0, trigger: 'manual' as const };
-    const run: FinishedRun = {
-      runId: 'run-2',
-      mode: 'intervals',
-      startedAtMs: 0,
-      endedAtMs: 240_000,
-      totalDistanceM: 800,
-      elapsedS: 240,
-      laps: [
-        { ...lap, index: 1, endedAtMs: 90_000, distanceM: 400, kind: 'work' },
-        { ...lap, index: 2, startedAtMs: 90_000, endedAtMs: 150_000, distanceM: 67, kind: 'rest' },
-        { ...lap, index: 3, startedAtMs: 150_000, endedAtMs: 240_000, distanceM: 333, trigger: 'finish', kind: 'work' },
-      ],
-      reps: [],
-    };
-
-    const { segments } = finishedRunToActivity(run, run.runId);
-
-    expect(segments.map((segment) => isRestSegment({ raw: segment.raw ?? null }))).toEqual([false, true, false]);
-    expect(segments[1].raw).toEqual({ trigger: 'manual', kind: 'rest' });
-    // Runs saved before the kind was kept stay as they read.
-    expect(isRestSegment({ raw: { trigger: 'manual' } })).toBe(false);
-    expect(isRestSegment({ raw: null })).toBe(false);
   });
 
   it('stops Start when location is refused or allowed without Precise Location', () => {

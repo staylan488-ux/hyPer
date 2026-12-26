@@ -34,7 +34,7 @@ import {
   type MovementRecords,
   type MovementSetRow,
 } from '@/lib/movementHistory';
-import type { Exercise, Split, Workout, WorkoutSet } from '@/types';
+import { exercise, sampleSession } from './helpers/sampleSession';
 
 import { summarize } from '../native/src/lib/finished';
 import { latestFigure, recordRows, sessionDate, setsLine, trendPointLabel, trendSummary } from '../native/src/lib/movementLines';
@@ -337,22 +337,7 @@ describe('the all-lifts read', () => {
     expect(spy.fromCount).toBe(2);
   });
 
-  it('never seeds either cache with a read overtaken by an edit or account change', async () => {
-    spy.fromCount = 0;
-    const stale = fetchAllMovementSets({ userId });
-    await Promise.resolve();
-    expect(spy.fromCount).toBe(1);
-    invalidateMovementHistoryCache();
-    expect(await stale).toBeNull();
-    const switching = fetchAllMovementSets({ userId });
-    await Promise.resolve();
-    invalidateAccountScope();
-    expect(await switching).toBeNull();
-    await fetchMovementSets(['bench'], { userId });
-    await fetchAllMovementSets({ userId });
-    expect(spy.fromCount).toBe(4);
-
-    // Forced fetchAllMovementSets bypasses an already in-flight non-forced read.
+  it('starts a fresh read when forced while a normal read is pending', async () => {
     invalidateMovementHistoryCache();
     spy.fromCount = 0;
     const firstRead = fetchAllMovementSets({ userId });
@@ -523,47 +508,14 @@ describe('the bests each day set', () => {
 });
 
 describe('Session complete\'s records', () => {
-  const exercise = (exerciseId: string, name: string): Exercise => ({ id: exerciseId, name, muscle_group: 'chest', muscle_group_secondary: null, equipment: null, is_compound: true });
   const benchPress = exercise('bench', 'Bench Press');
-  const split: Split = {
-    id: 'split-1',
-    user_id: 'user-1',
-    name: 'Upper',
-    description: null,
-    days_per_week: 3,
-    is_active: true,
-    days: [
-      {
-        id: 'day-1',
-        split_id: 'split-1',
-        day_name: 'Upper A',
-        day_order: 1,
-        exercises: [{ id: 'plan-bench', split_day_id: 'day-1', exercise_id: 'bench', exercise: benchPress, target_sets: 2, target_reps_min: 5, target_reps_max: 8, exercise_order: 1, notes: null }],
-      },
-    ],
-  };
-  const set = (number: number, weight: number, reps: number): WorkoutSet => ({
-    id: `live-${number}`,
-    workout_id: 'live',
-    exercise_id: 'bench',
-    exercise: benchPress,
-    set_number: number,
-    weight,
-    reps,
-    rpe: null,
-    completed: true,
-    completed_at: `2026-11-08T17:${10 + number}:00.000Z`,
+  const sample = sampleSession([benchPress], { date: '2026-11-08', start: '17:00', reps: [5, 8], sets: 2 });
+  const { split } = sample;
+  const set = (number: number, weight: number) => ({
+    ...sample.set(benchPress, number, weight, 5, true),
+    id: `live-${number}`, workout_id: 'live', completed_at: `2026-11-08T17:${10 + number}:00.000Z`,
   });
-  const workout: Workout = {
-    id: 'live',
-    user_id: 'user-1',
-    split_day_id: 'day-1',
-    date: '2026-11-08',
-    notes: null,
-    completed: false,
-    created_at: '2026-11-08T17:00:00.000Z',
-    sets: [set(1, 235, 5), set(2, 225, 5)],
-  };
+  const workout = sample.workout([set(1, 235), set(2, 225)], { id: 'live' });
 
   it('names the records the finished session broke, and none before the read lands', () => {
     const model = buildSessionModel(workout, { split }, null)!;

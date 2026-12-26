@@ -1,5 +1,6 @@
 import * as dateFns from 'date-fns';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
 
 import { captureAccountScope, invalidateAccountScope } from '@/lib/accountScope';
@@ -49,12 +50,6 @@ type History = {
   loadHistoryBests: (workouts: readonly HistoryWorkout[]) => Promise<void>;
   lookAtHistoryDay: (day: string) => void;
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 
 const set = (id: string, exerciseId: string, completed = true): WorkoutSet => ({
   id, workout_id: 'w1', exercise_id: exerciseId, set_number: 1, weight: 100, reps: 5, rpe: null, completed,

@@ -70,11 +70,15 @@ afterEach(() => vi.restoreAllMocks());
 const shownIds = () => useAppStore.getState().currentWorkout?.sets.map((set) => set.id);
 
 describe('removing the last unlogged set', () => {
-  it('removes an unlogged set from the server and the workout', async () => {
+  it('removes only the last of two unlogged sets from the server and the workout', async () => {
+    rows.push(makeSet(4));
+    useAppStore.setState({ currentWorkout: makeWorkout(rows.map((row) => ({ ...row }))) });
+
     await useAppStore.getState().removeLastUncompletedSet('bench');
 
-    expect(rows.map((row) => row.id)).toEqual(['set-1', 'set-2']);
-    expect(shownIds()).toEqual(['set-1', 'set-2']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(rows.map((row) => row.id)).toEqual(['set-1', 'set-2', 'set-3']);
+    expect(shownIds()).toEqual(['set-1', 'set-2', 'set-3']);
   });
 
   it('keeps a set that was logged while the phone still showed it unlogged', async () => {

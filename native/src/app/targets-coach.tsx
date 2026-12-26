@@ -29,7 +29,7 @@ import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { pendingTargets } from '~/lib/targetEdits';
 import { isPreviewActive } from '~/platform/previewFlag';
-import { useWeightStore } from '~/lib/you';
+import { loadWeights, useLatestWeighIn } from '~/lib/you';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
 import TargetsCalculateSheet from './targets-calculate';
@@ -55,7 +55,7 @@ const PREVIEW_SUGGESTION: CoachRecommendation = {
 export default function TargetsCoachSheet() {
   const c = useBlanc();
   const profile = useAppStore((state) => state.nutritionProfile);
-  const latestKg = useWeightStore((state) => (state.history[0] ? Number(state.history[0].kilograms) : null));
+  const { latest, loading, failed } = useLatestWeighIn();
   const [goals, setGoals] = useState(() => globalThis.localStorage?.getItem(COACH_GOALS_KEY) ?? '');
   const [share, setShare] = useState(true);
   const [asking, setAsking] = useState(false);
@@ -82,10 +82,10 @@ export default function TargetsCoachSheet() {
   }
 
   const ask = async () => {
-    if (!profile || asking) return;
+    if (!profile || asking || loading) return;
     const isCurrent = captureAccountScope();
     const requestProfile = profile;
-    const requestLatestKg = latestKg;
+    const requestLatestKg = latest ? Number(latest.kilograms) : null;
     Keyboard.dismiss();
     // Gemini gets the goal and body details: only once allowed (the Mac worker is the account's own).
     if (coachSource() === 'gemini' && !(await askAiConsent())) return;
@@ -170,6 +170,12 @@ export default function TargetsCoachSheet() {
       ) : null}
 
       {weighInFailed ? <FormNote alert>Your profile is saved, but the weigh-in failed. Log it again in Body weight.</FormNote> : null}
+      {profile && !latest && failed && !loading && !asking ? (
+        <>
+          <FormNote alert>Your last weigh-in didn’t load. You can still ask the coach without it.</FormNote>
+          <Label><Row title="Retry weigh-in" onPress={() => void loadWeights({ all: true })} /></Label>
+        </>
+      ) : null}
       <FieldArea style={{ marginHorizontal: space.gutter, marginTop: 20, paddingHorizontal: 10, paddingVertical: 8 }}>
         <TextInput
           selectionColor={c.ink}
@@ -209,7 +215,7 @@ export default function TargetsCoachSheet() {
           size="large"
           fill
           busy={asking}
-          disabled={!profile || goals.trim().length < 5}
+          disabled={!profile || loading || goals.trim().length < 5}
           onPress={() => void ask()}
         />
       </View>

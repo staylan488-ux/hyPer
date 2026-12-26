@@ -371,7 +371,7 @@ function useTodayDone(userId: string | undefined, dayKey: string, refreshKey: st
     if (!userId) return;
     let cancelled = false;
     const readKey = `${userId}:${dayKey}`;
-    readTodayDone(userId, dayKey)
+    readTodayDone(userId, dayKey, refreshKey)
       .then((done) => {
         if (!cancelled) setResult({ key: readKey, refreshKey, done, ok: true });
       })

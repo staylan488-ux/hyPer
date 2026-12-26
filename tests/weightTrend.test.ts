@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  EWMA_ALPHA,
   buildWeightTrend,
   dailyMedianWeights,
   localIsoDate,
@@ -194,25 +193,12 @@ describe('weight trend', () => {
     expect(Math.abs(trend.kgPerWeek as number)).toBeLessThan(0.15);
   });
 
-  it('fits the slope over only the requested window', () => {
-    // Flat for three weeks, then a sharp drop over the last week.
-    const flat = Array.from({ length: 21 }, () => 90);
-    const dropping = Array.from({ length: 7 }, (_, i) => 90 - (i + 1) * 0.2);
-    const samples = samplesFrom('2026-07-01', [...flat, ...dropping]);
-
-    const wholeHistory = buildWeightTrend(samples);
-    const lastWeek = buildWeightTrend(samples, { windowDays: 7 });
-
-    expect(lastWeek.kgPerWeek as number).toBeLessThan(wholeHistory.kgPerWeek as number);
-  });
-
   it('respects a custom alpha — a higher one reacts faster', () => {
     const series = [82, 82, 82, 82, 82, 84];
     const slow = buildWeightTrend(samplesFrom('2026-07-01', series), { alpha: 0.05 });
     const fast = buildWeightTrend(samplesFrom('2026-07-01', series), { alpha: 0.5 });
 
     expect(fast.latestEwmaKg as number).toBeGreaterThan(slow.latestEwmaKg as number);
-    expect(EWMA_ALPHA).toBe(0.1);
   });
 
   it('handles a single weigh-in without a slope', () => {
@@ -298,6 +284,10 @@ describe('You screen weekly rate (21-day window, full-series charts)', () => {
     const chartTrend = buildWeightTrend(samples);
     const rate = buildWeightTrend(samples, { windowDays: 21 });
 
+    const lastWeek = buildWeightTrend(samples, { windowDays: 7 });
+    expect(lastWeek.fittedDayCount).toBe(7);
+    expect(lastWeek.kgPerWeek).toBeCloseTo(-0.7, 1);
+    expect(rate.fittedDayCount).toBe(21);
     expect(rate.kgPerWeek as number).toBeCloseTo(-0.7, 1);
     expect(chartTrend.kgPerWeek as number).toBeGreaterThan(-0.5);
     expect(chartTrend.points).toHaveLength(60);

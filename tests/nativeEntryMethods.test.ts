@@ -1,11 +1,9 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type ComponentType, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Log food's entry methods (Barcode, Manual, Photo, Describe): the one on
 // screen is drawn as a chosen Chip is, lifted on the chosen colour, so a
