@@ -216,7 +216,7 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data as FoodRow;
     },
 
-    async saveBarcodeVersions(previous, replacement) {
+    async saveFoodVersions(previous, replacement) {
       const { error } = await client.from('foods').upsert([previous, replacement], { onConflict: 'id' });
       if (error) throw error;
     },
