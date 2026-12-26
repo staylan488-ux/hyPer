@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
-import { act, createElement, Fragment, useImperativeHandle, useLayoutEffect, type ComponentType, type PropsWithChildren, type ReactNode, type Ref } from 'react';
+import { act, createElement, Fragment, useEffect, useImperativeHandle, useLayoutEffect, type ComponentType, type PropsWithChildren, type ReactNode, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -162,7 +162,7 @@ async function renderFuel({ adaptive = false, day = TODAY, logged = true, source
     'expo-router': {
       router: { push },
       useNavigation: () => ({ setParams }),
-      useFocusEffect: noop,
+      useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
       useLocalSearchParams: () => params,
       Stack: { Screen: (props: typeof screen) => { screen.options = props.options; return null; } },
     },
@@ -517,6 +517,17 @@ describe("Fuel's date under the title", () => {
 });
 
 describe('Fuel’s Close the gap row', () => {
+  it('can answer the evening reminder with the daily totals still folded', async () => {
+    const open = vi.fn();
+    await renderFuel({ adaptive: true, gapRow: function Reminder({ active }) {
+      useEffect(() => { if (active) open(); }, [active]);
+      return null;
+    } });
+    expect(open).toHaveBeenCalledOnce();
+    await act(async () => Object.values(pressables).find((each) => each.accessibilityHint === 'Shows daily totals and targets')!.onPress!());
+    expect(open).toHaveBeenCalledOnce();
+  });
+
   it('is today’s only: another day on screen offers no picks', async () => {
     let active: boolean | undefined;
     const selectDay = await renderFuel({ gapRow: function GapRowProbe(props) {
@@ -944,7 +955,7 @@ describe("Fuel's Undo with deletes and Undos overlapping", () => {
   });
 });
 
-describe("Fuel's Undo against the real store and a simulated server", () => {
+describe("Fuel against the real store and a simulated server", () => {
   const press = (title: string, text: string) => {
     const call = alert.mock.calls.find(([shown]) => shown === title)!;
     return act(async () => { (call[2] as AlertButton[]).find((button) => button.text === text)!.onPress!(); });
@@ -991,6 +1002,28 @@ describe("Fuel's Undo against the real store and a simulated server", () => {
     });
     return { fuel, server: { rows, deleteEntry, restoreEntry, update } };
   }
+
+  it('marks both months of one week, including spoken calories, whichever day is open', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-05T14:00:00'));
+    const { fuel, server } = serverStore();
+    for (const [date, servings] of [['2026-10-31', 2], ['2026-11-01', 1]] as const) {
+      const entry = { id: date, user_id: 'user-a', date, logged_at: date + 'T08:00:00Z', food_id: 'oats', servings, group_id: null, sort_order: 0, food: oats };
+      server.rows.set(date, entry);
+    }
+    await fuel.useFuelStore.getState().loadToday('2026-11-01');
+    await renderFuel({ fuelModule: fuel, spoken: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    const checkBoth = () => {
+      expect(marks.slice(-2)).toMatchObject([{ logged: true, kcal: 300 }, { logged: true, kcal: 150 }]);
+      expect(host.querySelector('[data-press^="Saturday, October 31, 300"]')).not.toBeNull();
+      expect(host.querySelector('[data-press^="Sunday, November 1, 150"]')).not.toBeNull();
+    };
+    checkBoth();
+    await act(async () => { fuel.useFuelStore.getState().select('2026-10-31'); });
+    checkBoth();
+    expect(fuel.useFuelStore.getState().logs.map(log => log.date)).toEqual(['2026-10-31']);
+  });
 
   it('changes only the portion and rejects a stale, invalid or other-account edit', async () => {
     const { fuel, server } = serverStore();

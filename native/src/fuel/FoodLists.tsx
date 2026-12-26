@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { memo, useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, TextInput, View, type ViewStyle } from 'react-native';
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
@@ -579,8 +579,14 @@ export function SearchTab({ query }: { query: string }) {
   const [found, setFound] = useState<{ query: string; foods: Food[] | null; failure?: FoodLookupFailure } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [opening, setOpening] = useState<string | null>(null);
+  const pendingPortion = useRef(0);
   const { add: quickAdd, takeOut: quickTakeOut, destinationPrefix, enabled } = useQuickAdd();
   const trimmed = query.trim();
+  // A late portion must never reopen Search or replace a newer choice.
+  useLayoutEffect(() => {
+    setOpening(null);
+    return () => { pendingPortion.current += 1; };
+  }, [trimmed]);
   // The app's own list of USDA's generic foods answers as each letter is typed,
   // the plain food first and each with its everyday serving (@/lib/genericFoods).
   // USDA's live search, below, is asked only for words the list has nothing for.
@@ -683,6 +689,8 @@ export function SearchTab({ query }: { query: string }) {
   const saved = trimmed.length >= 2 ? filterSavedMeals(savedMeals ?? [], trimmed) : [];
   const openSaved = useCallback(
     (meal: Food) => {
+      pendingPortion.current += 1;
+      setOpening(null);
       if (purpose === 'log' && decodeMealComposition(meal.description)) composeMeal(meal);
       else chooseFood(meal);
     },
@@ -697,9 +705,12 @@ export function SearchTab({ query }: { query: string }) {
         chooseFood(food);
         return;
       }
+      const request = ++pendingPortion.current;
       setOpening(food.fdc_id || food.id);
       // without its portion, the food opens as listed
-      chooseFood(await usdaWithPortion(food).catch(() => food));
+      const full = await usdaWithPortion(food).catch(() => food);
+      if (request !== pendingPortion.current) return;
+      chooseFood(full);
       setOpening(null);
     },
     [opening, listed, chooseFood],
