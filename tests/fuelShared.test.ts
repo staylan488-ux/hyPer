@@ -122,6 +122,15 @@ describe('food units', () => {
     expect(amountForUnit(chicken, '1,5', 'serving', 'g')).toBe('150');
   });
 
+  it.each([
+    [125, 100, 'kg'], [45, 45, 'kg'], [4, 100, 'kg'], [30, 30, 'lb'], [3, 3, 'lb'],
+  ] as const)('keeps %s g of a %s g serving when switching to %s', (grams, size, unit) => {
+    const item = food({ serving_size: size, serving_unit: 'g' });
+    const converted = amountForUnit(item, String(grams), 'g', unit);
+    expect(servingsForAmount(item, converted, unit)).toBeCloseTo(grams / size, 2);
+    expect(amountForUnit(item, converted, unit, 'g')).toBe(String(grams));
+  });
+
   it('converts the amount when the unit changes', () => {
     expect(amountForUnit(chicken, '2', 'serving', 'g')).toBe('200');
     expect(amountForUnit(chicken, '250', 'g', 'serving')).toBe('2.5');

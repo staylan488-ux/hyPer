@@ -1,6 +1,8 @@
 import { buildLoggedAt } from '@/lib/foodLoggerUtils';
 import { encodeMealComposition, mealDraftTotals, parseMealDraft, wholeMealIngredients, type MealDraft } from '@/lib/mealComposition';
-import { persistNutritionEntry } from '@/lib/saveNutritionEntry';
+import { MissingFoodEntryError, persistNutritionEntry } from '@/lib/saveNutritionEntry';
+import { RESOLVABLE_EXTERNAL_SOURCES } from '@/lib/savedBarcodeCore';
+import { SAVED_MEAL_SOURCES } from '@/lib/savedMeals';
 import { supabase } from '@/lib/supabase';
 
 export interface SaveComposedMealOptions {
@@ -47,7 +49,7 @@ export async function saveComposedMeal(
   if (options.editSavedMealId === foodId) {
     throw new Error('Use a new meal identity when editing a saved meal.');
   }
-  const { error: foodError } = await supabase.from('foods').upsert({
+  const food = {
     id: foodId,
     user_id: userId,
     name: valid.name.trim(),
@@ -56,18 +58,36 @@ export async function saveComposedMeal(
     serving_unit: 'meal',
     source: valid.saveAsReusableMeal || options.editSavedMealId || options.saveOnly ? 'saved_meal' : 'manual_entry',
     description: encodeMealComposition(whole),
-  }, { onConflict: 'id' });
-  if (foodError) throw foodError;
+  };
 
   if (options.editSavedMealId) {
-    // Prior snapshots stay available to their historical logs, outside Saved meals.
-    const { error } = await supabase.from('foods')
-      .update({ source: 'manual_entry' })
-      .eq('id', options.editSavedMealId)
-      .eq('user_id', userId);
+    // Read both ids so a retry after a lost confirmation recognizes its own
+    // replacement. Never reclaim a barcode from a later version of the meal.
+    const { data, error: readError } = await supabase.from('foods')
+      .select('id,user_id,name,calories,protein,carbs,fat,serving_size,serving_unit,source,description,external_source,external_id')
+      .eq('user_id', userId)
+      .in('id', [options.editSavedMealId, foodId]);
+    if (readError) throw readError;
+    const versions = data ?? [];
+    const old = versions.find((row) => row.id === options.editSavedMealId);
+    if (!old || !SAVED_MEAL_SOURCES.some((source) => source === old.source)) {
+      if (versions.some((row) => row.id === foodId && row.source === 'saved_meal')) return;
+      throw new MissingFoodEntryError('This saved meal is no longer available. Your changes haven’t been saved.');
+    }
+    const empty = { external_source: null, external_id: null };
+    const barcode = old.external_id && old.external_source && RESOLVABLE_EXTERNAL_SOURCES.includes(old.external_source)
+      ? { external_source: old.external_source, external_id: old.external_id } : null;
+    // Release a unique barcode before assigning it, in the same write. Old
+    // logs keep their original nutrition. Both rows have the same columns.
+    const { error } = await supabase.from('foods').upsert([
+      { ...old, source: 'manual_entry', ...(barcode ? empty : {}) },
+      { ...food, ...(barcode ?? empty) },
+    ], { onConflict: 'id' });
     if (error) throw error;
     return;
   }
+  const { error: foodError } = await supabase.from('foods').upsert(food, { onConflict: 'id' });
+  if (foodError) throw foodError;
   if (options.saveOnly) return;
 
   const [year, month, day] = valid.date.split('-').map(Number);

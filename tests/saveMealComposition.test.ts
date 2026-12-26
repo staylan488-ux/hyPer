@@ -2,13 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deviceFoodStub } from '@/lib/deviceFoods';
 import { createMealIngredient, decodeMealComposition, encodeMealComposition, savedMealParts, type MealDraft } from '@/lib/mealComposition';
 import { assertComposedMealOptions, saveComposedMeal } from '@/lib/saveMealComposition';
+import { MissingFoodEntryError } from '@/lib/saveNutritionEntry';
 
 const mocks = vi.hoisted(() => ({
-  getUser: vi.fn(), from: vi.fn(), upsert: vi.fn(), update: vi.fn(), eq: vi.fn(),
+  getUser: vi.fn(), from: vi.fn(), upsert: vi.fn(), update: vi.fn(), eq: vi.fn(), select: vi.fn(), in: vi.fn(),
   persistNutritionEntry: vi.fn(),
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: mocks.getUser }, from: mocks.from } }));
-vi.mock('@/lib/saveNutritionEntry', () => ({ persistNutritionEntry: mocks.persistNutritionEntry }));
+vi.mock('@/lib/saveNutritionEntry', async (original) => ({
+  ...await original<typeof import('@/lib/saveNutritionEntry')>(), persistNutritionEntry: mocks.persistNutritionEntry,
+}));
 
 const draft: MealDraft = {
   name: ' Protein shake ', time: '13:15', groupId: 'lunch-group', method: 'barcode',
@@ -24,11 +27,41 @@ beforeEach(() => {
   mocks.from.mockReturnValue(mocks);
   mocks.upsert.mockResolvedValue({ error: null });
   mocks.update.mockReturnValue(mocks);
-  mocks.eq.mockImplementation((column: string) => column === 'user_id' ? Promise.resolve({ error: null }) : mocks);
+  mocks.select.mockReturnValue(mocks);
+  mocks.eq.mockReturnValue(mocks);
+  mocks.in.mockImplementation((_column: string, [id]: string[]) => ({
+    data: [{ ...previousFood, id }], error: null,
+  }));
   mocks.persistNutritionEntry.mockResolvedValue(undefined);
 });
 
+const previousFood = {
+  id: 'old', user_id: 'user-a', name: 'Protein shake', source: 'saved_meal',
+  serving_size: 1, serving_unit: 'serving', description: null, external_source: null, external_id: null,
+  calories: 120, protein: 8, carbs: 12, fat: 5,
+};
+
 describe('composed meal persistence', () => {
+  it.each(['barcode', 'open_food_facts'])('moves the %s code to the recipe without changing past logs, even if the reply was lost', async (source) => {
+    const code = { external_source: source, external_id: '012345678905' };
+    const old = { ...previousFood, ...code };
+    mocks.in.mockResolvedValueOnce({ data: [old], error: null });
+    mocks.upsert.mockResolvedValueOnce({ error: new Error('lost reply') });
+    const save = () => saveComposedMeal(draft, 'user-a', { saveOnly: true, editSavedMealId: old.id });
+    await expect(save()).rejects.toThrow('lost reply');
+    const versions = mocks.upsert.mock.calls[0][0];
+    expect(versions).toMatchObject([
+      { id: old.id, source: 'manual_entry', calories: 120, external_source: null, external_id: null },
+      { id: draft.entryId, source: 'saved_meal', calories: 180, serving_unit: 'meal', ...code },
+    ]);
+    expect(decodeMealComposition(versions[1].description)?.ingredients).toEqual(draft.ingredients);
+    expect(Object.keys(versions[0]).sort()).toEqual(Object.keys(versions[1]).sort());
+    mocks.in.mockResolvedValueOnce({ data: versions, error: null });
+    await save();
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+    expect(mocks.persistNutritionEntry).not.toHaveBeenCalled();
+  });
+
   it('keeps all four saved totals and logs half without losing the time or brand identity', async () => {
     const brand = createMealIngredient({ id: 'brand', user_id: null, ...deviceFoodStub('812:37') }, 1, 'brand-part');
     const totals = { calories: 280, protein: 20, carbs: 30, fat: 9 };
@@ -109,12 +142,14 @@ describe('composed meal persistence', () => {
     expect(JSON.stringify(draft)).toBe(original);
   });
 
-  it('replaces a saved template while retaining its old snapshot for historical logs', async () => {
-    await saveComposedMeal(draft, 'user-a', { editSavedMealId: 'old-template' });
-    expect(mocks.upsert.mock.calls[0][0]).toMatchObject({ id: draft.entryId, source: 'saved_meal' });
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith({ source: 'manual_entry' });
-    expect(mocks.eq.mock.calls).toEqual([['id', 'old-template'], ['user_id', 'user-a']]);
-    expect(mocks.upsert.mock.invocationCallOrder[0]).toBeLessThan(mocks.update.mock.invocationCallOrder[0]);
+  it.each([false, true])('keeps past logs on the original when replacing a meal (save only: %s)', async (saveOnly) => {
+    await saveComposedMeal(draft, 'user-a', { saveOnly, editSavedMealId: 'old-template' });
+    expect(mocks.upsert.mock.calls[0][0]).toMatchObject([
+      { ...previousFood, id: 'old-template', source: 'manual_entry' },
+      { id: draft.entryId, source: 'saved_meal', calories: 180 },
+    ]);
+    expect(mocks.eq).toHaveBeenCalledWith('user_id', 'user-a');
+    expect(mocks.in).toHaveBeenCalledWith('id', ['old-template', draft.entryId]);
     expect(mocks.persistNutritionEntry).not.toHaveBeenCalled();
   });
 
@@ -125,19 +160,19 @@ describe('composed meal persistence', () => {
     expect(mocks.persistNutritionEntry).not.toHaveBeenCalled();
   });
 
-  it('saves a meal for later in the place of a saved meal with its name', async () => {
-    await saveComposedMeal(draft, 'user-a', { saveOnly: true, editSavedMealId: 'same-name' });
-    expect(mocks.upsert.mock.calls[0][0]).toMatchObject({ id: draft.entryId, source: 'saved_meal' });
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith({ source: 'manual_entry' });
-    expect(mocks.eq.mock.calls).toEqual([['id', 'same-name'], ['user_id', 'user-a']]);
-    expect(mocks.persistNutritionEntry).not.toHaveBeenCalled();
+  it('never replaces a saved meal removed elsewhere or one whose barcode could not be read', async () => {
+    mocks.in.mockResolvedValueOnce({ data: [], error: null });
+    const save = () => saveComposedMeal(draft, 'user-a', { editSavedMealId: 'gone' });
+    await expect(save()).rejects.toBeInstanceOf(MissingFoodEntryError);
+    mocks.in.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+    await expect(save()).rejects.toThrow('offline');
+    expect(mocks.upsert).not.toHaveBeenCalled();
   });
 
   it('fails a template demotion and lets a retry reuse the new template identity', async () => {
     const error = { message: 'Unable to demote template' };
-    mocks.eq.mockImplementation((column: string) => column === 'user_id' ? Promise.resolve({ error }) : mocks);
+    mocks.upsert.mockResolvedValueOnce({ error });
     await expect(saveComposedMeal(draft, 'user-a', { editSavedMealId: 'old-template' })).rejects.toBe(error);
-    mocks.eq.mockImplementation((column: string) => column === 'user_id' ? Promise.resolve({ error: null }) : mocks);
     await saveComposedMeal(draft, 'user-a', { editSavedMealId: 'old-template' });
     expect(mocks.upsert.mock.calls[0]).toEqual(mocks.upsert.mock.calls[1]);
     expect(mocks.persistNutritionEntry).not.toHaveBeenCalled();

@@ -55,7 +55,7 @@ import {
 import { EntryMethods, type EntryMethod } from '~/fuel/EntryMethods';
 import { Empty, SavedTab, SearchField, SearchTab } from '~/fuel/FoodLists';
 import { FoodReview } from '~/fuel/FoodReview';
-import { emptyManual, manualFromFood, manualHasChanges, ManualTab, type ManualDraft, type ManualPad } from '~/fuel/ManualTab';
+import { createManualRetry, emptyManual, manualFromFood, manualHasChanges, ManualTab, type ManualDraft, type ManualPad } from '~/fuel/ManualTab';
 import { MealBuilder } from '~/fuel/MealBuilder';
 import { MealReview } from '~/fuel/MealReview';
 import { foodPickerUp } from '~/fuel/photoPicker';
@@ -851,6 +851,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
     editing?.food ? { ...emptyManual, fields: manualFromFood(editing.food), servings: String(editing.servings) } : emptyManual,
   );
   const [manual, setManualState] = useState<ManualDraft>(initialManual);
+  const [manualRetry, setManualRetry] = useState(createManualRetry);
   const [manualPad, setManualPad] = useState<ManualPad | null>(null);
   // What the sheet itself last put in Manual: typing away from it is work to keep.
   const [manualBase, setManualBaseState] = useState<ManualDraft>(initialManual);
@@ -864,6 +865,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
   }, []);
 
   const loadManual = useCallback((next: ManualDraft) => {
+    setManualRetry(createManualRetry());
     manualRef.current = next;
     manualBaseRef.current = next;
     setManualState(next);
@@ -1021,6 +1023,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       const next = { ...current, ...patch };
       mealRef.current = next;
       if (next.locked) lockedMealIds.current.add(next.entryId);
+      else if (patch.locked === false) lockedMealIds.current.delete(next.entryId);
       // React may run this updater after an immediately successful save or
       // discard cleared storage. Never recreate a draft that was settled.
       // A saved meal only being logged is kept once its save is under way, for the retry.
@@ -1532,6 +1535,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
       <ManualTab
         key={captureKey}
         draft={manual}
+        retry={manualRetry}
         setDraft={updateManual}
         onPad={setManualPad}
         onDescribeText={describedInManual}

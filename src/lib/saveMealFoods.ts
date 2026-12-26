@@ -5,7 +5,7 @@
 import { captureAccountScope } from '@/lib/accountScope';
 import { ensureFoodRow } from '@/lib/foodPersistence';
 import { savedEntry } from '@/lib/savedEntry';
-import { buildEntryPayload, persistNutritionEntry } from '@/lib/saveNutritionEntry';
+import { buildEntryPayload, MissingFoodEntryError, persistNutritionEntry } from '@/lib/saveNutritionEntry';
 import { runSaveWithRetry } from '@/lib/saveWorkoutSet';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
@@ -71,12 +71,13 @@ async function ensureFoodRows(userId: string, foods: readonly MealFood[], send: 
  * Logs the foods to one time and meal, all of them or none. False when that
  * was not confirmed; the same foods can then be sent again, edited or not.
  */
-export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [], onSaved, watch }: {
+export async function saveMealFoods({ foods, when, groups, editingId, unconfirmed = [], onSaved, onMissingEntry, watch }: {
   foods: readonly MealFood[];
   when: { date: Date; time: string; groupId: string | null };
   groups: readonly NutritionGroup[];
   /** The entry being edited, which the one food replaces. */
   editingId?: string;
+  onMissingEntry?: (message: string) => void;
   /** Entry ids of earlier tries that were not confirmed: one no longer among the foods is taken out of the diary. */
   unconfirmed?: Iterable<string>;
   /** Told the entries once they are confirmed, and those taken out for them, to show before the diary is read again; not if the account changed. */
@@ -141,6 +142,10 @@ export async function saveMealFoods({ foods, when, groups, editingId, unconfirme
     }
     return true;
   } catch (failure) {
+    if (failure instanceof MissingFoodEntryError) {
+      onMissingEntry?.(failure.message);
+      return false;
+    }
     console.error('Error saving foods together:', failure);
     return false;
   }

@@ -99,7 +99,7 @@ describe('composite barcode resolution (resolve-barcode)', () => {
       serving: [{ serving_id: '5522', calories: '120', carbohydrate: '6', protein: '16', fat: '3' }],
     },
   };
-  const USDA_HIT = { foods: [{ fdcId: 2, description: 'Exact product', gtinUpc: BARCODE, foodNutrients: [] }] };
+  const USDA_HIT = { foods: [{ fdcId: 2, description: 'Exact product', gtinUpc: BARCODE, foodNutrients: [{ nutrientId: 1008, unitName: 'kcal', value: 300 }] }] };
   const OFF_HIT = { code: BARCODE, status: 1, product: { product_name: 'OFF Bar', nutriments: { 'energy-kcal_100g': 400 } } };
 
   it('runs one batch cache lookup, prefers FatSecret, skips Open Food Facts, and never caches FatSecret food details', async () => {
@@ -176,13 +176,25 @@ describe('composite barcode resolution (resolve-barcode)', () => {
     expect(fetchOpenFoodFacts).not.toHaveBeenCalled();
   });
 
+  it('tries Open Food Facts when USDA matches a barcode but has no energy for the food', async () => {
+    const store = memoryStore();
+    const result = await resolveCompositeBarcode({
+      store, rawBarcode: BARCODE, normalizedBarcode: BARCODE, gtin13: BARCODE,
+      fatSecretEnabled: false, usdaEnabled: true,
+      fetchFatSecretId: vi.fn(), fetchFatSecretFood: vi.fn(),
+      fetchUsda: async () => ({ kind: 'found', payload: { foods: [{ gtinUpc: BARCODE, foodNutrients: [] }] } }),
+      fetchOpenFoodFacts: async () => ({ kind: 'found', payload: OFF_HIT }),
+    });
+    expect(result).toEqual({ resolved: true, provider: 'open_food_facts', payload: OFF_HIT });
+  });
+
   it('queries Open Food Facts only when FatSecret and USDA miss (including non-matching USDA GTINs)', async () => {
     const store = memoryStore();
     const wrongUsda = { foods: [{ fdcId: 1, description: 'Wrong product', gtinUpc: '4006381333931' }] };
     expect(usdaHasExactBarcodeMatch(wrongUsda, BARCODE)).toBe(false);
     expect(usdaHasExactBarcodeMatch(USDA_HIT, BARCODE)).toBe(true);
     // UPC-E expands to match equivalent UPC-A.
-    expect(usdaHasExactBarcodeMatch({ foods: [{ gtinUpc: '042100005264' }] }, '04252614', '042100005264')).toBe(true);
+    expect(usdaHasExactBarcodeMatch({ foods: [{ ...USDA_HIT.foods[0], gtinUpc: '042100005264' }] }, '04252614', '042100005264')).toBe(true);
 
     const fetchOpenFoodFacts = vi.fn(async () => ({ kind: 'found' as const, payload: OFF_HIT }));
     const result = await resolveCompositeBarcode({
