@@ -8,7 +8,7 @@ const calls = {
   failFoods: false,
   failNextFoods: 0,
   failLogs: false,
-  logReads: 0,
+  logColumns: [] as string[][],
   failLogRead: 0,
   // while set, the logs request has not answered yet
   logsGate: null as Promise<void> | null,
@@ -33,7 +33,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: {
     if (table === 'nutrition_logs') {
       return Object.assign(builder, {
         select: (columns: string) => {
-          const read = ++calls.logReads;
+          const read = calls.logColumns.push(columns.split(',').map((field) => field.trim()));
           const selected = select(columns);
           const answer = selected.then.bind(selected);
           return Object.assign(selected, {
@@ -103,7 +103,7 @@ beforeEach(() => {
   calls.failFoods = false;
   calls.failNextFoods = 0;
   calls.failLogs = false;
-  calls.logReads = 0;
+  calls.logColumns = [];
   calls.failLogRead = 0;
   calls.logsGate = null;
   calls.lookups = [];
@@ -250,7 +250,7 @@ describe('adaptive daily intake', () => {
       Array.from({ length: 8 }, (_, i) => log(`${day}-${i}`, date, `f${(day * 8 + i) % 28}`, 1)));
 
     expect(await getDailyIntake('u1', days[0])).toEqual(days.map((date) => ({ date, calories: 800 })));
-    expect(calls.logReads).toBe(1);
+    expect(calls.logColumns).toHaveLength(1);
     expect(calls.foodsIn).toEqual([28]);
   });
 
@@ -267,7 +267,8 @@ describe('adaptive daily intake', () => {
       'u1', { from: '2026-09-01', to: '2026-09-02' }, 'id, food_id', 'id',
     );
     expect(data?.map((row) => row.id)).toEqual([...entries.map((row) => row.id), 'a', 'b']);
-    expect(calls.logReads).toBe(2);
+    expect(calls.logColumns).toHaveLength(2);
+    for (const columns of calls.logColumns) expect(columns).toContain('date');
     expect(calls.foodsIn).toEqual([2]);
   });
 
@@ -280,6 +281,11 @@ describe('adaptive daily intake', () => {
       { date: '2026-09-01', calories: 1_001 * 150 },
       { date: '2026-09-02', calories: 145 },
     ]);
+    expect(calls.logColumns).toHaveLength(3);
+    expect(calls.logColumns[0]).not.toContain('id');
+    for (const columns of calls.logColumns.slice(1)) {
+      expect(columns).toEqual(expect.arrayContaining(['date', 'id']));
+    }
     expect(calls.foodsIn).toEqual([2]);
   });
 
