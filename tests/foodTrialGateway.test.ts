@@ -648,6 +648,45 @@ describe('recorded cost of a request', () => {
 });
 
 describe('gateway P1 optimizations (prefix listing, assertPrivate cache, EdgeRuntime settlement)', () => {
+  it.each([false, true])('can show the same allowance without reading any meals (legacy fallback %s)', async (legacy) => {
+    const h = harness({ maxAttempts: 3 });
+    const base = `food-v1/${USER}/2026-09-05`;
+    const slotPrefix = `${base}/slots/`;
+    const requestId = 'a'.repeat(64);
+    // One finished, one pending, a gap, and one outside the current allowance.
+    h.objects.set(`${slotPrefix}0.json`, { requestId });
+    h.objects.set(`${slotPrefix}2.json`, { requestId: 'b'.repeat(64) });
+    h.objects.set(`${slotPrefix}3.json`, { requestId: 'c'.repeat(64) });
+    h.objects.set(`${base}/results/${requestId}.json`, { status: 200, body: { usage: { outputTokens: 7 } } });
+    h.ledger.hasLegacyFallback = () => legacy;
+    h.ledger.listPrefix = vi.fn(async (prefix: string) =>
+      [...h.objects].filter(([path]) => path.startsWith(prefix)).map(([path, value]) => ({ path, value })));
+    h.budget.status = vi.fn(async () => ({ enabled: false, budgetUsd: 5, committedUsd: 5 }));
+    const summary = await (await h.request({ action: 'status', summaryOnly: true })).json();
+    expect(summary).toEqual({
+      date: '2026-09-05', maxAttempts: 3, attemptsUsed: 2, aiEnabled: false, globalLimitReached: true,
+    });
+    if (legacy) {
+      expect(h.ledger.listPrefix).not.toHaveBeenCalled();
+      expect(vi.mocked(h.ledger.read).mock.calls.map(([path]) => path)).toEqual(
+        [0, 1, 2].map((index) => `${slotPrefix}${index}.json`),
+      );
+    } else {
+      expect(h.ledger.listPrefix).toHaveBeenCalledTimes(1);
+      expect(h.ledger.listPrefix).toHaveBeenCalledWith(slotPrefix);
+      expect(h.ledger.read).not.toHaveBeenCalled();
+    }
+    const detailed = await (await h.request({ action: 'status' })).json();
+    expect(detailed).toMatchObject(summary);
+    expect(detailed.attempts).toHaveLength(2);
+    expect(detailed.attempts[0].usage).toEqual({ outputTokens: 7 });
+    const replay = await (await h.request({ action: 'status', requestId, summaryOnly: true })).json();
+    expect(replay).toEqual({ usage: { outputTokens: 7 }, replayed: true });
+    expect(h.ledger.insert).not.toHaveBeenCalled();
+    expect(h.analyze).not.toHaveBeenCalled();
+    expect(h.budget.claim).not.toHaveBeenCalled();
+  });
+
   it('caches assertPrivate across subsequent requests and status polls', async () => {
     const h = harness();
     expect((await h.request({ action: 'status' })).status).toBe(200);
