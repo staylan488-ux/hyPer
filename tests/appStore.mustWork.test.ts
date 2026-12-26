@@ -2792,15 +2792,21 @@ describe('saveTrackedRun WHOOP absorb failures', () => {
       return respond(q);
     });
 
-  it('saves the GPS run without moving or deleting a longer strength workout or a dismissed run', async () => {
-    const strength = { ...whoopCopy, activity_type: 'other', custom_type: 'Strength training', ended_at: '2026-07-12T15:00:00.000Z' };
+  it.each([30, 36, 60])('saves a %i-minute run without moving or deleting an hour of strength or a dismissed run', async (minutes) => {
+    const endedAtMs = run.startedAtMs + minutes * 60_000;
+    const gps = { ...gpsSession, ended_at: new Date(endedAtMs).toISOString(), duration_seconds: minutes * 60 };
+    useAppStore.setState({ createActivitySession: vi.fn().mockResolvedValue(gps) });
+    const strength = {
+      ...whoopCopy, activity_type: 'other', custom_type: 'Strength training',
+      started_at: gps.started_at, ended_at: '2026-07-12T15:00:00.000Z', duration_seconds: 3600,
+    };
     const dismissed = { ...whoopCopy, id: 'dismissed', dismissed_at: '2026-07-13T10:00:00.000Z' };
     const db = installAbsorbSupabase((q) => {
-      if (isAbsorbWindowRead(q)) return { data: [gpsSession, strength, dismissed], error: null };
+      if (isAbsorbWindowRead(q)) return { data: [gps, strength, dismissed], error: null };
       return undefined;
     });
 
-    expect(await useAppStore.getState().saveTrackedRun(run)).toEqual(gpsSession);
+    expect(await useAppStore.getState().saveTrackedRun({ ...run, endedAtMs, elapsedS: minutes * 60 })).toEqual(gps);
     expect(db.writes().filter(isAbsorbRelink)).toEqual([]);
     expect(db.writes().filter((q) => q.table === 'activity_sessions')).toEqual([]);
   });

@@ -333,10 +333,10 @@ describe('groupSegments reconciliation', () => {
     expect(findAbsorbableWhoopSession(isoAt(3 * 3600), isoAt(3 * 3600 + 1800), [whoopAuto])).toBeNull();
   });
 
-  it('keeps a WHOOP hour of strength separate from a ten-minute GPS warm-up', () => {
-    const warmup = makeSession({ id: 'warmup', source: 'gps', activity_type: 'run', ended_at: isoAt(600), duration_seconds: 600 });
+  it.each([10, 36, 60])('keeps a WHOOP hour of strength separate from a %i-minute GPS run', (minutes) => {
+    const run = makeSession({ id: 'run', source: 'gps', activity_type: 'run', ended_at: isoAt(minutes * 60), duration_seconds: minutes * 60 });
     const strength = makeSegment({ id: 'strength', sport: 'strength_training', ended_at: isoAt(3600), duration_seconds: 3600, strain: 14 });
-    const plan = groupSegments([strength], [warmup]);
+    const plan = groupSegments([strength], [run]);
     expect(plan.creates).toMatchObject([{
       session: { custom_type: 'Strength training', duration_seconds: 3600, strain: 14 }, segmentIds: ['strength'],
     }]);
@@ -354,15 +354,15 @@ describe('groupSegments reconciliation', () => {
     expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [dismissed])).toBeNull();
   });
 
-  it('groups running variants while requiring most of both recordings for different or unknown sports', () => {
+  it('groups running variants but never guesses the sport from the time alone', () => {
     const intervals = makeSession({ activity_type: 'interval_run', ended_at: isoAt(3600) });
     expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [intervals])).toBe(intervals);
     const generic = makeSession({ activity_type: 'other', ended_at: isoAt(3600) });
-    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(2160), [generic])).toBe(generic);
-    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(2159), [generic])).toBeNull();
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(3600), [generic])).toBeNull();
     const yoga = makeSession({ source: 'manual', activity_type: 'other', custom_type: 'Yoga', ended_at: isoAt(3600) });
-    const short = makeSegment({ sport: 'walking', duration_seconds: 600, ended_at: isoAt(600) });
-    expect(groupSegments([short], [yoga]).creates).toHaveLength(1);
+    const walking = makeSegment({ sport: 'walking', duration_seconds: 3600, ended_at: isoAt(3600) });
+    expect(groupSegments([walking], [yoga]).creates).toHaveLength(1);
+    expect(groupSegments([{ ...walking, sport: 'yoga' }], [yoga]).creates).toHaveLength(0);
   });
 
   it('prefers the matching sport when both recordings cover the same time', () => {

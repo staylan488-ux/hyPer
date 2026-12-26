@@ -237,7 +237,7 @@ function sessionMatchesDraft(session: ActivitySession, draft: ActivitySessionInp
 
 /* ── Cross-source merge: WHOOP metrics onto runs recorded elsewhere ── */
 
-// Compare the shorter recording for the same sport, the longer one otherwise.
+// A WHOOP lap may cover only part of a run recorded on the phone.
 export const OVERLAP_MERGE_RATIO = 0.6;
 
 export function overlapRatioOfShorter(
@@ -266,8 +266,8 @@ function sportKey({ activity_type, custom_type }: Pick<ActivitySessionInput, 'ac
   return activity_type;
 }
 
-// Match in both arrival orders. A short warm-up inside a different activity
-// is not a duplicate. If several recordings qualify, prefer the same sport.
+// Only auto-match a known sport in either arrival order. Even identical
+// times can't tell us that two different activities are the same workout.
 function matchingSession(
   startMs: number,
   endMs: number,
@@ -275,21 +275,14 @@ function matchingSession(
   sessions: ActivitySession[],
   eligible: (session: ActivitySession) => boolean,
 ): ActivitySession | null {
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
-  let best: { session: ActivitySession; sameSport: boolean; ratio: number } | null = null;
+  if (!sport || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+  let best: { session: ActivitySession; ratio: number } | null = null;
   for (const session of sessions) {
-    if (session.dismissed_at || !eligible(session)) continue;
+    if (session.dismissed_at || !eligible(session) || sport !== sportKey(session)) continue;
     const window = sessionWindow(session);
     if (!window) continue;
-    const sameSport = sport !== null && sport === sportKey(session);
-    const ratio = sameSport
-      ? overlapRatioOfShorter(startMs, endMs, window.startMs, window.endMs)
-      : (Math.min(endMs, window.endMs) - Math.max(startMs, window.startMs))
-        / Math.max(endMs - startMs, window.endMs - window.startMs);
-    if (ratio < OVERLAP_MERGE_RATIO) continue;
-    if (!best || (best.sameSport === sameSport ? ratio > best.ratio : sameSport)) {
-      best = { session, sameSport, ratio };
-    }
+    const ratio = overlapRatioOfShorter(startMs, endMs, window.startMs, window.endMs);
+    if (ratio >= OVERLAP_MERGE_RATIO && (!best || ratio > best.ratio)) best = { session, ratio };
   }
   return best?.session ?? null;
 }
