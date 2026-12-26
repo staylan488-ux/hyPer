@@ -443,6 +443,12 @@ describe('serving interpretation through the shared gateway', () => {
     const converted = await (await h.request({ action: 'interpret-serving', text: '272 ML', food: juice })).json();
     expect(converted.interpretation.status).toBe('resolved');
     expect(converted.interpretation.servings).toBeCloseTo(1.1497, 3);
+    for (const text of ['1,5 cups', '1½ cups']) {
+      const result = await (await h.request({ ...localInput, text, food: juice })).json();
+      expect(result.interpretation).toMatchObject({ status: 'resolved', servings: 1.5 });
+    }
+    expect(h.interpretServing).not.toHaveBeenCalled();
+    expect(h.ledger.insert).not.toHaveBeenCalled();
     expect(h.budget.claim).not.toHaveBeenCalled();
     // Unapproved callers are still rejected before local resolution.
     h.access.mockResolvedValue({ approved: false, dailyLimit: 0 });
