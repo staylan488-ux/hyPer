@@ -237,7 +237,7 @@ describe('the schedule editor’s default day', () => {
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics },
       '~/lib/leaveGuard': { useLeaveGuard: () => (run: () => void = () => {}) => run() },
-      '~/lib/today': { useScheduleRevision: create(() => ({ revision: 0, bump: vi.fn() })), useTodayPlan: () => plan() },
+      '~/lib/today': { useScheduleRevision: create(() => ({ revision: 0, bump: vi.fn() })), useTodayPlan: () => ({ ...plan(), scheduleRead: { splitId: ppl.id, ok: true } }) },
       '~/theme/blanc': { space: { gutter: 20, inset: 16, section: 28 }, useBlanc: () => ({ ground: '#f4f3ef', capsule: '#000', pressed: '#ddd', label: '#fff', ink: '#000' }) },
     }));
   });

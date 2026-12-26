@@ -372,7 +372,7 @@ describe('planSchedule', () => {
     it('starts empty and delivers the saved schedule before the read finishes', async () => {
       const { cached, done, onUpdate, query } = sync({ data: remote, error: null });
       expect(cached).toBeNull();
-      await expect(done).resolves.toBeUndefined();
+      await expect(done).resolves.toBe(true);
       expect(query.eq).toHaveBeenCalledWith('user_id', 'user1');
       expect(query.eq).toHaveBeenCalledWith('split_id', 'split1');
       expect(onUpdate).toHaveBeenCalledTimes(1);
@@ -410,7 +410,7 @@ describe('planSchedule', () => {
 
     it('finishes without an update when there is no remote schedule', async () => {
       const { done, onUpdate, query } = sync({ data: null, error: null });
-      await expect(done).resolves.toBeUndefined();
+      await expect(done).resolves.toBe(true);
       expect(query.maybeSingle).toHaveBeenCalledTimes(1);
       expect(onUpdate).not.toHaveBeenCalled();
     });
