@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useAppStore } from '@/stores/appStore';
@@ -23,8 +23,6 @@ vi.mock('@/lib/saveWorkoutSet', () => ({
     });
   }),
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The movement's sheet, over a workout whose set is saving or did not save.
 type Props = Record<string, unknown> & { children?: ReactNode };

@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The set tally (native/src/components/Tally.tsx) has one grammar wherever it
 // appears: logged strokes in ink, the next set's stroke taller in the live
@@ -80,22 +78,17 @@ const { Tally, COMPACT_RISE } = loadNativeModule<{ Tally: (props: TallyProps) =>
   { compile: true },
 );
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 beforeEach(() => {
   sharedValueCount = 0;
   springCount = 0;
   blancCount = 0;
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 function draw(props: Omit<TallyProps, 'accessibilityLabel'>) {
   act(() => root.render(createElement(Tally, { ...props, accessibilityLabel: 'sets' })));

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -13,8 +13,6 @@ import type { HeroState } from '@/lib/todayModel';
 import type { Split, SplitDay } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The Schedule sheet (native/src/app/schedule.tsx): Day 1 and how sessions
 // follow. Only views, navigation and saving are stand-ins.
@@ -55,7 +53,7 @@ type PressableProps = PropsWithChildren<{ onPress: () => void; accessibilityLabe
 type PickerProps = PropsWithChildren<{ selection: string; onSelectionChange: (value: string) => void }>;
 const pickers: Record<string, PickerProps> = {};
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function open() {
@@ -121,15 +119,12 @@ beforeEach(() => {
   leaveGuarded = false;
   app.setState({ activeSplit: program(3) });
   todayPlan.setState({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined, seeded: false, aheadKnown: true, scheduleWorkouts: [], scheduleRead: confirmed });
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
 });
 
 describe('Opening Schedule', () => {

@@ -45,7 +45,7 @@ import { formatWhole } from '~/lib/format';
 import { haptics } from '~/lib/haptics';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { figureLayout } from '~/lib/motion';
-import { loadWeights, useTargetsLoaded, useWeightStore } from '~/lib/you';
+import { loadWeights, useLatestWeighIn, useTargetsLoaded } from '~/lib/you';
 import { type as typeScale, useBlanc } from '~/theme/blanc';
 
 /**
@@ -62,31 +62,38 @@ type SetupProps = { onProfileSaved?: (weighInFailed: boolean) => void };
 export default function TargetsCalculateSheet({ onProfileSaved }: SetupProps) {
   const c = useBlanc();
   const profileRead = useTargetsLoaded('profile');
-  const [weightsRead, setWeightsRead] = useState(() => !useWeightStore.getState().loading);
+  const { latest, loading, failed } = useLatestWeighIn();
+  const [manualWeight, setManualWeight] = useState(false);
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState<TargetReview | null>(null);
-  const ready = profileRead.loaded && weightsRead;
+  const weightMissing = profileRead.loaded && !loading && failed && !latest;
+  const ready = profileRead.loaded && !loading && (!weightMissing || manualWeight);
 
-  useEffect(() => {
-    if (!weightsRead) void loadWeights().finally(() => setWeightsRead(true));
-  }, [weightsRead]);
   // Once open it stays open: a later reload of the weights keeps what is typed.
   useEffect(() => {
     if (ready) setOpen(true);
   }, [ready]);
 
   if (review) return <TargetsEditor review={review} />;
-  if (ready || open) return <Calculator onReview={setReview} onProfileSaved={onProfileSaved} />;
+  if (ready || open) return (
+    <Calculator
+      latestKg={latest ? Number(latest.kilograms) : null}
+      manualWeight={manualWeight}
+      onReview={setReview}
+      onProfileSaved={onProfileSaved}
+    />
+  );
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: c.ground }} contentContainerStyle={{ paddingBottom: 48 }}>
       <SheetHeader title={onProfileSaved ? 'Set up profile' : 'Calculate targets'} />
-      {profileRead.failed ? (
+      {profileRead.failed || weightMissing ? (
         <>
           <BlancText variant="footnote" tone="live" style={{ marginHorizontal: 32, marginTop: 24 }} accessibilityRole="alert">
-            Your profile did not load. Check your connection and try again.
+            {weightMissing ? 'Your last weigh-in didn’t load. Try again or enter your weight.' : 'Your profile did not load. Check your connection and try again.'}
           </BlancText>
-          <View style={{ marginHorizontal: 16, marginTop: 24 }}>
-            <Capsule title="Try again" size="large" fill onPress={profileRead.retry} />
+          <View style={{ marginHorizontal: 16, marginTop: 24, gap: 12 }}>
+            <Capsule title="Try again" size="large" fill onPress={weightMissing ? () => void loadWeights({ all: true }) : profileRead.retry} />
+            {weightMissing ? <Capsule title="Enter weight manually" size="large" variant="quiet" fill onPress={() => setManualWeight(true)} /> : null}
           </View>
         </>
       ) : (
@@ -96,16 +103,20 @@ export default function TargetsCalculateSheet({ onProfileSaved }: SetupProps) {
   );
 }
 
-function Calculator({ onReview, onProfileSaved }: SetupProps & { onReview: (review: TargetReview) => void }) {
+function Calculator({ latestKg, manualWeight, onReview, onProfileSaved }: SetupProps & {
+  latestKg: number | null;
+  manualWeight: boolean;
+  onReview: (review: TargetReview) => void;
+}) {
   const c = useBlanc();
   const profile = useAppStore((state) => state.nutritionProfile);
   // The latest weigh-in as the form opened. An Apple Health import can reload
   // the weights while it is open; only a typed change records a weigh-in.
-  const [openedKg] = useState(() => {
-    const latest = useWeightStore.getState().history[0];
-    return latest ? Number(latest.kilograms) : null;
+  const [openedKg] = useState(latestKg);
+  const [initial] = useState(() => {
+    const draft = initialWizardDraft(profile, openedKg);
+    return manualWeight ? { ...draft, weight: '' } : draft;
   });
-  const [initial] = useState(() => initialWizardDraft(profile, openedKg));
   const [draft, setDraft] = useState<WizardDraft>(initial);
   // Next on the number pad walks age, weight, height and body fat in order.
   const weightField = useRef<TextField>(null);
@@ -131,7 +142,7 @@ function Calculator({ onReview, onProfileSaved }: SetupProps & { onReview: (revi
   const typing = editing && /^\d*$/.test(draft[editing]) && draft[editing].length < (editing === 'heightCm' ? 3 : 2);
   const adjusted = result.notes.some(({ code }) => code === 'calorie_floor' || code === 'deficit_capped_fat_mass' ||
     code === 'deficit_capped_percent' || code === 'surplus_capped_percent');
-  const weightChanged = wizardWeightChanged(wizardWeightKg(initial), wizardWeightKg(draft));
+  const weightChanged = wizardWeightChanged(manualWeight ? null : wizardWeightKg(initial), wizardWeightKg(draft));
 
   useLeaveGuard(dirty || saving, { title: 'Discard these changes?' }, { busy: saving });
 
@@ -150,8 +161,8 @@ function Calculator({ onReview, onProfileSaved }: SetupProps & { onReview: (revi
       return;
     }
     const userId = useAuthStore.getState().user?.id;
-    // With no weigh-in known (none yet, or the read failed) the form opens at a
-    // default weight, which is recorded only once it is changed.
+    // A first-time suggestion is recorded only once changed. After a failed
+    // read the manual field starts blank, so any valid weight was typed.
     let weighInFailed = false;
     if (userId && weightChanged) {
       try {

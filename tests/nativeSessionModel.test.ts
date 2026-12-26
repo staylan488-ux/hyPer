@@ -1,72 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import { planExerciseSubstitution } from '@/lib/exerciseSubstitution';
-import type { Exercise, FlexiblePlanItem, Split, SplitExercise, Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
+import type { Exercise, FlexiblePlanItem, Split, WorkoutDayPlan, WorkoutSet } from '@/types';
+import { exercise, sampleSession } from './helpers/sampleSession';
 
 import { isLateNightTime, mealForTime, usesLiveClockForDay } from '../native/src/lib/meals';
 import { afterLoggedSet, buildSessionModel, isLiveWorkout, movementLine, sessionModelCache, skippedLine, type Movement } from '../native/src/lib/sessionModel';
 
 // The native app's live-workout model decides which set "Log set" saves to.
 
-const exercise = (id: string, name: string): Exercise => ({
-  id,
-  name,
-  muscle_group: 'chest',
-  muscle_group_secondary: null,
-  equipment: null,
-  is_compound: true,
-});
-
 const bench = exercise('bench', 'Barbell Bench Press');
 const row = exercise('row', 'Barbell Row');
 const incline = exercise('incline', 'Incline Dumbbell Press');
 
-const plan = (exerciseRow: Exercise, order: number): SplitExercise => ({
-  id: `plan-${exerciseRow.id}`,
-  split_day_id: 'day-1',
-  exercise_id: exerciseRow.id,
-  exercise: exerciseRow,
-  target_sets: 3,
-  target_reps_min: 8,
-  target_reps_max: 10,
-  exercise_order: order,
-  notes: null,
+const { split, set: sessionSet, workout } = sampleSession([bench, row, incline], {
+  date: '2026-10-26', start: '15:37', name: 'Upper / Lower', days: 4, reps: [8, 10],
 });
-
-const split: Split = {
-  id: 'split-1',
-  user_id: 'user-1',
-  name: 'Upper / Lower',
-  description: null,
-  days_per_week: 4,
-  is_active: true,
-  days: [{ id: 'day-1', split_id: 'split-1', day_name: 'Upper A', day_order: 1, exercises: [plan(bench, 1), plan(row, 2), plan(incline, 3)] }],
-};
-
-const set = (exerciseRow: Exercise, setNumber: number, completed: boolean): WorkoutSet => ({
-  id: `${exerciseRow.id}-${setNumber}`,
-  workout_id: 'workout-1',
-  exercise_id: exerciseRow.id,
-  exercise: exerciseRow,
-  set_number: setNumber,
-  weight: 80,
-  reps: 10,
-  rpe: null,
-  completed,
-  completed_at: completed ? '2026-10-26T16:00:00.000Z' : null,
-});
-
-const workout = (sets: WorkoutSet[], overrides: Partial<Workout> = {}): Workout => ({
-  id: 'workout-1',
-  user_id: 'user-1',
-  split_day_id: 'day-1',
-  date: '2026-10-26',
-  notes: null,
-  completed: false,
-  created_at: '2026-10-26T15:37:00.000Z',
-  sets,
-  ...overrides,
-});
+const set = (row: Exercise, number: number, completed: boolean) => sessionSet(row, number, 80, 10, completed);
 
 // Bench done; row and incline untouched. Listed out of program order on purpose.
 const midSession = () =>
@@ -206,26 +156,27 @@ describe('a set already being worked on', () => {
   });
 });
 
+const item = (exerciseRow: Exercise, order: number, extra: Partial<FlexiblePlanItem> = {}): FlexiblePlanItem => ({
+  exercise_id: exerciseRow.id,
+  exercise_name: exerciseRow.name,
+  order,
+  target_sets: 3,
+  target_reps_min: 8,
+  target_reps_max: 10,
+  notes: null,
+  hidden: false,
+  ...extra,
+});
+const dayPlan = (items: FlexiblePlanItem[], overrides: Partial<WorkoutDayPlan> = {}): WorkoutDayPlan => ({
+  id: 'plan-1',
+  workout_id: 'workout-1',
+  day_label: 'Upper A',
+  items,
+  ...overrides,
+});
+
 describe('buildSessionModel with the session plan', () => {
   const pulldown = exercise('pulldown', 'Lat Pulldown');
-  const item = (exerciseRow: Exercise, order: number, extra: Partial<FlexiblePlanItem> = {}): FlexiblePlanItem => ({
-    exercise_id: exerciseRow.id,
-    exercise_name: exerciseRow.name,
-    order,
-    target_sets: 3,
-    target_reps_min: 8,
-    target_reps_max: 10,
-    notes: null,
-    hidden: false,
-    ...extra,
-  });
-  const dayPlan = (items: FlexiblePlanItem[], overrides: Partial<WorkoutDayPlan> = {}): WorkoutDayPlan => ({
-    id: 'plan-1',
-    workout_id: 'workout-1',
-    day_label: 'Upper A',
-    items,
-    ...overrides,
-  });
 
   it('follows the session plan order', () => {
     const plan = dayPlan([item(incline, 0), item(bench, 1), item(row, 2)]);
@@ -400,18 +351,6 @@ describe('buildSessionModel with supersets and flexible sessions', () => {
 
 describe('buildSessionModel with skipped movements', () => {
   const curl = exercise('curl', 'Dumbbell Curl');
-  const item = (exerciseRow: Exercise, order: number, extra: Partial<FlexiblePlanItem> = {}): FlexiblePlanItem => ({
-    exercise_id: exerciseRow.id,
-    exercise_name: exerciseRow.name,
-    order,
-    target_sets: 3,
-    target_reps_min: 8,
-    target_reps_max: 10,
-    notes: null,
-    hidden: false,
-    ...extra,
-  });
-  const dayPlan = (items: FlexiblePlanItem[]): WorkoutDayPlan => ({ id: 'plan-1', workout_id: 'workout-1', day_label: 'Upper A', items });
   // Bench done, row and incline to go; row skipped.
   const rowSkipped = dayPlan([item(bench, 0), item(row, 1, { skipped: true }), item(incline, 2)]);
 
@@ -423,18 +362,12 @@ describe('buildSessionModel with skipped movements', () => {
       ['incline', false],
     ]);
     expect(model?.current?.set.id).toBe('incline-1');
+    expect(model?.movements[1]).toMatchObject({ skipped: true, endedEarly: false, done: 0 });
+    expect(skippedLine(model!)).toBe('Skipped Barbell Row.');
     // 3 bench (logged) and 3 incline; row's 3 are out.
     expect(model?.sets.map((set) => set.id)).toEqual(['bench-1', 'bench-2', 'bench-3', 'incline-1', 'incline-2', 'incline-3']);
     expect(model?.doneCount).toBe(3);
     expect(model?.current?.index).toBe(3);
-  });
-
-  it('keeps the logged sets of a movement skipped part way through', () => {
-    const partly = workout([set(bench, 1, true), set(bench, 2, false), set(row, 1, false)]);
-    const model = buildSessionModel(partly, { split, plan: dayPlan([item(bench, 0, { skipped: true }), item(row, 1)]) }, null);
-    expect(model?.movements[0]).toMatchObject({ skipped: true, done: 1 });
-    expect(model?.sets.map((set) => set.id)).toEqual(['bench-1', 'row-1']);
-    expect(model?.current?.set.id).toBe('row-1');
   });
 
   it('treats a skipped movement with every set logged as done', () => {
@@ -504,22 +437,15 @@ describe('buildSessionModel with skipped movements', () => {
     expect(named(['Row', 'Curl', 'Dip'])).toBe('Skipped 3 movements.');
   });
 
-  it('ends a movement early when it is skipped after 2 of 3 sets, keeping and counting the logged ones', () => {
-    const partly = workout([set(bench, 1, true), set(bench, 2, true), set(bench, 3, false), set(row, 1, false)]);
+  it.each([1, 2])('ends a movement after %i logged sets, keeping and counting only those', (done) => {
+    const logged = done === 1 ? [set(bench, 1, true)] : [set(bench, 1, true), set(bench, 2, true)];
+    const partly = workout([...logged, set(bench, done + 1, false), set(row, 1, false)]);
     const model = buildSessionModel(partly, { split, plan: dayPlan([item(bench, 0, { skipped: true }), item(row, 1)]) }, null);
-    expect(model?.movements[0]).toMatchObject({ skipped: true, endedEarly: true, done: 2 });
-    // Both logged bench sets count; the third leaves the count and never comes up.
-    expect(model?.sets.map((entry) => entry.id)).toEqual(['bench-1', 'bench-2', 'row-1']);
-    expect(model?.doneCount).toBe(2);
+    expect(model?.movements[0]).toMatchObject({ skipped: true, endedEarly: true, done });
+    expect(model?.sets.map((entry) => entry.id)).toEqual(done === 1 ? ['bench-1', 'row-1'] : ['bench-1', 'bench-2', 'row-1']);
+    expect(model?.doneCount).toBe(done);
     expect(model?.current?.set.id).toBe('row-1');
     expect(skippedLine(model!)).toBe('Ended Barbell Bench Press early.');
-  });
-
-  it('keeps a skip with nothing logged as skipped', () => {
-    const model = buildSessionModel(midSession(), { split, plan: rowSkipped }, null);
-    const skippedRow = model?.movements.find((movement) => movement.exerciseId === 'row');
-    expect(skippedRow).toMatchObject({ skipped: true, endedEarly: false, done: 0 });
-    expect(skippedLine(model!)).toBe('Skipped Barbell Row.');
   });
 
   it('shows an ended-early movement at once while the skip is still saving', () => {
@@ -559,23 +485,13 @@ describe('buildSessionModel with skipped movements', () => {
 
 describe('buildSessionModel with a movement added to a planned session', () => {
   const curl = exercise('curl', 'Dumbbell Curl');
-  const item = (exerciseRow: Exercise, order: number, extra: Partial<FlexiblePlanItem> = {}): FlexiblePlanItem => ({
-    exercise_id: exerciseRow.id,
-    exercise_name: exerciseRow.name,
-    order,
-    target_sets: 3,
-    target_reps_min: 8,
-    target_reps_max: 12,
-    notes: null,
-    hidden: false,
-    ...extra,
-  });
-  const dayPlan = (items: FlexiblePlanItem[]): WorkoutDayPlan => ({ id: 'plan-1', workout_id: 'workout-1', day_label: 'Upper A', items });
-  const planned = [item(bench, 0), item(row, 1), item(incline, 2)];
+  const upToTwelve = (row: Exercise, order: number, extra: Partial<FlexiblePlanItem> = {}) =>
+    item(row, order, { target_reps_max: 12, ...extra });
+  const planned = [upToTwelve(bench, 0), upToTwelve(row, 1), upToTwelve(incline, 2)];
 
   it('lists the added movement last, marked as added, with zero-weight sets that log like any other', () => {
     const sets = [...midSession().sets, { ...set(curl, 1, false), weight: 0, reps: 0 }, set(curl, 2, false), set(curl, 3, false)];
-    const model = buildSessionModel(workout(sets), { split, plan: dayPlan([...planned, item(curl, 3)]) }, null);
+    const model = buildSessionModel(workout(sets), { split, plan: dayPlan([...planned, upToTwelve(curl, 3)]) }, null);
     expect(model?.flexible).toBe(false);
     expect(model?.movements.map((movement) => [movement.exerciseId, movement.added])).toEqual([
       ['bench', false],
@@ -586,7 +502,7 @@ describe('buildSessionModel with a movement added to a planned session', () => {
     expect(model?.sets).toHaveLength(12);
     expect(model?.current?.set.id).toBe('row-1');
     // Chosen to do next, it is up now.
-    expect(buildSessionModel(workout(sets), { split, plan: dayPlan([...planned, item(curl, 3)]) }, 'curl')?.current?.set.id).toBe('curl-1');
+    expect(buildSessionModel(workout(sets), { split, plan: dayPlan([...planned, upToTwelve(curl, 3)]) }, 'curl')?.current?.set.id).toBe('curl-1');
   });
 
   it('never marks a swap or a program movement as added', () => {
@@ -605,7 +521,7 @@ describe('buildSessionModel with a movement added to a planned session', () => {
 
   it('leaves an added movement taken out of the list, keeping its logged sets in the totals', () => {
     const sets = [...midSession().sets, set(curl, 1, true)];
-    const model = buildSessionModel(workout(sets), { split, plan: dayPlan([...planned, item(curl, 3, { hidden: true })]) }, null);
+    const model = buildSessionModel(workout(sets), { split, plan: dayPlan([...planned, upToTwelve(curl, 3, { hidden: true })]) }, null);
     expect(model?.movements.map((movement) => movement.exerciseId)).toEqual(['bench', 'row', 'incline']);
     expect(model?.doneCount).toBe(4);
   });

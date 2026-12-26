@@ -1,16 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import { createKeyedSingleFlight, createReadFlight } from '@/lib/singleFlight';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 describe('createKeyedSingleFlight', () => {
   it('shares one in-flight run between concurrent callers of the same key', async () => {

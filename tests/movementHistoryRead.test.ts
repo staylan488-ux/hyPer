@@ -178,16 +178,19 @@ describe('reading every set', () => {
     expect(await all()).toHaveLength(1_500);
   });
 
-  it('is discarded when an edit or another account overtakes it', async () => {
+  it.each([false, true])('discards a read overtaken by an edit or account change (forced: %s)', async (force) => {
     addExercise('bench');
     addWorkout('w', '2026-10-01', [{ exercise_id: 'bench' }]);
     for (const overtake of [invalidateMovementHistoryCache, invalidateAccountScope]) {
+      if (!force) invalidateMovementHistoryCache();
       onRequest = (table) => { if (table === 'workouts') overtake(); };
-      expect(await all(true)).toBeNull();
+      expect(await all(force)).toBeNull();
       onRequest = () => {};
       const before = asked('workouts');
-      expect(await all()).toHaveLength(1);
+      expect(await some(['bench'])).toHaveLength(1);
       expect(asked('workouts')).toBe(before + 1);
+      expect(await all()).toHaveLength(1);
+      expect(asked('workouts')).toBe(before + 2);
     }
   });
 });

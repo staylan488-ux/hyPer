@@ -1,13 +1,11 @@
 // @vitest-environment happy-dom
 import { act, createElement, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as fuelSummary from '@/lib/fuelSummary';
 import type { NutritionGoal } from '@/lib/nutritionCalculator';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The mark under each date on Fuel's week strip and the month sheet
 // (native/src/fuel/DayMark.tsx): a 28 × 4 pt bar filled in ink toward the
@@ -36,7 +34,7 @@ const { DayMark, DAY_MARK } = loadNativeModule<{ DayMark: (props: Mark) => Retur
   },
 );
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 /** Each drawn view's style, outermost first. */
@@ -47,15 +45,10 @@ async function draw(props: Mark): Promise<Style[]> {
 
 beforeEach(() => {
   colours = palettes.light;
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Fuel’s day mark', () => {
   it('is 28 × 4 pt: room for seven across in the 44–46 pt day cells, which never grow with the text', () => {

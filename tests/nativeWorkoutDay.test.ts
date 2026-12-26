@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as movementOrder from '@/lib/movementOrder';
@@ -10,8 +10,6 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 import * as format from '../native/src/lib/format';
 import type { Movement, SessionModel } from '../native/src/lib/sessionModel';
 import * as nativeSetTargets from '../native/src/lib/setTargets';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The day while it is trained (native/src/components/WorkoutDay.tsx): what is
 // done, what is up now and what is still to come, with every change made in

@@ -1,11 +1,9 @@
 // @vitest-environment happy-dom
 import { act, createElement, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // BrandMark (native/src/components/BrandMark.tsx): Today's scroll fades its
 // own corner P only. The sign-in and offline emblems, which the launch intro
@@ -30,7 +28,7 @@ const { BrandMark } = loadNativeModule<{ BrandMark: (props: Props) => ReturnType
   '~/theme/blanc': { useBlanc: () => ({ brand: '#c00' }) },
 });
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 const opacity = () => host.querySelector('span')?.dataset.opacity;
 
@@ -43,15 +41,10 @@ async function show(props: Props) {
 beforeEach(() => {
   markShown.value = 1;
   markAtRest.value = 1;
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('the brand mark after Today has scrolled', () => {
   it("keeps the sign-in and offline emblems shown when Today's P has stepped back", async () => {

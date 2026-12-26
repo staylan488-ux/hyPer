@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, useEffect, type ComponentType, type PropsWithChildren, type ReactElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 import { create } from 'zustand';
 
 import * as dateFns from 'date-fns';
@@ -28,8 +29,6 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 import { loadTargetEdits } from './helpers/targetEdits';
 import { memoryStorage } from './memoryStorage';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 type Read = { data: unknown; error: unknown };
 type HealthResult = { imported: number; latest: null };
 type YouModule = {
@@ -41,12 +40,6 @@ type YouModule = {
   loadYou: (options?: { force?: boolean }) => Promise<void>;
   useTargetsStore: { getState: () => { status: 'loading' | 'ready' | 'error' } };
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
-  return { promise, resolve };
-}
 
 const saved = { id: 'macro-1', user_id: 'user-1', calories: 2400, protein: 180, carbs: 250, fat: 70, source: 'manual' };
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
@@ -325,43 +318,27 @@ describe('Edit targets opened before the targets are read', () => {
     );
   });
 
-  it('lets a cleared field stay empty while a new number is typed, and saves only with a number in it', async () => {
-    const { Sheet, reads, fields, buttons, useAppStore } = sheetHarness();
-    await mount(createElement(Sheet));
-    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
-
-    await act(async () => { fields.Calories.onChangeText(''); });
-    expect(fields.Calories.value).toBe('');
-    expect(buttons['Save targets'].disabled).toBe(true);
-    await act(async () => { buttons['Save targets'].onPress(); });
-    expect(useAppStore.getState().updateMacroTarget).not.toHaveBeenCalled();
-
-    await act(async () => { fields.Calories.onChangeText('2'); });
-    expect(fields.Calories.value).toBe('2');
-    await act(async () => { fields.Calories.onChangeText('2300'); });
-    expect(buttons['Save targets'].disabled).toBe(false);
-    await act(async () => { buttons['Save targets'].onPress(); });
-    expect(useAppStore.getState().updateMacroTarget).toHaveBeenCalledWith(expect.objectContaining({ calories: 2300 }));
-  });
-
   it('keeps the last split while calories are incomplete and holds invalid edits until corrected', async () => {
     const { Sheet, reads, fields, buttons, useAppStore } = sheetHarness();
     const page = await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
-    for (const text of ['', '24g50', '2,4', '999999', '0']) {
+    for (const text of ['24g50', '2,4', '999999', '0', '']) {
       await act(async () => { fields.Calories.onChangeText(text); });
       expect(fields.Calories.value).toBe(text);
       expect([fields.Carbs.value, fields.Fat.value]).toEqual(['250', '70']);
       expect(buttons['Save targets'].disabled).toBe(true);
       await act(async () => { buttons['Save targets'].onPress(); });
       expect(useAppStore.getState().updateMacroTarget).not.toHaveBeenCalled();
+      if (text === '0') expect(page.textContent).toContain('above zero');
     }
-    expect(page.textContent).toContain('above zero');
     await act(async () => { fields.Calories.onChangeText('2'); });
+    expect(fields.Calories.value).toBe('2');
     expect([fields.Carbs.value, fields.Fat.value]).toEqual(['250', '70']);
     await act(async () => { fields.Calories.onChangeText('2800'); });
     expect([fields.Carbs.value, fields.Fat.value]).toEqual(['319', '89']);
     expect(buttons['Save targets'].disabled).toBe(false);
+    await act(async () => { buttons['Save targets'].onPress(); });
+    expect(useAppStore.getState().updateMacroTarget).toHaveBeenCalledWith(expect.objectContaining({ calories: 2800 }));
   });
 
   it('keeps Save disabled while the calorie field is hiding its mismatch warning', async () => {
@@ -553,9 +530,9 @@ describe('Calculate targets opened before the profile is read', () => {
   }
 
   it('waits for the saved profile, then keeps its learned burn when saved', async () => {
-    const { Sheet, reads, fields, buttons, spinner, useAppStore, getNutritionProfile, getBodyWeightHistorySince } = calculatorHarness();
+    const { Sheet, reads, fields, buttons, spinner, useAppStore, getNutritionProfile, getAllBodyWeights } = calculatorHarness();
     getNutritionProfile.mockResolvedValue(profile);
-    getBodyWeightHistorySince.mockResolvedValue([{ id: 'w1', kilograms: 82, measured_at: '2026-11-03T07:00:00Z', source: 'manual' }]);
+    getAllBodyWeights.mockResolvedValue([{ id: 'w1', kilograms: 82, measured_at: '2026-11-03T07:00:00Z', source: 'manual' }]);
     await mount(createElement(Sheet));
 
     expect(fields.Age).toBeUndefined();
@@ -571,6 +548,58 @@ describe('Calculate targets opened before the profile is read', () => {
     );
   });
 
+  it('starts with the last weigh-in even when it predates the trend and does not log it again', async () => {
+    const { Sheet, reads, fields, buttons, you, getNutritionProfile, getAllBodyWeights, recordManualBodyWeight } = calculatorHarness();
+    getNutritionProfile.mockResolvedValue(profile);
+    getAllBodyWeights.mockResolvedValue([{ id: 'older', kilograms: 95, measured_at: '2024-07-08T07:00:00Z' }]);
+    await (you as YouWeights).loadWeights({ all: true });
+    expect((you as YouWeights).useWeightStore.getState().history).toEqual([]);
+    await mount(createElement(Sheet));
+    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
+    expect(fields.Weight.value).toBe('95');
+    await act(async () => { buttons['Save profile and review'].onPress(); });
+    expect(recordManualBodyWeight).not.toHaveBeenCalled();
+    expect(getAllBodyWeights).toHaveBeenCalledOnce();
+  });
+
+  it('waits for the full history if a recent-only read was empty', async () => {
+    const { Sheet, reads, fields, you, getNutritionProfile, getAllBodyWeights } = calculatorHarness();
+    getNutritionProfile.mockResolvedValue(profile);
+    await (you as YouWeights).loadWeights();
+    const history = deferred<unknown[]>();
+    getAllBodyWeights.mockReturnValue(history.promise);
+    await mount(createElement(Sheet));
+    await act(async () => { reads[0].resolve({ data: saved, error: null }); });
+    expect(fields.Weight).toBeUndefined();
+    await act(async () => { history.resolve([{ id: 'older', kilograms: 95, measured_at: '2024-07-08T07:00:00Z' }]); });
+    expect(fields.Weight.value).toBe('95');
+    expect(getAllBodyWeights).toHaveBeenCalledOnce();
+  });
+
+  it('shares the read already underway and respects a newer deletion from the trend window', async () => {
+    const { Sheet, reads, fields, you, getNutritionProfile, getAllBodyWeights } = calculatorHarness();
+    getNutritionProfile.mockResolvedValue(profile);
+    const history = deferred<unknown[]>();
+    getAllBodyWeights.mockReturnValue(history.promise);
+    const weights = you as YouWeights;
+    const first = weights.loadWeights({ all: true });
+    await mount(createElement(Sheet));
+    await act(async () => {
+      reads[0].resolve({ data: saved, error: null });
+      await weights.loadWeights(); // The newer read finds the recent entry gone.
+    });
+    expect(fields.Weight).toBeUndefined();
+    await act(async () => {
+      history.resolve([
+        { id: 'deleted', kilograms: 80, measured_at: new Date().toISOString() },
+        { id: 'older', kilograms: 95, measured_at: '2024-07-08T07:00:00Z' },
+      ]);
+      await first;
+    });
+    expect(getAllBodyWeights).toHaveBeenCalledOnce();
+    expect(fields.Weight.value).toBe('95');
+  });
+
   it('keeps what was typed when the weights are read again', async () => {
     const { Sheet, reads, fields, you } = calculatorHarness();
     await mount(createElement(Sheet));
@@ -582,9 +611,9 @@ describe('Calculate targets opened before the profile is read', () => {
   });
 
   it('records no weigh-in when an Apple Health import lands while it is open and the weight is left alone', async () => {
-    const { Sheet, reads, fields, buttons, you, getNutritionProfile, getBodyWeightHistorySince, recordManualBodyWeight } = calculatorHarness();
+    const { Sheet, reads, fields, buttons, you, getNutritionProfile, getAllBodyWeights, getBodyWeightHistorySince, recordManualBodyWeight } = calculatorHarness();
     getNutritionProfile.mockResolvedValue(profile);
-    getBodyWeightHistorySince.mockResolvedValue([{ id: 'w1', kilograms: 81, measured_at: '2026-11-03T07:00:00Z', source: 'manual' }]);
+    getAllBodyWeights.mockResolvedValue([{ id: 'w1', kilograms: 81, measured_at: '2026-11-03T07:00:00Z', source: 'manual' }]);
     await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
     expect(fields.Weight.value).toBe('81');
@@ -601,9 +630,9 @@ describe('Calculate targets opened before the profile is read', () => {
   });
 
   it('records a weigh-in when the weight is changed', async () => {
-    const { Sheet, reads, fields, buttons, getNutritionProfile, getBodyWeightHistorySince, recordManualBodyWeight } = calculatorHarness();
+    const { Sheet, reads, fields, buttons, getNutritionProfile, getAllBodyWeights, recordManualBodyWeight } = calculatorHarness();
     getNutritionProfile.mockResolvedValue(profile);
-    getBodyWeightHistorySince.mockResolvedValue([{ id: 'w1', kilograms: 81, measured_at: '2026-11-03T07:00:00Z', source: 'manual' }]);
+    getAllBodyWeights.mockResolvedValue([{ id: 'w1', kilograms: 81, measured_at: '2026-11-03T07:00:00Z', source: 'manual' }]);
     await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
 
@@ -630,13 +659,19 @@ describe('Calculate targets opened before the profile is read', () => {
     }));
   });
 
-  it('records no made-up weigh-in when the weights did not load and the default weight is left alone', async () => {
-    const { Sheet, reads, fields, buttons, useAppStore, getNutritionProfile, getBodyWeightHistorySince, recordManualBodyWeight } = calculatorHarness();
+  it('offers to retry a failed weight read before calculating and never saves a placeholder', async () => {
+    const { Sheet, reads, fields, buttons, useAppStore, getNutritionProfile, getAllBodyWeights, recordManualBodyWeight } = calculatorHarness();
     getNutritionProfile.mockResolvedValue(profile);
-    getBodyWeightHistorySince.mockRejectedValue(new Error('offline'));
-    await mount(createElement(Sheet));
+    getAllBodyWeights.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([
+      { id: 'old', kilograms: 95, measured_at: '2024-07-08T07:00:00Z' },
+    ]);
+    const page = await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
-    expect(fields.Weight.value).toBe('77');
+    expect(page.textContent).toContain('last weigh-in');
+    expect(fields.Weight).toBeUndefined();
+    expect(buttons['Save profile and review']).toBeUndefined();
+    await act(async () => { buttons['Try again'].onPress(); });
+    expect(fields.Weight.value).toBe('95');
 
     await act(async () => { buttons['Save profile and review'].onPress(); });
     expect(useAppStore.getState().updateNutritionProfile).toHaveBeenCalled();
@@ -644,12 +679,15 @@ describe('Calculate targets opened before the profile is read', () => {
   });
 
   it('still records a weight typed after the weights did not load', async () => {
-    const { Sheet, reads, fields, buttons, getNutritionProfile, getBodyWeightHistorySince, recordManualBodyWeight } = calculatorHarness();
+    const { Sheet, reads, fields, buttons, getNutritionProfile, getAllBodyWeights, recordManualBodyWeight } = calculatorHarness();
     getNutritionProfile.mockResolvedValue(profile);
-    getBodyWeightHistorySince.mockRejectedValue(new Error('offline'));
+    getAllBodyWeights.mockRejectedValue(new Error('offline'));
     await mount(createElement(Sheet));
     await act(async () => { reads[0].resolve({ data: saved, error: null }); });
 
+    await act(async () => { buttons['Enter weight manually'].onPress(); });
+    expect(fields.Weight.value).toBe('');
+    expect(buttons['Save profile and review'].disabled).toBe(true);
     await act(async () => { (fields.Weight as FieldProps & { onChangeText: (text: string) => void }).onChangeText('80,5'); });
     await act(async () => { buttons['Save profile and review'].onPress(); });
     expect(recordManualBodyWeight).toHaveBeenCalledWith('user-1', 80.5);
@@ -722,27 +760,6 @@ describe('Logging a missed weigh-in', () => {
     await weighIns.logWeighIn(76.2, july);
     expect(getAllBodyWeights).toHaveBeenCalledTimes(1);
     expect(getBodyWeightHistorySince).not.toHaveBeenCalled();
-  });
-
-  it('reads every weigh-in again when You’s first full read is still on its way', async () => {
-    const { you, getAllBodyWeights } = youHarness();
-    const weighIns = you as unknown as WeighIns & {
-      loadWeights: (options?: { all?: boolean }) => Promise<void>;
-      useWeightStore: { getState: () => { all: { id: string }[] | null } };
-    };
-    const july = new Date(2026, 6, 15, 18, 45);
-    const logged = { id: 'w-july', kilograms: 76.2, measured_at: july.toISOString(), source: 'manual' };
-    let answerFirst!: (list: unknown[]) => void;
-    getAllBodyWeights.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }));
-    getAllBodyWeights.mockResolvedValueOnce([logged]);
-    const first = weighIns.loadWeights({ all: true });
-
-    await expect(weighIns.logWeighIn(76.2, july)).resolves.toBeNull();
-    expect(getAllBodyWeights).toHaveBeenCalledTimes(2);
-    // The first read left before the weigh-in and answers without it, last.
-    answerFirst([]);
-    await first;
-    expect(weighIns.useWeightStore.getState().all?.map((entry) => entry.id)).toEqual(['w-july']);
   });
 });
 
@@ -883,7 +900,7 @@ type Seen = {
 };
 type YouWeights = YouModule & {
   loadWeights: (options?: { all?: boolean }) => Promise<void>;
-  logWeighIn: (kilograms: number) => Promise<string | null>;
+  logWeighIn: (kilograms: number, measuredAt?: Date) => Promise<string | null>;
   deleteWeighIn: (entry: unknown) => Promise<boolean>;
   useWeightStore: { getState: () => { history: Array<{ id: string }>; all: Array<{ id: string }> | null; allFailed: boolean; failed: boolean; loading: boolean; loggedRevision: number } };
   resetYou: () => void;
@@ -1182,21 +1199,6 @@ describe('Body weight chart', () => {
 describe('All weigh-ins', () => {
   afterEach(() => { clock.key = ''; });
 
-  it('leads from Recent once there are more weigh-ins than it lists', async () => {
-    clock.key = '2026-11-05';
-    const { harness, you } = youWeights();
-    harness.getAllBodyWeights.mockResolvedValue(
-      Array.from({ length: 9 }, (_, index) => weighIn(`w${index}`, 80 - index * 0.1, `2026-11-0${5 - Math.min(index, 4)}T1${index}:00:00Z`)),
-    );
-    const rows: RowSeen[] = [];
-    await mount(createElement(loadWeightScreen(you, { rows })));
-    const all = rows.filter((row) => row.title === 'All weigh-ins').at(-1);
-    // The row leads on; its count would only repeat the list it opens.
-    expect(all).toBeDefined();
-    expect(all?.value).toBeUndefined();
-    expect(rows.filter((row) => row.accessibilityLabel?.includes(' lb, ')).length).toBeGreaterThan(0);
-  });
-
   it('lists every weigh-in by month, newest first, with each month’s average', async () => {
     clock.key = '2026-11-05';
     const { harness, you } = youWeights();
@@ -1270,22 +1272,23 @@ describe('All weigh-ins with a long history', () => {
 });
 
 describe('Reading every weigh-in', () => {
-  it('keeps a weigh-in just logged when an older full read lands after it', async () => {
+  it.each(['current', 'backdated'])('keeps a %s weigh-in logged while the first full list is on its way', async (when) => {
     const { harness, you } = youWeights();
     const slow = deferred<unknown[]>();
-    harness.getAllBodyWeights.mockReturnValueOnce(slow.promise);
+    const measuredAt = when === 'backdated' ? dateFns.subDays(new Date(), 120) : new Date();
+    const added = weighIn('new', 82, measuredAt.toISOString());
+    const old = weighIn('old', 79, dateFns.subDays(measuredAt, 180).toISOString());
+    const existing = when === 'backdated' ? [] : [old];
+    harness.getAllBodyWeights.mockReturnValueOnce(slow.promise).mockResolvedValueOnce([added, ...existing]);
     const full = you.loadWeights({ all: true });
-    // A weigh-in is logged while the full read is out; its own read (of every
-    // weigh-in, as one is on its way) lands first.
-    harness.getBodyWeightHistorySince.mockResolvedValue([weighIn('new', 82, new Date().toISOString())]);
-    harness.getAllBodyWeights.mockResolvedValueOnce([weighIn('new', 82, new Date().toISOString()), weighIn('old', 79, '2026-01-01T15:00:00Z')]);
-    expect(await you.logWeighIn(82)).toBeNull();
-    slow.resolve([weighIn('old', 79, '2026-01-01T15:00:00Z')]);
+    expect(await you.logWeighIn(82, when === 'backdated' ? measuredAt : undefined)).toBeNull();
+    expect(harness.getAllBodyWeights).toHaveBeenCalledTimes(2);
+    // Only the older request lacks the new entry. It finishes last.
+    slow.resolve(existing);
     await full;
-
     const state = you.useWeightStore.getState();
-    expect(state.history.map((entry) => entry.id)).toEqual(['new']);
-    expect(state.all?.map((entry) => entry.id)).toEqual(['new', 'old']);
+    expect(state.history.map((entry) => entry.id)).toEqual(when === 'backdated' ? [] : ['new']);
+    expect(state.all?.map((entry) => entry.id)).toEqual(when === 'backdated' ? ['new'] : ['new', 'old']);
     expect(state.loading).toBe(false);
   });
 
@@ -1572,6 +1575,15 @@ describe("Body weight's Recent", () => {
     expect(sections.map((section) => section.title)).toContain('Recent');
     // Everything fits in Recent, but the latest weigh-in's row (and its Delete) is in All weigh-ins.
     expect(rows.some((row) => row.title === 'All weigh-ins')).toBe(true);
+  });
+
+  it('shows the six previous weigh-ins and a link to the full list without repeating the count', async () => {
+    const entries = Array.from({ length: 9 }, (_, index) => weighIn(String(index), 80 - index, at(5 - index, 8)));
+    const { rows } = await open(entries);
+    expect(listed(rows)).toHaveLength(6);
+    const all = rows.find((row) => row.title === 'All weigh-ins');
+    expect(all).toBeDefined();
+    expect(all?.value).toBeUndefined();
   });
 
   it('is left to All weigh-ins in the Adaptive layout, where the chart already shows the recent ones', async () => {
@@ -2050,32 +2062,21 @@ describe('AI agents in Connections', () => {
     expect(copyText).toHaveBeenCalledWith(agentGrants.MCP_SETUP_PROMPT);
     expect(announcements).toContain('Setup prompt copied. Paste it into your agent.');
     expect(prompt().value).toBe('Copied');
-    expect(row('Server address').value).toBe('Copy');
+    expect(row('Server address')).toMatchObject({ detail: 'https://mcp.thehyper.app', value: 'Copy' });
     await act(async () => { row('Server address').onPress?.(); });
     expect(prompt().value).toBe('Copy');
     expect(row('Server address').value).toBe('Copied');
+    expect(copyText).toHaveBeenLastCalledWith('https://mcp.thehyper.app');
+    expect(announcements).toContain('Server address copied');
 
     copyText.mockResolvedValueOnce(false);
     await act(async () => { menu('Copy prompt'); });
     expect(share).toHaveBeenCalledWith({ message: agentGrants.MCP_SETUP_PROMPT });
     expect(prompt().value).toBe('Copy');
-  });
-
-  it('copies the server address on tap and falls back to Share when copyText is unavailable', async () => {
-    clock.key = '2026-11-23';
-    const { Screen, rows, announcements, copyText, share } = connectionsHarness();
-    await mount(createElement(Screen));
-    const address = () => rows.filter((row) => row.title === 'Server address').at(-1)!;
-    expect(address()).toMatchObject({ detail: 'https://mcp.thehyper.app', value: 'Copy' });
-
-    await act(async () => { address().onPress?.(); });
-    expect(copyText).toHaveBeenCalledWith('https://mcp.thehyper.app');
-    expect(address().value).toBe('Copied');
-    expect(announcements).toContain('Server address copied');
 
     copyText.mockResolvedValueOnce(false);
-    await act(async () => { address().onPress?.(); });
-    expect(share).toHaveBeenCalledWith({ message: 'https://mcp.thehyper.app' });
+    await act(async () => { row('Server address').onPress?.(); });
+    expect(share).toHaveBeenLastCalledWith({ message: 'https://mcp.thehyper.app' });
   });
 
   it('opens per-agent permissions and keeps the last confirmed setting when a save fails', async () => {
@@ -2354,11 +2355,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('keeps the typed weigh-in through unit switches until a new number is entered', async () => {
-  const { you } = youHarness();
+it('shows the last weigh-in of any age and keeps the typed weight through unit switches', async () => {
+  const { you, getAllBodyWeights } = youHarness();
+  getAllBodyWeights.mockResolvedValue([{ id: 'older', kilograms: 95, measured_at: '2024-07-08T11:00:00Z' }]);
+  await (you as YouWeights).loadWeights({ all: true });
   const logWeighIn = vi.fn(async () => null);
   const leave = vi.fn();
-  let field!: { value: string; onChangeText: (text: string) => void };
+  let field!: { value: string; placeholder: string; onChangeText: (text: string) => void };
   let toggle!: (unit: 'lb' | 'kg') => void;
   let save!: () => void;
   const Sheet = loadNativeModule<{ default: ComponentType }>('app/log-weight.tsx', {
@@ -2385,7 +2388,9 @@ it('keeps the typed weigh-in through unit switches until a new number is entered
     '~/lib/you': { ...you, logWeighIn },
     '~/theme/blanc': { useBlanc: () => ({}), space: {} },
   }).default;
-  await mount(createElement(Sheet));
+  const page = await mount(createElement(Sheet));
+  expect(field.placeholder).toBe(weightDisplayCore.formatWeight(95, 'lb'));
+  expect(page.textContent).toContain('Last weighed');
   await act(async () => field.onChangeText('173.4'));
   await act(async () => toggle('kg'));
   expect(field.value).toBe('78.7');

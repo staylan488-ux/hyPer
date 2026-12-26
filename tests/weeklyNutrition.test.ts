@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { WeeklyNutritionData } from '@/hooks/useWeeklyNutrition';
 import { signalReturns } from './helpers/signalReturns';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // useWeeklyNutrition (src/hooks/useWeeklyNutrition.ts): seven days of calories
 // and protein. Progress asks for the seven ending yesterday, so today (which
@@ -29,8 +27,7 @@ const { invalidateAccountScope } = await import('@/lib/accountScope');
 
 const log = (date: string, calories: number, protein = 0): Log => ({ date, servings: 1, food_id: date, food: { id: date, calories, protein } });
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 const seen: { current: WeeklyNutritionData | null } = { current: null };
 
 function Probe({ lastDay }: { lastDay?: string }) {
@@ -52,14 +49,11 @@ beforeEach(() => {
   logs = [];
   seen.current = null;
   fetchNutritionLogsWithFoods.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.useRealTimers();
 });
 
@@ -122,8 +116,7 @@ describe('useWeeklyNutrition', () => {
 
   describe('opened again', () => {
     const reopen = () => {
-      act(() => root.unmount());
-      root = createRoot(host);
+      root.remount();
       seen.current = null;
     };
     /** Opens it and stops before the read answers. */
@@ -263,9 +256,7 @@ describe('useWeeklyNutrition', () => {
     expect(seen.current!.weeklyNutrition.at(-1)).toEqual({ date: '2026-11-04', calories: 2000, protein: 140 });
   });
 
-  it('chunks 35-day reads across 28-day windows for both weekly nutrition and adaptive daily intake', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 10, 4, 12)); // 2026-11-04
+  it('reads one span for totals, bounded for trends and open-ended for adaptive intake', async () => {
     logs = [
       log('2026-10-01', 2100, 150),
       log('2026-10-28', 2200, 155),
@@ -275,8 +266,7 @@ describe('useWeeklyNutrition', () => {
 
     const weekly = await fetchWeeklyNutrition('2026-11-04', 35);
     expect(fetchNutritionLogsWithFoods.mock.calls.map((call) => call[1])).toEqual([
-      { from: '2026-10-01', to: '2026-10-28' },
-      { from: '2026-10-29', to: '2026-11-04' },
+      { from: '2026-10-01', to: '2026-11-04' },
     ]);
     expect(weekly?.weeklyNutrition.filter((day) => day.calories > 0)).toEqual([
       { date: '2026-10-01', calories: 2100, protein: 150 },
@@ -288,8 +278,7 @@ describe('useWeeklyNutrition', () => {
     fetchNutritionLogsWithFoods.mockClear();
     const intake = await getDailyIntake('me', '2026-10-01');
     expect(fetchNutritionLogsWithFoods.mock.calls.map((call) => call[1])).toEqual([
-      { from: '2026-10-01', to: '2026-10-28' },
-      { from: '2026-10-29' },
+      { from: '2026-10-01' },
     ]);
     expect(intake).toEqual([
       { date: '2026-10-01', calories: 2100 },

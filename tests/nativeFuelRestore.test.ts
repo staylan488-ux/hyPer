@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 type Result = { data: unknown[] | null; error: { message: string } | null };
 const reads = vi.hoisted(() => ({
@@ -80,12 +81,6 @@ const copyMonth = () => ({
   groups: [todayLunch, yesterdayLunch],
 });
 const copyTotals = { calories: 800, protein: 20, carbs: 10, fat: 4 };
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
-}
-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 10, 4, 13, 0));

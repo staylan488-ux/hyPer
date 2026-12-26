@@ -33,7 +33,10 @@ describe('USDA search resilience', () => {
       fat: 0,
       source: 'usda',
       fdc_id: '123',
+      serving_size: 100,
+      serving_unit: 'g',
     });
+    expect(foods[0].serving_label).toBeUndefined();
   });
 
   it('returns empty list when query is blank', async () => {
@@ -54,19 +57,6 @@ describe('USDA search resilience', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('fails gracefully when network request throws', async () => {
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const fetcher = vi.fn(async () => {
-      throw new Error('network down');
-    }) as unknown as typeof fetch;
-
-    const foods = await searchUsdaFoods('oats', 'api-key', fetcher);
-
-    expect(foods).toEqual([]);
-    expect(consoleErrorSpy).toHaveBeenCalled();
-    consoleErrorSpy.mockRestore();
-  });
-
   it('rethrows a failed request only when the caller opts in', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const failure = new Error('network down');
@@ -76,7 +66,9 @@ describe('USDA search resilience', () => {
 
     await expect(searchUsdaFoods('oats', 'api-key', fetcher, { rethrow: true })).rejects.toBe(failure);
     await expect(searchUsdaFoods('oats', 'api-key', fetcher, { rethrow: false })).resolves.toEqual([]);
+    consoleErrorSpy.mockClear();
     await expect(searchUsdaFoods('oats', 'api-key', fetcher)).resolves.toEqual([]);
+    expect(consoleErrorSpy).toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
   });
 

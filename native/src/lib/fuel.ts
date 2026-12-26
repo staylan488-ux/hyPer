@@ -4,7 +4,7 @@
 // Fuel shows one month at a time: the selected day's entries and meal groups
 // come from the loaded month. Today's totals are kept apart so Today stays
 // right while Fuel looks at another month.
-import { addDays, endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
+import { addDays, endOfMonth, format, parseISO, startOfMonth, startOfWeek } from 'date-fns';
 import { create } from 'zustand';
 
 import { captureAccountScope } from '@/lib/accountScope';
@@ -618,18 +618,21 @@ export const isFuelMonthFromPhone = () => monthFromCopy === 'phone';
 export const keptFuelLogs = (month: string): FoodLog[] | null => kept.get(month)?.logs ?? null;
 
 /** Reads a month quietly, so choosing a day in it shows that day at once. */
-export function prepareFuelMonth(month: string) {
-  if (useFuelStore.getState().loadedMonth === month) return;
+export async function prepareFuelMonth(month: string, visible = false) {
+  if (useFuelStore.getState().loadedMonth === month) return null;
   kept.prepare(month, async () => {
     const userId = await getSessionUserId();
     return userId ? readMonth(userId, month) : null;
-  });
+  }, visible);
+  await kept.coming(month);
+  return keptFuelLogs(month);
 }
 
-/** The other month within a week of a day, one step of Fuel's week strip away, or null. */
-export function fuelMonthBeside(key: string): string | null {
+/** Read ahead by one swipe. When the strip shows, cover all three Monday–Sunday pages. */
+export function fuelMonthBeside(key: string, strip = false): string | null {
   const day = parseISO(key);
-  return [-7, 7].map((days) => monthOf(dayKey(addDays(day, days)))).find((month) => month !== monthOf(key) && month <= monthOf(today())) ?? null;
+  const start = strip ? startOfWeek(day, { weekStartsOn: 1 }) : day;
+  return [-7, strip ? 13 : 7].map((days) => monthOf(dayKey(addDays(start, days)))).find((month) => month !== monthOf(key) && month <= monthOf(today())) ?? null;
 }
 
 /**

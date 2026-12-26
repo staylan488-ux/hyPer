@@ -154,17 +154,29 @@ export type PreviousTraining = {
   history: MovementHistoryMap;
 };
 
+type TrainingWorkout = PreviousWorkoutSummary & {
+  date: string;
+  sets: Omit<PreviousSetSummary, 'workout_id'>[];
+};
+
+// Bound the first reply even for large imports. A workout that fills this
+// many slots is read in full separately, without repeating the other 29.
+const SETS_PER_WORKOUT = 200;
+
 /**
  * The same read, keeping every session it found per movement as well as the
  * newest set per position. Null on a query error.
  */
 export async function fetchPreviousTraining({ userId, workoutId, date, beforeCreatedAt, exerciseIds }: PreviousTrainingQuery): Promise<PreviousTraining | null> {
   if (exerciseIds.length === 0) return { targets: {}, history: {} };
+  // Filter only the sets inside each workout. Even a workout with no matching
+  // movement counts toward the latest 30, and unlogged slots still count.
   let query = supabase
     .from('workouts')
-    .select('id, date')
+    .select('id, date, sets(exercise_id, set_number, weight, reps, rpe, completed)')
     .eq('user_id', userId)
-    .lte('date', date);
+    .lte('date', date)
+    .in('sets.exercise_id', exerciseIds);
   if (workoutId !== null) query = query.neq('id', workoutId);
   if (beforeCreatedAt === null) query = query.lt('date', date);
   else if (beforeCreatedAt !== undefined) query = query.lt('created_at', beforeCreatedAt);
@@ -172,6 +184,8 @@ export async function fetchPreviousTraining({ userId, workoutId, date, beforeCre
     .order('date', { ascending: false })
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
+    .order('id', { ascending: true, referencedTable: 'sets' })
+    .limit(SETS_PER_WORKOUT, { referencedTable: 'sets' })
     .limit(30);
 
   if (workoutsError) {
@@ -179,15 +193,29 @@ export async function fetchPreviousTraining({ userId, workoutId, date, beforeCre
     return null;
   }
 
-  const workouts = (completedWorkouts || []) as Array<PreviousWorkoutSummary & { date: string }>;
+  const workouts = (completedWorkouts ?? []) as TrainingWorkout[];
   const workoutIds = workouts.map((workout) => workout.id);
+  const previousSets: PreviousSetSummary[] = [];
+  const oversized: string[] = [];
+  for (const workout of workouts) {
+    if (workout.sets.length >= SETS_PER_WORKOUT) {
+      oversized.push(workout.id);
+      continue;
+    }
+    for (const set of workout.sets) previousSets.push({ ...set, workout_id: workout.id });
+  }
+  if (oversized.length > 0) {
+    const extra = await readOversizedWorkouts(oversized, exerciseIds);
+    if (!extra) return null;
+    for (const set of extra) previousSets.push(set);
+  }
 
-  if (workoutIds.length === 0) return { targets: {}, history: {} };
+  return { targets: buildPreviousSetTargets(workoutIds, previousSets), history: buildMovementHistory(workouts, previousSets) };
+}
 
-  // A page at a time, because one request returns at most
-  // PREVIOUS_SETS_PAGE_SIZE rows and a cut-off reply could drop last time's
-  // sets. Each page starts after the last set read (by its id), not at a row
-  // count, so a set added or deleted mid-read never shifts another past a page.
+/** A single workout filled the reply limit. Read its sets in full by id
+ * so an edit to an earlier page cannot shift a later set out of view. */
+async function readOversizedWorkouts(workoutIds: string[], exerciseIds: string[]): Promise<PreviousSetSummary[] | null> {
   const previousSets: PreviousSetSummary[] = [];
   let after: string | null = null;
   for (;;) {
@@ -211,7 +239,7 @@ export async function fetchPreviousTraining({ userId, workoutId, date, beforeCre
     after = page[page.length - 1].id;
   }
 
-  return { targets: buildPreviousSetTargets(workoutIds, previousSets), history: buildMovementHistory(workouts, previousSets) };
+  return previousSets;
 }
 
 /** Rows per request for last time's sets: the API's own cap. */

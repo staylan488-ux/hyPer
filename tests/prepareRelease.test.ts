@@ -155,18 +155,16 @@ describe('release project preparation', () => {
   });
 
   it.each([
-    [], [''], ['abc'], ['65; touch unsafe'], ['1.5'], ['-1'],
-    ['', '2.0.1'], ['abc', '2.0.1'], ['1.5', '2.0.1'],
-  ].map((args) => ({ args })))('rejects invalid build arguments $args before running tools', ({ args }) => {
+    ...[[], ['', '2.0.1'], ['65'], ['65', '']].map((args) => ({ args, reason: 'usage: prepare-release.sh' })),
+    // Keep the other field valid so it cannot explain a rejection.
+    ...['abc', '65; touch unsafe', '1.5', '-1'].map((build) => ({ args: [build, '2.0.1'], reason: 'BUILD_NUMBER must' })),
+    ...['2.0', '2.0.1-beta', 'v2.0.1', '02.0.1', '2.0.1; touch unsafe'].map((version) => ({
+      args: ['65', version], reason: 'VERSION must',
+    })),
+  ])('rejects invalid release arguments $args before running tools', ({ args, reason }) => {
     const result = prepare('healthy', args);
     expect(result.status).not.toBe(0);
-    expect(result.events).toEqual([]);
-  });
-
-  it.each([['65'], ['65', ''], ['65', '2.0'], ['65', '2.0.1-beta'], ['65', 'v2.0.1'], ['65', '02.0.1'], ['65', '2.0.1; touch unsafe']]
-    .map((args) => ({ args })))('rejects invalid version arguments $args before running tools', ({ args }) => {
-    const result = prepare('healthy', args);
-    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(reason);
     expect(result.events).toEqual([]);
   });
 

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import * as dateFns from 'date-fns';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,8 +12,6 @@ import type { ActivitySegment, ActivitySession } from '@/types';
 import * as format from '../native/src/lib/format';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // History's activity screen lists a saved run's splits. A rest is shown as on
 // the finished run screen: its time, no distance or pace.
@@ -71,7 +69,7 @@ const activity = {
   energy_kcal: null,
 } as unknown as ActivitySession;
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 let segments: ActivitySegment[];
 
@@ -128,17 +126,14 @@ function splitRows() {
 
 describe('a saved run’s splits in History', () => {
   beforeEach(() => {
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    host = root.mount();
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('shows a rest as a rest, with its time and no pace', async () => {
     segments = savedSegments();
+    expect(segments.map(runDisplay.isRestSegment)).toEqual([false, true, false]);
+    expect(segments[1].raw).toEqual({ trigger: 'manual', kind: 'rest' });
     await renderScreen();
 
     expect(host.textContent).toContain(' · 4:00');
@@ -152,7 +147,8 @@ describe('a saved run’s splits in History', () => {
   });
 
   it('keeps a run saved before rests were marked as it was', async () => {
-    segments = savedSegments([{ trigger: 'manual' }, { trigger: 'manual' }, { trigger: 'finish' }]);
+    segments = savedSegments([null, { trigger: 'manual' }, { trigger: 'finish' }]);
+    expect(segments.map(runDisplay.isRestSegment)).toEqual([false, false, false]);
     await renderScreen();
 
     expect(splitRows()[1]).toEqual({ text: '2 | 67 m | 1:00 · 24:01 /mi', label: 'Split 2, 67 meters, 1 minute, 24 minutes 1 second per mile' });
