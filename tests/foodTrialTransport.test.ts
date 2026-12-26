@@ -45,14 +45,15 @@ describe('hosted food trial transport', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...previewFoodTrialResult, researchProvider: undefined }))));
     await expect(analyzeFoodTrial({ images: [], hint: 'six samosas', accessToken: 'user-token' })).rejects.toThrow('needs an update');
   });
-  it('filters unsafe source URLs and preserves supplied amounts', async () => {
+  it('maps provenance after filtering unsafe URLs and preserves supplied amounts', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...previewFoodTrialResult,
       sources: [{ title: 'unsafe', url: 'javascript:alert(1)' }, { title: 'label', url: 'https://example.com/label' }],
-      items: [{ ...previewFoodTrialResult.items[0], amountConfirmed: true }],
+      items: [{ ...previewFoodTrialResult.items[0], sourceIndexes: [0, 1], amountConfirmed: true }],
       searchSuggestionsHtml: '<script>ignored</script>',
     }))));
     const result = await analyzeFoodTrial({ images: [], hint: 'six samosas', accessToken: 'user-token' });
     expect(result.sources).toEqual([{ title: 'label', url: 'https://example.com/label' }]);
+    expect(result.items[0].sourceIndexes).toEqual([0]);
     expect(result.items[0].amountConfirmed).toBe(true);
     expect(result.searchSuggestionsHtml).toBeNull();
   });

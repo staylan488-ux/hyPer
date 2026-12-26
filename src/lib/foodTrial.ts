@@ -262,15 +262,21 @@ export function parseFoodTrialPayload(payload: Record<string, unknown>, clarific
   if (clarificationUsed && payload.clarification) throw new Error('We couldn’t make an estimate from these details. Change the meal description and try again.');
   if (!items.length && !payload.clarification) throw new Error('No food could be identified. Change the meal description and try again.');
   if (typeof payload.summary !== 'string' || typeof payload.originalText !== 'string' || !Array.isArray(payload.sources) || !payload.usage) throw new Error('The trial returned incomplete food details.');
+  const sourceMap = new Map<number, number>();
   const sources: FoodTrialResult['sources'] = [];
-  payload.sources.forEach((source) => {
+  payload.sources.forEach((source, index) => {
     if (!source || typeof source.title !== 'string' || typeof source.url !== 'string') return;
     try {
       const url = new URL(source.url);
       if (url.protocol === 'https:' && !url.username && !url.password) {
+        sourceMap.set(index, sources.length);
         sources.push({ title: source.title, url: url.toString() });
       }
     } catch { /* Invalid provenance is omitted. */ }
+  });
+  items.forEach((item, index) => {
+    const raw = (payload.items as { sourceIndexes?: unknown }[])[index];
+    item.sourceIndexes = Array.isArray(raw.sourceIndexes) ? raw.sourceIndexes.flatMap(i => Number.isInteger(i) && sourceMap.has(i) ? [sourceMap.get(i)!] : []) : [];
   });
   return { ...payload, items, sources, searchSuggestionsHtml: null } as unknown as FoodTrialResult;
 }

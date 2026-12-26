@@ -29,9 +29,17 @@ const FATSECRET_ID = /^\d{1,20}:\d{1,20}$/;
 // or re-running JSON.parse. Tests also rely on this when storage is absent.
 const parsedCache = new Map<string, DeviceFoodDetails>();
 
+function storage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    return (globalThis as { localStorage?: Storage }).localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function readRaw(key: string): string | null {
   try {
-    return globalThis.localStorage?.getItem(key) ?? null;
+    return storage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -40,7 +48,7 @@ function readRaw(key: string): string | null {
 function writeDetails(key: string, details: DeviceFoodDetails): void {
   parsedCache.set(key, details);
   try {
-    globalThis.localStorage?.setItem(key, JSON.stringify(details));
+    storage()?.setItem(key, JSON.stringify(details));
   } catch { /* this session still has it */ }
 }
 
