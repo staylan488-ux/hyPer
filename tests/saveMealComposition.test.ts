@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMealIngredient, decodeMealComposition, type MealDraft } from '@/lib/mealComposition';
+import { deviceFoodStub } from '@/lib/deviceFoods';
+import { createMealIngredient, decodeMealComposition, encodeMealComposition, savedMealParts, type MealDraft } from '@/lib/mealComposition';
 import { assertComposedMealOptions, saveComposedMeal } from '@/lib/saveMealComposition';
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +29,35 @@ beforeEach(() => {
 });
 
 describe('composed meal persistence', () => {
+  it('keeps all four saved totals and logs half without losing the time or brand identity', async () => {
+    const brand = createMealIngredient({ id: 'brand', user_id: null, ...deviceFoodStub('812:37') }, 1, 'brand-part');
+    const totals = { calories: 280, protein: 20, carbs: 30, fat: 9 };
+    const saved = {
+      ...draft.ingredients[0].food, ...totals, id: 'saved', source: 'saved_meal' as const,
+      description: encodeMealComposition([...draft.ingredients, brand]),
+    };
+    const half = { ...draft, ...savedMealParts(saved, 0.5), amount: 0.5 };
+    await saveComposedMeal(half, 'user-a');
+    const [food] = mocks.upsert.mock.calls[0];
+    expect(food).toMatchObject(totals);
+    expect(decodeMealComposition(food.description)?.ingredients).toEqual([...draft.ingredients, brand]);
+    expect(mocks.persistNutritionEntry.mock.calls[0][0]).toMatchObject({
+      servings: 0.5, logged_at: new Date(2026, 8, 6, 13, 15).toISOString(),
+    });
+    half.ingredients[0].servings = 1;
+    await expect(saveComposedMeal(half, 'user-a')).rejects.toThrow(/brand food/i);
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+  });
+
+  it('never writes or retires a recipe when a brand ingredient is still missing and totals are unknown', async () => {
+    const part = createMealIngredient({ id: 'brand', user_id: null, ...deviceFoodStub('812:37') }, 1, 'brand-part');
+    const incomplete = { ...draft, ingredients: [...draft.ingredients, part] };
+    await expect(saveComposedMeal(incomplete, 'user-a', { editSavedMealId: 'saved' })).rejects.toThrow(/brand food/i);
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.persistNutritionEntry).not.toHaveBeenCalled();
+  });
+
   it('saves a complete recipe snapshot before logging it with selected time and destination', async () => {
     await saveComposedMeal(draft, 'user-a', { mealType: 'lunch' });
 

@@ -16,6 +16,7 @@ import * as foodUnits from '@/lib/foodUnits';
 import * as loggerUtils from '@/lib/foodLoggerUtils';
 import * as meals from '../native/src/lib/meals';
 import * as composition from '@/lib/mealComposition';
+import * as deviceFoods from '@/lib/deviceFoods';
 import * as pendingEntry from '@/lib/pendingEntryId';
 import * as recentFoods from '@/lib/recentFoods';
 import { usualAmountInput } from '@/lib/recentFoods';
@@ -59,6 +60,13 @@ const recipe: Food = {
   description: composition.encodeMealComposition([composition.createMealIngredient(milk, 1, 'milk-part')]),
 };
 const savedMilk: Food = { ...milk, id: 'saved-milk', user_id: 'user-a', source: 'saved_meal' };
+const brandShake: Food = {
+  ...recipe, calories: 220, protein: 10, carbs: 22, fat: 10,
+  description: composition.encodeMealComposition([
+    composition.createMealIngredient(milk, 1, 'milk-part'),
+    composition.createMealIngredient({ id: 'brand', user_id: null, ...deviceFoods.deviceFoodStub('812:37') }, 1, 'brand-part'),
+  ]),
+};
 const loggedMilk = { id: 'log-milk', date: '2026-11-03', food_id: milk.id, food: milk, servings: 1, logged_at: '2026-11-03T17:00:00Z', group_id: null as string | null, source: 'barcode' as const };
 const photoResult = { items: [], provider: 'openai', model: 'test', summary: 'Fresh plate' };
 const photoItem: photoReview.PhotoReviewItem = {
@@ -251,6 +259,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   const success = vi.fn();
   const error = vi.fn();
   const saveMeal = vi.fn(async () => {});
+  const refill = vi.fn(async (foods: Food[]) => ({ foods, incomplete: true }));
   const resolveDestination = vi.fn(async (groupId: string | null) => ({ groupId, mealType: groupId ? 'lunch' as const : null }));
   const saveFood = vi.fn(async () => {});
   const saveTogether = vi.fn<typeof mealFoods.saveMealFoods>(async () => true);
@@ -392,6 +401,8 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     '@/lib/foodLoggerUtils': { ...loggerUtils, toLocalTimeInput: () => '10:00' },
     '@/lib/decimalText': decimalText,
     '@/lib/mealComposition': composition,
+    '@/lib/deviceFoods': deviceFoods,
+    '@/lib/deviceFoodRefill': { resolveDeviceFoods: refill },
     '@/lib/foodTrial': { getFoodAnalysisMode: () => worker ? 'worker' : 'gemini' },
     '@/lib/nutritionGroups': { legacyMealTypeForGroup: groupRules.legacyMealTypeForGroup, nutritionGroupLabel: groupRules.nutritionGroupLabel, nutritionGroupTitle: groupRules.nutritionGroupTitle, NO_MEAL: groupRules.NO_MEAL },
     '@/lib/savedFoodsCache': { readSavedFoodsCache: () => savedFoods, writeSavedFoodsCache: noop },
@@ -806,7 +817,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   const ask = (atMs?: number) => act(async () => { launchActions.askLoggerCamera(atMs); });
   return {
     captured, imports, contextModule, quickAddStore, container: () => container, render, close, text, tab, click, changeFood, press, search, startPhoto, openSavedEditor, busy, appear, ask, entries, persistEntry, lookup, analysis, analyze,
-    token, ground, alert, tap, success, error, saveMeal, resolveDestination, saveFood, saveTogether, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
+    token, ground, alert, tap, success, error, saveMeal, refill, resolveDestination, saveFood, saveTogether, ensureFood, resolveFood, replaceSimple, retire, loadSaved, mealsState, back, push,
     refusePress, announce, when, addGroup, dismissKeyboard, warmGenericFoods, permission, readAccess, shutter, library, openCamera, cameraBack, cameraText, cameraUp, shoot, flush, openSettings, barcodeAvailable, scanBarcode,
   };
 }
@@ -1110,6 +1121,75 @@ describe('Edit entry: a way out and a way to another food', () => {
 });
 
 describe('native food logger transitions', () => {
+  it.each(['', '0'])('keeps an unfinished ingredient amount "%s" editable when brand details arrive', async (input) => {
+    const h = loggerHarness();
+    const lookup = deferred<Food>();
+    h.refill.mockImplementation(async (foods) => {
+      const brand = await lookup.promise;
+      return { foods: foods.map(food => food.id === 'brand' ? brand : food), incomplete: false };
+    });
+    await h.render();
+    await act(async () => { h.captured.context!.composeMeal(brandShake); });
+    await act(async () => { h.captured.inputs['Amount of Brand food, serving'].onChangeText!(input); });
+    expect(h.captured.buttons['Log meal'].disabled).toBe(true);
+    await act(async () => { lookup.resolve({ ...milk, id: 'brand', name: 'Yogurt', calories: 100 }); });
+    expect(h.captured.inputs['Amount of Yogurt, ml'].value).toBe(input);
+    expect(h.captured.buttons['Log meal'].disabled).toBe(true);
+    await act(async () => { h.captured.inputs['Amount of Yogurt, ml'].onChangeText!('120'); });
+    expect(h.captured.buttons['Log meal'].disabled).toBeFalsy();
+    await h.click('Log meal');
+    expect(h.saveMeal).toHaveBeenCalledWith(expect.objectContaining({
+      ingredients: [expect.objectContaining({ servings: 1 }), expect.objectContaining({ servings: 0.5 })],
+    }), 'user-a', expect.anything());
+  });
+
+  it('fills in the open review without undoing a newer portion or time', async () => {
+    const h = loggerHarness();
+    const lookup = deferred<Food>();
+    h.refill.mockImplementation(async (foods) => {
+      const brand = await lookup.promise;
+      return { foods: foods.map(food => food.id === 'brand' ? brand : food), incomplete: false };
+    });
+    await h.render();
+    await act(async () => { h.captured.context!.composeMeal(brandShake); });
+    await act(async () => { h.captured.inputs['Amount of Milk, ml'].onChangeText!('120'); });
+    await act(async () => { h.captured.inputs['Amount of Brand food, serving'].onChangeText!('0.25'); });
+    await act(async () => { h.captured.review!.update({ time: '19:25' }); });
+    await act(async () => { lookup.resolve({ ...milk, id: 'brand', name: 'Yogurt', calories: 100 }); });
+    expect(h.captured.review!.draft).toMatchObject({
+      ingredients: [{ servings: 0.5 }, { servings: 0.25, food: { name: 'Yogurt' } }], time: '19:25',
+    });
+    expect(h.captured.inputs['Amount of Yogurt, ml'].value).toBe('60');
+    expect(h.text()).toContain('85');
+  });
+
+  it('shows the saved whole-meal totals at the chosen amount when a brand food is missing', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await act(async () => { h.captured.context!.composeMeal(brandShake, false, 0.5); });
+    expect(h.text()).toContain('110');
+    expect(h.text()).toContain('Brand foodNutrition unavailable');
+    await h.click('Log meal');
+    expect(h.saveMeal).toHaveBeenCalledOnce();
+  });
+
+  it('leaves an edited recipe open when a missing brand food would make the save too low', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await act(async () => { h.captured.context!.composeMeal(brandShake, true); });
+    await act(async () => { h.captured.inputs['Amount of Milk, ml'].onChangeText!('120'); });
+    await h.click('Save changes');
+    expect(h.saveMeal).not.toHaveBeenCalled();
+    expect(h.captured.review!.draft.locked).toBe(false);
+    expect(h.text()).toMatch(/brand food/i);
+    const full = { ...milk, id: 'brand', name: 'Brand yogurt', calories: 100 };
+    h.refill.mockImplementation(async (foods) => ({ foods: foods.map((food) => food.id === 'brand' ? full : food), incomplete: false }));
+    await h.click('Save changes');
+    expect(h.saveMeal).toHaveBeenCalledWith(expect.objectContaining({
+      ingredients: [expect.objectContaining({ servings: 0.5 }), expect.objectContaining({ food: full })],
+    }), 'user-a', expect.objectContaining({ editSavedMealId: brandShake.id }));
+  });
+
   it('offers Save as reusable meal for a new built meal, never for a saved meal opened to log', async () => {
     const h = loggerHarness();
     await h.render();
