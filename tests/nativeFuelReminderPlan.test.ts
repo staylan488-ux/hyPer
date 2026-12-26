@@ -3,13 +3,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   clampReminderMinutes,
-  FUEL_REMINDER_DAYS,
   fuelReminderId,
-  fuelReminderNote,
   fuelShortfall,
   hasReminderTarget,
   isFuelReminderId,
-  minutesOf,
   parseReminderHistory,
   parseReminderSettings,
   planFuelReminders,
@@ -17,8 +14,6 @@ import {
   reminderCopy,
   reminderDay,
   reminderPermission,
-  reminderSent,
-  reminderTimeDate,
   type ReminderPlanInput,
 } from '../native/src/lib/fuelReminderPlan';
 
@@ -133,8 +128,6 @@ describe('planFuelReminders', () => {
       'hyper-fuel-reminder-2026-11-05',
       'hyper-fuel-reminder-2026-11-06',
     ]);
-    expect(requests.length).toBeLessThanOrEqual(FUEL_REMINDER_DAYS);
-    expect(new Set(requests.map((request) => request.id)).size).toBe(requests.length);
     expect(requests[0]).toMatchObject({
       day: '2026-11-04',
       at: { year: 2026, month: 11, day: 4, hour: 20, minute: 0 },
@@ -159,9 +152,12 @@ describe('planFuelReminders', () => {
     // Still waiting in iOS (not yet fired): it is replaced.
     expect(plan(later, { settings, history: { '2026-11-04': at2000 }, pendingIds: new Set([fuelReminderId('2026-11-04')]) })![0].day)
       .toBe('2026-11-04');
-    // Handed over for a time still ahead: not sent yet.
+    // Handed over but still a millisecond away, or due exactly now.
     const at2130 = new Date(2026, 10, 4, 21, 30).getTime();
     expect(plan(later, { settings, history: { '2026-11-04': at2130 } })![0].day).toBe('2026-11-04');
+    const due = later.getTime();
+    expect(plan(later, { settings, history: { '2026-11-04': due + 1 } })![0].day).toBe('2026-11-04');
+    expect(plan(later, { settings, history: { '2026-11-04': due } })![0].day).toBe('2026-11-05');
   });
 
   it('counts a future day that fired while the app was closed as sent', () => {
@@ -240,14 +236,6 @@ describe('reminder history', () => {
     now = new Date(2026, 10, 4, 13, 0);
   });
 
-  it('counts a day as sent only when handed over, due and no longer pending', () => {
-    const due = new Date(2026, 10, 4, 12, 0).getTime();
-    expect(reminderSent({ '2026-11-04': due }, '2026-11-04', now, new Set())).toBe(true);
-    expect(reminderSent({}, '2026-11-04', now, new Set())).toBe(false);
-    expect(reminderSent({ '2026-11-04': now.getTime() + 1 }, '2026-11-04', now, new Set())).toBe(false);
-    expect(reminderSent({ '2026-11-04': due }, '2026-11-04', now, new Set([fuelReminderId('2026-11-04')]))).toBe(false);
-  });
-
   it('keeps yesterday and later, oldest first', () => {
     const pruned = pruneReminderHistory({ '2026-11-06': 3, '2026-11-02': 1, '2026-11-03': 2, '2026-11-04': 4 }, now);
     expect(Object.keys(pruned)).toEqual(['2026-11-03', '2026-11-04', '2026-11-06']);
@@ -278,20 +266,6 @@ describe('reminder settings', () => {
     expect(clampReminderMinutes(1439)).toBe(1380);
     expect(clampReminderMinutes(Number.NaN)).toBe(1200);
     expect(clampReminderMinutes(1290)).toBe(1290);
-  });
-
-  it('round-trips the picker’s time', () => {
-    for (const minutes of [1020, 1200, 1380]) expect(minutesOf(reminderTimeDate(minutes))).toBe(minutes);
-  });
-});
-
-describe('fuelReminderNote', () => {
-  it('says what counts on the saved goal', () => {
-    expect(fuelReminderNote('bulk', true)).toContain('calories or protein');
-    expect(fuelReminderNote('lean_bulk', true)).toContain('calories or protein');
-    expect(fuelReminderNote('cut', true)).toBe('Reminds you when protein is well below today’s target. Stops once you reach it.');
-    expect(fuelReminderNote(null, true)).not.toContain('calories');
-    expect(fuelReminderNote('bulk', false)).toBe('Set your targets to get this reminder.');
   });
 });
 

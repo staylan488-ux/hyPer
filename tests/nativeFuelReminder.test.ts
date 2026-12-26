@@ -313,6 +313,7 @@ describe('handing the reminder to iOS', () => {
     mod.setFuelReminderEnabled(false);
     await settle();
     expect(pendingIds()).toEqual(['hyper-rest-over']);
+    expect(storedHistory()).toEqual({});
     expect(JSON.parse(localStorage.getItem('hyper:fuel-reminder:user-1')!)).toEqual({ enabled: false, minutes: 1200 });
   });
 
@@ -426,24 +427,22 @@ describe('permission', () => {
     expect(pendingIds()).toHaveLength(3);
   });
 
-  it('treats allowed but shown nowhere as off', async () => {
-    ios.permission = {
-      granted: true,
-      canAskAgain: true,
-      ios: { status: 2, allowsAlert: false, allowsDisplayOnLockScreen: false, allowsDisplayInNotificationCenter: false },
-    };
-    await render();
-    await settle();
-    expect(mod.useFuelReminderStore.getState().permission).toBe('denied');
-    expect(pendingIds()).toEqual([]);
-  });
-
-  it('holds the plan with provisional permission', async () => {
+  it('holds reminders with provisional permission and withdraws them when iOS will show them nowhere', async () => {
     ios.permission = { granted: false, canAskAgain: true, ios: { ...allowed().ios!, status: PROVISIONAL } };
     await render();
     await settle();
     expect(mod.useFuelReminderStore.getState().permission).toBe('granted');
     expect(pendingIds()).toHaveLength(3);
+
+    ios.permission = {
+      granted: true,
+      canAskAgain: true,
+      ios: { status: 2, allowsAlert: false, allowsDisplayOnLockScreen: false, allowsDisplayInNotificationCenter: false },
+    };
+    await act(async () => { visible?.(); });
+    await settle();
+    expect(mod.useFuelReminderStore.getState().permission).toBe('denied');
+    expect(pendingIds()).toEqual([]);
   });
 });
 
