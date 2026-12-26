@@ -398,7 +398,7 @@ describe('plan schedule cloud save retry', () => {
     savePlanSchedule('user', schedule);
     await flush();
     database.state.failure = new Error('read unavailable');
-    await loadWithBackgroundSync('user', 'split', vi.fn()).done;
+    await expect(loadWithBackgroundSync('user', 'split', vi.fn()).done).resolves.toBe(false);
     await flush();
     expect(database.state.upserts).toBe(1);
     expect(rawCache().pendingSync).toBe(true);

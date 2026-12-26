@@ -1,8 +1,8 @@
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { addDays, format, parseISO } from 'date-fns';
-import { useRef, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 
 import { buildFixedWeekdays, buildPlanSchedule, createScheduleResolver, orderTrainingWeekdays, savePlanSchedule, type PlanMode, type PlanSchedule } from '@/lib/planSchedule';
 import { useAppStore } from '@/stores/appStore';
@@ -40,9 +40,33 @@ const startDateFor = (choice: StartChoice, picked: Date) =>
  */
 export default function ScheduleSheet() {
   const split = useAppStore((state) => state.activeSplit);
+  const userId = useAuthStore((state) => state.user?.id);
   const plan = useTodayPlan();
-  if (!split) return null;
-  return <ScheduleEditor split={split} plan={plan} />;
+  if (!split || split.user_id !== userId) return null;
+  return <ScheduleForProgram key={split.id} split={split} plan={plan} />;
+}
+
+function ScheduleForProgram({ split, plan }: { split: Split; plan: TodayPlan }) {
+  const c = useBlanc();
+  const read = plan.scheduleRead?.splitId === split.id ? plan.scheduleRead : null;
+  // The form takes its initial values once. Wait for this program's read,
+  // then keep edits on screen through later background refreshes.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => { if (read?.ok) setOpened(true); }, [read]);
+  if (read?.ok || opened) return <ScheduleEditor split={split} plan={plan} />;
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: c.ground }}>
+      <SheetHeader title="Schedule" subtitle={split.name} />
+      {read ? (
+        <>
+          <FormNote alert>Your schedule didn’t load. Check your connection and try again.</FormNote>
+          <Capsule title="Try again" size="large" fill onPress={plan.refresh} style={{ marginHorizontal: space.inset, marginTop: space.section }} />
+        </>
+      ) : (
+        <ActivityIndicator style={{ marginTop: 48 }} accessibilityLabel="Loading your schedule" />
+      )}
+    </ScrollView>
+  );
 }
 
 function ScheduleEditor({ split, plan }: { split: Split; plan: TodayPlan }) {

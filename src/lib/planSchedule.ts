@@ -335,19 +335,19 @@ function timeOf(schedule: PlanSchedule): number {
  * then checks DB in the background. If remote is newer (by updated_at),
  * updates local cache and calls onRemoteUpdate so the component can re-render.
  *
- * Returns { cached, cancel, done } where cancel aborts the background fetch
- * and done resolves when the background fetch settles.
+ * The editor needs to distinguish a successful read with no schedule from
+ * a failed one. done resolves true only after a successful, uncancelled read.
  */
 export function loadWithBackgroundSync(
   userId: string,
   splitId: string,
   onRemoteUpdate: (schedule: PlanSchedule) => void,
-): { cached: PlanSchedule | null; cancel: () => void; done: Promise<void> } {
+): { cached: PlanSchedule | null; cancel: () => void; done: Promise<boolean> } {
   const cached = loadLocalCache(userId, splitId);
   let cancelled = false;
 
   const done = loadFromDB(userId, splitId).then((result) => {
-    if (cancelled || !result.ok) return;
+    if (cancelled || !result.ok) return false;
     const remote = result.schedule;
 
     // A schedule may have been edited while this request was in flight.
@@ -363,21 +363,14 @@ export function loadWithBackgroundSync(
       void saveToDB(userId, pending, remote).then((outcome) => {
         if (outcome !== 'failed') setPendingSync(userId, pending, false);
       });
-      return;
+      return true;
     }
 
-    if (!remote) return;
-    if (!currentCache) {
-      saveLocalCache(userId, remote);
-      onRemoteUpdate(remote);
-      return;
-    }
-
-    // Compare timestamps — only update if remote is strictly newer
-    if (timeOf(remote) > timeOf(currentCache)) {
+    if (remote && (!currentCache || timeOf(remote) > timeOf(currentCache))) {
       saveLocalCache(userId, remote);
       onRemoteUpdate(remote);
     }
+    return true;
   });
 
   return {

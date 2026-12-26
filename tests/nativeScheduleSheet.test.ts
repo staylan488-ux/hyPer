@@ -28,9 +28,12 @@ const program = (dayCount: number) => ({
 const inOrder: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-26', mode: 'flex', weekdays: [], anchorDay: 0, flexAnchorIndex: 0, updatedAt: '2026-10-26T08:00:00.000Z' };
 const weekly: PlanSchedule = { splitId: 'split-1', startDate: '2026-10-26', mode: 'fixed', weekdays: [1, 3, 5], anchorDay: 1, updatedAt: '2026-10-26T08:00:00.000Z' };
 
-type Plan = { hero: HeroState; schedule: PlanSchedule | null; upNext: SplitDay | null | undefined; seeded?: boolean; aheadKnown?: boolean; scheduleWorkouts?: ScheduleWorkout[] };
+type Plan = { hero: HeroState; schedule: PlanSchedule | null; upNext: SplitDay | null | undefined; seeded?: boolean; aheadKnown?: boolean; scheduleWorkouts?: ScheduleWorkout[];
+  scheduleRead: { splitId: string; ok: boolean } | null; refresh: () => void };
 const app = create(() => ({ activeSplit: program(3) as Split | null }));
-const todayPlan = create<Plan>(() => ({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined }));
+const confirmed = { splitId: 'split-1', ok: true };
+const refresh = vi.fn();
+const todayPlan = create<Plan>(() => ({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined, scheduleRead: confirmed, refresh }));
 const auth = create(() => ({ user: { id: 'user-1' } }));
 const revision = create(() => ({ bump: () => {} }));
 const save = vi.fn((_userId: string, schedule: PlanSchedule) => schedule);
@@ -62,6 +65,7 @@ async function open() {
     'expo-router': { router: { back } },
     'expo-symbols': { SymbolView: ({ name }: { name: string }) => createElement('i', { 'data-symbol': name }) },
     'react-native': {
+      ActivityIndicator: Empty,
       Pressable: ({ onPress, accessibilityLabel, accessibilityState, children }: PressableProps) =>
         createElement('button', { onClick: onPress, 'aria-label': accessibilityLabel, 'data-selected': String(Boolean(accessibilityState?.selected)) }, children),
       ScrollView: Wrap,
@@ -104,10 +108,11 @@ const loaded = (plan: Partial<Plan>) => act(async () => { todayPlan.setState(pla
 
 beforeEach(() => {
   save.mockClear();
+  refresh.mockClear();
   back.mockClear();
   leaveGuarded = false;
   app.setState({ activeSplit: program(3) });
-  todayPlan.setState({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined, seeded: false, aheadKnown: true, scheduleWorkouts: [] });
+  todayPlan.setState({ hero: { kind: 'loading' }, schedule: inOrder, upNext: undefined, seeded: false, aheadKnown: true, scheduleWorkouts: [], scheduleRead: confirmed });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -117,6 +122,54 @@ afterEach(() => {
   vi.useRealTimers();
   act(() => root.unmount());
   host.remove();
+});
+
+describe('Opening Schedule', () => {
+  it.each([null, weekly])('waits for a successful account read with phone copy %j', async (schedule) => {
+    todayPlan.setState({ scheduleRead: null, schedule });
+    await open();
+    expect(saveButton()).toBeNull();
+    expect(trainingDays()).toEqual([]);
+    await loaded({ scheduleRead: confirmed, schedule: inOrder, upNext: days[1] });
+    expect(pickers.mode.selection).toBe('flex');
+    expect(pickers.start.selection).toBe('pick');
+    await act(async () => { saveButton().click(); });
+    expect(save).toHaveBeenCalledWith('user-1', expect.objectContaining({ startDate: inOrder.startDate, mode: 'flex', flexAnchorIndex: 1 }));
+  });
+
+  it('offers a retry on failure and only offers defaults after confirming there is no schedule', async () => {
+    todayPlan.setState({ scheduleRead: { ...confirmed, ok: false }, schedule: null });
+    await open();
+    expect(saveButton()).toBeNull();
+    await act(async () => { dayRow('Try again').click(); });
+    expect(refresh).toHaveBeenCalledOnce();
+    await loaded({ scheduleRead: null });
+    expect(saveButton()).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    await loaded({ scheduleRead: confirmed });
+    expect(pickers.start.selection).toBe('today');
+    expect(trainingDays()).toHaveLength(3);
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it('does not use a previous program’s read to enable Save for a new one', async () => {
+    todayPlan.setState({ schedule: weekly });
+    await open();
+    await act(async () => { app.setState({ activeSplit: { ...program(2), id: 'split-2' } }); });
+    expect(saveButton()).toBeNull();
+    await loaded({ schedule: null, scheduleRead: { splitId: 'split-2', ok: true } });
+    expect(trainingDays()).toHaveLength(2);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('keeps the chosen weekdays during a later refresh', async () => {
+    todayPlan.setState({ schedule: weekly });
+    await open();
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Friday, training day"]')!.click(); });
+    await loaded({ scheduleRead: null });
+    await loaded({ scheduleRead: confirmed });
+    expect(trainingDays()).toEqual(['Monday, training day', 'Wednesday, training day']);
+  });
 });
 
 describe('Schedule sheet, in order', () => {

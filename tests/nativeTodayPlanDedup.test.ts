@@ -43,6 +43,7 @@ type TodayPlan = {
   upNext: SplitDay | null | undefined;
   aheadKnown: boolean;
   schedule: PlanSchedule | null;
+  scheduleRead: { splitId: string; ok: boolean } | null;
   scheduleWorkouts: ScheduleWorkout[];
   adaptiveSchedulingEnabled: boolean;
   weekDone: number | null;
@@ -190,7 +191,7 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
     mocks.loadWithBackgroundSync.mockReset().mockImplementation((userId: string) => ({
       cached: userId === 'user-2' ? schedule2 : schedule1,
       cancel: () => {},
-      done: Promise.resolve(),
+      done: Promise.resolve(true),
     }));
     mocks.loadScheduleWorkouts.mockReset().mockResolvedValue([done('w1', '2026-11-02', 'day-1')]);
     mocks.readWeekSessionDates.mockReset().mockResolvedValue(['2026-11-02']);
@@ -302,6 +303,28 @@ describe('useTodayPlan shared Zustand store deduplication', () => {
     expect(noteTodayPlan).toHaveBeenCalledTimes(1);
     expect(latestByConsumer.schedule.hero).toEqual({ kind: 'planned', day: lowerA });
     expect(latestByConsumer.schedule.upNext).toBe(lowerA);
+  });
+
+  it('lets Schedule distinguish an unconfirmed phone copy from a successful read on each retry', async () => {
+    let finish!: (ok: boolean) => void;
+    mocks.loadWithBackgroundSync.mockReturnValueOnce({
+      cached: schedule1, cancel: () => {}, done: new Promise<boolean>((resolve) => { finish = resolve; }),
+    });
+    await act(async () => {
+      root.render(createElement(Fragment, null, createElement(Consumer, { name: 'driver' }), createElement(Consumer, { name: 'sheet' })));
+    });
+    expect(latestByConsumer.sheet.schedule).toBe(schedule1);
+    expect(latestByConsumer.sheet.scheduleRead).toBeNull();
+    await act(async () => finish(false));
+    expect(latestByConsumer.sheet.scheduleRead).toMatchObject({ splitId: split1.id, ok: false });
+    mocks.loadWithBackgroundSync.mockReturnValueOnce({
+      cached: schedule1, cancel: () => {}, done: new Promise<boolean>((resolve) => { finish = resolve; }),
+    });
+    await act(async () => latestByConsumer.sheet.refresh());
+    expect(latestByConsumer.sheet.scheduleRead).toBeNull();
+    await act(async () => finish(true));
+    expect(latestByConsumer.sheet.scheduleRead).toMatchObject({ splitId: split1.id, ok: true });
+    expect(mocks.loadWithBackgroundSync).toHaveBeenCalledTimes(2);
   });
 
   it('refreshes once across all consumers on manual refresh(), schedule bump, workouts bump, day change, split change and workout start/finish', async () => {

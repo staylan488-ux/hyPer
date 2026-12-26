@@ -728,7 +728,7 @@ describe('planSchedule', () => {
       const onRemoteUpdate = vi.fn();
       const { done } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
 
-      await expect(done).resolves.toBeUndefined();
+      await expect(done).resolves.toBe(true);
       expect(onRemoteUpdate).not.toHaveBeenCalled();
     });
 
@@ -793,7 +793,7 @@ describe('planSchedule', () => {
       const onRemoteUpdate = vi.fn();
       const { done } = loadWithBackgroundSync('user1', 'split1', onRemoteUpdate);
 
-      await expect(done).resolves.toBeUndefined();
+      await expect(done).resolves.toBe(true);
       expect(onRemoteUpdate).toHaveBeenCalledTimes(1);
     });
   });
