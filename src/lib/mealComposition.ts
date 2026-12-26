@@ -111,6 +111,20 @@ export function createMealIngredient(food: Food, servings: number, id: string = 
   return ingredients[0];
 }
 
+/** Build inside the same try so an invalid amount reaches the sheet as a message. */
+export function tryAddIngredients(
+  add: (ingredients: MealIngredient[]) => void,
+  build: () => MealIngredient[],
+  fallback = 'Could not add ingredients.',
+): string | null {
+  try {
+    add(build());
+    return null;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : fallback;
+  }
+}
+
 export function getMealTotals(ingredients: MealIngredient[]): MealTotals {
   const valid = parseIngredients(ingredients, true);
   if (!valid) throw new Error('Meal ingredients contain an invalid food or quantity.');

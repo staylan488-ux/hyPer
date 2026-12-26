@@ -21,7 +21,7 @@
  *
  * Pure: callers pass the weigh-ins and the day in.
  */
-import { KCAL_PER_KG_GAINED, resolveRatePctPerWeek } from './nutritionCalculator';
+import { KCAL_PER_KG, resolveRatePctPerWeek } from './nutritionCalculator';
 import type { NutritionProfile } from './nutritionProfile';
 import { carbShare, rebalanceMacros, type TargetDraft, type TargetNumbers } from './settingsUx';
 import { buildWeightTrend, localIsoDate, type WeightSampleLike } from './weightTrend';
@@ -103,7 +103,7 @@ export function weightNudge({ profile, target, weightSamples, now }: WeightNudge
   if (!(goalKgPerWeek >= MIN_GOAL_KG_PER_WEEK) || trend.kgPerWeek >= FLAT_KG_PER_WEEK) return null;
 
   // The surplus the trend says is missing, in the steps a person would choose.
-  const missing = ((goalKgPerWeek - trend.kgPerWeek) * KCAL_PER_KG_GAINED) / 7;
+  const missing = ((goalKgPerWeek - trend.kgPerWeek) * KCAL_PER_KG) / 7;
   const stepped = Math.round(missing / RAISE_STEP_KCAL) * RAISE_STEP_KCAL;
   const raiseKcal = Math.min(MAX_RAISE_KCAL, Math.max(MIN_RAISE_KCAL, stepped));
   return { kgPerWeek: trend.kgPerWeek, goalKgPerWeek, raiseKcal };

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Alert } from 'react-native';
 
 import { describeTargetChange, shownTargetChange, type MacroTargetChange } from '@/lib/targetChanges';
@@ -29,7 +29,7 @@ export function useShownTargetChange() {
  * still in force: one title, one quiet line and Undo, which puts the old
  * target back until next Monday's update. A raise is plain news, never red.
  * Renders nothing when there is no change to show, including on a backend
- * without the change record. `after` (a hairline in a group) shows only with it.
+ * without the change record.
  */
 async function tryUndoTargetChange(change: MacroTargetChange): Promise<{ ok: true; done: boolean } | { ok: false }> {
   try {
@@ -39,7 +39,7 @@ async function tryUndoTargetChange(change: MacroTargetChange): Promise<{ ok: tru
   }
 }
 
-export function TargetChangeRow({ after }: { after?: ReactNode }) {
+export function TargetChangeRow() {
   const shown = useShownTargetChange();
   const unit = useWeightStore((state) => state.unit);
   const [undoing, setUndoing] = useState(false);
@@ -80,7 +80,6 @@ export function TargetChangeRow({ after }: { after?: ReactNode }) {
               onPress: () => void undo(),
             }
       }
-      after={after}
     />
   );
 }

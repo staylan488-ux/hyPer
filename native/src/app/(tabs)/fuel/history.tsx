@@ -131,32 +131,35 @@ export default function FuelHistoryScreen() {
   const latest = useRef(0);
   const firstLoggedRead = useRef(0);
 
-  useEffect(() => {
-    const initialSpan = historySpan(todayKey, PAGE_WEEKS);
+  const readWeeks = useCallback(async (weeks: number) => {
+    const span = historySpan(todayKey, weeks);
     const read = (latest.current += 1);
     const firstRead = (firstLoggedRead.current += 1);
     setBusy(true);
     void readFirstLoggedDay().then((first) => {
       if (firstRead === firstLoggedRead.current) setFirstLogged(first);
     });
-    void fetchWeeklyNutrition(initialSpan.lastKey, initialSpan.days).then((result) => {
-      if (read !== latest.current) return;
-      setBusy(false);
-      setRefreshing(false);
-      if (result) {
-        setDays(result.weeklyNutrition);
-        setLoadedFirstKey(initialSpan.firstKey);
-        setLoadedWeeks(PAGE_WEEKS);
-        setFailed(false);
-      } else {
-        setFailed(true);
-      }
-    });
+    const result = await fetchWeeklyNutrition(span.lastKey, span.days);
+    if (read !== latest.current) return;
+    setBusy(false);
+    setRefreshing(false);
+    if (result) {
+      setDays(result.weeklyNutrition);
+      setLoadedFirstKey(span.firstKey);
+      setLoadedWeeks(weeks);
+      setFailed(false);
+    } else {
+      setFailed(true);
+    }
+  }, [todayKey]);
+
+  useEffect(() => {
+    void readWeeks(PAGE_WEEKS);
     return () => {
       latest.current += 1;
       firstLoggedRead.current += 1;
     };
-  }, [todayKey]);
+  }, [readWeeks]);
 
   const loadEarlier = async () => {
     if (busy) return;
@@ -179,27 +182,7 @@ export default function FuelHistoryScreen() {
     }
   };
 
-  const readAgain = async () => {
-    const span = historySpan(todayKey, loadedWeeks);
-    const read = (latest.current += 1);
-    const firstRead = (firstLoggedRead.current += 1);
-    setBusy(true);
-    void readFirstLoggedDay().then((first) => {
-      if (firstRead === firstLoggedRead.current) setFirstLogged(first);
-    });
-    const result = await fetchWeeklyNutrition(span.lastKey, span.days);
-    if (read !== latest.current) return;
-    setBusy(false);
-    setRefreshing(false);
-    if (result) {
-      setDays(result.weeklyNutrition);
-      setLoadedFirstKey(span.firstKey);
-      setFailed(false);
-    } else {
-      setFailed(true);
-    }
-  };
-
+  const readAgain = () => readWeeks(loadedWeeks);
   const refresh = () => {
     setRefreshing(true);
     return readAgain();

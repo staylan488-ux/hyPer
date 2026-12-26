@@ -71,10 +71,6 @@ function convertAmountBetweenUnits(amount: number, fromUnit: MeasurementUnit, to
     return grams / MASS_UNIT_TO_GRAMS[toUnit as Extract<MeasurementUnit, 'g' | 'oz' | 'lb' | 'kg'>];
   }
 
-  if (fromCategory === 'volume') {
-    return amount;
-  }
-
   return null;
 }
 
@@ -112,7 +108,6 @@ export function computeServingsFromAmount(input: {
   if (!servingUnit) return null;
 
   if (!Number.isFinite(servingSize) || servingSize <= 0) return null;
-  if (servingUnit === 'serving') return null;
 
   const amountInServingUnit = convertAmountBetweenUnits(amount, amountUnit, servingUnit);
   if (amountInServingUnit === null) return null;
@@ -139,7 +134,6 @@ export function computeAmountFromServings(input: {
   if (!servingUnit) return null;
 
   if (!Number.isFinite(servingSize) || servingSize <= 0) return null;
-  if (servingUnit === 'serving') return null;
 
   const amountInServingUnit = servings * servingSize;
   const convertedAmount = convertAmountBetweenUnits(amountInServingUnit, servingUnit, targetUnit);
@@ -171,18 +165,6 @@ export function buildLoggedAt(selectedDate: Date, timeValue: string): string {
   );
 
   return localDate.toISOString();
-}
-
-export function hasMissingColumnError(error: unknown, columnName: string): boolean {
-  const message = (error as { message?: string } | null)?.message?.toLowerCase() || '';
-  return (
-    message.includes(columnName.toLowerCase()) &&
-    (message.includes('does not exist') || message.includes('schema cache'))
-  );
-}
-
-export function shouldDropColumn(error: unknown, columnName: string): boolean {
-  return hasMissingColumnError(error, columnName);
 }
 
 export function normalizeFoodName(name: string): string {

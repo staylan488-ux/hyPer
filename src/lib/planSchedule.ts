@@ -1,7 +1,6 @@
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 
 import { localDateKey } from '@/lib/dates';
-import { isLocalDev } from '@/lib/env';
 import type { SplitDay } from '@/types';
 import { supabase } from '@/lib/supabase';
 
@@ -260,7 +259,6 @@ async function writeToDB(userId: string, schedule: PlanSchedule, observed?: Plan
     if (!error && observed !== undefined && !result.data) return 'failed';
     if (!error) return 'saved';
     if (PERMANENT_SAVE_ERRORS.has((error as { code?: string }).code ?? '')) {
-      if (isLocalDev()) console.warn('Plan schedule cannot be saved to the cloud', error);
       return 'rejected';
     }
     return 'failed';

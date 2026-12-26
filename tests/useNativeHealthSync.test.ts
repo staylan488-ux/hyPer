@@ -23,7 +23,6 @@ vi.mock('@/lib/appVisibility', () => ({
   },
 }));
 vi.mock('@/lib/nativeBridge', () => ({
-  hasNativeHealth: () => true,
   NativeHealth: {
     enableWeightUpdates: mocks.enable,
     addListener: async (_event: string, callback: () => void) => {

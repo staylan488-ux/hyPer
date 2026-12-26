@@ -58,10 +58,7 @@ export function stemFoodWord(word: string): string {
 }
 
 export function foodWords(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[’']/g, '')
-    .replace(/(\d)%/g, '$1 percent')
+  return normalizeSearchText(text)
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
     .map(stemFoodWord);
@@ -84,7 +81,6 @@ const SAME_AS: Record<string, string[]> = {
   oat: ['oat', 'oats', 'oatmeal'],
   soda: ['soda', 'soft'],
   fries: ['fries', 'fry'],
-  steak: ['steak'],
   capsicum: ['pepper'],
   garbanzo: ['chickpea', 'garbanzo'],
   chickpea: ['chickpea', 'garbanzo'],
@@ -105,7 +101,6 @@ const SAME_AS: Record<string, string[]> = {
   sub: ['sub', 'submarine'],
   coke: ['cola'],
   pepsi: ['cola'],
-  tofu: ['tofu'],
 };
 
 /** Words that say a food is the ordinary one, so they do not make a name less exact. */
@@ -202,7 +197,7 @@ interface QueryWord {
 }
 
 function queryWords(query: string): QueryWord[] {
-  const typed = query.toLowerCase().replace(/[’']/g, '').replace(/(\d)%/g, '$1 percent').split(/[^a-z0-9]+/).filter(Boolean);
+  const typed = normalizeSearchText(query).split(/[^a-z0-9]+/).filter(Boolean);
   const kept = typed.filter((word) => !STOP.has(word));
   const words = kept.length > 0 ? kept : typed;
   return words.map((word, position) => {
@@ -451,11 +446,6 @@ export function genericFoodToFood(food: GenericFood): Food {
 /** Reads the index ahead of the first search, which would otherwise pay for it. */
 export function prepareGenericFoods(): void {
   genericFoods();
-}
-
-/** Idempotently pre-warms the bundled food index and prefix buckets off-frame. */
-export function warmGenericFoods(): void {
-  prepareGenericFoods();
 }
 
 /** Log food's search: the best matches for the words typed, ready to show. */

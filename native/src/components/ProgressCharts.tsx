@@ -657,17 +657,9 @@ function MacroBars({
               'Nothing logged'
             )}
           </BlancText>
-        ) : singleDay ? (
-          <BlancText variant="secondary" tone="graphite" style={{ fontVariant: ['tabular-nums'] }}>
-            {format(parseISO(singleDay.date), 'MMM d')}{' '}
-            <BlancText variant="secondary" weight="500">
-              {formatWhole(average)}
-            </BlancText>{' '}
-            {unit}
-          </BlancText>
         ) : counted > 0 ? (
           <BlancText variant="secondary" tone="graphite" style={{ fontVariant: ['tabular-nums'] }}>
-            Avg{' '}
+            {singleDay ? format(parseISO(singleDay.date), 'MMM d') : 'Avg'}{' '}
             <BlancText variant="secondary" weight="500">
               {formatWhole(average)}
             </BlancText>{' '}

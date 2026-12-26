@@ -32,8 +32,6 @@ type Goal = NutritionGoal | null | undefined;
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const NOTHING: MacroTotals = { calories: 0, protein: 0, carbs: 0, fat: 0 };
-// fuelDaySummary reads the date only for a past day's line.
-const LIVE = new Date(0);
 const dayKey = (date: Date) => format(date, 'yyyy-MM-dd');
 
 export const fuelReminderId = (day: string) => `${FUEL_REMINDER_ID_PREFIX}${day}`;
@@ -48,7 +46,7 @@ const wellShort = (left: number, target: number) => left > 0 && left * 4 >= targ
 export type Shortfall = { kcal: number | null; protein: number | null };
 /** What is well short, in Fuel's own figures: calories only while gaining, protein on any goal. */
 export function fuelShortfall(totals: MacroTotals, target: ReminderTarget, goal: Goal): Shortfall | null {
-  const { targets, kcalLeft, proteinLeft } = fuelDaySummary({ totals, target, live: true, selectedDate: LIVE, goal });
+  const { targets, kcalLeft, proteinLeft } = fuelDaySummary({ totals, target, goal });
   const kcal = isGainingGoal(goal) && wellShort(kcalLeft, Math.round(targets.calories)) ? kcalLeft : null;
   const protein = wellShort(proteinLeft, Math.round(targets.protein)) ? proteinLeft : null;
   return kcal === null && protein === null ? null : { kcal, protein };

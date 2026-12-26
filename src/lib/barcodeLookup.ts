@@ -1,5 +1,4 @@
 // What a scanned or typed food barcode resolves to.
-import { applyPortion, selectPortionFromDetail } from '@/lib/usdaSearch';
 import { resolveBarcodeByPriority } from '@/lib/barcodePriority';
 import { forgetKeptBarcode, keepBarcode, readKeptBarcode, type CatalogProvider } from '@/lib/keptBarcodes';
 import { findSavedFoodByBarcode } from '@/lib/savedBarcodeFoods';
@@ -17,18 +16,9 @@ type NoProduct =
 
 export type BarcodeLookup = { status: 'found'; food: Food; provider: BarcodeProvider } | NoProduct;
 
-function getCompositeResolver(): typeof usdaClient.resolveBarcodeSecure | null {
-  try {
-    return typeof usdaClient.resolveBarcodeSecure === 'function' ? usdaClient.resolveBarcodeSecure : null;
-  } catch {
-    // Partial test mocks of '@/lib/usdaClient' that only stub the 3 legacy leg helpers.
-    return null;
-  }
-}
-
 /**
  * The composite `resolve-barcode` endpoint (falling back to the 3 legacy
- * actions against older deployments or mocks), taking the answer in fixed
+ * actions against older deployments), taking the answer in fixed
  * priority: FatSecret, USDA branded, Open Food Facts. A failing source counts
  * as a miss. A USDA product without a serving label gets its portion from the
  * detail record. `isCurrent` is checked after every await.
@@ -38,18 +28,12 @@ async function askCatalogs(
   isCurrent: () => boolean,
 ): Promise<{ status: 'found'; food: Food; provider: CatalogProvider } | NoProduct> {
   let found: { food: Food; provider: CatalogProvider } | null = null;
-  let resolved = false;
-  const resolveComposite = getCompositeResolver();
-  if (resolveComposite) {
-    const composite = await resolveComposite(barcode).catch((): { supported: false } => ({ supported: false }));
-    if (!isCurrent()) return { status: 'stale' };
-    if (composite.supported) {
-      if (composite.failure) return { status: 'failed', reason: composite.failure };
-      resolved = true;
-      found = composite.found;
-    }
-  }
-  if (!resolved) {
+  const composite = await usdaClient.resolveBarcodeSecure(barcode).catch((): { supported: false } => ({ supported: false }));
+  if (!isCurrent()) return { status: 'stale' };
+  if (composite.supported) {
+    if (composite.failure) return { status: 'failed', reason: composite.failure };
+    found = composite.found;
+  } else {
     const external = await resolveBarcodeByPriority([
       ['fatsecret', () => usdaClient.searchFatSecretByBarcodeSecure(barcode)],
       ['usda', () => usdaClient.searchUsdaFoodByBarcodeSecure(barcode)],
@@ -60,13 +44,8 @@ async function askCatalogs(
   }
   if (!found) return { status: 'miss' };
 
-  let { food } = found;
-  if (food.fdc_id && !food.serving_label) {
-    const detail = await usdaClient.fetchUsdaFoodDetailSecure(food.fdc_id);
-    if (!isCurrent()) return { status: 'stale' };
-    const portion = selectPortionFromDetail(detail);
-    if (portion) food = applyPortion(food, portion);
-  }
+  const food = await usdaClient.withUsdaPortion(found.food);
+  if (!isCurrent()) return { status: 'stale' };
   return { status: 'found', food, provider: found.provider };
 }
 

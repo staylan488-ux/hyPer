@@ -130,8 +130,7 @@ export function ScanTab({ onCreateProduct, takeScanRequest }: {
         return;
       }
       setState('idle');
-      setMessage(BARCODE_MESSAGES.found);
-      // The review takes this tab's place, so its line is never read.
+      // Announce the match as the review replaces this tab.
       announce(`Found ${result.food.name}`);
       chooseFood(result.food, { source: 'barcode', barcode, provider: result.provider });
     },
@@ -216,7 +215,7 @@ export function ScanTab({ onCreateProduct, takeScanRequest }: {
       {available ? (
         <View style={{ paddingHorizontal: space.inset, marginTop: 16 }}>
           <Capsule
-            title={state === 'idle' && message === BARCODE_MESSAGES.found ? 'Scan again' : 'Scan barcode'}
+            title="Scan barcode"
             size="large"
             fill
             onPress={() => void scan()}

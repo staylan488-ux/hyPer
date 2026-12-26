@@ -10,7 +10,7 @@ import { decodeMealComposition } from '@/lib/mealComposition';
 import { servingLabel } from '@/lib/nutritionLedger';
 import { filterSavedMeals, retireSavedMeal } from '@/lib/savedMeals';
 import { getSessionUserId } from '@/lib/sessionUser';
-import { foodLookupFailure, searchFatSecretFoodsSecure, searchUsdaFoodsSecureStrict, withUsdaPortion, type FoodLookupFailure } from '@/lib/usdaClient';
+import { foodLookupFailure, searchFatSecretFoodsSecure, searchUsdaFoodsSecure, withUsdaPortion, type FoodLookupFailure } from '@/lib/usdaClient';
 import { useAuthStore } from '@/stores/authStore';
 import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
@@ -69,7 +69,7 @@ async function searchUsda(query: string): Promise<Food[]> {
   const kept = keptSearch('usda', query);
   if (kept) return kept;
   const userId = signedInUser();
-  const foods = await searchUsdaFoodsSecureStrict(query);
+  const foods = await searchUsdaFoodsSecure(query);
   if (userId) keepSearch(userId, 'usda', query, foods);
   return foods;
 }
@@ -729,9 +729,11 @@ export function SearchTab({ query }: { query: string }) {
           {both ? <GroupCaption>Saved</GroupCaption> : null}
           <Label style={{ marginTop: 6, overflow: 'hidden' }}>
             {saved.map((meal, index) => (
-              <SearchSavedRow
+              <SearchRow
                 key={meal.id}
-                meal={meal}
+                rowKey={meal.id}
+                food={meal}
+                saved
                 divided={index > 0}
                 purpose={purpose}
                 destinationPrefix={destinationPrefix}
@@ -850,50 +852,24 @@ function GroupCaption({ children }: { children: string }) {
   );
 }
 
-/** One saved meal match inside Search; subscribes only to its own quick-add state. */
-const SearchSavedRow = memo(function SearchSavedRow({ meal, divided, purpose, destinationPrefix, quickAdd, onOpen, onAdd, onTakeOut }: {
-  meal: Food;
-  divided: boolean;
-  purpose: 'log' | 'ingredients';
-  destinationPrefix: string;
-  quickAdd: boolean;
-  onOpen: (meal: Food) => void;
-  onAdd: (key: string, food: Food) => void;
-  onTakeOut: (key: string) => void;
-}) {
-  const state = useQuickAddRowState(purpose, destinationPrefix, meal.id);
-  const composed = Boolean(decodeMealComposition(meal.description));
-  return (
-    <View>
-      {divided ? <Hairline /> : null}
-      <PickerFoodRow
-        food={meal}
-        composed={composed}
-        state={state}
-        onOpen={() => onOpen(meal)}
-        onAdd={quickAdd && !composed ? () => onAdd(meal.id, meal) : undefined}
-        onTakeOut={() => onTakeOut(meal.id)}
-      />
-    </View>
-  );
-});
-
-/** One USDA or brand result; drawn again only when its own quick-add state changes or another opens. */
-const SearchRow = memo(function SearchRow({ food, rowKey, divided, purpose, destinationPrefix, opening, dimmed, quickAdd, onOpen, onAdd, onTakeOut }: {
+/** One saved meal, USDA or brand result; drawn again only when its own quick-add state changes or another opens. */
+const SearchRow = memo(function SearchRow({ food, rowKey, saved, divided, purpose, destinationPrefix, opening, dimmed, quickAdd, onOpen, onAdd, onTakeOut }: {
   food: Food;
   rowKey: string;
+  saved?: boolean;
   divided: boolean;
   purpose: 'log' | 'ingredients';
   destinationPrefix: string;
-  opening: boolean;
+  opening?: boolean;
   /** Another result is opening. */
-  dimmed: boolean;
+  dimmed?: boolean;
   quickAdd: boolean;
-  onOpen: (food: Food) => Promise<void>;
+  onOpen: (food: Food) => void;
   onAdd: (key: string, food: Food) => void;
   onTakeOut: (key: string) => void;
 }) {
   const state = useQuickAddRowState(purpose, destinationPrefix, rowKey);
+  const composed = saved && Boolean(decodeMealComposition(food.description));
   return (
     <View style={{ opacity: dimmed ? 0.5 : 1 }}>
       {divided ? <Hairline /> : null}
@@ -901,9 +877,10 @@ const SearchRow = memo(function SearchRow({ food, rowKey, divided, purpose, dest
         food={food}
         state={state}
         opening={opening}
-        showBasis
+        showBasis={!saved}
+        composed={composed}
         onOpen={() => void onOpen(food)}
-        onAdd={quickAdd ? () => onAdd(rowKey, food) : undefined}
+        onAdd={quickAdd && !composed ? () => onAdd(rowKey, food) : undefined}
         onTakeOut={() => onTakeOut(rowKey)}
       />
     </View>

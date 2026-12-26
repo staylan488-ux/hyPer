@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 
 import { captureAccountScope } from '@/lib/accountScope';
@@ -40,7 +40,7 @@ export function useWeightNudge(): WeightNudge | null {
  * One title, one quiet line and the raise on offer, laid out as the target
  * change row is. Nothing moves until the button is tapped; the new target is
  * then the figure on the screen, and the row goes. Plain news, never red.
- * Renders nothing when there is no offer. `after` shows only with it.
+ * Renders nothing when there is no offer.
  */
 async function tryRaiseTarget(raiseKcal: number): Promise<'saved' | 'skipped' | 'failed'> {
   const isCurrent = captureAccountScope();
@@ -60,7 +60,7 @@ async function tryRaiseTarget(raiseKcal: number): Promise<'saved' | 'skipped' | 
   }
 }
 
-export function WeightNudgeRow({ after }: { after?: ReactNode }) {
+export function WeightNudgeRow() {
   const nudge = useWeightNudge();
   const unit = useWeightStore((state) => state.unit);
   const [saving, setSaving] = useState(false);
@@ -94,7 +94,6 @@ export function WeightNudgeRow({ after }: { after?: ReactNode }) {
         busy: saving,
         onPress: () => void raise(),
       }}
-      after={after}
     />
   );
 }

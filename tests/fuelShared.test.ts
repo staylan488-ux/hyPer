@@ -19,12 +19,12 @@ vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'u1' }));
 
 import { amountError, amountForUnit, formatMacroInput, servingsForAmount } from '@/lib/foodUnits';
-import { fuelDaySummary, fuelDayTitle, fuelTargets, overTargetWord, warnsOverTarget } from '@/lib/fuelSummary';
+import { fuelDaySummary, fuelTargets, overTargetWord, warnsOverTarget } from '@/lib/fuelSummary';
 import { resolveManualFood } from '@/lib/manualFood';
-import { buildCalendarDays, getDateKey, weekDays } from '@/lib/nutritionCalendar';
+import { buildCalendarDays, localDateKey, trainingWeekDays } from '@/lib/dates';
 import { offersMoveToPreviousDay } from '@/lib/nutritionDay';
-import { servingLabel, sortLedgerEntries, sourceLabel } from '@/lib/nutritionLedger';
-import { buildPhotoHint, groundPhotoItems, photoItemStatus, photoItemTotals, photoLogsOneEntry, photoMealFoods, type PhotoReviewItem } from '@/lib/photoReview';
+import { servingLabel, sortLedgerEntries } from '@/lib/nutritionLedger';
+import { buildPhotoHint, groundPhotoItems, photoItemFood, photoItemStatus, photoItemTotals, photoLogsOneEntry, photoMealFoods, type PhotoReviewItem } from '@/lib/photoReview';
 import { buildEntryPayload, chosenFoodLogSource } from '@/lib/saveNutritionEntry';
 import { trialIngredientFood, trialItemFood, trialLogSource } from '@/lib/foodTrial';
 import { filterSavedMeals, foodValuesMatch, savedMealSuggestions } from '@/lib/savedMeals';
@@ -52,33 +52,26 @@ describe('Fuel summary', () => {
     expect(fuelTargets({ calories: 0, protein: 180, carbs: null, fat: 70 })).toEqual({ calories: 2000, protein: 180, carbs: 200, fat: 70 });
   });
 
-  it('says what is left today, what is over, or which day a past entry adds to', () => {
-    const day = new Date(2026, 9, 27, 12);
+  it('says what is left today or how far over target it is', () => {
     const totals = { calories: 1500, protein: 100, carbs: 0, fat: 0 };
-    expect(fuelDaySummary({ totals, target: { calories: 2000, protein: 150 }, live: true, selectedDate: day }).logLine).toBe(
+    expect(fuelDaySummary({ totals, target: { calories: 2000, protein: 150 } }).logLine).toBe(
       '500 kcal left · 50 g protein to go',
     );
     expect(
-      fuelDaySummary({ totals: { ...totals, calories: 2100, protein: 160 }, target: { calories: 2000, protein: 150 }, live: true, selectedDate: day }).logLine,
+      fuelDaySummary({ totals: { ...totals, calories: 2100, protein: 160 }, target: { calories: 2000, protein: 150 } }).logLine,
     ).toBe('100 kcal over target');
-    expect(fuelDaySummary({ totals, target: null, live: false, selectedDate: day }).logLine).toBe('Adds to Tuesday, Oct 27');
   });
 
   it('treats calories past target as good news while gaining and as a warning otherwise', () => {
-    const day = new Date(2026, 9, 30, 12);
-    const over = { totals: { calories: 3000, protein: 190, carbs: 0, fat: 0 }, target: { calories: 2800, protein: 160 }, live: true, selectedDate: day };
+    const over = { totals: { calories: 3000, protein: 190, carbs: 0, fat: 0 }, target: { calories: 2800, protein: 160 } };
     for (const goal of ['bulk', 'lean_bulk'] as const) {
       const summary = fuelDaySummary({ ...over, goal });
       expect(summary.logLine).toBe('Target reached · 200 kcal extra');
-      expect(summary.kcalOverWarns).toBe(false);
     }
     for (const goal of ['cut', 'maintain', null, undefined] as const) {
       const summary = fuelDaySummary({ ...over, goal });
       expect(summary.logLine).toBe('200 kcal over target');
-      expect(summary.kcalOverWarns).toBe(true);
     }
-    // Under target nothing warns, whatever the goal.
-    expect(fuelDaySummary({ ...over, totals: { ...over.totals, calories: 2500 }, goal: 'cut' }).kcalOverWarns).toBe(false);
   });
 
   it('never warns for protein past target, and for the rest only when not gaining', () => {
@@ -95,13 +88,6 @@ describe('Fuel summary', () => {
     expect(overTargetWord('bulk')).toBe('extra');
     expect(overTargetWord('cut')).toBe('over');
     expect(overTargetWord(undefined)).toBe('over');
-  });
-
-  it('titles today, another day, and a day in another year', () => {
-    const now = new Date(2026, 9, 27, 9);
-    expect(fuelDayTitle(new Date(2026, 9, 27, 12), now)).toBe('Today · Oct 27');
-    expect(fuelDayTitle(new Date(2026, 9, 26, 12), now)).toBe('Monday, Oct 26');
-    expect(fuelDayTitle(new Date(2025, 11, 31, 12), now)).toBe('Wednesday, Dec 31 · 2025');
   });
 });
 
@@ -228,7 +214,6 @@ describe('photo review', () => {
   const item = (overrides: Partial<PhotoReviewItem> = {}): PhotoReviewItem => ({
     id: 'i1',
     name: 'Rice',
-    searchQuery: 'rice',
     amountGrams: 200,
     modelAmountGrams: 100,
     modelCalories: 130,
@@ -254,6 +239,13 @@ describe('photo review', () => {
     expect(photoItemTotals(item({ groundedFood: usda })).calories).toBe(240);
     expect(photoItemStatus(item())).toBe('80% estimate');
     expect(photoItemStatus(item({ groundingCandidates: [usda] }))).toBe('Match not chosen');
+  });
+
+  it('keeps a matched ingredient’s servings and source, and treats only estimates as manual', () => {
+    const match = food({ source: 'usda', serving_size: 100, serving_unit: 'g' });
+    expect(photoItemFood(item({ groundedFood: match }), 'manual_entry')).toEqual({ food: match, servings: 2 });
+    expect(photoItemFood(item(), 'manual_entry')).toMatchObject({ food: { source: 'manual_entry', serving_size: 200, calories: 260 }, servings: 1 });
+    expect(photoItemFood(item()).food.source).toBe('custom');
   });
 
   it('offers only gram USDA candidates, three at most, and survives a failed search', async () => {
@@ -303,9 +295,7 @@ describe('photo review', () => {
 });
 
 describe('day ledger and calendar', () => {
-  it('labels sources and servings', () => {
-    expect(sourceLabel('photo_anthropic')).toBe('Claude photo');
-    expect(sourceLabel('barcode_saved')).toBe('Manual');
+  it('labels servings', () => {
     expect(servingLabel({ servings: 1.5, food: { serving_size: 100, serving_unit: 'g' } })).toBe('150 g');
     expect(servingLabel({ servings: 2, food: { serving_size: 1, serving_unit: 'serving' } })).toBe('2 servings');
     // a built meal counts as servings do
@@ -343,7 +333,7 @@ describe('day ledger and calendar', () => {
     expect(sortLedgerEntries(entries).map((entry) => entry.id)).toEqual(['a', 'c', 'b']);
   });
 
-  const dateKeys = (days: Date[]) => days.map(getDateKey);
+  const dateKeys = (days: Date[]) => days.map(localDateKey);
 
   it('builds Monday-first weeks and months, as the training week runs', () => {
     const days = buildCalendarDays(new Date(2026, 9, 15));
@@ -353,10 +343,10 @@ describe('day ledger and calendar', () => {
     // October 2026 starts on a Thursday and ends on a Saturday: Monday, September 28 to Sunday, November 1.
     expect(dateKeys([days[0], days[days.length - 1]])).toEqual(['2026-09-28', '2026-11-01']);
     // Tuesday, October 27 sits in Monday 26 to Sunday 1.
-    expect(weekDays(new Date(2026, 9, 27)).map((day) => day.getDate())).toEqual([26, 27, 28, 29, 30, 31, 1]);
+    expect(trainingWeekDays(new Date(2026, 9, 27)).map((day) => day.getDate())).toEqual([26, 27, 28, 29, 30, 31, 1]);
     // A Sunday ends its week rather than starting the next one.
-    expect(weekDays(new Date(2026, 10, 8)).map((day) => day.getDate())).toEqual([2, 3, 4, 5, 6, 7, 8]);
-    expect(weekDays(new Date(2026, 10, 9))[0].getDate()).toBe(9);
+    expect(trainingWeekDays(new Date(2026, 10, 8)).map((day) => day.getDate())).toEqual([2, 3, 4, 5, 6, 7, 8]);
+    expect(trainingWeekDays(new Date(2026, 10, 9))[0].getDate()).toBe(9);
   });
 
   it('offers Move to yesterday only before 05:00 on today with a late entry', () => {

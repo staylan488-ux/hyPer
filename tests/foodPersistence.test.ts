@@ -33,8 +33,7 @@ import { DEVICE_ONLY_FOOD_NAME, forgetDeviceFoodsForTest, readDeviceFood } from 
 import { ensureFoodRow, insertOneServingFood, persistExternalFood } from '@/lib/foodPersistence';
 import {
   dedupeSavedMealsByName,
-  insertSavedMeal,
-  listSavedMealRows,
+  loadSavedMeals,
   replaceSavedMeal,
   retireSavedMeal,
 } from '@/lib/savedMeals';
@@ -56,16 +55,16 @@ beforeEach(() => {
 });
 
 describe('saved meal list', () => {
-  it('queries the user\'s saved and custom foods newest first with the caller\'s columns', async () => {
+  it('queries the user\'s saved and custom foods newest first with serving details', async () => {
     const rows = [{ id: 'a', name: 'Oats' }];
     mocks.results.push({ data: rows });
 
-    const result = await listSavedMealRows('user-a', 'id, name');
+    const result = await loadSavedMeals('user-a');
 
-    expect(result).toEqual({ data: rows, error: null });
+    expect(result).toMatchObject({ meals: [{ id: 'a', name: 'Oats' }], error: null });
     expect(mocks.chains).toEqual([[
       ['from', 'foods'],
-      ['select', 'id, name'],
+      ['select', expect.stringContaining('serving_size, serving_unit')],
       ['eq', 'user_id', 'user-a'],
       ['in', 'source', ['saved_meal', 'custom']],
       ['order', 'created_at', { ascending: false }],
@@ -76,7 +75,7 @@ describe('saved meal list', () => {
   it('passes a query error through', async () => {
     const error = { message: 'offline' };
     mocks.results.push({ error });
-    expect(await listSavedMealRows('user-a', 'id')).toEqual({ data: null, error });
+    expect(await loadSavedMeals('user-a')).toEqual({ meals: [], error });
   });
 
   it('keeps the newest row per normalized name and skips empty names', () => {
@@ -96,7 +95,7 @@ describe('saved meal writes', () => {
   it('inserts a saved meal as one serving', async () => {
     mocks.results.push({ data: { id: 'meal-1' } });
 
-    expect(await insertSavedMeal('user-a', values)).toEqual({ id: 'meal-1', error: null });
+    expect(await insertOneServingFood('user-a', values, 'saved_meal')).toEqual({ id: 'meal-1', error: null });
     expect(mocks.chains).toEqual([[
       ['from', 'foods'],
       ['insert', { user_id: 'user-a', ...values, source: 'saved_meal', serving_size: 1, serving_unit: 'serving' }],
@@ -105,19 +104,17 @@ describe('saved meal writes', () => {
     ]]);
   });
 
-  it('retries once without serving columns only when the database lacks them', async () => {
-    mocks.results.push({ error: missingServingSize }, { data: { id: 'meal-2' } });
-
-    expect(await insertOneServingFood('user-a', values, 'manual_entry')).toEqual({ id: 'meal-2', error: null });
-    expect(mocks.chains).toHaveLength(2);
-    expect(mocks.chains[1][1]).toEqual(['insert', { user_id: 'user-a', ...values, source: 'manual_entry' }]);
+  it('never retries a failed insert without its serving details', async () => {
+    mocks.results.push({ error: missingServingSize });
+    expect(await insertOneServingFood('user-a', values, 'manual_entry')).toEqual({ id: null, error: missingServingSize });
+    expect(mocks.chains).toHaveLength(1);
   });
 
   it('does not retry other insert errors and returns them', async () => {
     const error = { message: 'permission denied' };
     mocks.results.push({ error });
 
-    expect(await insertSavedMeal('user-a', values)).toEqual({ id: null, error });
+    expect(await insertOneServingFood('user-a', values, 'saved_meal')).toEqual({ id: null, error });
     expect(mocks.chains).toHaveLength(1);
   });
 

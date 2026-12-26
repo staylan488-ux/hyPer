@@ -31,7 +31,6 @@ export interface NutritionWizardOutcome {
   source: 'calculated' | 'manual';
   profile: NutritionProfileInput;
   weightKg: number;
-  computed: MacroTargetResult;
 }
 
 export type WizardOption<T extends string> = { value: T; label: string; hint: string };
@@ -260,10 +259,6 @@ export function wizardBodyIssue(draft: WizardDraft): string | null {
   return null;
 }
 
-export function wizardBodyReady(draft: WizardDraft): boolean {
-  return wizardBodyIssue(draft) === null;
-}
-
 export function wizardInput(draft: WizardDraft, profile: NutritionProfile | null | undefined): MacroTargetInput {
   return {
     sex: draft.sex,
@@ -377,7 +372,6 @@ export function wizardOutcome(
       expenditure_updated_at: profile?.expenditure_updated_at ?? null,
     },
     weightKg: wizardWeightKg(draft),
-    computed: result,
   };
 }
 

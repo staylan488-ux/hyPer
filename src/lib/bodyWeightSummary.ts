@@ -1,5 +1,4 @@
-// The words around body weight: the recent read's window, the weekly rate
-// at two decimals, the latest weigh-in and the Log weight sheet's draft.
+// The recent weight window, latest weigh-in and Log weight draft.
 import { format } from 'date-fns';
 
 import { parseDecimalField } from '@/lib/decimalText';
@@ -11,14 +10,6 @@ import { kgToUnit, type WeightUnit } from '@/lib/weightDisplayCore';
  * enough for a stable trend without pulling a year of rows.
  */
 export const WEIGHT_TREND_WINDOW_DAYS = 90;
-
-/** "+0.42 lb/wk", or null without a rate. A flat rate has no sign. */
-export function weeklyRateLabel(kgPerWeek: number | null, unit: WeightUnit): string | null {
-  if (kgPerWeek === null) return null;
-  const shown = Math.abs(kgToUnit(kgPerWeek, unit)).toFixed(2);
-  const sign = Number(shown) === 0 ? '' : kgPerWeek > 0 ? '+' : '−';
-  return `${sign}${shown} ${unit}/wk`;
-}
 
 /**
  * "Last weighed today, 8:00 AM", the line under Log weight: when, since the

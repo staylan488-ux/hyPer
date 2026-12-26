@@ -82,12 +82,8 @@ export interface MacroTargetResult {
   bmr: number;
   tdee: number;
   bmrMethod: BmrMethod;
-  /** True when `tdee` came from the adaptive layer rather than a multiplier. */
-  tdeeIsMeasured: boolean;
   /** The rate the user asked for, after clamping to the goal's allowed range. */
   requestedRatePctPerWeek: number;
-  /** The rate actually achievable after the safety guards ran. */
-  effectiveRatePctPerWeek: number;
   projectedKgPerWeek: number;
   notes: TargetNote[];
 }
@@ -137,8 +133,7 @@ export const GOAL_RATE_RANGES: Record<NutritionGoal, [number, number]> = {
  * it costs energy too: overfeeding studies measure about 8,000 kcal per kg
  * gained (Forbes et al. 1986), so 6,000 understated what a bulk needs.
  */
-export const KCAL_PER_KG_LOST = 7700;
-export const KCAL_PER_KG_GAINED = 7700;
+export const KCAL_PER_KG = 7700;
 
 export const MAX_DEFICIT_FRACTION = 0.25;
 export const MAX_SURPLUS_FRACTION = 0.2;
@@ -208,10 +203,6 @@ export function resolveRatePctPerWeek(goal: NutritionGoal, requested?: number | 
   return clamp(requested, min, max);
 }
 
-function energyDensityForDirection(ratePctPerWeek: number): number {
-  return ratePctPerWeek < 0 ? KCAL_PER_KG_LOST : KCAL_PER_KG_GAINED;
-}
-
 // ── Calculation ──
 
 export function calculateMacroTargets(input: MacroTargetInput): MacroTargetResult {
@@ -235,7 +226,7 @@ export function calculateMacroTargets(input: MacroTargetInput): MacroTargetResul
   // 3. Requested rate of change -> daily energy delta.
   const requestedRatePctPerWeek = resolveRatePctPerWeek(goal, input.ratePctPerWeek);
   const requestedKgPerWeek = (weightKg * requestedRatePctPerWeek) / 100;
-  let dailyDelta = (requestedKgPerWeek * energyDensityForDirection(requestedRatePctPerWeek)) / 7;
+  let dailyDelta = (requestedKgPerWeek * KCAL_PER_KG) / 7;
 
   // 4. Guards on the delta.
   if (dailyDelta < 0) {
@@ -334,10 +325,9 @@ export function calculateMacroTargets(input: MacroTargetInput): MacroTargetResul
     });
   }
 
-  // 9. Report the rate actually achievable after the guards ran.
+  // 9. Project weekly weight change after applying the limits.
   const appliedDelta = calories - tdee;
-  const appliedKgPerWeek = (appliedDelta * 7) / energyDensityForDirection(appliedDelta);
-  const effectiveRatePctPerWeek = (appliedKgPerWeek / weightKg) * 100;
+  const appliedKgPerWeek = (appliedDelta * 7) / KCAL_PER_KG;
 
   return {
     calories,
@@ -347,9 +337,7 @@ export function calculateMacroTargets(input: MacroTargetInput): MacroTargetResul
     bmr: Math.round(bmr),
     tdee: Math.round(tdee),
     bmrMethod,
-    tdeeIsMeasured,
     requestedRatePctPerWeek,
-    effectiveRatePctPerWeek: Math.round(effectiveRatePctPerWeek * 100) / 100,
     projectedKgPerWeek: Math.round(appliedKgPerWeek * 1000) / 1000,
     notes,
   };

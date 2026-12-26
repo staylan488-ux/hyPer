@@ -60,10 +60,10 @@ describe('nutrition ranges', () => {
       day('2026-11-09', 0, 0),
     ];
     expect(weeklyAverages(days)).toEqual([
-      { date: '2026-10-26', calories: 2400, protein: 120, logged: 1 },
+      { date: '2026-10-26', calories: 2400, protein: 120 },
       // Protein's average is of the one day with protein logged.
-      { date: '2026-11-02', calories: 2500, protein: 100, logged: 2 },
-      { date: '2026-11-09', calories: 0, protein: 0, logged: 0 },
+      { date: '2026-11-02', calories: 2500, protein: 100 },
+      { date: '2026-11-09', calories: 0, protein: 0 },
     ]);
   });
 

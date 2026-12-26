@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { groundPhotoItems } from '@/lib/photoReview';
+
 const supabaseMock = vi.hoisted(() => ({ functions: { invoke: vi.fn() } }));
 vi.mock('@/lib/supabase', () => ({ supabase: supabaseMock }));
 
@@ -8,7 +10,6 @@ import {
   foodLookupFailure,
   searchFatSecretFoodsSecure,
   searchUsdaFoodsSecure,
-  searchUsdaFoodsSecureStrict,
 } from '@/lib/usdaClient';
 
 // What supabase-js hands back for each way a function call can fail.
@@ -17,7 +18,7 @@ const answered = (status: number) => ({ name: 'FunctionsHttpError', message: 'Ed
 
 async function failure(error: unknown) {
   supabaseMock.functions.invoke.mockResolvedValue({ data: null, error });
-  const thrown = await searchUsdaFoodsSecureStrict('kiwi').catch((error: unknown) => error);
+  const thrown = await searchUsdaFoodsSecure('kiwi').catch((error: unknown) => error);
   expect(thrown).toBeInstanceOf(FoodLookupError);
   const reason = foodLookupFailure(thrown);
   expect(thrown).toHaveProperty('reason', reason);
@@ -51,7 +52,11 @@ describe('why a food search failed', () => {
 
   it('still answers the photo flow with no foods rather than throwing', async () => {
     supabaseMock.functions.invoke.mockResolvedValue({ data: null, error: answered(502) });
-    await expect(searchUsdaFoodsSecure('kiwi')).resolves.toEqual([]);
+    const [item] = await groundPhotoItems([{
+      name: 'Kiwi', search_query: 'kiwi', estimated_grams: 70, calories: 42,
+      protein_g: 1, carbs_g: 10, fat_g: 0, confidence: 0.9, notes: '',
+    }]);
+    expect(item).toMatchObject({ name: 'Kiwi', modelCalories: 42, groundingCandidates: [] });
   });
 
   it('reads typed JSON directly from food-lookup without JSON.stringify or JSON.parse round-trips', async () => {

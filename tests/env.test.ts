@@ -8,10 +8,7 @@ import {
   getPhotoWorkerUrl,
   getSupabaseAnonKey,
   getSupabaseUrl,
-  isLocalDev,
-  isLocalPhotoWorkerDev,
   isNativeRuntime,
-  isTestRuntime,
 } from '@/lib/env';
 import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
 
@@ -60,7 +57,7 @@ afterEach(() => {
 });
 
 describe('src/lib/env', () => {
-  it('never enables local dev or localhost photo worker on native, even when __DEV__ is true', () => {
+  it('leaves the worker address empty when the phone build has none', () => {
     (globalThis as { __DEV__?: boolean }).__DEV__ = true;
     setEnv({
       EXPO_OS: 'ios',
@@ -71,12 +68,10 @@ describe('src/lib/env', () => {
     });
 
     expect(isNativeRuntime()).toBe(true);
-    expect(isLocalDev()).toBe(false);
-    expect(isLocalPhotoWorkerDev()).toBe(false);
     expect(getPhotoWorkerSettings().url).toBe('');
   });
 
-  it('also recognizes Hermes without EXPO_OS and keeps local dev off', () => {
+  it('recognizes Hermes without EXPO_OS', () => {
     (globalThis as { __DEV__?: boolean }).__DEV__ = true;
     (globalThis as { HermesInternal?: object }).HermesInternal = {};
     setEnv({
@@ -88,35 +83,6 @@ describe('src/lib/env', () => {
     });
 
     expect(isNativeRuntime()).toBe(true);
-    expect(isLocalDev()).toBe(false);
-    expect(isLocalPhotoWorkerDev()).toBe(false);
-    expect(getPhotoWorkerSettings().url).toBe('');
-  });
-
-  it('allows localhost photo worker fallback only in non-native local dev', () => {
-    setEnv({
-      EXPO_OS: undefined,
-      NODE_ENV: 'development',
-      VITEST: undefined,
-      EXPO_PUBLIC_PHOTO_WORKER_URL: undefined,
-      VITE_PHOTO_WORKER_URL: '',
-    });
-
-    expect(isNativeRuntime()).toBe(false);
-    expect(isLocalDev()).toBe(true);
-    expect(isLocalPhotoWorkerDev()).toBe(true);
-    expect(getPhotoWorkerSettings().url).toBe('http://127.0.0.1:8788');
-  });
-
-  it('keeps local dev off in production and flags test runtime under Vitest', () => {
-    setEnv({ EXPO_OS: undefined, NODE_ENV: 'test', VITEST: 'true' });
-    expect(isTestRuntime()).toBe(true);
-    expect(isLocalDev()).toBe(true);
-
-    setEnv({ EXPO_OS: undefined, NODE_ENV: 'production', VITEST: undefined });
-    expect(isTestRuntime()).toBe(false);
-    expect(isLocalDev()).toBe(false);
-    expect(isLocalPhotoWorkerDev()).toBe(false);
     expect(getPhotoWorkerSettings().url).toBe('');
   });
 

@@ -424,7 +424,6 @@ describe('plan schedule cloud save retry', () => {
   });
 
   it('stops retrying a save the database can never accept', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     database.state.upsertFailures = [{ message: 'offline' }, { message: 'program deleted', code: '23503' }];
     savePlanSchedule('user', schedule);
     await flush();
@@ -437,17 +436,13 @@ describe('plan schedule cloud save retry', () => {
     await loadWithBackgroundSync('user', 'split', vi.fn()).done;
     await flush();
     expect(database.state.upserts).toBe(2);
-    expect(warn).toHaveBeenCalledTimes(1);
-    warn.mockRestore();
   });
 
   it('does not flag a first save the database rejects permanently', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     database.state.upsertFailures = [{ message: 'check failed', code: '23514' }];
     savePlanSchedule('user', schedule);
     await flush();
     expect(rawCache().pendingSync).toBeUndefined();
-    warn.mockRestore();
   });
 
   it('finds a schedule saved only in the cloud, so activating that plan does not prompt for a start', async () => {

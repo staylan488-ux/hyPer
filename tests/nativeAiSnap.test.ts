@@ -161,9 +161,11 @@ const { AiTab, emptyAi } = loadNativeModule<{ AiTab: ComponentType<TabProps>; em
   },
   './context': { useLoggerActions: () => logger, useLoggerState: () => logger },
   './photoPicker': {
-    CAMERA_OFF,
+    ...loadNativeModule<Record<string, unknown>>('fuel/photoPicker.ts', {
+      './foodCamera': { CAMERA_OFF, openFoodCamera: () => pick('camera') },
+      '~/lib/choices': {}, 'expo-image-manipulator': {}, 'react-native': {}, '@/lib/photoReview': {},
+    }),
     prepareImage: async () => ({ imageBase64: 'b64', mimeType: 'image/jpeg' }),
-    pickFoodPhoto: pick,
     foodPickerUp: () => up,
     // a photo's menu (photoPicker holds it as up until it answers)
     showPhotoChoices: (options: { options: string[] }, callback: (index: number) => Promise<void>) => { sheetOptions = options; sheet = callback; },

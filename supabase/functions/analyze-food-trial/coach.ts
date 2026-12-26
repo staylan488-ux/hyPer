@@ -12,8 +12,10 @@ export interface CoachContextInput {
   weight_kg: number | null;
   activity: string;
   current_goal: string;
+  /** Daily burn learned from logged intake and the weight trend. */
   measured_expenditure_kcal: number | null;
   expenditure_confidence: string | null;
+  /** Recent change from weigh-ins. Negative values mean weight loss. */
   weight_trend_kg_per_week: number | null;
   current_targets: { calories: number; protein: number; carbs: number; fat: number } | null;
 }

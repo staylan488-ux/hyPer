@@ -1,6 +1,5 @@
 // Live steps of a meal analysis, streamed to the app while it runs.
-// Steps carry only public product names, source hostnames, counts and short
-// headings from Gemini's thought summaries. Nothing here is stored.
+// Steps carry only public product names, source hostnames and counts.
 
 export type AnalysisProgress =
   /** Gemini reads the description and photos (and, for familiar foods, finishes the estimate). */
@@ -12,13 +11,10 @@ export type AnalysisProgress =
   /** The chosen pages are read, by hostname. */
   | { step: 'read'; sites: string[] }
   /** Gemini works out the foods, portions and nutrition from what was found. */
-  | { step: 'estimate' }
-  /** A heading from Gemini's thought summary for the step under way. */
-  | { step: 'thought'; text: string };
+  | { step: 'estimate' };
 
 export type ProgressListener = (event: AnalysisProgress) => void;
 
-const MAX_THOUGHT = 80;
 const MAX_NAME = 120;
 
 const clean = (value: string, max: number) => value.replace(/[\p{Cc}*_`#]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
@@ -59,8 +55,6 @@ export function parseProgress(value: unknown): AnalysisProgress | null {
       const sites = names(event.sites, 2);
       return sites?.length ? { step: 'read', sites } : null;
     }
-    case 'thought':
-      return typeof event.text === 'string' && event.text.trim() && event.text.length <= MAX_THOUGHT ? { step: 'thought', text: clean(event.text, MAX_THOUGHT) } : null;
     default:
       return null;
   }

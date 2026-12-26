@@ -1,5 +1,5 @@
 import { isPreviewActive } from '@/preview/flag';
-import { getPhotoWorkerUrl, isLocalPhotoWorkerDev } from '@/lib/env';
+import { getPhotoWorkerUrl } from '@/lib/env';
 import { createRequestIdempotencyKey } from '@/lib/requestIdempotency';
 import { patientPost } from '@/lib/patientFetch';
 import { supabase } from '@/lib/supabase';
@@ -54,20 +54,13 @@ function hasStoredEarlyAccess(storage: Pick<Storage, 'getItem'>, userId: string)
     return false;
   }
 }
-// Baked in at build time so phones/simulators reach the private worker without
-// anyone typing a URL. Only non-native local dev falls back to localhost; on
-// native (even __DEV__ builds) and production with no URL configured we return
-// empty so callers surface the "set the worker URL" guard instead of silently
-// hitting localhost on the phone.
-function defaultPhotoWorkerUrl(): string {
-  return getPhotoWorkerUrl() || (isLocalPhotoWorkerDev() ? 'http://127.0.0.1:8788' : '');
-}
 
+// Without a saved or built-in address, the app asks for one.
 export function getPhotoWorkerSettings(): PhotoWorkerSettings {
   const storage = globalThis.localStorage;
   const storedProvider = storage?.getItem(PROVIDER_KEY);
   return {
-    url: storage?.getItem(URL_KEY)?.trim() || defaultPhotoWorkerUrl(),
+    url: storage?.getItem(URL_KEY)?.trim() || getPhotoWorkerUrl(),
     provider: storedProvider === 'anthropic' ? 'anthropic' : 'openai',
   };
 }
@@ -222,19 +215,16 @@ export async function analyzeFoodPhoto(input: {
   }
 }
 
-export async function checkPhotoWorker(settings = getPhotoWorkerSettings()): Promise<{ ok: boolean; providers: string[]; authenticatedProviders: string[]; models: Record<string, string>; efforts: Record<string, string>; error?: string }> {
+export async function checkPhotoWorker(settings = getPhotoWorkerSettings()): Promise<{ ok: boolean; authenticatedProviders: string[]; error?: string }> {
   try {
     const response = await fetch(`${settings.url.replace(/\/+$/, '')}/health`, { signal: AbortSignal.timeout(5_000) });
-    const payload = await response.json() as { providers?: string[]; authenticatedProviders?: string[]; models?: Record<string, string>; efforts?: Record<string, string>; error?: string };
+    const payload = await response.json() as { authenticatedProviders?: string[]; error?: string };
     return {
       ok: response.ok,
-      providers: payload.providers || [],
       authenticatedProviders: payload.authenticatedProviders || [],
-      models: payload.models || {},
-      efforts: payload.efforts || {},
       error: payload.error,
     };
   } catch (error) {
-    return { ok: false, providers: [], authenticatedProviders: [], models: {}, efforts: {}, error: error instanceof Error ? error.message : 'Worker unavailable' };
+    return { ok: false, authenticatedProviders: [], error: error instanceof Error ? error.message : 'Worker unavailable' };
   }
 }
