@@ -339,6 +339,44 @@ describe('groupSegments reconciliation', () => {
     expect(findAbsorbableWhoopSession(isoAt(3 * 3600), isoAt(3 * 3600 + 1800), [whoopAuto])).toBeNull();
   });
 
+  it('keeps a WHOOP hour of strength separate from a ten-minute GPS warm-up', () => {
+    const warmup = makeSession({ id: 'warmup', source: 'gps', activity_type: 'run', ended_at: isoAt(600), duration_seconds: 600 });
+    const strength = makeSegment({ id: 'strength', sport: 'strength_training', ended_at: isoAt(3600), duration_seconds: 3600, strain: 14 });
+    const plan = groupSegments([strength], [warmup]);
+    expect(plan.creates).toMatchObject([{
+      session: { custom_type: 'Strength training', duration_seconds: 3600, strain: 14 }, segmentIds: ['strength'],
+    }]);
+    expect(plan.updates).toEqual([]);
+    expect(plan.relinks).toEqual([]);
+  });
+
+  it('keeps the hour of strength if WHOOP arrived before the warm-up was saved', () => {
+    const strength = makeSession({ activity_type: 'other', custom_type: 'Strength training', ended_at: isoAt(3600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [strength])).toBeNull();
+  });
+
+  it('never absorbs a dismissed WHOOP session into a new run', () => {
+    const dismissed = makeSession({ dismissed_at: isoAt(3600), ended_at: isoAt(600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [dismissed])).toBeNull();
+  });
+
+  it('groups running variants while requiring most of both recordings for different or unknown sports', () => {
+    const intervals = makeSession({ activity_type: 'interval_run', ended_at: isoAt(3600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(600), [intervals])).toBe(intervals);
+    const generic = makeSession({ activity_type: 'other', ended_at: isoAt(3600) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(2160), [generic])).toBe(generic);
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(2159), [generic])).toBeNull();
+    const yoga = makeSession({ source: 'manual', activity_type: 'other', custom_type: 'Yoga', ended_at: isoAt(3600) });
+    const short = makeSegment({ sport: 'walking', duration_seconds: 600, ended_at: isoAt(600) });
+    expect(groupSegments([short], [yoga]).creates).toHaveLength(1);
+  });
+
+  it('prefers the matching sport when both recordings cover the same time', () => {
+    const strength = makeSession({ id: 'strength', activity_type: 'other', custom_type: 'Strength training', ended_at: isoAt(1800) });
+    const run = makeSession({ id: 'run', activity_type: 'run', ended_at: isoAt(1700) });
+    expect(findAbsorbableWhoopSession(isoAt(0), isoAt(1800), [strength, run])).toBe(run);
+  });
+
   it('computes overlap as a share of the shorter window', () => {
     expect(overlapRatioOfShorter(0, 100, 50, 150)).toBeCloseTo(0.5);
     expect(overlapRatioOfShorter(0, 1000, 100, 200)).toBe(1);

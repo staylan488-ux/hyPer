@@ -3789,6 +3789,19 @@ describe('saveTrackedRun WHOOP absorb failures', () => {
       return respond(q);
     });
 
+  it('saves the GPS run without moving or deleting a longer strength workout or a dismissed run', async () => {
+    const strength = { ...whoopCopy, activity_type: 'other', custom_type: 'Strength training', ended_at: '2026-07-12T15:00:00.000Z' };
+    const dismissed = { ...whoopCopy, id: 'dismissed', dismissed_at: '2026-07-13T10:00:00.000Z' };
+    const db = installAbsorbSupabase((q) => {
+      if (isAbsorbWindowRead(q)) return { data: [gpsSession, strength, dismissed], error: null };
+      return undefined;
+    });
+
+    expect(await useAppStore.getState().saveTrackedRun(run)).toEqual(gpsSession);
+    expect(db.writes().filter(isAbsorbRelink)).toEqual([]);
+    expect(db.writes().filter((q) => q.table === 'activity_sessions')).toEqual([]);
+  });
+
   it('keeps the saved run and skips the absorb when the window read fails', async () => {
     const db = installAbsorbSupabase((q) => {
       if (isAbsorbWindowRead(q)) return { data: null, error: { message: 'timeout' } };

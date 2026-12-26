@@ -237,8 +237,7 @@ function sessionMatchesDraft(session: ActivitySession, draft: ActivitySessionInp
 
 /* ── Cross-source merge: WHOOP metrics onto runs recorded elsewhere ── */
 
-// a WHOOP workout and a GPS/manual or legacy-imported session are the same event
-// when their time ranges overlap by at least this share of the shorter one
+// Compare the shorter recording for the same sport, the longer one otherwise.
 export const OVERLAP_MERGE_RATIO = 0.6;
 
 export function overlapRatioOfShorter(
@@ -261,30 +260,38 @@ function sessionWindow(session: ActivitySession): { startMs: number; endMs: numb
   return { startMs, endMs };
 }
 
-// best time-overlapping non-whoop session a whoop cluster should enrich
-// instead of duplicating (the user's own recording is the primary event)
-function findEnrichmentHost(
-  cluster: ActivitySegment[],
-  sessions: ActivitySession[],
-  claimed: Set<string>,
-): ActivitySession | null {
-  const clusterStart = Date.parse(cluster[0].started_at);
-  const clusterEnd = Date.parse(cluster[cluster.length - 1].ended_at);
-  if (Number.isNaN(clusterStart) || Number.isNaN(clusterEnd)) return null;
+function sportKey({ activity_type, custom_type }: Pick<ActivitySessionInput, 'activity_type' | 'custom_type'>) {
+  if (activity_type === 'interval_run' || activity_type === 'sprint_session') return 'run';
+  if (activity_type === 'other') return custom_type?.trim().toLowerCase().replace(/[_\s-]+/g, ' ') || null;
+  return activity_type;
+}
 
-  let best: ActivitySession | null = null;
-  let bestRatio = 0;
+// Match in both arrival orders. A short warm-up inside a different activity
+// is not a duplicate. If several recordings qualify, prefer the same sport.
+function matchingSession(
+  startMs: number,
+  endMs: number,
+  sport: string | null,
+  sessions: ActivitySession[],
+  eligible: (session: ActivitySession) => boolean,
+): ActivitySession | null {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+  let best: { session: ActivitySession; sameSport: boolean; ratio: number } | null = null;
   for (const session of sessions) {
-    if (session.source === 'whoop' || session.dismissed_at || claimed.has(session.id)) continue;
+    if (session.dismissed_at || !eligible(session)) continue;
     const window = sessionWindow(session);
     if (!window) continue;
-    const ratio = overlapRatioOfShorter(clusterStart, clusterEnd, window.startMs, window.endMs);
-    if (ratio >= OVERLAP_MERGE_RATIO && ratio > bestRatio) {
-      best = session;
-      bestRatio = ratio;
+    const sameSport = sport !== null && sport === sportKey(session);
+    const ratio = sameSport
+      ? overlapRatioOfShorter(startMs, endMs, window.startMs, window.endMs)
+      : (Math.min(endMs, window.endMs) - Math.max(startMs, window.startMs))
+        / Math.max(endMs - startMs, window.endMs - window.startMs);
+    if (ratio < OVERLAP_MERGE_RATIO) continue;
+    if (!best || (best.sameSport === sameSport ? ratio > best.ratio : sameSport)) {
+      best = { session, sameSport, ratio };
     }
   }
-  return best;
+  return best?.session ?? null;
 }
 
 // metrics-only patch for an enrichment host: whoop supplies strain/HR/kcal but
@@ -314,23 +321,10 @@ export function findAbsorbableWhoopSession(
   endIso: string,
   sessions: ActivitySession[],
 ): ActivitySession | null {
-  const startMs = Date.parse(startIso);
-  const endMs = Date.parse(endIso);
-  if (Number.isNaN(startMs) || Number.isNaN(endMs)) return null;
-
-  let best: ActivitySession | null = null;
-  let bestRatio = 0;
-  for (const session of sessions) {
-    if (session.source !== 'whoop' || !session.auto_grouped || session.user_edited) continue;
-    const window = sessionWindow(session);
-    if (!window) continue;
-    const ratio = overlapRatioOfShorter(startMs, endMs, window.startMs, window.endMs);
-    if (ratio >= OVERLAP_MERGE_RATIO && ratio > bestRatio) {
-      best = session;
-      bestRatio = ratio;
-    }
-  }
-  return best;
+  return matchingSession(
+    Date.parse(startIso), Date.parse(endIso), 'run', sessions,
+    (session) => session.source === 'whoop' && session.auto_grouped && !session.user_edited,
+  );
 }
 
 // membership-based reconciliation: a cluster maps to whichever existing session
@@ -382,7 +376,11 @@ export function groupSegments(
     const draft = buildSessionDraft(cluster);
 
     if (!target) {
-      const host = findEnrichmentHost(cluster, existingSessions, claimedSessionIds);
+      const host = matchingSession(
+        Date.parse(cluster[0].started_at), Date.parse(cluster[cluster.length - 1].ended_at),
+        sportKey(draft), existingSessions,
+        (session) => session.source !== 'whoop' && !claimedSessionIds.has(session.id),
+      );
       if (host) {
         enrich(host, cluster, draft);
         continue;
