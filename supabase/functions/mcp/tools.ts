@@ -219,7 +219,7 @@ function parseTimezoneArg(value: unknown, field = 'timezone'): string {
   return trimmed;
 }
 
-async function resolveUserTimezone(ctx: ToolContext, explicitTz?: string): Promise<string> {
+async function resolveUserTimezone(ctx: ToolContext, explicitTz?: string, needsLocalTime = false): Promise<string> {
   let storedTz: string | null = null;
   if (typeof ctx.repo.getUserTimezone === 'function') {
     try {
@@ -229,6 +229,9 @@ async function resolveUserTimezone(ctx: ToolContext, explicitTz?: string): Promi
       }
     } catch (error) {
       ctx.log?.('mcp: failed to read profile timezone', error);
+      if (!explicitTz && needsLocalTime) {
+        throw new ToolValidationError('Could not read your time zone. Try again or specify a time zone before logging.');
+      }
     }
   }
 
@@ -1544,7 +1547,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         description: {
           type: ['string', 'null'],
           maxLength: MAX_DESCRIPTION_LEN,
-          description: 'Updated plain-text notes (or null to clear). Omit when passing ingredients.',
+          description: 'Updated plain-text notes (or null to clear) for a food without ingredients. Omit for composed meals.',
         },
         ingredients: {
           type: 'array',
@@ -2501,11 +2504,17 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
     if (args.fat !== undefined) nextFat = roundTo(parseNonNegativeNumber(args.fat, 'fat', MAX_MACRO_GRAMS), 1);
 
     const existingWasComposed = Boolean(parseRawMealComposition(existing.description));
-    if (args.description !== undefined) {
+    const totals = { calories: nextCalories, protein: nextProtein, carbs: nextCarbs, fat: nextFat };
+    const changedMacros = MACRO_FIELDS.some((field) => totals[field] !== roundTo(num(existing[field]), 1));
+    if (existingWasComposed && !changedMacros) {
+      // Search returns description: null alongside the ingredients. Echoing
+      // that value on a rename must not overwrite the recipe stored here.
+      if (parseOptionalDescription(args.description, 'description') !== null) {
+        throw new ToolValidationError('A meal with ingredients cannot store a separate note. Omit description to keep the ingredients.');
+      }
+    } else if (args.description !== undefined || existingWasComposed) {
+      // A real override of the totals replaces the recipe with a plain food.
       nextDescription = parseOptionalDescription(args.description, 'description');
-    } else if (hasMacroField && existingWasComposed) {
-      // Clear stale meal-composition JSON when flat macros are manually overridden.
-      nextDescription = null;
     }
   }
 
@@ -2529,20 +2538,15 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
     const oldSource = existing.source || 'saved_meal';
     const barcode = existing.external_id && (existing.external_source === 'barcode' || existing.external_source === 'open_food_facts')
       ? { external_source: existing.external_source, external_id: existing.external_id } : null;
-    const retired = { source: 'manual_entry', external_source: null, external_id: null };
-    let inserted: FoodRow;
-    if (barcode) {
-      // Both rows in one write, old first. A failed correction must never
-      // leave the barcode unassigned. Omit created_at and fdc_id from both.
-      const { id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, description } = existing;
-      inserted = { ...replacement, id: ctx.generateId(), ...barcode };
-      await ctx.repo.saveBarcodeVersions({
-        id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, description: description ?? null, ...retired,
-      }, inserted);
-    } else {
-      inserted = await ctx.repo.insertFood(replacement);
-      await ctx.repo.updateFood(ctx.userId, existing.id, retired);
-    }
+    // Both versions commit together. Retire the old one first to release any
+    // unique barcode, keeping the same columns on both rows for the batch.
+    const noBarcode = { external_source: null, external_id: null };
+    const { id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, description } = existing;
+    const inserted = { ...replacement, id: ctx.generateId(), ...(barcode ?? noBarcode) };
+    await ctx.repo.saveFoodVersions({
+      id, user_id, name, calories, protein, carbs, fat, serving_size, serving_unit, description: description ?? null,
+      source: 'manual_entry', ...noBarcode,
+    }, inserted);
 
     const formatted = formatFoodOutput(inserted);
     const action = await recordAgentAction(ctx, 'update_food', `Updated ${formatted.name}`, {
@@ -2777,12 +2781,14 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
   const args = asRecord(rawArgs);
   const now = ctx.now();
   const explicitTz = args.timezone === undefined ? undefined : parseTimezoneArg(args.timezone, 'timezone');
-  const timezone = await resolveUserTimezone(ctx, explicitTz);
-  const todayLocal = dateInTimezone(now, timezone);
-
   const parsedLoggedAt = args.logged_at === undefined
     ? null
     : parseIsoTimestampArgDetailed(args.logged_at, 'logged_at');
+  // A clock time with its own local day is enough. Otherwise we need the
+  // profile to choose the day or place a meal at the right local hour.
+  const needsLocalTime = !parsedLoggedAt || (!parsedLoggedAt.offsetDate && args.date === undefined);
+  const timezone = await resolveUserTimezone(ctx, explicitTz, needsLocalTime);
+  const todayLocal = dateInTimezone(now, timezone);
 
   const defaultDate = parsedLoggedAt
     ? (parsedLoggedAt.offsetDate ?? dateInTimezone(new Date(parsedLoggedAt.iso), timezone))

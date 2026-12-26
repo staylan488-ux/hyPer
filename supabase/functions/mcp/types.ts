@@ -372,8 +372,8 @@ export interface McpRepository {
   getFoodById(foodId: string): Promise<FoodRow | null>;
   searchUserFoods(userId: string, query: string | null, limit: number): Promise<FoodRow[]>;
   insertFood(food: NewFoodInsert): Promise<FoodRow>;
-  /** Release a unique barcode and assign it to the replacement in one write. */
-  saveBarcodeVersions(previous: FoodRow, replacement: FoodRow): Promise<void>;
+  /** Retire the previous food and save its replacement, including any barcode, in one write. */
+  saveFoodVersions(previous: FoodRow, replacement: FoodRow): Promise<void>;
   /** Optional bulk insert for multiple foods in one roundtrip. */
   insertFoods?(foods: NewFoodInsert[]): Promise<FoodRow[]>;
   updateFood(userId: string, foodId: string, patch: FoodPatch): Promise<FoodRow | null>;
