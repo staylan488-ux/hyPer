@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, useImperativeHandle, type PropsWithChildren, type ReactNode, type Ref } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as runDisplay from '@/lib/runDisplay';
 import * as runPath from '../native/src/lib/runPath';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Before a run in the Adaptive layout (native/src/components/RunAhead.tsx) on
 // its real set-up (native/src/lib/runSetup.ts): the path, the two ways to run,

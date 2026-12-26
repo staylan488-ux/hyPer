@@ -3,7 +3,7 @@
 // first, then the ones done most, each with its latest figure; the search over
 // them; and what it says while there is nothing to list. Compiled as shipped.
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { searchExercises } from '@/lib/exerciseSearch';
@@ -14,8 +14,6 @@ vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 import * as movementLines from '../native/src/lib/movementLines';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 const TODAY = '2026-12-23';

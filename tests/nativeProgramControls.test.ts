@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from './helpers/testPage';
 import { expect, it, vi } from 'vitest';
 
 import * as range from '@/lib/setRangeNotes';
@@ -13,7 +13,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 import { signalReturns } from './helpers/signalReturns';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Component = (props: Record<string, unknown>) => ReactNode;
 const Wrap = ({ children }: PropsWithChildren) => createElement('div', null, children);
 const Empty = () => null;

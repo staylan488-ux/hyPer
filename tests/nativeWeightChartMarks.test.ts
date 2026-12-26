@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, useEffect, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as chartGeometry from '@/lib/chartGeometry';
@@ -14,8 +14,6 @@ import * as weightChartScale from '../native/src/lib/weightChartScale';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { nativeGestures } from './helpers/nativeGestures';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Body weight's chart (native/src/components/WeightChart.tsx): the weigh-in
 // dots, a mis-read's ring and their key swatches are `mark` at full strength
@@ -109,7 +107,7 @@ const points: WeightTrendPoint[] = Array.from({ length: 10 }, (_, index) => ({
   isOutlier: index === 4,
 }));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function draw(look: (typeof LOOKS)[number], props: Record<string, unknown> = { points, unit: 'kg', height: 160, summary: 'Down 0.4 kg' }, fontScale = 1) {
@@ -131,15 +129,10 @@ async function draw(look: (typeof LOOKS)[number], props: Record<string, unknown>
 }
 
 beforeEach(() => {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe("Body weight's marks", () => {
   for (const look of LOOKS) {
@@ -192,8 +185,7 @@ describe("Body weight's date axis", () => {
     // Nov 1 the day before the end: no room before the scale's column.
     await draw(LOOKS[0], threeMonths('2026-11-02'));
     expect(labels()).toEqual(['Sep', 'Oct']);
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     // Nor at a larger text size, where the label is wider.
     await draw(LOOKS[0], threeMonths('2026-11-06'), 1.3);
     expect(labels()).toEqual(['Sep', 'Oct']);
@@ -415,8 +407,7 @@ describe("Body weight chart VoiceOver summary exit & empty guard", () => {
     expect(el.dataset.value).toBe('Down 0.4 kilograms');
 
     // Empty calendar window exposes no adjustable role or adjustment actions.
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     const emptyCalendar = weightHistory.weightChartWindow([], 30, '2026-11-06');
     await draw(LOOKS[0], { points: [], calendar: emptyCalendar, span: 'last month', unit: 'kg', height: 160, summary: 'No weigh-ins' });
     const emptyEl = host.querySelector<HTMLElement>('[aria-label^="Body weight trend"]')!;

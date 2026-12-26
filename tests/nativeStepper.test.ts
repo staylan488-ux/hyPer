@@ -1,10 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type ComponentType } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from './helpers/testPage';
 import { expect, it, vi } from 'vitest';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Half = { accessibilityLabel: string; onPress: () => void; onLongPress?: () => void; onPressOut: () => void };
 

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -15,8 +15,6 @@ import { estimatedMax } from '../src/lib/movementHistory';
 import { weekSessionTarget } from '../src/lib/todayModel';
 import type { PlanSchedule } from '../src/lib/planSchedule';
 import { recordWords, savedLine, type FinishedSummary } from '../native/src/lib/finished';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Session complete in the earlier layout (native/src/app/session-done.tsx; the
 // Adaptive one is nativeFinishedPiece.test.ts) is top-anchored, its
@@ -82,7 +80,7 @@ function finished(sets: number, beat: number): FinishedSummary {
   };
 }
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 async function open() {
@@ -127,15 +125,10 @@ const voiceOver = () =>
     .map((element) => element.getAttribute('aria-label') ?? element.textContent);
 
 beforeEach(() => {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('Session complete\'s title and line', () => {
   it('leads with the day as a 34 pt title, then one quiet line: complete, and when', async () => {
@@ -150,16 +143,14 @@ describe('Session complete\'s title and line', () => {
     expect(spans().indexOf(line)).toBe(1);
   });
 
-  it('never calls a session left short complete: it says how much was logged', async () => {
-    summary = finished(5, 0);
+  it.each([0, 2])('names a short session by its logged sets on screen and to VoiceOver, with %i sets beating last time', async (beats) => {
+    summary = finished(5, beats);
     await open();
-    expect(spanNamed('5 of 9 sets · Friday, November 6 · 1:17 AM')).toBeDefined();
     expect(host.textContent).not.toContain('complete');
-  });
-
-  it('announces the outcome first: the day, how it ended and when, as the screen\'s heading', async () => {
-    summary = finished(5, 0);
-    await open();
+    const rows = spans().filter((span) => span.dataset.tone === 'graphite' && span.dataset.variant === 'secondary').map((span) => span.textContent);
+    expect(rows).toEqual(['5 of 9 sets · Friday, November 6 · 1:17 AM', 'Volume', 'Time', 'Best set']);
+    expect(spanNamed('Sets')).toBeUndefined();
+    expect(spanNamed('Beat last time')).toBeUndefined();
     const heading = host.querySelector<HTMLElement>('[data-role="header"]')!;
     expect(heading.getAttribute('aria-label')).toBe('Upper A. 5 of 9 sets, Friday, November 6, 1:17 AM');
     expect(voiceOver()[0]).toBe('Upper A. 5 of 9 sets, Friday, November 6, 1:17 AM');
@@ -189,8 +180,7 @@ describe('Session complete\'s card', () => {
     summary = finished(9, 1);
     await open();
     expect(spanNamed('1 set beat last time')).toBeDefined();
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     summary = finished(9, 0);
     await open();
     expect(host.textContent).not.toContain('beat last time');
@@ -202,27 +192,16 @@ describe('Session complete\'s card', () => {
     const line = spanNamed('7 targets hit')!;
     expect({ variant: line.dataset.variant, tone: line.dataset.tone }).toEqual({ variant: 'body', tone: 'ink' });
     expect(host.textContent).not.toContain('beat last time');
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     summary = { ...finished(9, 4), targets: { hit: 0, total: 9 } };
     await open();
     expect(host.textContent).not.toContain('targets hit');
     expect(host.textContent).not.toContain('beat last time');
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     // No set had a target (every movement new): the beats, as before.
     summary = { ...finished(9, 4), targets: { hit: 0, total: 0 } };
     await open();
     expect(spanNamed('4 sets beat last time')).toBeDefined();
-  });
-
-  it('drops the Sets and Beat last time rows: the tally, the line and the lead say them', async () => {
-    summary = finished(5, 2);
-    await open();
-    const rows = spans().filter((span) => span.dataset.tone === 'graphite' && span.dataset.variant === 'secondary').map((span) => span.textContent);
-    expect(rows).toEqual(['5 of 9 sets · Friday, November 6 · 1:17 AM', 'Volume', 'Time', 'Best set']);
-    expect(spanNamed('Sets')).toBeUndefined();
-    expect(spanNamed('Beat last time')).toBeUndefined();
   });
 });
 
@@ -260,8 +239,7 @@ describe('Session complete\'s records', () => {
     // It says which record: the heaviest load here, beside a best set with a higher estimated max.
     expect(spanNamed('Heaviest · 155 lb × 8')).toBeDefined();
     expect(spanNamed('Best set')).toBeDefined();
-    act(() => root.unmount());
-    root = createRoot(host);
+    root.remount();
     summary = finished(9, 0);
     await open();
     expect(host.textContent).not.toContain('record');

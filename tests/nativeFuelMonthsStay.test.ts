@@ -418,4 +418,20 @@ describe('Fuel months read ahead', () => {
     expect(fuelMonthBeside('2026-11-28')).toBe('2026-12');
     expect(fuelMonthBeside('2026-12-28')).toBeNull();
   });
+
+  it('includes the whole previous and next weeks when visible, even across New Year', () => {
+    vi.setSystemTime(new Date('2027-01-20T12:00:00'));
+    expect(fuelMonthBeside('2027-01-10', true)).toBe('2026-12');
+    expect(fuelMonthBeside('2026-12-21', true)).toBe('2027-01');
+    expect(fuelMonthBeside('2027-01-11', true)).toBeNull();
+    expect(fuelMonthBeside('2027-01-20', true)).toBeNull();
+  });
+
+  it('updates visible marks after an edit without waiting for the read-ahead timer', async () => {
+    expect(await prepareFuelMonth('2026-11', true)).toHaveLength(1);
+    server.rows.push(row('another', '2026-11-30'));
+    fuel().invalidateTotals();
+    expect(await prepareFuelMonth('2026-11', true)).toHaveLength(2);
+    expect(shown()).toEqual({ month: '2026-12', ids: ['dec'], status: 'ready' });
+  });
 });

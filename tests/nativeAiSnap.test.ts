@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, useEffect, useState, type ComponentType, type PropsWithChildren } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './helpers/deferred';
 
 import * as analysisProgress from '@/lib/analysisProgress';
 import * as foodAnalysisActivitySync from '@/lib/foodAnalysisActivitySync';
@@ -13,8 +14,6 @@ import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import { memoryStorage } from './memoryStorage';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // Snap a meal on the AI tab: each new camera request opens the camera once and
 // analyzes the photo with no tap; everything that holds work blocks it.
 
@@ -22,13 +21,6 @@ const CAMERA_OFF = 'Camera access is off. Allow Camera for hyPer in Settings, th
 const Wrap = ({ children }: PropsWithChildren) => createElement(Fragment, null, children);
 const Empty = () => null;
 const noop = () => {};
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 
 type Photo = { uri: string; width: number; height: number };
 type Draft = { hint: string; answer: string; photos: Photo[]; clarificationUsed: boolean; result: unknown; items: unknown[]; saveAsReusable: boolean; saveStarted: boolean };

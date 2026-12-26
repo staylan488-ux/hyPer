@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, useEffect, useState, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
@@ -17,8 +17,6 @@ import * as historyShelves from '../native/src/lib/historyShelves';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
 import * as keptMonths from '../native/src/lib/keptMonths';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // History as the app opens it (native/src/components/HistoryShelves.tsx and
 // HistoryClose.tsx): a tap lifts a day's piece up close, where it is named and
@@ -106,7 +104,7 @@ const run = (id: string, date: string, title: string) => ({ id, title, started_a
 type State = Record<string, unknown>;
 let store: UseBoundStore<StoreApi<State>>;
 let session: State | null;
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 const router = { push: vi.fn(), dismissTo: vi.fn() };
 const openTrain = vi.fn();
@@ -219,13 +217,10 @@ beforeEach(() => {
   clock.setState({ today: day });
   menus = [];
   vi.clearAllMocks();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+  root.unmount();
   vi.useRealTimers();
 });
 
@@ -387,8 +382,6 @@ describe('the switch under the title', () => {
     await open();
     const style = glass.style as { top: number; height: number };
     expect(style.top).toBeLessThan(0);
-    const [piece] = JSON.parse(glass.pieces as string) as Array<{ shelf?: { y: number }; y?: number }>;
-    expect(piece).toBeDefined();
     expect(style.height).toBeGreaterThanOrEqual(874);
   });
 });

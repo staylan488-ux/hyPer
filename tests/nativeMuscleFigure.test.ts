@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as maquette from '@/lib/maquette';
@@ -13,8 +13,6 @@ import * as anatomy from '../native/src/lib/anatomy';
 import * as muscleTones from '../native/src/theme/muscleTones';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The muscle figure (native/src/components/MuscleFigure.tsx) shows the week's
 // progress through the plan: an untouched muscle is the bare body, one under
@@ -65,7 +63,7 @@ const PALETTES = [
 const done = new Map(Object.entries({ chest: 4, quads: 12, side_delts: 25 }));
 const planned = new Map(Object.entries({ chest: 8, quads: 12, side_delts: 6, back: 10 }));
 
-let root: Root;
+const root = testPage();
 let host: HTMLDivElement;
 
 type FigureProps = { done: ReadonlyMap<string, number>; planned: ReadonlyMap<string, number> | null; muscles: string[]; selected: string | null; onPick: () => void };
@@ -96,15 +94,10 @@ const fillsOf = (muscle: MuscleGroup) => {
 };
 
 beforeEach(() => {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  host = root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('The muscle figure', () => {
   for (const look of PALETTES) {

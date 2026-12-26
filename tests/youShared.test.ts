@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }));
 
@@ -419,23 +419,13 @@ describe('WHOOP status words', () => {
   });
 });
 
-/** The reset phrase worked out by hand in the runner's time zone. */
-function expectedResetLabel(now: Date, reset: Date): string {
-  const hours = reset.getHours();
-  const minutes = reset.getMinutes();
-  if (hours === 0 && minutes === 0) return 'at midnight';
-  const time = `${hours % 12 === 0 ? 12 : hours % 12}${minutes ? `:${String(minutes).padStart(2, '0')}` : ''} ${hours < 12 ? 'AM' : 'PM'}`;
-  const sameDay = reset.getFullYear() === now.getFullYear() && reset.getMonth() === now.getMonth() && reset.getDate() === now.getDate();
-  return sameDay ? `at ${time}` : `tomorrow at ${time}`;
-}
-
 describe('short status lines', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it('counts hosted food analyses', () => {
-    // Midnight UTC, shown in the device's time zone (the test runner's).
+    vi.stubEnv('TZ', 'America/Los_Angeles');
     const now = new Date('2026-10-27T18:00:00Z');
-    const reset = new Date('2026-10-28T00:00:00Z');
-    const label = usageResetLabel(now);
-    expect(label).toBe(expectedResetLabel(now, reset));
+    const label = 'at 5 PM';
     expect(foodTrialUsageLine({ date: '2026-10-27', maxAttempts: 24, attemptsUsed: 3, attempts: [] }, now)).toBe(`3 of 24 analyses used. The count starts over ${label}.`);
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 24 }, now)).toBe(`Daily limit reached: 24 of 24 used. It starts over ${label}.`);
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, globalLimitReached: true }, now)).toBe(`Today’s limit for everyone is reached. It starts over ${label}.`);
@@ -446,14 +436,18 @@ describe('short status lines', () => {
     expect(() => foodTrialUsageLine({ maxAttempts: 0, attemptsUsed: 0 })).toThrow();
   });
 
-  it('says tomorrow when the reset falls on the next local day', () => {
-    // Every hour of one UTC day: the label names the local time, adds
-    // "tomorrow" only when the local date moves on, and never a time already gone.
+  it('names the next UTC midnight in local time, including after the clocks change', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
     for (let hour = 0; hour < 24; hour += 1) {
+      // Midnight in Los Angeles falls at 08:00 UTC in November.
       const now = new Date(Date.UTC(2026, 10, 11, hour, 37));
-      const reset = new Date(Date.UTC(2026, 10, 12));
-      expect(usageResetLabel(now)).toBe(expectedResetLabel(now, reset));
+      expect(usageResetLabel(now), now.toISOString()).toBe(hour < 8 ? 'tomorrow at 4 PM' : 'at 4 PM');
     }
+    const noon = new Date('2026-11-11T12:00:00Z');
+    vi.stubEnv('TZ', 'UTC');
+    expect(usageResetLabel(noon)).toBe('at midnight');
+    vi.stubEnv('TZ', 'Asia/Kolkata');
+    expect(usageResetLabel(noon)).toBe('tomorrow at 5:30 AM');
   });
 
   it('words an Apple Health sync', () => {

@@ -1833,6 +1833,7 @@ function LoggerSession({ userId, editing, savedMeal, saveFrom, selectedKey, grou
           />
         ) : chosen ? (
           <FoodReviewSlot
+            key={chosen.food.id}
             food={chosen.food}
             meta={chosen.meta}
             servings={chosen.servings}

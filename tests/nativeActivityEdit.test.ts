@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dates from 'date-fns';
 import { act, createElement, Fragment, type PropsWithChildren, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
@@ -10,8 +10,6 @@ import * as types from '@/types';
 import type { ActivitySession, ActivitySessionInput } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import { silentAccessibility } from './helpers/silentAccessibility';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The activity sheet (native/src/app/activity.tsx). Its form holds whole
 // minutes and HH:mm, so an edit must keep the stored times it did not touch.
@@ -35,8 +33,7 @@ const run = {
   source: 'gps', notes: null, distance_m: 5000,
 } as ActivitySession;
 
-let root: Root;
-let host: HTMLDivElement;
+const root = testPage();
 
 async function open() {
   const { default: ActivitySheet } = loadNativeModule<{ default: () => ReactNode }>('app/activity.tsx', {
@@ -99,15 +96,10 @@ beforeEach(() => {
   pickers = {};
   params = { id: 'run-1' };
   saveActivity.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  root.mount();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
-});
+afterEach(root.unmount);
 
 describe('editing an activity', () => {
   it('keeps a run’s start, end and duration to the second when only its title changes', async () => {

@@ -1,13 +1,11 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root } from './helpers/testPage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
 import * as todayRefresh from '@/lib/todayRefresh';
 import { loadNativeModule } from './helpers/loadNativeModule';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // useCurrentDayKey (native/src/lib/accountData.ts): the clock's day, and a new
 // render when the account's day moves on at midnight, so a sheet left open

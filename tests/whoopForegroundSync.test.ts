@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -63,8 +63,6 @@ import {
   shouldAttemptWhoopAutoSync,
 } from '@/lib/whoopForegroundSync';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 describe('WHOOP foreground sync throttling', () => {
   const now = Date.parse('2026-07-19T20:00:00Z');
 
@@ -91,8 +89,7 @@ describe('WHOOP foreground sync throttling', () => {
 });
 
 describe('useWhoopForegroundSync early-access gating', () => {
-  let root: Root;
-  let host: HTMLDivElement;
+  const root = testPage();
 
   function Probe({ userId, enabled }: { userId?: string; enabled?: boolean }) {
     useWhoopForegroundSync(userId, enabled);
@@ -104,9 +101,7 @@ describe('useWhoopForegroundSync early-access gating', () => {
   };
 
   beforeEach(() => {
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
+    root.mount();
     mocks.setEarlyAccess(false);
     mocks.fetchWhoopConnection.mockReset().mockResolvedValue(null);
     mocks.syncWhoop.mockReset().mockResolvedValue(null);
@@ -115,10 +110,7 @@ describe('useWhoopForegroundSync early-access gating', () => {
     mocks.visible = null;
   });
 
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  afterEach(root.unmount);
 
   it('does not query whoop_connections or subscribe to visibility for non-early-access users', async () => {
     await render({ userId: 'public-user' });
