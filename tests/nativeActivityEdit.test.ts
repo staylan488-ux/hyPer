@@ -24,7 +24,7 @@ let fields: Record<string, FieldProps>;
 let pickers: Record<string, PickerProps>;
 let saveButton: { onPress: () => void; disabled?: boolean };
 let params: { id?: string; day?: string };
-const saveActivity = vi.fn<(editing: ActivitySession | null, input: ActivitySessionInput) => Promise<boolean>>(async () => true);
+const saveActivity = vi.fn<(editing: ActivitySession | null, input: ActivitySessionInput, newId?: string) => Promise<boolean>>(async () => true);
 
 // A GPS run: 27:34 of running inside 29:03 on the clock (a pause), started at 14:05:17.
 const run = {
@@ -102,6 +102,22 @@ beforeEach(() => {
 afterEach(root.unmount);
 
 describe('editing an activity', () => {
+  it('reuses the new activity through a lost reply and gives a separate entry a fresh identity', async () => {
+    params = {};
+    saveActivity.mockResolvedValueOnce(false);
+    await open();
+    await save();
+    const id = saveActivity.mock.calls[0][2];
+    expect(id).toBeTruthy();
+    await act(async () => fields.Title.onChangeText('Morning ride'));
+    await act(async () => saveButton.onPress());
+    expect(saveActivity.mock.calls[1]).toEqual([null, expect.objectContaining({ title: 'Morning ride' }), id]);
+    await open();
+    await act(async () => saveButton.onPress());
+    expect(saveActivity.mock.calls[2][2]).toBeTruthy();
+    expect(saveActivity.mock.calls[2][2]).not.toBe(id);
+  });
+
   it('keeps a run’s start, end and duration to the second when only its title changes', async () => {
     await open();
     expect(fields.Duration.value).toBe('28');

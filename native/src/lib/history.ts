@@ -606,10 +606,12 @@ export function workoutsOnDay(workouts: HistoryWorkout[], day: string): HistoryW
 // ── Activities ────────────────────────────────────────────────
 
 /** Saves a new or edited activity and shows its day. */
-export async function saveActivity(editing: ActivitySession | null, input: ActivitySessionInput): Promise<boolean> {
+export async function saveActivity(editing: ActivitySession | null, input: ActivitySessionInput, newId?: string): Promise<boolean> {
   const store = useAppStore.getState();
   const guarded = guardActivityEdit(input, editing);
-  const saved = editing ? await store.updateActivitySession(editing.id, guarded) : await store.createActivitySession(guarded);
+  const saved = editing
+    ? await store.updateActivitySession(editing.id, guarded)
+    : await store.createActivitySession({ ...guarded, id: newId });
   if (!saved) return false;
   markChanged(saved.id);
   useHistoryStore.setState((state) => {

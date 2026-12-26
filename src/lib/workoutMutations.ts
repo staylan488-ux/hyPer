@@ -515,10 +515,12 @@ export async function addSingleSetForWorkout(
     knownSets?: WorkoutSet[];
     /** History can insert the recorded set in one write, without a blank row first. */
     log?: SetLog;
+    /** One identity per + or open History form, shared by its retries. */
+    additionId?: string;
     errorLog: string;
   },
 ): Promise<WorkoutSet | null> {
-  const { isAccountCurrent, access, knownSets, log, errorLog } = options;
+  const { isAccountCurrent, access, knownSets, log, additionId, errorLog } = options;
 
   return workoutSetAddFlight.run(workoutSetAddKey(workoutId, exerciseId), async () => {
     let nextSetNumber: number;
@@ -546,9 +548,10 @@ export async function addSingleSetForWorkout(
     }
 
     if (!isAccountCurrent()) return null;
-    const { data: createdSet, error } = await supabase
+    const inserted = await supabase
       .from('sets')
       .insert({
+        ...(additionId && { id: additionId }),
         workout_id: workoutId,
         exercise_id: exerciseId,
         set_number: nextSetNumber,
@@ -557,6 +560,13 @@ export async function addSingleSetForWorkout(
       })
       .select('*, exercise:exercises!exercise_id(*)')
       .single();
+
+    // A retry can find its own row already saved. Read it back rather than
+    // overwriting its number or any figures logged since the original tap.
+    const { data: createdSet, error } = inserted.error?.code === '23505' && additionId && isAccountCurrent()
+      ? await supabase.from('sets').select('*, exercise:exercises!exercise_id(*)')
+        .eq('id', additionId).eq('workout_id', workoutId).eq('exercise_id', exerciseId).single()
+      : inserted;
 
     if (error || !createdSet) {
       if (error) console.error(errorLog, error);

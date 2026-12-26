@@ -46,8 +46,9 @@ export default function PastSetSheet() {
   const [weight, setWeight] = useState(initial.weight);
   const [reps, setReps] = useState(initial.reps);
   const [rpe, setRpe] = useState(initial.rpe);
-  // A write can succeed and the subsequent refresh fail. Retry that same
-  // row, even if the refreshed History hasn't reached the sheet yet.
+  // The save or the subsequent refresh can lose its reply. Keep the same
+  // identity even if History hasn't seen the new row yet.
+  const [additionId] = useState(() => adding ? crypto.randomUUID() : undefined);
   const created = useRef<WorkoutSet | null>(null);
   const savingNow = useRef(false);
   const effortScale = useEffortScaleStore((state) => state.scale);
@@ -81,18 +82,20 @@ export default function PastSetSheet() {
     const ok = await editPastWorkout(workout.id, async () => {
       // A logged set takes its time from the workout as it is when the save runs.
       const latest = useHistoryStore.getState().workouts.find((entry) => entry.id === workout.id) ?? workout;
-      const existing = set ?? created.current;
+      const existing = set ?? created.current ?? latest.sets.find((row) => row.id === additionId) ?? null;
       const log = buildPastSetUpdate(existing, values, latest);
       if (existing) {
         await useAppStore.getState().updateSet(existing.id, log);
         return withPastSet(existing, log);
       }
-      created.current = await useAppStore.getState().addSetToWorkout(workout.id, movement.exercise_id, log);
+      created.current = await useAppStore.getState().addSetToWorkout(workout.id, movement.exercise_id, log, additionId);
       if (!created.current) throw new Error('Could not add that set.');
-      // A simultaneous add for this movement can return the same blank
-      // row to both callers. Finish recording it before acknowledging it.
-      if (log.completed && !created.current.completed) await useAppStore.getState().updateSet(created.current.id, log);
-      return withPastSet(created.current, log);
+      // A simultaneous + may have created a blank row. A recovered save may
+      // also have the figures from before the person edited them for Retry.
+      const saved = created.current;
+      const corrected = saved.id === additionId && (saved.weight !== log.weight || saved.reps !== log.reps || saved.rpe !== log.rpe);
+      if (log.completed && (!saved.completed || corrected)) await useAppStore.getState().updateSet(saved.id, log);
+      return withPastSet(saved, log);
     });
     if (ok) {
       haptics.success();

@@ -8,7 +8,7 @@ import { runWorkoutEdit } from '@/lib/workoutEdit';
 import * as workoutNotes from '@/lib/workoutNotes';
 import { moveHistoryMovement, orderHistoryMovements, withPastSet, type HistoryWorkout } from '@/lib/historyMonth';
 import type { StoreApi, UseBoundStore } from 'zustand';
-import type { ActivitySession, WorkoutDayPlan, WorkoutSet } from '@/types';
+import type { ActivitySession, ActivitySessionInput, WorkoutDayPlan, WorkoutSet } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
 import * as keptMonths from '../native/src/lib/keptMonths';
 
@@ -44,6 +44,7 @@ type History = {
   removePastSet: (workoutId: string, exerciseId: string, setId: string) => Promise<boolean>;
   movePastMovement: (workoutId: string, exerciseId: string, direction: -1 | 1) => Promise<void>;
   deletePastWorkout: (workoutId: string) => Promise<boolean>;
+  saveActivity: (editing: ActivitySession | null, input: ActivitySessionInput, newId: string) => Promise<boolean>;
   attachStats: (workout: HistoryWorkout, activity: ActivitySession) => Promise<boolean>;
   detachStats: (workout: HistoryWorkout) => Promise<boolean>;
   mergeActivities: (chosen: ActivitySession[]) => Promise<boolean>;
@@ -95,6 +96,7 @@ const store = {
   updateWorkoutNotes: vi.fn(async (_id: string, notes: string | null) => { server.notes = notes; }),
   calculateWeeklyVolume: vi.fn(async () => {}),
   deleteWorkout: vi.fn(async (id: string) => { server.workouts.delete(id); }),
+  createActivitySession: vi.fn(async (input: ActivitySessionInput & { id?: string }) => ({ ...input, id: input.id ?? 'server-generated' })),
   mergeActivitySessions: vi.fn(async (): Promise<ActivitySession | null> => null),
   attachWhoopToWorkout: vi.fn(async (): Promise<HistoryWorkout> => { throw new Error('Could not finish attaching the WHOOP stats. Try again.'); }),
   detachWhoopFromWorkout: vi.fn(async (row: HistoryWorkout) => {
@@ -309,6 +311,14 @@ describe('Today and Train follow History', () => {
     await history.editPastWorkout('w1', async () => { await store.updateSet('added-2', { completed: true }); });
     expect(bump).toHaveBeenCalledTimes(1);
   });
+});
+
+it('uses the open form’s identity when saving a new activity to History', async () => {
+  const date = dateFns.format(history.useHistoryStore.getState().month, 'yyyy-MM-dd');
+  const activity = { activity_type: 'run', date } as const;
+  await history.saveActivity(null, activity, 'one-run');
+  await history.saveActivity(null, { ...activity, title: 'Morning run' }, 'one-run');
+  expect(history.useHistoryStore.getState().activities).toMatchObject([{ id: 'one-run', title: 'Morning run' }]);
 });
 
 describe('joining two entries', () => {
