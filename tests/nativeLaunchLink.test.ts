@@ -92,13 +92,6 @@ describe('links that launch the app', () => {
     }));
   });
 
-  it('exchanges a password reset link like a confirmation, and the session says which', async () => {
-    expect(redirectSystemPath({ path: 'app.hyper.mobile://auth/callback?code=reset-code', initial: true })).toBe('/');
-    expect(exchangeCodeForSession).toHaveBeenCalledWith('reset-code');
-    await vi.waitFor(() => expect(exchangeCodeForSession).toHaveReturned());
-    expect(authLink.useAuthLinkError.getState().message).toBeNull();
-  });
-
   it('says on sign-in when a link has expired or was used', async () => {
     exchangeCodeForSession.mockResolvedValue({ data: { session: null }, error: { message: 'invalid flow state, no valid flow state found' } });
     redirectSystemPath({ path: 'app.hyper.mobile://auth/callback?code=old-code', initial: false });
@@ -163,9 +156,16 @@ describe('links that launch the app', () => {
     expect(redirectSystemPath({ path: 'app.hyper.mobile://log-food', initial: false })).toBe('app.hyper.mobile://log-food');
   });
 
-  it('still exchanges the email confirmation and keeps no launch link for it', () => {
+  it('exchanges an email link once, clears the last error and leaves routing to the session', async () => {
+    // A reset and a confirmation have the same callback. The session picks the screen.
+    authLink.useAuthLinkError.getState().set(authLink.AUTH_LINK_FAILED);
+    const exchanged = Promise.resolve({ data: {}, error: null });
+    exchangeCodeForSession.mockReturnValueOnce(exchanged);
     expect(redirectSystemPath({ path: 'app.hyper.mobile://auth/callback?code=pkce-code', initial: true })).toBe('/');
-    expect(exchangeCodeForSession).toHaveBeenCalledWith('pkce-code');
+    await exchanged;
+    expect(exchangeCodeForSession).toHaveBeenCalledExactlyOnceWith('pkce-code');
+    expect(getSession).not.toHaveBeenCalled();
+    expect(authLink.useAuthLinkError.getState().message).toBeNull();
     expect(launchLink.pendingLaunchLink()).toBeNull();
   });
 });

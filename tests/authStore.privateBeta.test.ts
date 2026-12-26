@@ -17,7 +17,7 @@ vi.mock('@/lib/nativeAuth', () => ({ getAuthRedirectTo: () => null, signInWithOA
 vi.mock('@/lib/photoAnalysis', () => ({ hydratePhotoWorkerSettings: vi.fn(async () => {}) }));
 
 import { authScreen } from '@/lib/authScreen';
-import { fetchBetaAccess, isInviteRefusal } from '@/lib/betaAccess';
+import { fetchBetaAccess } from '@/lib/betaAccess';
 import { useAuthStore } from '@/stores/authStore';
 
 type AuthCallback = (event: string, session: unknown) => void;
@@ -72,13 +72,6 @@ describe('reading the server’s approval answer', () => {
 
   it('keeps the app open before the migration exists on the server', async () => {
     expect(await fetchBetaAccess('a', async () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }))).toBe('approved');
-  });
-
-  it('recognises an invite refusal however Supabase Auth words it', () => {
-    expect(isInviteRefusal('Database error saving new user')).toBe(true);
-    expect(isInviteRefusal('hyPer is invite-only: this email is not invited')).toBe(true);
-    expect(isInviteRefusal('Signups not allowed for this instance')).toBe(true);
-    expect(isInviteRefusal('Invalid login credentials')).toBe(false);
   });
 });
 

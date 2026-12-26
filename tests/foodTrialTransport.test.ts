@@ -121,6 +121,8 @@ describe('serving interpretation transport', () => {
     const fetcher = vi.fn<FetchStub>();
     vi.stubGlobal('fetch', fetcher);
     const juice = { name: 'Orange Juice', serving_size: 1, serving_unit: 'serving', serving_label: '1 cup' };
+    expect(servingNeedsAi(juice, '272 ML')).toBe(false);
+    expect(servingNeedsAi(juice, 'a big glass, mostly ice')).toBe(true);
     const result = await interpretFoodServing(juice, '272 ML', 'token');
     expect(result.status === 'resolved' && result.servings).toBeCloseTo(1.15, 2);
     expect(await interpretFoodServing(food, 'I ate 6 pieces', 'token')).toMatchObject({ servings: 1.2 });
@@ -144,11 +146,6 @@ describe('serving interpretation transport', () => {
     expect(await interpretFoodServing(glass, 'some juice', token)).toMatchObject({ status: 'clarification' });
     expect(token).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledOnce();
-  });
-  it('knows which amounts need the AI, so only those ask permission first', () => {
-    const juice = { name: 'Orange Juice', serving_size: 1, serving_unit: 'serving', serving_label: '1 cup' };
-    expect(servingNeedsAi(juice, '272 ML')).toBe(false);
-    expect(servingNeedsAi(juice, 'a big glass, mostly ice')).toBe(true);
   });
   it('preserves ambiguity without a multiplier and never retries a network failure', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ provider: 'gemini', model: previewFoodTrialResult.model,

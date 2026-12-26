@@ -120,39 +120,21 @@ describe('merging a WHOOP record into your own recording', () => {
     strain: 12.4, avg_hr: 158, max_hr: 179, energy_kcal: 640,
   });
 
-  it('keeps your own recording as the surviving activity', () => {
-    const plan = planActivityMerge([whoopRun(), gpsRun()])!;
+  it.each(['GPS', 'WHOOP'])('keeps one run with GPS distance and WHOOP measurements, %s first', (first) => {
+    const plan = planActivityMerge(first === 'GPS' ? [gpsRun(), whoopRun()] : [whoopRun(), gpsRun()])!;
     expect(plan.keepId).toBe('gps');
     expect(plan.absorbIds).toEqual(['whoop']);
-  });
-
-  it('does not double the duration or the distance', () => {
-    const plan = planActivityMerge([gpsRun(), whoopRun()])!;
-    expect(plan.patch.duration_seconds).toBe(2400);
-    expect(plan.patch.distance_m).toBe(8000); // GPS wins over WHOOP's estimate
-  });
-
-  it('takes the physiology WHOOP actually measured', () => {
-    const plan = planActivityMerge([gpsRun(), whoopRun()])!;
-    expect(plan.patch.strain).toBe(12.4);
-    expect(plan.patch.avg_hr).toBe(158);
-    expect(plan.patch.max_hr).toBe(179);
-    expect(plan.patch.energy_kcal).toBe(640);
-  });
-
-  it('marks it user_edited so a later sync cannot undo it', () => {
-    expect(planActivityMerge([gpsRun(), whoopRun()])!.patch.user_edited).toBe(true);
-  });
-
-  it('still SUMS two separate activities that only touch at the edges', () => {
-    const morning = session({ id: 'a', duration_seconds: 1800, distance_m: 3000 });
-    const evening = session({
-      id: 'b', started_at: '2026-07-08T18:00:00.000Z', ended_at: '2026-07-08T18:30:00.000Z',
-      duration_seconds: 1800, distance_m: 3000,
+    expect(plan.patch).toMatchObject({
+      duration_seconds: 2400, distance_m: 8000,
+      strain: 12.4, avg_hr: 158, max_hr: 179, energy_kcal: 640,
+      user_edited: true, // A later sync must leave the merged result alone.
     });
-    const plan = planActivityMerge([morning, evening])!;
-    expect(plan.patch.duration_seconds).toBe(3600);
-    expect(plan.patch.distance_m).toBe(6000);
+  });
+
+  it('adds two equal swims when one starts exactly as the other ends', () => {
+    const first = session({ distance_m: 3000 });
+    const second = session({ id: 'b', started_at: first.ended_at, ended_at: '2026-07-08T15:00:00.000Z', distance_m: 3000 });
+    expect(planActivityMerge([first, second])!.patch).toMatchObject({ duration_seconds: 3600, distance_m: 6000 });
   });
 
   it('overlays two WHOOP records of one event without preferring either', () => {
