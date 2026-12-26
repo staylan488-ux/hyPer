@@ -293,6 +293,56 @@ describe('plan schedule cloud save retry', () => {
     expect(notify).toHaveBeenCalledTimes(changedElsewhere ? 1 : 0);
   });
 
+  it.each(['fixed', 'flex'] as const)('keeps the last phone edit when a previous %s upload finishes late', async (mode) => {
+    const original = savePlanSchedule('user', schedule);
+    await flush();
+    const first = savePlanSchedule('user', mode === 'fixed'
+      ? { ...schedule, weekdays: [1, 3] }
+      : { ...schedule, mode, weekdays: [], anchorDay: 0, flexAnchorIndex: 2 }, original);
+    const gate = deferred();
+    database.state.upsertGate = gate.promise;
+    await loadWithBackgroundSync('user', 'split', vi.fn()).done;
+    expect(database.state.upserts).toBe(2);
+
+    const last = savePlanSchedule('user', { ...schedule, weekdays: [1, 4] }, first);
+    // A second refresh during the upload must not replace the first edit's identity.
+    await loadWithBackgroundSync('user', 'split', vi.fn()).done;
+    expect(database.state.upserts).toBe(2);
+    gate.resolve();
+    await flush();
+    expect(database.state.tables.plan_schedules[0].weekdays).toEqual(mode === 'fixed' ? [1, 3] : [2]);
+    expect(loadPlanSchedule('user', 'split')).toEqual(last);
+    expect(rawCache().pendingSync).toBe(true);
+
+    const notify = vi.fn();
+    await loadWithBackgroundSync('user', 'split', notify).done;
+    await flush();
+    expect(loadPlanSchedule('user', 'split')).toEqual(last);
+    expect(database.state.tables.plan_schedules[0]).toMatchObject({ weekdays: [1, 4], updated_at: last.updatedAt });
+    expect(rawCache().pendingSync).toBeUndefined();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('does not mistake another device’s schedule for this phone’s late upload at the same time', async () => {
+    const original = savePlanSchedule('user', schedule);
+    await flush();
+    const first = savePlanSchedule('user', { ...schedule, weekdays: [1, 3] }, original);
+    const gate = deferred();
+    database.state.upsertGate = gate.promise;
+    await loadWithBackgroundSync('user', 'split', vi.fn()).done;
+    savePlanSchedule('user', { ...schedule, weekdays: [1, 4] }, first);
+    const account = database.state.tables.plan_schedules[0];
+    Object.assign(account, { weekdays: [2, 5], anchor_day: 2, updated_at: first.updatedAt });
+    gate.resolve();
+    await flush();
+    const notify = vi.fn();
+    await loadWithBackgroundSync('user', 'split', notify).done;
+    await flush();
+    expect(loadPlanSchedule('user', 'split')?.weekdays).toEqual([2, 5]);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(database.state.upserts).toBe(2);
+  });
+
   it('preserves an intervening account change even across a second offline sync attempt', async () => {
     const original = savePlanSchedule('user', schedule);
     await flush();
