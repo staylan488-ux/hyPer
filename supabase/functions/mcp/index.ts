@@ -11,6 +11,7 @@
 //   Postgres RLS enforces tenant isolation automatically.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
+import { changeFoodListing, saveFoodVersions } from '../_shared/foodVersions.ts';
 import { approvalRefusal } from '../_shared/approval.ts';
 import { createFatSecretFoodResolver, fatSecretConfigFrom } from '../_shared/fatsecret.ts';
 import {
@@ -216,9 +217,15 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data as FoodRow;
     },
 
-    async saveBarcodeVersions(previous, replacement) {
-      const { error } = await client.from('foods').upsert([previous, replacement], { onConflict: 'id' });
-      if (error) throw error;
+    async saveFoodVersions(previous, replacement) {
+      return saveFoodVersions<FoodRow>({
+        read: (id) => this.getFoodById(id),
+        changeListing: (expected, listing) => changeFoodListing(client.from('foods').update(listing), expected),
+        async insert(row) {
+          const { error } = await client.from('foods').insert(row);
+          if (error) throw error;
+        },
+      }, previous, replacement);
     },
 
     async insertFoods(foods: NewFoodInsert[]): Promise<FoodRow[]> {
@@ -231,14 +238,14 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data as FoodRow[];
     },
 
-    async updateFood(userId: string, foodId: string, patch: FoodPatch): Promise<FoodRow | null> {
-      const { data, error } = await client
-        .from('foods')
-        .update(patch)
-        .eq('id', foodId)
-        .eq('user_id', userId)
-        .select(FOOD_SELECT)
-        .maybeSingle();
+    async updateFood(userId: string, expected: FoodRow, patch: FoodPatch): Promise<FoodRow | null> {
+      let query = client.from('foods').update(patch).eq('id', expected.id).eq('user_id', userId);
+      for (const field of ['source', 'external_source', 'external_id', 'calories', 'protein', 'carbs', 'fat',
+        'name', 'serving_size', 'serving_unit'] as const) {
+        const value = expected[field];
+        query = value == null ? query.is(field, null) : query.eq(field, value);
+      }
+      const { data, error } = await query.select(FOOD_SELECT).maybeSingle();
       if (error) throw error;
       return (data as FoodRow | null) ?? null;
     },
