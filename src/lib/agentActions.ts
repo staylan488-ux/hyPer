@@ -1,6 +1,7 @@
 // Recent AI agent actions (public.agent_actions): read, format, and 1-tap Undo.
 import { format } from 'date-fns';
 
+import { changeFoodListing } from '../../supabase/functions/_shared/foodVersions';
 import type {
   AgentActionToolName as FoodAndWeightAction,
   AgentUndoPayload as FoodAndWeightUndo,
@@ -290,7 +291,7 @@ export async function listAgentActions(
 async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, { mode: 'barcode_snapshot' }>) {
   const barcode = edit.barcode;
   const { data, error } = await supabase.from('foods')
-    .select('id,user_id,name,calories,protein,carbs,fat,source,external_source,external_id')
+    .select('id,user_id,source,external_source,external_id')
     .eq('user_id', userId).in('id', [edit.new_food_id, edit.old_food_id]);
   if (error) throw error;
   const current = data?.find(row => row.id === edit.new_food_id);
@@ -312,23 +313,24 @@ async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, {
       throw new Error('Couldn’t check this barcode. Check your connection and try again.');
     });
     if (holder) throw new Error(changed);
-    const { data: restored, error: restoreError } = await supabase.from('foods')
-      .update({ source: edit.old_source, ...barcode })
-      .eq('id', previous.id).eq('user_id', userId).eq('source', 'manual_entry')
-      .is('external_source', null).is('external_id', null).select('id').maybeSingle();
-    if (errorCode(restoreError) === '23505') throw new Error(changed);
-    if (restoreError) throw restoreError;
-    if (!restored) throw new Error(changed);
-    return;
+  } else {
+    if (!current || !holds(current) || current.source !== 'saved_meal') throw new Error(changed);
+    // Releasing only the listing keeps a simultaneous diary correction on
+    // either version. If the reply is lost, the retired path above resumes.
+    const released = await changeFoodListing(supabase.from('foods').update({
+      source: 'manual_entry', external_source: null, external_id: null,
+    }), current);
+    if (!released) throw new Error(changed);
   }
-  if (!current || !holds(current) || current.source !== 'saved_meal') throw new Error(changed);
-  // As on edit, the two versions move together or neither changes.
-  const { error: moveError } = await supabase.from('foods').upsert([
-    { ...current, source: 'manual_entry', external_source: null, external_id: null },
-    { ...previous, source: edit.old_source, ...barcode },
-  ], { onConflict: 'id' });
-  if (errorCode(moveError) === '23505') throw new Error(changed);
-  if (moveError) throw moveError;
+  try {
+    const restored = await changeFoodListing(supabase.from('foods').update({
+      source: edit.old_source, ...barcode,
+    }), previous);
+    if (!restored) throw new Error(changed);
+  } catch (error) {
+    if (errorCode(error) === '23505') throw new Error(changed);
+    throw error;
+  }
 }
 
 /**

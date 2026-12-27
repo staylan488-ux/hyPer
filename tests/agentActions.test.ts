@@ -403,20 +403,21 @@ describe('listAgentActions and undoAgentAction', () => {
   it('puts a barcode back on Undo and can retry after a lost confirmation', async () => {
     const { barcode, snap, old, corrected } = correctedProduct();
     const read = chain({ data: [old, corrected], error: null });
-    const move = chain({ error: null });
+    const release = chain({ data: { id: corrected.id }, error: null });
+    const restore = chain({ data: { id: old.id }, error: null });
     const mark = chain({ error: null });
     const refused = chain({ error: new Error('Barcode in use') });
     fromMock.mockReturnValueOnce(read).mockReturnValueOnce(refused);
     await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow('Barcode in use');
     expect(fromMock).toHaveBeenCalledTimes(2);
 
-    fromMock.mockReturnValueOnce(read).mockReturnValueOnce(move).mockReturnValueOnce(mark);
+    fromMock.mockReturnValueOnce(read).mockReturnValueOnce(release).mockReturnValueOnce(restore).mockReturnValueOnce(mark);
     await expect(undoAgentAction(USER_ID, snap)).resolves.toMatchObject({ affected: 'meals' });
     expect(read.eq).toHaveBeenCalledWith('user_id', USER_ID);
-    expect(move.upsert).toHaveBeenCalledWith([
-      { ...corrected, source: 'manual_entry', external_source: null, external_id: null },
-      { ...old, source: 'saved_meal', ...barcode },
-    ], { onConflict: 'id' });
+    expect(release.update).toHaveBeenCalledWith({ source: 'manual_entry', external_source: null, external_id: null });
+    expect(release.eq).toHaveBeenCalledWith('external_id', barcode.external_id);
+    expect(restore.update).toHaveBeenCalledWith({ source: 'saved_meal', ...barcode });
+    expect(restore.is).toHaveBeenCalledWith('external_id', null);
     expect(mark.update).toHaveBeenCalledOnce();
 
     // Retry when the move went through but confirmation was lost.

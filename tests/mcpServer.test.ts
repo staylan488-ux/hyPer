@@ -21,6 +21,7 @@ import {
 import { serializeSetRangeNotes } from '@/lib/setRangeNotes';
 import { serializeWorkoutNotes } from '@/lib/workoutNotes';
 import type { Food, NutritionGroup } from '@/types';
+import { saveFoodVersions } from '../supabase/functions/_shared/foodVersions';
 import { NOT_APPROVED, approvalRefusal } from '../supabase/functions/_shared/approval';
 import {
   DEFAULT_MACRO_TARGETS,
@@ -164,16 +165,28 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         db.foods.push(row);
         return row;
       },
-      async saveBarcodeVersions(previous, replacement) {
+      async saveFoodVersions(previous, replacement) {
         expect(previous.user_id).toBe(callerUserId);
         expect(replacement.user_id).toBe(callerUserId);
-        expect(Object.keys(previous).sort()).toEqual(Object.keys(replacement).sort());
-        const index = db.foods.findIndex(food => food.id === previous.id);
-        db.foods[index] = { ...db.foods[index], ...previous };
-        db.foods.push(replacement);
+        return saveFoodVersions<FoodRow>({
+          async read(id) {
+            return structuredClone(db.foods.find(food => food.id === id && food.user_id === callerUserId) ?? null);
+          },
+          async changeListing(expected, listing) {
+            const index = db.foods.findIndex(food => food.id === expected.id && food.user_id === callerUserId
+              && (['source', 'external_source', 'external_id'] as const).every(k => (food[k] ?? null) === (expected[k] ?? null)));
+            if (index === -1) return false;
+            db.foods[index] = { ...db.foods[index], ...listing };
+            return true;
+          },
+          async insert(row) {
+            if (db.foods.some(food => food.id === row.id)) throw Object.assign(new Error('Already exists'), { code: '23505' });
+            db.foods.push(row);
+          },
+        }, previous, replacement);
       },
-      async updateFood(userId: string, foodId: string, patch: FoodPatch) {
-        const found = db.foods.find((f) => f.id === foodId && f.user_id === callerUserId && f.user_id === userId);
+      async updateFood(userId: string, expected: FoodRow, patch: FoodPatch) {
+        const found = db.foods.find((f) => f.id === expected.id && f.user_id === callerUserId && f.user_id === userId);
         if (!found) return null;
         if (typeof patch.description === 'string') {
           const maxLen = patch.description.startsWith(MEAL_COMPOSITION_PREFIX) ? 65_536 : 4000;
@@ -1397,6 +1410,149 @@ describe('Agent action audit log (before/after undo snapshots)', () => {
 });
 
 describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone defaults & day_totals', () => {
+  const toast: Food = {
+    id: 'f4000000-0000-4000-8000-000000000021', user_id: USER_ID, name: 'Toast',
+    calories: 100, protein: 4, carbs: 15, fat: 2, serving_size: 1, serving_unit: 'slice',
+    source: 'saved_meal', fdc_id: null,
+  };
+  const breakfast = {
+    ...toast, id: 'f4000000-0000-4000-8000-000000000022', name: 'Breakfast', serving_unit: 'meal',
+    description: encodeMealComposition([createMealIngredient(toast, 1, 'toast')]),
+  };
+
+  it.each([false, true])('keeps the ingredients when a rename echoes the empty description (edit past logs: %s)', async (updatePast) => {
+    const { db, handler } = makeHarness({ foods: [{ ...breakfast }] });
+    const result = await callTool(handler, 'update_food', {
+      food_id: breakfast.id, name: 'Quick breakfast', description: null, update_past_logs: updatePast,
+    });
+    expect(result.rpc.result?.isError).toBeUndefined();
+    expect(db.foods.find((food) => food.source === 'saved_meal')).toMatchObject({
+      name: 'Quick breakfast', description: breakfast.description,
+    });
+    expect(result.rpc.result?.structuredContent?.food).toMatchObject({
+      description: null, ingredients: [expect.objectContaining({ servings: 1 })],
+    });
+  });
+
+  it('refuses a note that would erase ingredients before changing the meal', async () => {
+    const { db, handler } = makeHarness({ foods: [{ ...breakfast }] });
+    const result = await callTool(handler, 'update_food', { food_id: breakfast.id, description: 'With coffee' });
+    expect(result.rpc.result?.isError).toBe(true);
+    expect(result.rpc.result?.content[0].text).toMatch(/ingredients/);
+    expect(db.foods).toEqual([breakfast]);
+    expect(db.agentActions).toEqual([]);
+  });
+
+  it('distinguishes echoed totals from an intentional change to a recipe’s nutrition', async () => {
+    const { db, handler } = makeHarness({ foods: [{ ...breakfast }] });
+    const edit = { food_id: breakfast.id, name: 'Morning toast', description: ' ', update_past_logs: true };
+    await callTool(handler, 'update_food', { ...edit, calories: breakfast.calories });
+    expect(db.foods[0]).toMatchObject({ name: edit.name, description: breakfast.description });
+    await callTool(handler, 'update_food', { ...edit, calories: 150 });
+    expect(db.foods[0]).toMatchObject({ calories: 150, description: null });
+  });
+
+  it('keeps just the original when retiring it fails, then saves a single replacement on retry', async () => {
+    const { db, repositoryFor } = createMemoryDb({ foods: [{ ...toast }] });
+    const repo = repositoryFor(USER_ID);
+    const refuseRetirement = async () => { throw new Error('Could not retire the old food'); };
+    const { handler } = makeHarness({}, {
+      repositoryFor: vi.fn(() => repo).mockReturnValueOnce({
+        ...repo, updateFood: refuseRetirement, saveFoodVersions: refuseRetirement,
+      }),
+    });
+    const edit = { food_id: toast.id, name: 'Rye toast' };
+    expect((await callTool(handler, 'update_food', edit)).rpc.result?.isError).toBe(true);
+    expect(db.foods).toEqual([toast]);
+    expect(db.agentActions).toEqual([]);
+    expect((await callTool(handler, 'update_food', edit)).rpc.result?.isError).toBeUndefined();
+    expect(db.foods.map((food) => [food.name, food.source])).toEqual([
+      ['Toast', 'manual_entry'], ['Rye toast', 'saved_meal'],
+    ]);
+    expect(db.agentActions).toHaveLength(1);
+  });
+
+  it.each([false, true])('recognizes an edit after the save reply is lost, including a recipe with new ingredient ids (recipe: %s)', async (recipe) => {
+    const barcode = { external_source: 'barcode', external_id: '012345678905' };
+    const { db, repositoryFor } = createMemoryDb({ foods: [{ ...toast, ...barcode }] });
+    const repo = repositoryFor(USER_ID);
+    const interrupted = {
+      ...repo,
+      saveFoodVersions: async (...args: Parameters<McpRepository['saveFoodVersions']>) => {
+        await repo.saveFoodVersions(...args);
+        throw new Error('Reply lost after commit');
+      },
+    };
+    const edit = {
+      food_id: toast.id, name: 'Rye toast',
+      ...(recipe ? { ingredients: [
+        { name: 'Rye', calories: 80, protein: 2, carbs: 14, fat: 1 },
+        { name: 'Butter', calories: 35, protein: 0, carbs: 0, fat: 4 },
+      ] } : {}),
+    };
+    await callTool(makeHarness({}, { repositoryFor: () => interrupted }).handler, 'update_food', edit);
+    const saved = structuredClone(db.foods[1]);
+    expect(saved).toMatchObject({ ...barcode, source: 'saved_meal', name: 'Rye toast' });
+    // A retry can arrive in a new server process with a new request id.
+    const retry = await callTool(makeHarness({}, { repositoryFor }).handler, 'update_food', edit);
+    expect(retry.rpc.result?.isError).toBeUndefined();
+    expect(retry.rpc.result?.structuredContent?.food).toMatchObject({ id: saved.id });
+    expect(db.foods).toEqual([
+      expect.objectContaining({ id: toast.id, calories: 100, source: 'manual_entry', external_id: null }), saved,
+    ]);
+  });
+
+  it('does not undo a simultaneous correction to an earlier log when renaming the saved food', async () => {
+    const { db, repositoryFor } = createMemoryDb({ foods: [{ ...toast }] });
+    const repo = repositoryFor(USER_ID);
+    const { handler } = makeHarness({}, { repositoryFor: () => ({
+      ...repo,
+      async getFoodById(id) {
+        const seen = structuredClone(await repo.getFoodById(id));
+        if (id === toast.id) Object.assign(db.foods[0], { calories: 160, description: 'Corrected' });
+        return seen;
+      },
+    }) });
+    await callTool(handler, 'update_food', { food_id: toast.id, name: 'Rye toast' });
+    expect(db.foods[0]).toMatchObject({ id: toast.id, calories: 160, description: 'Corrected' });
+  });
+
+  it('does not restore an old replacement over a subsequent correction or a newer version', async () => {
+    const { handler, db } = makeHarness({ foods: [{ ...toast }] });
+    const edit = { food_id: toast.id, name: 'Rye toast' };
+    await callTool(handler, 'update_food', edit);
+    await callTool(handler, 'update_food', { food_id: db.foods[1].id, calories: 190, update_past_logs: true });
+    await callTool(handler, 'update_food', edit);
+    expect(db.foods).toHaveLength(2);
+    expect(db.foods[1]).toMatchObject({ calories: 190, source: 'saved_meal' });
+    await callTool(handler, 'update_food', { food_id: db.foods[1].id, name: 'Rye with butter' });
+    await callTool(handler, 'update_food', edit);
+    const stale = await callTool(handler, 'update_food', { ...edit, name: 'Other toast' });
+    expect(stale.rpc.result?.isError).toBe(true);
+    expect(db.foods.filter(row => row.source === 'saved_meal')).toEqual([
+      expect.objectContaining({ name: 'Rye with butter', calories: 190 }),
+    ]);
+    expect(db.agentActions).toHaveLength(3);
+  });
+
+  it('never guesses tomorrow when the saved time zone cannot be read on a Pacific evening', async () => {
+    const { db, repositoryFor } = createMemoryDb({ timezones: new Map([[USER_ID, 'America/Los_Angeles']]) });
+    const repo = repositoryFor(USER_ID);
+    const { handler } = makeHarness({}, { repositoryFor: () => repo, now: () => new Date('2026-11-30T02:30:00Z') });
+    const read = vi.spyOn(repo, 'getUserTimezone').mockRejectedValueOnce(new Error('offline'));
+    const food = { name: 'Toast', calories: 100, protein: 4, carbs: 15, fat: 2 };
+    const result = await callTool(handler, 'log_food', food);
+    expect(result.rpc.result?.isError).toBe(true);
+    expect(result.rpc.result?.content[0].text).toMatch(/time zone/i);
+    expect([db.foods, db.groups, db.logs, db.agentActions]).toEqual([[], [], [], []]);
+    await callTool(handler, 'log_food', food);
+    read.mockRejectedValueOnce(new Error('offline'));
+    await callTool(handler, 'log_food', { ...food, timezone: 'America/Los_Angeles' });
+    read.mockRejectedValueOnce(new Error('offline'));
+    await callTool(handler, 'log_food', { ...food, logged_at: '2026-11-29T18:30:00-08:00' });
+    expect(db.logs.map((row) => row.date)).toEqual(['2026-11-29', '2026-11-29', '2026-11-29']);
+  });
+
   it.each(['create_food', 'log_food', 'update_food'])('%s refuses to lose a brand food nested in a saved meal', async (tool) => {
     const id = 'f3000000-0000-4000-8000-000000000011';
     const food: Food = {
