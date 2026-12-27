@@ -12,6 +12,7 @@ import { mealAmount, mealDraftTotals, missingMealDetails, rescaleMealIngredients
 import { resolveMealDestination } from '@/lib/mealDestination';
 import { NO_MEAL, nutritionGroupTitle } from '@/lib/nutritionGroups';
 import { assertComposedMealOptions, saveComposedMeal } from '@/lib/saveMealComposition';
+import { MissingFoodEntryError } from '@/lib/saveNutritionEntry';
 import { savedMealNamed } from '@/lib/savedMealFromLog';
 import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
@@ -97,6 +98,10 @@ async function runMealSave({
     await saveComposedMeal(locked, userId, options);
     return { status: 'ok' };
   } catch (failure) {
+    if (failure instanceof MissingFoodEntryError) {
+      update({ locked: false });
+      return { status: 'error', message: failure.message };
+    }
     return {
       status: 'error',
       message: `${failure instanceof Error ? failure.message : 'Could not save the meal.'} Your meal is kept here. Retry to finish saving.`,

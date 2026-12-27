@@ -3,6 +3,10 @@ import type { Food } from '@/types';
 interface OpenFoodFactsNutriments {
   'energy-kcal_100g'?: number | string;
   'energy-kcal_serving'?: number | string;
+  'energy-kj_100g'?: number | string;
+  'energy-kj_serving'?: number | string;
+  energy_100g?: number | string;
+  energy_serving?: number | string;
   proteins_100g?: number | string;
   proteins_serving?: number | string;
   carbohydrates_100g?: number | string;
@@ -37,6 +41,14 @@ function roundMacro(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function caloriesFor(nutrients: OpenFoodFactsNutriments, basis: '100g' | 'serving'): number | null {
+  const kcal = finiteNumber(nutrients[`energy-kcal_${basis}`]);
+  if (kcal !== null) return kcal;
+  // Open Food Facts also supplies normalized energy in kJ without a unit suffix.
+  const kj = finiteNumber(nutrients[`energy-kj_${basis}`]) ?? finiteNumber(nutrients[`energy_${basis}`]);
+  return kj === null ? null : kj / 4.184;
+}
+
 export function mapOpenFoodFactsProduct(
   payload: OpenFoodFactsResponse | null | undefined,
   fallbackBarcode: string,
@@ -50,13 +62,13 @@ export function mapOpenFoodFactsProduct(
 
   const servingQuantity = finiteNumber(product.serving_quantity);
   const servingValues = {
-    calories: finiteNumber(nutriments['energy-kcal_serving']),
+    calories: caloriesFor(nutriments, 'serving'),
     protein: finiteNumber(nutriments.proteins_serving),
     carbs: finiteNumber(nutriments.carbohydrates_serving),
     fat: finiteNumber(nutriments.fat_serving),
   };
   const per100Values = {
-    calories: finiteNumber(nutriments['energy-kcal_100g']),
+    calories: caloriesFor(nutriments, '100g'),
     protein: finiteNumber(nutriments.proteins_100g),
     carbs: finiteNumber(nutriments.carbohydrates_100g),
     fat: finiteNumber(nutriments.fat_100g),
@@ -64,14 +76,14 @@ export function mapOpenFoodFactsProduct(
   // Pick the more complete basis. Never mix per-serving with per-100g fields —
   // they are different units, so a partial serving block (e.g. only
   // energy-kcal_serving) must not borrow protein/carbs/fat from the 100g block;
-  // that would log correct calories with wrong macros. Missing fields within
-  // the chosen basis fall back to 0. Tie goes to serving (needs no rescaling).
+  // that would log correct calories with wrong macros. Require known energy
+  // on the chosen basis. Tie goes to serving (needs no rescaling).
   const countKnown = (v: Record<string, number | null>) =>
     Object.values(v).filter((value) => value !== null).length;
-  const hasServingNutrition = countKnown(servingValues) >= countKnown(per100Values)
-    && countKnown(servingValues) > 0;
+  const hasServingNutrition = servingValues.calories !== null
+    && (per100Values.calories === null || countKnown(servingValues) >= countKnown(per100Values));
   const values = hasServingNutrition ? servingValues : per100Values;
-  if (Object.values(values).every((value) => value === null)) return null;
+  if (values.calories === null) return null;
 
   const barcode = String(payload.code || fallbackBarcode).replace(/\D/g, '') || fallbackBarcode;
   const brand = product.brands?.split(',')[0]?.trim();
@@ -98,7 +110,7 @@ export function mapOpenFoodFactsProduct(
     id: `open-food-facts:${barcode}`,
     user_id: null,
     name,
-    calories: roundMacro(values.calories ?? 0),
+    calories: roundMacro(values.calories),
     protein: roundMacro(values.protein ?? 0),
     carbs: roundMacro(values.carbs ?? 0),
     fat: roundMacro(values.fat ?? 0),

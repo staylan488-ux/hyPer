@@ -92,7 +92,7 @@ export function amountForServings(food: Basis, servings: number, unit: Measureme
   });
   if (raw === null) return null;
   const saved = savedHundredths(servings);
-  for (const decimals of [0, 1, 2, 3, 4]) {
+  for (const decimals of [0, 1, 2, 3, 4, 5, 6]) {
     const scale = 10 ** decimals;
     const candidate = Math.round(raw * scale + 1e-7) / scale;
     if (candidate <= 0) continue;
@@ -104,7 +104,7 @@ export function amountForServings(food: Basis, servings: number, unit: Measureme
     });
     if (back !== null && savedHundredths(back) === saved) return String(candidate);
   }
-  return Number.isFinite(raw) ? String(Math.round(raw * 10_000) / 10_000) : '';
+  return Number.isFinite(raw) ? String(Math.round(raw * 1_000_000) / 1_000_000) : '';
 }
 
 /**
@@ -153,15 +153,7 @@ export function amountError(food: Basis, amountText: string, unit: MeasurementUn
  */
 export function amountForUnit(food: Basis, amountText: string, from: MeasurementUnit, to: MeasurementUnit): string {
   const servings = servingsForAmount(food, amountText, from);
-  if (servings === null || !Number.isFinite(servings) || servings <= 0) return amountText;
-  if (to === 'serving') return formatMeasurementAmount(servings);
-  const next = computeAmountFromServings({
-    servings,
-    targetUnitRaw: to,
-    servingSize: food.serving_size,
-    servingUnitRaw: food.serving_unit,
-  });
-  return next === null ? amountText : formatMeasurementAmount(next);
+  return servings === null ? amountText : amountForServings(food, servings, to) ?? amountText;
 }
 
 /** Countable portions only. Preserve measurement symbols and package labels as supplied. */

@@ -1,105 +1,69 @@
 import { createClient } from '@supabase/supabase-js';
-import { describe, expect, it } from 'vitest';
-import { changeFoodListing, FoodVersionChanged, saveFoodVersions } from '../supabase/functions/_shared/foodVersions';
+import { describe, expect, it, vi } from 'vitest';
+import { createMockClient } from '@/preview/mockSupabase';
+import { PREVIEW_USER_ID, previewTables } from '@/preview/previewData';
+import { FoodVersionChanged, saveFoodVersions } from '../supabase/functions/_shared/foodVersions';
 
 const original = {
-  user_id: 'owner', id: 'old', source: 'saved_meal', external_source: 'barcode' as string | null,
-  external_id: '012345678905' as string | null, calories: 100, description: 'First recipe',
+  user_id: PREVIEW_USER_ID, id: 'old', source: 'saved_meal', external_source: 'barcode',
+  external_id: '012345678905', calories: 100, description: 'First recipe',
 };
 const replacement = { ...original, id: 'new', calories: 180, description: 'New recipe' };
-type Row = typeof original;
-
-// Use the real query builder to check the fields that reach the server, even
-// when a different editor changes a row between the read and the write.
-function kitchen() {
-  const rows: Row[] = [{ ...original }];
-  let writes = 0;
-  let interrupt = 0;
-  let refuseInsert = false;
-  const lost = () => {
-    if (++writes === interrupt) throw new Error('Connection lost');
-  };
-  const client = createClient('https://food-versions.invalid', 'test', {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { fetch: async (input, options) => {
-      const query = new URL(String(input)).searchParams;
-      const update = JSON.parse(String(options?.body));
-      expect(Object.keys(update).sort()).toEqual(['external_id', 'external_source', 'source']);
-      const keys = ['id', 'user_id', 'source', 'external_source', 'external_id'] as const;
-      const found = rows.find(row => keys.every(key =>
-        query.get(key) === (row[key] == null ? 'is.null' : 'eq.' + row[key])));
-      if (found) Object.assign(found, update);
-      return Response.json(found ? [{ id: found.id }] : []);
-    } },
-  });
-  const store: Parameters<typeof saveFoodVersions<Row>>[0] = {
-    async read(id) {
-      if (interrupt && writes === interrupt) throw new Error('Connection lost');
-      return structuredClone(rows.find(row => row.id === id) ?? null);
-    },
-    async insert(row) {
-      if (refuseInsert) throw Object.assign(new Error('Invalid recipe'), { code: '23514' });
-      if (rows.some(food => food.id === row.id)) throw Object.assign(new Error('Duplicate'), { code: '23505' });
-      rows.push({ ...row });
-      lost();
-    },
-    async changeListing(expected, listing) {
-      const ok = await changeFoodListing(client.from('foods').update(listing), expected);
-      if (ok) lost();
-      return ok;
-    },
-  };
-  return {
-    rows, store, offlineAfter(n: number) { interrupt = n; }, refuse() { refuseInsert = true; },
-    save() { return saveFoodVersions(store, { ...rows[0] }, replacement); },
-  };
-}
 
 describe('saved versions under interruption', () => {
-  it.each([1, 2, 3])('resumes after losing reply %i without replacing either diary correction', async n => {
-    const meal = kitchen();
-    meal.offlineAfter(n);
-    await expect(meal.save()).rejects.toThrow('Connection lost');
-    Object.assign(meal.rows[0], { calories: 115, description: 'Corrected first recipe' });
-    if (meal.rows[1]) meal.rows[1].calories = 210;
-    meal.offlineAfter(0);
-    await meal.save();
-    await meal.save();
-    expect(meal.rows).toEqual([
-      { ...original, calories: 115, description: 'Corrected first recipe', source: 'manual_entry', external_source: null, external_id: null },
-      { ...replacement, calories: n === 1 ? 180 : 210 },
-    ]);
+  it('submits a single conditional operation and can recognize a completed save on retry', async () => {
+    const calls: unknown[] = [];
+    const client = createClient('https://food-versions.invalid', 'test', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: async (input, options) => {
+        calls.push([new URL(String(input)).pathname, JSON.parse(String(options?.body))]);
+        if (calls.length === 1) throw new Error('Reply lost after commit');
+        return Response.json({ status: 'replayed', food: { ...replacement, calories: 210 } });
+      } },
+    });
+    await expect(saveFoodVersions(client, original, replacement)).rejects.toBeDefined();
+    await expect(saveFoodVersions(client, original, replacement)).resolves.toEqual({
+      replay: true, food: { ...replacement, calories: 210 },
+    });
+    expect(calls).toEqual(Array(2).fill(['/rest/v1/rpc/replace_saved_food', {
+      p_previous: original, p_replacement: replacement, p_restore: false,
+    }]));
   });
 
-  it('returns the same meal to two simultaneous copies of one request', async () => {
-    const meal = kitchen();
-    const results = await Promise.all([meal.save(), meal.save()]);
-    expect(results.map(result => result.food)).toEqual([replacement, replacement]);
-    expect(results.filter(result => !result.replay)).toHaveLength(1);
-    expect(meal.rows.filter(row => row.source === 'saved_meal')).toEqual([replacement]);
+  it.each([null, { status: 'changed' }, { status: 'saved', food: original },
+    { status: 'saved', food: { ...replacement, user_id: 'other' } }])('rejects unconfirmed or stale replies', async data => {
+    const rpc = vi.fn(async () => ({ data, error: null }));
+    await expect(saveFoodVersions({ rpc }, original, replacement)).rejects.toThrow(FoodVersionChanged);
+    expect(rpc).toHaveBeenCalledOnce();
   });
 
-  it('rejects an overlapping different edit before it can publish a competing version', async () => {
-    const meal = kitchen();
-    const competing = { ...replacement, id: 'other', calories: 900 };
-    const results = await Promise.allSettled([meal.save(), saveFoodVersions(meal.store, original, competing)]);
-    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-    expect(meal.rows.filter(row => row.source === 'saved_meal')).toHaveLength(1);
-    expect(meal.rows).toHaveLength(2);
+  it('does not make a request for another account or when reusing the old identity', async () => {
+    const rpc = vi.fn();
+    await expect(saveFoodVersions({ rpc }, original, { ...replacement, user_id: 'other' })).rejects.toThrow(FoodVersionChanged);
+    await expect(saveFoodVersions({ rpc }, original, original)).rejects.toThrow(FoodVersionChanged);
+    expect(rpc).not.toHaveBeenCalled();
   });
 
-  it('keeps the listing and barcode if validation refuses the new meal', async () => {
-    const meal = kitchen();
-    meal.refuse();
-    await expect(meal.save()).rejects.toThrow('Invalid recipe');
-    expect(meal.rows).toEqual([original]);
-  });
-
-  it('cannot claim another user’s meal or move a reassigned barcode', async () => {
-    const meal = kitchen();
-    meal.rows[0].external_id = 'another';
-    await expect(saveFoodVersions(meal.store, original, replacement)).rejects.toThrow(FoodVersionChanged);
-    await expect(saveFoodVersions(meal.store, original, { ...replacement, user_id: 'other' })).rejects.toThrow(FoodVersionChanged);
-    expect(meal.rows).toEqual([{ ...original, external_id: 'another' }]);
+  it('keeps preview consistent for simultaneous saves, an old diary correction and Undo', async () => {
+    const client = createMockClient();
+    const rows = previewTables.foods;
+    const start = rows.length;
+    rows.push({ ...original });
+    try {
+      const responses = await Promise.all([1, 2].map(() => saveFoodVersions(client, original, replacement)));
+      expect(responses.map(result => result.replay)).toEqual([false, true]);
+      await expect(saveFoodVersions(client, original, { ...replacement, id: 'other' })).rejects.toThrow(FoodVersionChanged);
+      expect(rows.slice(start)).toMatchObject([
+        { source: 'manual_entry', calories: 100, external_id: null }, { source: 'saved_meal', calories: 180, external_id: original.external_id },
+      ]);
+      rows[start].calories = 145;
+      rows[start + 1].calories = 220;
+      await saveFoodVersions(client, replacement, original, true);
+      expect(rows.slice(start)).toMatchObject([
+        { source: 'saved_meal', calories: 145, external_id: original.external_id }, { source: 'manual_entry', calories: 220, external_id: null },
+      ]);
+    } finally {
+      rows.splice(start);
+    }
   });
 });

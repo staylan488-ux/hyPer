@@ -13,7 +13,7 @@ import {
   type HydratedFatSecretServing,
 } from '../_shared/fatsecret.ts';
 import { parseWorkoutNotes } from '../_shared/workoutNotes.ts';
-import { foodBarcode, foodLink, FoodVersionChanged } from '../_shared/foodVersions.ts';
+import { foodBarcode, FoodVersionChanged } from '../_shared/foodVersions.ts';
 import { ToolValidationError, asRecord, parseNonEmptyString, parseUuidArg } from './input.ts';
 import { PROGRAM_CHANGES, changeProgram, formatProgram, newProgram } from './programs.ts';
 import type {
@@ -2470,7 +2470,7 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
       });
     const inserted = result.food;
     if (result.replay) return existingFoodEdit(existing.id, inserted, ctx.userId);
-    const barcode = foodBarcode(foodLink(existing, replacementId));
+    const barcode = foodBarcode(existing);
     const formatted = formatFoodOutput(inserted);
     const action = await recordAgentAction(ctx, 'update_food', `Updated ${formatted.name}`, {
       kind: 'update_food',

@@ -175,6 +175,25 @@ afterEach(() => {
 });
 
 describe('a food just saved', () => {
+  it.each(['usda', 'open_food_facts'] as const)('keeps the corrected %s scan at 220 calories on reload without rewriting the old entry', async (source) => {
+    const bar: Food = {
+      ...oats, source, id: 'catalog-result', user_id: null, name: 'Protein bar', calories: 220, serving_size: 55,
+      ...(source === 'usda' ? { fdc_id: '123' } : { external_source: source, external_id: '042100005264' }),
+    };
+    const old = { ...bar, id: 'previous-scan', user_id: db.user, calories: 0 };
+    db.tables.foods.push({ ...old });
+    await log(old, { when: at('2026-11-03', '10:00') });
+    await log(bar);
+    expect(fuel().todayTotals.calories).toBe(220);
+    await fuel().refreshAfterWrite();
+    expect(fuel().todayTotals.calories).toBe(220);
+    expect(onDay('2026-11-03')[0].food).toMatchObject({ id: old.id, calories: 0 });
+    const corrected = onDay()[0].food!.id;
+    expect(corrected).not.toBe(old.id);
+    expect(await ensureFoodRow(bar)).toBe(corrected);
+    expect(db.tables.foods.filter(food => food.name === bar.name)).toHaveLength(2);
+  });
+
   it('shows with today’s totals before the month is read again, and the read changes nothing', async () => {
     holdReads();
     await log(oats, { servings: 1.5 });
@@ -398,11 +417,13 @@ describe('an entry changed in the food sheet', () => {
     await settlesUnchanged();
   });
 
-  it('is not brought back when it was deleted elsewhere', async () => {
+  it('never confirms an edit to an entry deleted elsewhere, even before the diary refreshes', async () => {
     const entry = await logged();
     db.tables.nutrition_logs = [];
+    await expect(log(oats, { editingId: entry.id, servings: 2 })).rejects.toThrow(/no longer/i);
+    expect(onDay()[0]).toMatchObject({ id: entry.id, servings: entry.servings });
     await fuel().refresh();
-    await log(oats, { editingId: entry.id, servings: 2 });
+    await expect(log(oats, { editingId: entry.id, servings: 2 })).rejects.toThrow(/no longer/i);
     expect(fuel().logs).toEqual([]);
   });
 });

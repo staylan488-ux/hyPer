@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Alert, Keyboard, ScrollView, View } from 'react-native';
+import { Keyboard, ScrollView, View } from 'react-native';
 
 import { readManualFood, type ManualFoodFields } from '@/lib/foodLoggerUtils';
 import { foodBasisLabel, formatMacroInput } from '@/lib/foodUnits';
@@ -65,22 +65,16 @@ export default function SavedMealSheet() {
     Keyboard.dismiss();
     setSaving(true);
     setError(null);
-    const { id: replacement, retireFailed } = await replaceSavedMeal(userId, meal.id, values);
+    const { id: replacement, message } = await replaceSavedMeal(userId, meal.id, values);
     if (!replacement) {
       haptics.error();
-      setError('Could not save meal changes. Your edits are kept; try again.');
+      setError(message ?? 'Could not save meal changes. Your edits are kept. Try again.');
       setSaving(false);
       return;
     }
     await loadYouMeals();
-    if (retireFailed) {
-      haptics.error();
-      Alert.alert('Saved, with one thing left', 'The original is still in saved meals. Delete it there when you’re back online. Past logs are unchanged.');
-    } else {
-      haptics.success();
-      // The sheet closes on success: VoiceOver says it went through.
-      announce('Saved meal updated');
-    }
+    haptics.success();
+    announce('Saved meal updated');
     leave();
   };
 

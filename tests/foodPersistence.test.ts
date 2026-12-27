@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // queued result.
 const mocks = vi.hoisted(() => ({
   chains: [] as Array<Array<[string, ...unknown[]]>>,
+  rpc: vi.fn(),
   results: [] as Array<{ data?: unknown; error?: unknown }>,
 }));
 
@@ -16,7 +17,7 @@ vi.mock('@/lib/supabase', () => {
     const chain: Record<string, unknown> = {
       then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => settle().then(resolve, reject),
     };
-    for (const method of ['select', 'insert', 'update', 'delete', 'eq', 'in', 'order', 'limit']) {
+    for (const method of ['select', 'insert', 'update', 'delete', 'eq', 'is', 'in', 'order', 'limit']) {
       chain[method] = (...args: unknown[]) => { calls.push([method, ...args]); return chain; };
     }
     for (const method of ['single', 'maybeSingle']) {
@@ -24,7 +25,7 @@ vi.mock('@/lib/supabase', () => {
     }
     return chain;
   };
-  return { supabase: { from } };
+  return { supabase: { from, rpc: mocks.rpc } };
 });
 
 vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: vi.fn(async () => 'user-1') }));
@@ -44,6 +45,9 @@ const missingServingSize = { message: 'column "serving_size" of relation "foods"
 beforeEach(() => {
   mocks.chains.length = 0;
   mocks.results.length = 0;
+  mocks.rpc.mockImplementation((_name, { p_replacement }) => ({
+    data: { status: 'saved', food: p_replacement }, error: null,
+  }));
   forgetDeviceFoodsForTest();
   const stored = new Map<string, string>();
   vi.stubGlobal('localStorage', {
@@ -138,166 +142,70 @@ describe('saved meal writes', () => {
 });
 
 describe('replacing a saved meal', () => {
-  const read = [
-    ['from', 'foods'],
-    ['select', 'serving_size, serving_unit, external_source, external_id'],
-    ['eq', 'id', 'old'],
-    ['eq', 'user_id', 'user-a'],
-    ['maybeSingle'],
-  ];
-  const retire = [
-    ['from', 'foods'],
-    ['update', { source: 'manual_entry', external_source: null, external_id: null }],
-    ['eq', 'id', 'old'],
-    ['eq', 'user_id', 'user-a'],
-    ['in', 'source', ['saved_meal', 'custom']],
-  ];
-
-  it('keeps the serving basis of the meal it replaces', async () => {
-    mocks.results.push({ data: { serving_size: 250, serving_unit: 'g', external_source: null, external_id: null } }, { data: { id: 'new' } });
-
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains).toEqual([
-      read,
-      [['from', 'foods'], ['insert', { user_id: 'user-a', ...values, source: 'saved_meal', serving_size: 250, serving_unit: 'g' }], ['select', 'id'], ['single']],
-      retire,
-    ]);
-  });
-
-  it('moves a barcode to the new meal, so a scan logs the edited numbers', async () => {
-    mocks.results.push(
-      { data: { serving_size: '6.00', serving_unit: 'piece', external_source: 'barcode', external_id: '0123456789012' } },
-      {},
-      { data: { id: 'new' } },
-    );
-
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains).toEqual([
-      read,
-      // one row per barcode: the old row lets go of it before the new one takes it
-      [['from', 'foods'], ['update', { external_source: null, external_id: null }], ['eq', 'id', 'old'], ['eq', 'user_id', 'user-a']],
-      [
-        ['from', 'foods'],
-        ['insert', { user_id: 'user-a', ...values, source: 'saved_meal', external_source: 'barcode', external_id: '0123456789012', serving_size: 6, serving_unit: 'piece' }],
-        ['select', 'id'],
-        ['single'],
-      ],
-      retire,
-    ]);
-  });
-
-  it('gives the barcode back to the old meal when the new one cannot be saved', async () => {
-    mocks.results.push(
-      { data: { serving_size: 1, serving_unit: 'serving', external_source: 'barcode', external_id: '0123456789012' } },
-      {},
-      { error: { message: 'offline' } },
-    );
-
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
-    expect(mocks.chains).toHaveLength(4);
-    expect(mocks.chains[3]).toEqual([
-      ['from', 'foods'],
-      ['update', { external_source: 'barcode', external_id: '0123456789012' }],
-      ['eq', 'id', 'old'],
-      ['eq', 'user_id', 'user-a'],
-    ]);
-  });
-
-  // Recovery is persisted before the barcode is released.
+  const before = { id: 'old', user_id: 'user-a', ...values, source: 'saved_meal', serving_size: '250.00', serving_unit: 'g' };
   const barcode = { external_source: 'barcode', external_id: '0123456789012' };
-  const bound = { data: { serving_size: 1, serving_unit: 'serving', ...barcode } };
-  const empty = { data: { serving_size: 1, serving_unit: 'serving', external_source: null, external_id: null } };
-  const insert = (kept: object = {}) => [
-    ['from', 'foods'],
-    ['insert', { user_id: 'user-a', ...values, source: 'saved_meal', ...kept, serving_size: 1, serving_unit: 'serving' }],
-    ['select', 'id'],
-    ['single'],
-  ];
-  const lookup = [['from', 'foods'], ['select', 'id'], ['eq', 'user_id', 'user-a'], ['eq', 'external_source', 'barcode'], ['eq', 'external_id', '0123456789012'], ['maybeSingle']];
-  const release = [['from', 'foods'], ['update', { external_source: null, external_id: null }], ['eq', 'id', 'old'], ['eq', 'user_id', 'user-a']];
-  // The old row lets go of the barcode, the insert fails, and giving it back fails too.
-  const loseBarcode = async () => {
-    mocks.results.push(bound, {}, { error: { message: 'offline' } }, { error: { message: 'offline' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
-    mocks.chains.length = 0;
-  };
+  const recovery = 'hyper:saved-meal-barcode:user-a:old';
+  const save = () => replaceSavedMeal('user-a', 'old', values);
 
-  it('keeps a barcode it could not give back, and the next try from any caller saves it on the new meal', async () => {
-    await loseBarcode();
-
-    // The old row no longer has it; a fresh caller passes nothing and the new meal still takes it.
-    mocks.results.push(empty, {}, { data: { id: 'new' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains).toEqual([read, lookup, insert(barcode), retire]);
-
-    // Saved on the new meal, so it is not kept for another try.
-    mocks.chains.length = 0;
-    mocks.results.push(empty, { data: { id: 'newer' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'newer', retireFailed: false });
-    expect(mocks.chains[1]).toEqual(insert());
+  it.each([before, { ...before, ...barcode }])('moves the listing and keeps the serving basis in one operation', async old => {
+    mocks.results.push({ data: [old] });
+    const result = await save();
+    expect(result).toEqual({ id: expect.any(String) });
+    expect(mocks.chains[0]).toContainEqual(['eq', 'user_id', 'user-a']);
+    expect(mocks.chains[0]).toContainEqual(['in', 'id', ['old']]);
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('replace_saved_food', {
+      p_previous: old, p_restore: false,
+      p_replacement: { ...values, id: result.id, user_id: 'user-a', source: 'saved_meal', serving_size: 250, serving_unit: 'g' },
+    });
+    expect(mocks.chains).toHaveLength(1);
+    expect(localStorage.getItem(recovery)).toBeNull();
   });
 
-  it('keeps that barcode while a retry fails, and lets it go once the old meal has it back', async () => {
-    await loseBarcode();
-    mocks.results.push({ error: { message: 'offline' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
+  it.each([{ data: [] }, { error: { message: 'offline' } }, { data: [{ ...before, source: 'manual_entry' }] }])(
+    'never replaces an unavailable or retired food', async answer => {
+      mocks.results.push(answer);
+      expect((await save()).id).toBeNull();
+      expect(mocks.rpc).not.toHaveBeenCalled();
+    });
 
-    mocks.chains.length = 0;
-    mocks.results.push(empty, {}, { error: { message: 'offline' } }, {});
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
-    expect(mocks.chains[2]).toEqual(insert(barcode));
-    expect(mocks.chains[3]).toEqual([['from', 'foods'], ['update', barcode], ['eq', 'id', 'old'], ['eq', 'user_id', 'user-a']]);
-
-    // The old row has it again, so nothing is kept for the next try.
-    mocks.chains.length = 0;
-    mocks.results.push(empty, { data: { id: 'new' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains[1]).toEqual(insert());
+  it('reuses the request id after a failed save without releasing the barcode or changing the diary', async () => {
+    const old = { ...before, ...barcode };
+    mocks.results.push({ data: [old] }, { data: [old] });
+    mocks.rpc.mockResolvedValueOnce({ error: { message: 'offline' } });
+    expect((await save()).id).toBeNull();
+    const pending = JSON.parse(localStorage.getItem(recovery)!);
+    expect(pending).toMatchObject({ previous: 'old', next: expect.any(String) });
+    expect((await save()).id).toEqual(pending.next);
+    expect(mocks.rpc.mock.calls[0]).toEqual(mocks.rpc.mock.calls[1]);
+    expect(mocks.chains).toHaveLength(2);
+    expect(localStorage.getItem(recovery)).toBeNull();
   });
 
-  it('retains recovery on a unique clash, since the insert may have committed', async () => {
-    await loseBarcode();
-    mocks.results.push(empty, {}, { error: { code: '23505' } }, { error: { code: '23505' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
-
-    mocks.chains.length = 0;
-    mocks.results.push(empty, {}, { data: { id: 'new' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains[2]).toEqual(insert(barcode));
+  it('leaves an older interrupted transfer recoverable when the barcode is already on a different product', async () => {
+    localStorage.setItem(recovery, JSON.stringify(barcode));
+    mocks.results.push({ data: [before] }, { error: { code: '23505' } });
+    expect((await save()).id).toBeNull();
+    expect(mocks.chains).toHaveLength(2);
+    expect(mocks.chains[1]).toContainEqual(['eq', 'id', 'old']);
+    expect(mocks.chains[1]).toContainEqual(['is', 'external_id', null]);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(localStorage.getItem(recovery)).toBe(JSON.stringify(barcode));
   });
 
-  it('keeps a barcode whose release failed, in case the release landed and only its answer was lost', async () => {
-    mocks.results.push(bound, { error: { message: 'offline' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
-    expect(mocks.chains).toEqual([read, release]);
-
-    // It had landed: the old row reads empty, and the new meal still takes the barcode.
-    mocks.chains.length = 0;
-    mocks.results.push(empty, {}, { data: { id: 'new' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains).toEqual([read, lookup, insert(barcode), retire]);
-
-    // A barcode still on the old row wins over the one kept, and moves as usual.
-    mocks.chains.length = 0;
-    const other = { external_source: 'barcode', external_id: '9876543210987' };
-    mocks.results.push(bound, { error: { message: 'offline' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
-    mocks.chains.length = 0;
-    mocks.results.push({ data: { serving_size: 1, serving_unit: 'serving', ...other } }, {}, { data: { id: 'new' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains).toEqual([read, release, insert(other), retire]);
-  });
-
-  it('changes nothing when the old meal cannot be read', async () => {
-    mocks.results.push({ error: { message: 'offline' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: null, retireFailed: false });
+  it('prefers the current personal barcode over a recovery left by an older version', async () => {
+    localStorage.setItem(recovery, JSON.stringify(barcode));
+    const old = { ...before, ...barcode, external_id: '9876543210987' };
+    mocks.results.push({ data: [old] });
+    expect((await save()).id).not.toBeNull();
+    expect(mocks.rpc.mock.calls[0][1].p_previous).toEqual(old);
     expect(mocks.chains).toHaveLength(1);
   });
 
-  it('still saves as one serving when the old row is gone', async () => {
-    mocks.results.push({ data: null }, { data: { id: 'new' } });
-    expect(await replaceSavedMeal('user-a', 'old', values)).toEqual({ id: 'new', retireFailed: false });
-    expect(mocks.chains[1][1]).toEqual(['insert', { user_id: 'user-a', ...values, source: 'saved_meal', serving_size: 1, serving_unit: 'serving' }]);
+  it('never reports an overlapping edit as saved', async () => {
+    mocks.results.push({ data: [before] });
+    mocks.rpc.mockResolvedValueOnce({ data: { status: 'changed' }, error: null });
+    expect((await save()).id).toBeNull();
+    expect(mocks.chains).toHaveLength(1);
   });
 });
 
@@ -315,13 +223,31 @@ describe('barcode provider foods', () => {
     expect(await persistExternalFood(item, 'user-a', source)).toBe('existing');
     expect(mocks.chains).toEqual([[
       ['from', 'foods'],
-      ['select', 'id'],
+      ['select', source === 'fatsecret' ? 'id' : 'id,source,calories'],
       ['eq', 'user_id', 'user-a'],
       ['eq', 'external_source', source],
       ['eq', 'external_id', item.external_id],
       ['limit', 1],
       ['maybeSingle'],
     ]]);
+  });
+
+  it.each(['custom', 'saved_meal'])('does not overwrite a personal %s zero with provider calories', async source => {
+    mocks.results.push({ data: { id: 'my-label', source, calories: 0 } });
+    expect(await persistExternalFood(food, 'user-a', 'open_food_facts')).toBe('my-label');
+    expect(mocks.chains).toHaveLength(1);
+  });
+
+  it('respects a correction made between reading and releasing a stale provider zero', async () => {
+    mocks.results.push(
+      { data: { id: 'stale', source: 'open_food_facts', calories: 0 } },
+      { data: null, error: null },
+      { data: { id: 'my-label', source: 'saved_meal', calories: 165 } },
+    );
+    expect(await persistExternalFood(food, 'user-a', 'open_food_facts')).toBe('my-label');
+    expect(mocks.chains[1]).toContainEqual(['eq', 'calories', 0]);
+    expect(mocks.chains[1]).toContainEqual(['eq', 'source', 'open_food_facts']);
+    expect(mocks.chains.flat().some(call => call[0] === 'insert')).toBe(false);
   });
 
   it('creates an Open Food Facts row on a miss', async () => {

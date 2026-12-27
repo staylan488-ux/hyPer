@@ -13,6 +13,7 @@ import { getPhotoWorkerSettings } from '@/lib/photoAnalysis';
 import { providerFallbackNote } from '@/lib/photoReview';
 import { createRequestGate } from '@/lib/requestGate';
 import { bindFoodToBarcode } from '@/lib/savedBarcodeFoods';
+import { MissingFoodEntryError } from '@/lib/saveNutritionEntry';
 import { foodValuesMatch, replaceSavedMeal, savedMealSuggestions } from '@/lib/savedMeals';
 import { getSessionUserId } from '@/lib/sessionUser';
 import type { Food } from '@/types';
@@ -98,18 +99,28 @@ async function runUpdateSavedMeal(
   values: ManualValues,
 ): Promise<
   | { status: 'signed_out' }
-  | { status: 'failed' }
-  | { status: 'ok'; id: string; retireFailed: boolean }
+  | { status: 'failed'; message?: string }
+  | { status: 'ok'; id: string }
 > {
   try {
     const userId = await getSessionUserId();
     if (!userId) return { status: 'signed_out' };
-    const { id, retireFailed } = await replaceSavedMeal(userId, updating, values);
-    if (!id) return { status: 'failed' };
-    return { status: 'ok', id, retireFailed };
+    const { id, message } = await replaceSavedMeal(userId, updating, values);
+    if (!id) return { status: 'failed', message };
+    return { status: 'ok', id };
   } catch {
     return { status: 'failed' };
   }
+}
+
+/** Lives as long as the typed draft, including while another tab is open. */
+export function createManualRetry() {
+  let oneOff: OneOffFood | null = null;
+  return {
+    pending: createPendingEntryId(),
+    get cachedOneOff() { return oneOff; },
+    onOneOff(next: OneOffFood | null) { oneOff = next; },
+  };
 }
 
 async function runManualSubmit({
@@ -120,9 +131,7 @@ async function runManualSubmit({
   editing,
   destination,
   servingsValue,
-  pending,
-  cachedOneOff,
-  onOneOff,
+  retry,
   onCreatedSavedMeal,
   onBarcodeBound,
 }: {
@@ -133,9 +142,7 @@ async function runManualSubmit({
   editing: ReturnType<typeof useLoggerState>['editing'];
   destination: QuickAddDestination;
   servingsValue: number;
-  pending: ReturnType<typeof createPendingEntryId>;
-  cachedOneOff: OneOffFood | null;
-  onOneOff: (next: OneOffFood | null) => void;
+  retry: ReturnType<typeof createManualRetry>;
   onCreatedSavedMeal: (foodId: string) => void;
   onBarcodeBound: () => void;
 }): Promise<{ ok: true } | { ok: false; mealMessage?: string; error?: string; hapticsError: boolean }> {
@@ -151,14 +158,14 @@ async function runManualSubmit({
       saveAsReusable: draft.saveAsReusable,
       savedMeals,
       originalEntry: editing?.food ? { food_id: editing.food_id, food: editing.food } : null,
-      cachedOneOff,
+      cachedOneOff: retry.cachedOneOff,
     });
     if (choice.foodId === null) {
       return choice.error === 'saved_meal'
         ? { ok: false, mealMessage: 'Could not save reusable meal. Please try again.', hapticsError: true }
         : { ok: false, error: SAVE_FAILED, hapticsError: true };
     }
-    if (choice.oneOff) onOneOff(choice.oneOff);
+    if (choice.oneOff) retry.onOneOff(choice.oneOff);
     if (choice.createdSavedMeal) onCreatedSavedMeal(choice.foodId);
     const binding = draft.barcodeBinding;
     // the next scan of this code then resolves from the saved catalog
@@ -174,20 +181,21 @@ async function runManualSubmit({
       when: destination.when,
       groups: destination.groups,
       editingId: editing?.id,
-      pending,
+      pending: retry.pending,
     });
-    onOneOff(null);
+    retry.onOneOff(null);
     return { ok: true };
-  } catch {
-    return { ok: false, error: SAVE_FAILED, hapticsError: true };
+  } catch (failure) {
+    return { ok: false, error: failure instanceof MissingFoodEntryError ? failure.message : SAVE_FAILED, hapticsError: true };
   }
 }
 
 export type ManualPad = { next?: () => void };
 
 /** Manual entry: the name and macros per serving (on the worker, also an AI estimate into them). */
-export function ManualTab({ draft, setDraft, showDescribe, onDescribeText, onPad }: {
+export function ManualTab({ draft, setDraft, retry, showDescribe, onDescribeText, onPad }: {
   onPad?: (pad: ManualPad | null) => void;
+  retry: ReturnType<typeof createManualRetry>;
   draft: ManualDraft;
   setDraft: (update: (draft: ManualDraft) => ManualDraft) => void;
   showDescribe: boolean;
@@ -205,8 +213,6 @@ export function ManualTab({ draft, setDraft, showDescribe, onDescribeText, onPad
   const [error, setError] = useState<string | null>(null);
   const [mealMessage, setMealMessage] = useState<{ text: string; alert?: boolean } | null>(null);
   const [updatingMeal, setUpdatingMeal] = useState(false);
-  const [pending] = useState(createPendingEntryId);
-  const oneOff = useRef<OneOffFood | null>(null);
 
   // Describe with AI
   const [describeOpen, setDescribeOpen] = useState(false);
@@ -330,20 +336,15 @@ export function ManualTab({ draft, setDraft, showDescribe, onDescribeText, onPad
     }
     if (outcome.status === 'failed') {
       haptics.error();
-      setMealMessage({ text: 'Could not update saved meal. Please try again.', alert: true });
+      setMealMessage({ text: outcome.message ?? 'Could not update saved meal. Please try again.', alert: true });
       setUpdatingMeal(false);
       return;
     }
-    if (outcome.retireFailed) haptics.error();
-    else haptics.success();
+    haptics.success();
     // The meal takes its new identity only while it is still the one picked:
     // another meal picked meanwhile stays picked, with its own numbers.
     setDraft((current) => (current.selectedSavedMealId === updating ? { ...current, selectedSavedMealId: outcome.id, saveAsReusable: false } : current));
-    setMealMessage(
-      outcome.retireFailed
-        ? { text: 'Your edited meal was saved, but the original is still in saved meals. Remove the original when your connection is restored. Past logs are unchanged.', alert: true }
-        : { text: 'Saved meal updated for future logs.' },
-    );
+    setMealMessage({ text: 'Saved meal updated for future logs.' });
     await actions.reloadSavedMeals().catch(() => {});
     setUpdatingMeal(false);
   };
@@ -375,11 +376,7 @@ export function ManualTab({ draft, setDraft, showDescribe, onDescribeText, onPad
       editing,
       destination: await (actions.resolveQuickAddDestination ?? actions.getDestination)(),
       servingsValue,
-      pending,
-      cachedOneOff: oneOff.current,
-      onOneOff: (next) => {
-        oneOff.current = next;
-      },
+      retry,
       onCreatedSavedMeal: (foodId) => {
         setDraft((current) => ({ ...current, selectedSavedMealId: foodId }));
         void actions.reloadSavedMeals();

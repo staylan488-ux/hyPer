@@ -376,6 +376,33 @@ class MockBuilder implements PromiseLike<MockResult> {
   }
 }
 
+function replaceMockSavedFood(params: Row): MockResult {
+  const before = params.p_previous as Row;
+  const after = params.p_replacement as Row;
+  const changed = { data: { status: 'changed' }, error: null, count: 0 };
+  if (before.user_id !== PREVIEW_USER_ID || after.user_id !== PREVIEW_USER_ID || before.id === after.id) return changed;
+  const foods = previewTables.foods;
+  const previous = foods.find(row => row.id === before.id && row.user_id === PREVIEW_USER_ID);
+  const saved = foods.find(row => row.id === after.id && row.user_id === PREVIEW_USER_ID);
+  if (!previous) return changed;
+  if (previous.source === 'manual_entry') {
+    return saved && saved.source === after.source
+      ? { data: { status: 'replayed', food: { ...saved } }, error: null, count: 1 } : changed;
+  }
+  const fields = ['source', 'external_source', 'external_id'];
+  if (!params.p_restore) fields.push('name', 'description', 'serving_size', 'serving_unit', 'calories', 'protein', 'carbs', 'fat');
+  if (fields.some(field => (before[field] ?? null) !== (previous[field] ?? null))) return changed;
+  if (params.p_restore ? !saved || saved.source !== 'manual_entry' || saved.external_id : !!saved) return changed;
+  const barcode = previous.external_source === 'barcode' || previous.external_source === 'open_food_facts'
+    ? { external_source: previous.external_source, external_id: previous.external_id } : null;
+  const empty = { external_source: null, external_id: null };
+  const food = saved ?? stampRow(after);
+  Object.assign(previous, { source: 'manual_entry' }, barcode ? empty : {});
+  Object.assign(food, { source: after.source }, barcode ?? empty);
+  if (!saved) foods.push(food);
+  return { data: { status: 'saved', food: { ...food } }, error: null, count: 1 };
+}
+
 function saveMockSplitSnapshot(params: Row): MockResult {
   const split = previewTables.splits.find((row) => row.id === params.p_split_id && row.user_id === PREVIEW_USER_ID);
   const payload = params.p_days;
@@ -558,6 +585,7 @@ export function createMockClient(options?: { setSaveFailures?: number }): Supaba
     auth,
     from: (table: string) => new MockBuilder(table, scenario),
     rpc: async (name: string, params: Row) => {
+      if (name === 'replace_saved_food') return replaceMockSavedFood(params);
       if (name === 'save_split_snapshot') return saveMockSplitSnapshot(params);
       if (name === 'agent_grants') {
         return { data: previewOAuthGrants.map((g) => ({ client_id: g.client.id, granted_at: g.granted_at, ...previewAccess })), error: null };
