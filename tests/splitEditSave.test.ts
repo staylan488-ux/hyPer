@@ -150,7 +150,9 @@ describe('custom exercises are inserted in one batch on save', () => {
     backend.insertError = { code: '23505', message: 'duplicate' };
     const { getExerciseLibrary } = await import('@/lib/exerciseLibrary');
     vi.mocked(getExerciseLibrary).mockImplementationOnce(async () => []).mockImplementationOnce(async () => [
-      exercise('bench', 'Bench Press'), exercise('theirs', 'Sissy squat'),
+      exercise('bench', 'Bench Press'),
+      { ...exercise('theirs', 'Sissy squat'), user_id: 'user-1', muscle_group: 'quads' },
+      { ...exercise('shared', 'Sissy Squat'), user_id: null, muscle_group: 'quads' },
     ]);
     expect(await store().saveEdit()).not.toBeNull();
     expect(backend.inserts).toHaveLength(1);
@@ -160,6 +162,25 @@ describe('custom exercises are inserted in one batch on save', () => {
 });
 
 describe('device copy of the draft', () => {
+  it('saves the owner’s restored exercise when a shared namesake appeared while the draft was closed', async () => {
+    store().startEdit(split, { userId: 'user-1' });
+    store().addExercises('day-1', [customExercise('Reverse Lunge', 'glutes', [])]);
+    writeSplitDraft('user-1', store().draft!, store().baseSignature);
+    store().cancelEdit();
+    const { getExerciseLibrary } = await import('@/lib/exerciseLibrary');
+    vi.mocked(getExerciseLibrary).mockResolvedValueOnce([
+      { ...exercise('shared', 'Reverse Lunge'), user_id: null, muscle_group: 'quads' },
+    ]);
+
+    store().startEdit(split, { userId: 'user-1' });
+    store().restoreSaved();
+    expect(await store().saveEdit()).toMatchObject({ id: split.id });
+    expect(backend.inserts).toMatchObject([[{ name: 'Reverse Lunge', muscle_group: 'glutes' }]]);
+    expect(backend.rpc.mock.calls[0][1].p_days[0].exercises).toMatchObject([
+      { exercise_id: 'bench' }, { exercise_id: 'db-1' },
+    ]);
+  });
+
   it('offers stored edits back when the program is opened again, and restores them', () => {
     store().startEdit(split, { userId: 'user-1' });
     store().renameSplit('Renamed elsewhere');

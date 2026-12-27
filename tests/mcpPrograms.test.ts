@@ -244,4 +244,10 @@ describe('program tools', () => {
     for (const invalid of [{ muscle_group: 'legs' }, { query: '' }, { offset: -1 }]) expect((await tool('search_exercises', invalid)).isError).toBe(true);
     expect(searchExercises).toHaveBeenCalledTimes(1);
   });
+
+  it('accepts the forearm filter for wrist curls', async () => {
+    const searchExercises = vi.fn<McpRepository['searchExercises']>(async () => []);
+    await call({ searchExercises })('search_exercises', { muscle_group: 'forearms' });
+    expect(searchExercises).toHaveBeenCalledExactlyOnceWith(null, 'forearms', 0);
+  });
 });

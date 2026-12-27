@@ -301,7 +301,9 @@ class MockBuilder implements PromiseLike<MockResult> {
 
   private resolve(): MockResult {
     if (this.insertVals) {
-      const data = this.insertVals.map((r) => stampRow(this.table === 'sets' ? { weight: null, reps: null, rpe: null, completed_at: null, ...r } : r));
+      const defaults = this.table === 'sets' ? { weight: null, reps: null, rpe: null, completed_at: null }
+        : this.table === 'exercises' ? { user_id: PREVIEW_USER_ID } : {};
+      const data = this.insertVals.map((r) => stampRow({ ...defaults, ...r }));
       this.live.push(...data);
       const copies = data.map((r) => hydrate(this.table, r, this.selection)).filter((r): r is Row => r !== null);
       return { data: this.wantSingle ? copies[0] ?? null : copies, error: null, count: copies.length };

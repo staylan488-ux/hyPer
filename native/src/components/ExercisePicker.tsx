@@ -14,9 +14,9 @@ import {
 } from 'react-native';
 
 import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
-import { customExercise, normalizeExerciseName } from '@/lib/customExercises';
+import { customExercise, isPendingExerciseId, normalizeExerciseName } from '@/lib/customExercises';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
-import { exerciseCategory, offeredInPicker, searchExercises } from '@/lib/exerciseSearch';
+import { exerciseCategory, offeredInPicker, pickerDuplicates, pickerMuscles, pickerName, searchExercises } from '@/lib/exerciseSearch';
 import { suggestSwaps, swapNoteLine, type SwapMatch } from '@/lib/swapSuggestions';
 import { MUSCLE_GROUP_LABELS, type Exercise, type MuscleGroup } from '@/types';
 import { announce, useAnnounce, useLargeText } from '~/lib/accessibility';
@@ -36,6 +36,7 @@ const MUSCLES = Object.keys(MUSCLE_GROUP_LABELS) as MuscleGroup[];
 // The library rarely changes: cached rows show at once, refreshed at most this often.
 const LIBRARY_MAX_AGE_MS = 5 * 60_000;
 const NO_MATCHES: SwapMatch[] = [];
+const NO_EXTRAS: Exercise[] = [];
 
 /** A row that leads the list, with the line that says why. */
 export type LeadRow = { exercise: Exercise; line: string };
@@ -95,7 +96,7 @@ type PickerProps = {
  * matches for the movement it replaces, and an add with what fits, until a
  * search or another muscle asks for something else.
  */
-export function ExercisePicker({ title, subtitle, initialMuscle, replacing = null, lead = null, exclude, extras = [], selected, busyId = null, onPick, action, accessory }: PickerProps) {
+export function ExercisePicker({ title, subtitle, initialMuscle, replacing = null, lead = null, exclude, extras = NO_EXTRAS, selected, busyId = null, onPick, action, accessory }: PickerProps) {
   const c = useBlanc();
   const large = useLargeText();
   const [library, setLibrary] = useState<Exercise[] | null>(() => peekExerciseLibrary());
@@ -132,51 +133,59 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   // A suggested starting muscle helps browsing. A typed name can be for
   // any muscle, especially the other half of a superset. Keep explicit taps.
   const muscle = chosenMuscle ?? (searching ? 'all' : initialMuscle ?? 'all');
+  const duplicates = useMemo(() => pickerDuplicates(library ?? []), [library]);
+  const rows = useMemo(() => {
+    const sorted = [...(library ?? [])].sort((a, b) => pickerName(a).localeCompare(pickerName(b)));
+    const seen = new Set<string>();
+    return [...extras, ...sorted].filter((exercise) => {
+      if (seen.has(exercise.id)) return false;
+      seen.add(exercise.id);
+      return true;
+    });
+  }, [extras, library]);
+  const candidates = useMemo(
+    () => rows.filter((exercise) => !exclude.has(exercise.id) && offeredInPicker(exercise, '', duplicates.has(exercise.id))),
+    [rows, exclude, duplicates],
+  );
   // A swap's closest matches come from the whole library, whatever muscle is chosen.
   const swap = useMemo(
-    () => (replacing ? suggestSwaps(replacing, [...extras, ...(library ?? [])].filter((exercise) => !exclude.has(exercise.id))) : null),
-    [replacing, library, extras, exclude],
+    () => (replacing ? suggestSwaps(replacing, candidates) : null),
+    [replacing, candidates],
   );
   // They lead the picker as it opens; a search or another muscle is a request for the plain list.
   const swapMatches = swap && !searching && muscle === (initialMuscle ?? 'all') ? swap.matches : NO_MATCHES;
   // What fits leads an add the same way, on the whole list only.
   const fits = useMemo(
-    () => (lead && library ? lead.pick([...extras, ...library].filter((exercise) => !exclude.has(exercise.id))) : NO_LEAD),
-    [lead, library, extras, exclude],
+    () => (lead && library ? lead.pick(candidates) : NO_LEAD),
+    [lead, library, candidates],
   );
   const matches: readonly LeadRow[] = swapMatches.length > 0 ? swapMatches : !replacing && !searching && muscle === 'all' ? fits : NO_LEAD;
   const leadTitle = swapMatches.length > 0 || !lead ? 'Closest matches' : lead.title;
   const { gym, skills } = useMemo(() => {
-    const seen = new Set<string>();
-    const rows = [...extras, ...(library ?? [])].filter((exercise) => {
-      if (seen.has(exercise.id)) return false;
-      seen.add(exercise.id);
-      return true;
-    });
     const allowed = rows.filter(
       (exercise) =>
         (!exclude.has(exercise.id) || selected?.has(exercise.id)) &&
-        (muscle === 'all' || exercise.muscle_group === muscle || exercise.muscle_group_secondary === muscle) &&
+        (muscle === 'all' || pickerMuscles(exercise).includes(muscle)) &&
         // a ticked row stays, even one taken off the everyday list
-        (offeredInPicker(exercise, search) || (selected?.has(exercise.id) ?? false)),
+        (offeredInPicker(exercise, search, duplicates.has(exercise.id)) || (selected?.has(exercise.id) ?? false)),
     );
     const ranked = searchExercises(allowed, search);
     return {
       gym: ranked.filter((exercise) => exerciseCategory(exercise) !== 'calisthenics'),
       skills: ranked.filter((exercise) => exerciseCategory(exercise) === 'calisthenics'),
     };
-  }, [library, extras, exclude, selected, muscle, search]);
+  }, [rows, duplicates, exclude, selected, muscle, search]);
   // A chip for each muscle the library has a movement for (and the one in
   // use): a muscle with nothing filed under it would open an empty list.
   const muscles = useMemo(() => {
     if (library === null) return MUSCLES;
     const filed = new Set<string>();
-    for (const exercise of [...extras, ...library]) {
-      filed.add(exercise.muscle_group);
-      if (exercise.muscle_group_secondary) filed.add(exercise.muscle_group_secondary);
+    for (const exercise of rows) {
+      if (!offeredInPicker(exercise, '', duplicates.has(exercise.id))) continue;
+      for (const group of pickerMuscles(exercise)) filed.add(group);
     }
     return MUSCLES.filter((group) => group === muscle || filed.has(group));
-  }, [library, extras, muscle]);
+  }, [library, rows, duplicates, muscle]);
   // Everyday gym movements first; bodyweight skills on request, or whenever a search finds them.
   const skillsOpen = showSkills || searching || gym.length === 0;
 
@@ -202,10 +211,12 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   // "Create …" only when nothing in the library (or this edit) has that name.
   // The names are worked out once per library, not on every keystroke.
   const takenNames = useMemo(
-    () => (library !== null ? new Set([...extras, ...library].map((exercise) => normalizeExerciseName(exercise.name))) : null),
-    [extras, library],
+    () => (library !== null
+      ? new Set(rows.flatMap((exercise) => [normalizeExerciseName(exercise.name), normalizeExerciseName(pickerName(exercise))]))
+      : null),
+    [rows, library],
   );
-  const typed = query.trim().replace(/\s+/g, ' ');
+  const typed = query.trim().replace(/\s+/g, ' ').slice(0, 80).trimEnd();
   const canCreate = query === search && typed.length > 0 && takenNames !== null && !takenNames.has(normalizeExerciseName(typed));
   const empty = library !== null && matches.length === 0 && rest.length === 0 && skills.length === 0 && !canCreate;
   const emptyLine = searching ? 'Nothing matches.' : 'No other movements for this muscle.';
@@ -217,11 +228,11 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
     if (!library) return;
     const options = MUSCLES.map((group) => MUSCLE_GROUP_LABELS[group]);
     presentChoices(
-      { title: `Main muscle for “${typed.slice(0, 80)}”`, options: [...options, 'Cancel'], cancelButtonIndex: options.length },
+      { title: `Main muscle for “${typed}”`, options: [...options, 'Cancel'], cancelButtonIndex: options.length },
       (index) => {
         if (index >= options.length) return;
         haptics.select();
-        onPick(customExercise(typed.slice(0, 80), MUSCLES[index], library));
+        onPick(customExercise(typed, MUSCLES[index], library));
         setQuery('');
       },
     );
@@ -552,14 +563,17 @@ type RowProps = {
 const ExerciseRow = memo(function ExerciseRow({ exercise, first, selectable, ticked, locked, busy, showMuscle, detail, onPick }: RowProps) {
   const c = useBlanc();
   const large = useLargeText();
-  const muscleLine = showMuscle ? MUSCLE_GROUP_LABELS[exercise.muscle_group] : null;
+  const name = pickerName(exercise);
+  const custom = exercise.user_id || isPendingExerciseId(exercise.id);
+  const subtitle = [custom ? 'Custom' : null, detail ?? (showMuscle ? MUSCLE_GROUP_LABELS[exercise.muscle_group] : null)]
+    .filter(Boolean).join(' · ');
   return (
     <View>
       {first ? null : <Hairline />}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ ...(selectable ? { selected: ticked } : null), ...(busy ? { busy: true } : null) }}
-        accessibilityLabel={detail ? `${exercise.name}, ${speak(detail)}` : muscleLine ? `${exercise.name}, ${muscleLine}` : exercise.name}
+        accessibilityLabel={subtitle ? `${name}, ${speak(subtitle)}` : name}
         disabled={locked}
         onPress={() => {
           if (selectable) haptics.select();
@@ -578,13 +592,13 @@ const ExerciseRow = memo(function ExerciseRow({ exercise, first, selectable, tic
           opacity: locked && !busy ? 0.4 : 1,
         })}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 1} spoken={false}>
-            {exercise.name}
+          <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 2} spoken={false}>
+            {name}
           </BlancText>
-          {detail ?? muscleLine ? (
+          {subtitle ? (
             // A match's line may wrap once on a narrow phone; a muscle never needs to.
             <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : detail ? 2 : 1} spoken={false} style={{ marginTop: 1 }}>
-              {detail ?? muscleLine}
+              {subtitle}
             </BlancText>
           ) : null}
         </View>

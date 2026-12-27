@@ -77,7 +77,7 @@ function buildPreviewData(): PreviewData {
 
   /* ── Exercises ── */
   const ex = (id: string, name: string, mg: Exercise['muscle_group'], sec: Exercise['muscle_group_secondary'], equip: string, compound: boolean): Exercise =>
-    ({ id, name, muscle_group: mg, muscle_group_secondary: sec, equipment: equip, is_compound: compound });
+    ({ id, user_id: null, name, muscle_group: mg, muscle_group_secondary: sec, equipment: equip, is_compound: compound });
 
   const exBench = ex('ex_bench', 'Barbell Bench Press', 'chest', 'front_delts', 'Barbell', true);
   const exIncline = ex('ex_incline', 'Incline Dumbbell Press', 'chest', 'front_delts', 'Dumbbell', true);
@@ -109,6 +109,10 @@ function buildPreviewData(): PreviewData {
     ex('ex_hyper', 'Weighted Hyperextension', 'glutes', 'hamstrings', 'Machine', true),
     ex('ex_back_ext', '45° Back Extension', 'glutes', 'hamstrings', 'Machine', true),
     ex('ex_pullup', 'Pull-Up', 'back', 'biceps', 'Bodyweight', true),
+    ex('ex_inverted_row', 'Inverted Row', 'back', 'biceps', 'Bodyweight', true),
+    ex('ex_shrug', 'Dumbbell Shrug', 'traps', null, 'Dumbbell', false),
+    ex('ex_wrist_curl', 'Dumbbell Wrist Curl', 'forearms', null, 'Dumbbell', false),
+    ex('ex_seated_calf', 'Seated Calf Raise', 'calves', null, 'Machine', false),
     ...[
       ex('ex_front_lever_row', 'Front Lever Row', 'back', 'biceps', 'Bodyweight', true),
       ex('ex_shrimp', 'Shrimp Squat', 'quads', 'glutes', 'Bodyweight', true),
@@ -133,8 +137,7 @@ function buildPreviewData(): PreviewData {
   for (const [name, [primary, secondary, compound, equipment]] of Object.entries(DESIGNER_MOVEMENTS)) {
     const existing = byName.get(name);
     if (existing) existing.equipment = equipment;
-    else exercises.push(ex(`library_${name.toLowerCase().replace(/\W+/g, '_')}`, name, primary as Exercise['muscle_group'],
-      secondary as Exercise['muscle_group_secondary'], equipment, compound));
+    else exercises.push(ex(`library_${name.toLowerCase().replace(/\W+/g, '_')}`, name, primary, secondary, equipment, compound));
   }
 
   /* ── Split (active program) ── */

@@ -35,6 +35,7 @@ import {
   type SessionLength,
 } from '@/lib/programDesigner';
 import { normalizeExerciseName } from '@/lib/customExercises';
+import { programCandidates } from '@/lib/exerciseSearch';
 import { createTempId, newDraftExercise, type DraftExercise, type DraftSplit } from '@/lib/splitDraft';
 import { SUGGESTED_MOVEMENTS, applyVolumeSuggestion, volumeSuggestions, withSets } from '@/lib/volumeSuggestions';
 import type { Exercise } from '@/types';
@@ -238,13 +239,24 @@ export interface FillAnswers {
   experience: ExperienceLevel;
 }
 
-/** Library rows the builder may add: never retired, never a bodyweight skill, and only dumbbells or bodyweight for a dumbbells-only plan. */
+// New picker choices should not silently change the work a generated
+// program prescribes. Existing slots are kept by id in fitToLibrary. The
+// six search-only lifts are already excluded by programCandidates.
+const PICKER_ADDITIONS = new Set([
+  'Dumbbell Floor Press', 'Inverted Row', 'Seated Machine Row', 'Chest-Supported Dumbbell Row',
+  'T-Bar Row', 'Machine Lat Pulldown', 'Machine Pullover', 'Seated Back Extension',
+  'Barbell Shrug', 'Dumbbell Shrug', 'Dumbbell Preacher Curl', 'Dumbbell Skull Crushers',
+  'Single-Arm Triceps Pushdown', 'Bodyweight Squat', 'Split Squat', 'Reverse Lunge',
+  'Single-Leg Press', 'Single-Leg Romanian Deadlift', 'Smith Machine Romanian Deadlift',
+  'Cable Pull-Through', 'Machine Hip Thrust', 'Smith Machine Hip Thrust', 'Glute Bridge',
+  'Hip Adduction Machine', 'Cable Hip Abduction', 'Seated Calf Raise', 'Sit-Up',
+  'Lying Leg Raise', 'Cable Woodchop',
+]);
+
+/** Keep the builder's choices stable, including on a rebuild of an existing program. */
 export function builderLibrary(library: readonly Exercise[], equipment: EquipmentProfile): Exercise[] {
-  return library.filter((exercise) => (
-    !exercise.retired_at
-    && exercise.category !== 'calisthenics'
-    && (equipment === 'full_gym' || fitsDumbbellsOnly(exercise))
-  ));
+  const eligible = library.filter(row => row.user_id !== null || !PICKER_ADDITIONS.has(row.name));
+  return programCandidates(eligible).filter((exercise) => equipment === 'full_gym' || fitsDumbbellsOnly(exercise));
 }
 
 export function fitsDumbbellsOnly(exercise: Pick<Exercise, 'equipment'>): boolean {
