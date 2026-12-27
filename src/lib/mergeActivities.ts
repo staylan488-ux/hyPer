@@ -1,4 +1,5 @@
 import type { ActivitySession, ActivitySessionInput } from '@/types';
+import { aggregateSegments } from '@/lib/activityMetrics';
 
 export interface MergePlan {
   /** session that survives and absorbs the others */
@@ -7,6 +8,8 @@ export interface MergePlan {
   absorbIds: string[];
   /** fields to write onto the surviving session */
   patch: Partial<ActivitySessionInput>;
+  /** WHOOP may have measured this recording in several distinct pieces. */
+  overlayWhoop?: boolean;
 }
 
 function earliestStart(session: ActivitySession): number {
@@ -174,7 +177,28 @@ function planOverlay(
   const customType = ordered.map((session) => session.custom_type?.trim()).find(Boolean);
   if (customType && keep.activity_type === 'other') patch.custom_type = customType;
 
-  return { keepId: keep.id, absorbIds: absorbed.map((session) => session.id), patch };
+  return {
+    keepId: keep.id, absorbIds: absorbed.map((session) => session.id), patch,
+    overlayWhoop: keep.source !== 'whoop' && absorbed.some((session) => session.source === 'whoop'),
+  };
+}
+
+/** Only separate WHOOP intervals add together. Time and distance still belong
+ * to the recording. Overlapping measurements keep the single-event values. */
+export function whoopPieceMetrics(pieces: Parameters<typeof aggregateSegments>[0]): Partial<ActivitySessionInput> {
+  if (pieces.length < 2) return {};
+  let previousEnd = -Infinity;
+  for (const piece of pieces) {
+    const start = Date.parse(piece.started_at);
+    const end = Date.parse(piece.ended_at);
+    if (!(start >= previousEnd && end > start)) return {};
+    previousEnd = end;
+  }
+  const totals = aggregateSegments(pieces);
+  const patch: Partial<ActivitySessionInput> = {};
+  if (totals.energy_kcal != null) patch.energy_kcal = totals.energy_kcal;
+  if (totals.avg_hr != null) patch.avg_hr = totals.avg_hr;
+  return patch;
 }
 
 /** First non-null value of `key` from a session matching `prefer`, else null. */

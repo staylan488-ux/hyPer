@@ -179,6 +179,25 @@ describe('preview uses real program and workout store paths', () => {
     expect(useAppStore.getState().currentWorkout?.id).toBe(started?.id);
   });
 
+  it('keeps a changed plan and its original sets on both retry and restore', async () => {
+    const store = useAppStore.getState();
+    await store.fetchCurrentWorkout();
+    await store.completeWorkout();
+    const items = [
+      { exercise_id: 'ex_row', order: 0, target_sets: 2, notes: null },
+      { exercise_id: 'ex_curl', order: 1, target_sets: 4, notes: null, hidden: true },
+    ];
+    const started = await store.startWorkout('d1', items);
+    expect(started?.sets.map(row => [row.exercise?.name, row.set_number])).toEqual([['Barbell Row', 1], ['Barbell Row', 2]]);
+    await store.updateSet(started!.sets[0].id, { weight: 90, reps: 9, completed: true });
+    const retry = await store.startWorkout('d1', items);
+    expect(retry?.sets.map(row => row.id)).toEqual(started?.sets.map(row => row.id));
+    expect(retry?.sets[0]).toMatchObject({ completed: true, reps: 9 });
+    await store.fetchCurrentWorkout();
+    expect(useAppStore.getState().currentWorkoutDayPlan?.items).toMatchObject(items);
+    expect(useAppStore.getState().currentWorkout?.sets).toHaveLength(2);
+  });
+
   it('persists past-set edits on refetch and constructs the editable history day plan', async () => {
     const previous = previewTables.workouts.find((workout) => workout.completed === true)!;
     const before = await useAppStore.getState().fetchWorkoutById(String(previous.id));

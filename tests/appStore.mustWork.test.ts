@@ -6,6 +6,7 @@ import type { FinishedRun } from '@/lib/runTracker';
 
 const supabaseMock = vi.hoisted(() => ({
   from: vi.fn(),
+  rpc: vi.fn(),
   auth: {
     getUser: vi.fn(),
     getSession: vi.fn(),
@@ -50,6 +51,7 @@ function makeWorkoutWithSet(set: WorkoutSet): Workout {
 
 beforeEach(() => {
   supabaseMock.from.mockReset();
+  supabaseMock.rpc.mockReset().mockResolvedValue({ data: true, error: null });
   supabaseMock.auth.getUser.mockReset();
   supabaseMock.auth.getSession.mockReset();
 
@@ -302,13 +304,15 @@ describe('must-work store contracts', () => {
       expect(useAppStore.getState().currentWorkout).toEqual(result);
     });
 
-    it('removes the new workout and rejects when the set insert fails', async () => {
+    it('asks for guarded cleanup and rejects when the set reply is lost', async () => {
       const { laterWorkoutsChain } = routeStart({ setsError: { message: 'offline' } });
 
       await expect(useAppStore.getState().startWorkout('split-day-1')).rejects.toThrow("Couldn't start the workout");
 
-      expect(laterWorkoutsChain.delete).toHaveBeenCalledTimes(1);
-      expect(laterWorkoutsChain.eq).toHaveBeenCalledWith('id', 'workout-new');
+      expect(laterWorkoutsChain.delete).not.toHaveBeenCalled();
+      expect(supabaseMock.rpc).toHaveBeenCalledExactlyOnceWith('discard_empty_workout', {
+        p_workout_id: 'workout-new', p_split_day_id: 'split-day-1',
+      });
       expect(laterWorkoutsChain.maybeSingle).not.toHaveBeenCalled();
       expect(useAppStore.getState().currentWorkout).toBeNull();
     });
@@ -329,7 +333,6 @@ describe('must-work store contracts', () => {
       const existingChain = createChain({
         maybeSingle: vi.fn().mockResolvedValue({ data: orphan, error: null }),
       });
-      const discardChain = createChain();
       const insertWorkoutChain = createChain({
         single: vi.fn().mockResolvedValue({ data: insertedWorkout, error: null }),
       });
@@ -347,7 +350,7 @@ describe('must-work store contracts', () => {
       setsChain.insert.mockImplementation(() => ({
         select: vi.fn().mockResolvedValue({ data: [placeholderSet], error: null }),
       }));
-      const workoutChains = [existingChain, discardChain, insertWorkoutChain];
+      const workoutChains = [existingChain, insertWorkoutChain];
       supabaseMock.from.mockImplementation((table: string) => {
         if (table === 'workouts') return workoutChains.shift();
         if (table === 'split_exercises') return splitExercisesChain;
@@ -357,8 +360,10 @@ describe('must-work store contracts', () => {
 
       const result = await useAppStore.getState().startWorkout('split-day-1');
 
-      expect(discardChain.delete).toHaveBeenCalledTimes(1);
-      expect(discardChain.eq).toHaveBeenCalledWith('id', 'workout-orphan');
+      expect(supabaseMock.rpc).toHaveBeenCalledExactlyOnceWith('discard_empty_workout', {
+        p_workout_id: 'workout-orphan', p_split_day_id: orphan.split_day_id,
+      });
+      expect(existingChain.delete).not.toHaveBeenCalled();
       expect(insertWorkoutChain.insert).toHaveBeenCalledTimes(1);
       expect(setsChain.insert).toHaveBeenCalledTimes(1);
       expect(result?.id).toBe('workout-new');
@@ -401,17 +406,18 @@ describe('must-work store contracts', () => {
           : baseFrom(table)
       ));
 
+      const sets = [['exercise-row', 1], ['exercise-row', 2], ['exercise-pulldown', 1]].map(([exercise_id, set_number]) => ({
+        workout_id: 'workout-new', exercise_id, set_number, completed: false,
+      }));
+      supabaseMock.rpc.mockResolvedValueOnce({ data: {
+        plan: { id: 'plan', workout_id: 'workout-new', day_label: 'Pull', items: templateItems }, sets,
+      }, error: null });
       const started = await useAppStore.getState().startFlexibleWorkout('Pull', 'Pull');
-
-      expect(setsChain.insert).toHaveBeenCalledTimes(1);
-      expect(setsChain.insert).toHaveBeenCalledWith([
-        ['exercise-row', 1], ['exercise-row', 2], ['exercise-pulldown', 1],
-      ].map(([exerciseId, setNumber]) => ({
-        workout_id: 'workout-new',
-        exercise_id: exerciseId,
-        set_number: setNumber,
-        completed: false,
-      })));
+      expect(supabaseMock.rpc).toHaveBeenCalledExactlyOnceWith('start_planned_workout', {
+        p_workout_id: 'workout-new', p_day_label: 'Pull', p_items: templateItems,
+      });
+      expect(setsChain.insert).not.toHaveBeenCalled();
+      expect(started?.sets).toEqual(sets);
       expect(started?.sets).toHaveLength(3);
       expect(laterWorkoutsChain.maybeSingle).not.toHaveBeenCalled();
     });

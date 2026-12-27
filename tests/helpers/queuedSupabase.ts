@@ -41,10 +41,12 @@ export const backend = {
     this.writes.length = 0;
     this.inserted = {};
     supabase.auth.getSession.mockReset();
+    supabase.rpc.mockReset();
   },
 };
 
 export const supabase = {
+  rpc: vi.fn(),
   auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: 'user-1' } } }, error: null })) },
   from(table: string) {
     backend.calls.push(table);

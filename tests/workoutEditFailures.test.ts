@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Exercise, FlexiblePlanItem, Workout, WorkoutDayPlan, WorkoutSet } from '@/types';
 
-const backend = vi.hoisted(() => ({ from: vi.fn(), auth: { getSession: vi.fn() } }));
+const backend = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), auth: { getSession: vi.fn() } }));
 vi.mock('@/lib/supabase', () => ({ supabase: backend }));
 import { useAppStore } from '@/stores/appStore';
 import { runWorkoutEdit } from '@/lib/workoutEdit';
@@ -24,6 +24,7 @@ const actions = { ...useAppStore.getState() };
 
 beforeEach(() => {
   backend.from.mockReset();
+  backend.rpc.mockReset().mockResolvedValue({ data: true, error: null });
   backend.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'user' } } } });
   useAppStore.setState({ ...actions, currentWorkout: null, currentWorkoutDayPlan: null });
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -124,18 +125,17 @@ describe('flexible start recovery', () => {
   it.each([true, false])('rolls back a missing initial plan (server error: %s)', async (hasError) => {
     const workout = makeWorkout();
     const plans = query({ data: null, error: hasError ? { message: 'plan failed' } : null });
-    const cleanup = query({ data: null, error: null });
     let workoutCalls = 0;
     backend.from.mockImplementation((table: string) => {
       if (table === 'workout_day_plans') return plans;
       if (table === 'workouts') {
         workoutCalls++;
-        return workoutCalls === 3 ? cleanup : query({ data: workoutCalls === 1 ? null : workout, error: null });
+        return query({ data: workoutCalls === 1 ? null : workout, error: null });
       }
       throw new Error(table);
     });
     await expect(useAppStore.getState().startFlexibleWorkout('Pull')).rejects.toThrow("Couldn't start the workout");
-    expect(cleanup.delete).toHaveBeenCalledOnce();
+    expect(backend.rpc).toHaveBeenCalledExactlyOnceWith('discard_empty_workout', { p_workout_id: workout.id, p_split_day_id: null });
     expect(useAppStore.getState().currentWorkout).toBeNull();
     expect(useAppStore.getState().currentWorkoutDayPlan).toBeNull();
   });
@@ -144,26 +144,105 @@ describe('flexible start recovery', () => {
     const orphan = { ...makeWorkout(), id: 'orphan' };
     const created = makeWorkout();
     const plan = makePlan();
-    const cleanup = query({ data: null, error: null });
     let workoutCalls = 0;
     let planCalls = 0;
     backend.from.mockImplementation((table: string) => {
       if (table === 'workouts') {
         workoutCalls++;
         if (workoutCalls === 1) return query({ data: orphan, error: null });
-        if (workoutCalls === 2) return cleanup;
         return query({ data: created, error: null });
       }
       if (table === 'workout_day_plans') return query({ data: ++planCalls === 1 ? null : plan, error: null });
       throw new Error(table);
     });
     expect(await useAppStore.getState().startFlexibleWorkout('Pull')).toEqual(created);
-    expect(cleanup.delete).toHaveBeenCalledOnce();
+    expect(backend.rpc).toHaveBeenCalledExactlyOnceWith('discard_empty_workout', { p_workout_id: orphan.id, p_split_day_id: null });
     expect(useAppStore.getState().currentWorkoutDayPlan?.id).toBe('plan');
   });
 
-  it('repairs an orphan with logged sets without deleting those sets or the workout', async () => {
-    const existing = { ...makeWorkout(), sets: [makeSet(1)] };
+  it('starts the chosen program day after a flexible start saved only an empty workout', async () => {
+    const orphan = { ...makeWorkout(), id: 'orphan', workout_day_plans: [] };
+    const created = { ...makeWorkout(), split_day_id: 'day' };
+    const workouts = [query({ data: orphan, error: null }), query({ data: created, error: null })];
+    backend.from.mockImplementation((table: string) => {
+      if (table === 'workouts') return workouts.shift();
+      if (table === 'split_exercises') return query({ data: [{ exercise_id: 'row', target_sets: 1 }], error: null });
+      if (table === 'sets') return query({ data: [makeSet(1, false)], error: null });
+      throw new Error(table);
+    });
+    const saved = await useAppStore.getState().startWorkout('day');
+    expect(saved).toEqual({ ...created, sets: [makeSet(1, false)] });
+    expect(backend.rpc).toHaveBeenCalledExactlyOnceWith('discard_empty_workout', { p_workout_id: orphan.id, p_split_day_id: null });
+    expect(useAppStore.getState().currentWorkout).toEqual(saved);
+  });
+
+  it.each([
+    ['program', 'notes'], ['program', 'sets'], ['flexible', 'sets'], ['flexible', 'plan'], ['split', 'notes'], ['split', 'sets'],
+  ])('resumes the second phone’s %s workout when it saved %s after the empty read', async (route, added) => {
+    const orphan = { ...makeWorkout(), split_day_id: route === 'split' ? 'day' : null, workout_day_plans: [] };
+    const refreshed = {
+      ...orphan, notes: added === 'notes' ? 'New note from the other phone' : null,
+      sets: added === 'sets' ? [makeSet(1)] : [], workout_day_plans: added === 'plan' ? [makePlan()] : [],
+    };
+    let checked = false;
+    backend.rpc.mockImplementation(async () => {
+      checked = true;
+      return { data: false, error: null };
+    });
+    const writes = vi.fn();
+    backend.from.mockImplementation((table: string) => {
+      const data = table === 'workouts' ? checked ? refreshed : orphan
+        : table === 'sets' ? refreshed.sets : table === 'split_exercises' ? [] : null;
+      const builder = query({ data, error: null });
+      if (table === 'workouts') builder.insert = builder.delete = writes;
+      if (table === 'workout_day_plans') builder.insert = vi.fn(() => query({ data: makePlan(), error: null }));
+      return builder;
+    });
+    const store = useAppStore.getState();
+    const result = route === 'flexible' ? await store.startFlexibleWorkout('Pull') : await store.startWorkout('day');
+    expect(backend.rpc).toHaveBeenCalledExactlyOnceWith('discard_empty_workout', {
+      p_workout_id: orphan.id, p_split_day_id: orphan.split_day_id,
+    });
+    expect(writes).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ id: orphan.id, notes: refreshed.notes, sets: refreshed.sets });
+    expect(useAppStore.getState().currentWorkout).toEqual(result);
+    if (route !== 'split') expect(useAppStore.getState().currentWorkoutDayPlan).toMatchObject({ id: 'plan' });
+  });
+
+  it.each([{ data: null, error: { message: 'offline' } }, { data: null, error: null }, { data: false, error: null }])(
+    'never removes a workout or starts a duplicate when the final check is inconclusive', async answer => {
+      const empty = query({ data: { ...makeWorkout(), workout_day_plans: [] }, error: null });
+      backend.from.mockReturnValue(empty);
+      backend.rpc.mockResolvedValueOnce(answer);
+      await expect(useAppStore.getState().startFlexibleWorkout('Pull')).rejects.toThrow("Couldn't start");
+      expect(empty.delete).not.toHaveBeenCalled();
+      expect(empty.insert).not.toHaveBeenCalled();
+      expect(useAppStore.getState().currentWorkout).toBeNull();
+    });
+
+  it('does not mistake an unreadable flexible plan for an empty start on the way to a program day', async () => {
+    const open = query({ data: makeWorkout(), error: null });
+    backend.from.mockImplementation((table: string) => table === 'workouts' ? open
+      : query({ data: null, error: { message: 'offline' } }));
+    await expect(useAppStore.getState().startWorkout('day')).rejects.toThrow('Could not load the workout plan');
+    expect(open.delete).not.toHaveBeenCalled();
+    expect(useAppStore.getState().currentWorkout).toBeNull();
+  });
+
+  it('keeps a valid flexible workout even before its first exercise is added', async () => {
+    const existing = makeWorkout();
+    const plan = { ...makePlan(), items: [] };
+    const open = query({ data: { ...existing, workout_day_plans: [plan] }, error: null });
+    backend.from.mockImplementation((table: string) => table === 'workouts' ? open : query({ data: [], error: null }));
+    expect(await useAppStore.getState().startWorkout('day')).toEqual(existing);
+    expect(useAppStore.getState().currentWorkoutDayPlan).toEqual(plan);
+    expect(open.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['flexible', 'sets'], ['program', 'sets'], ['program', 'notes'],
+  ])('repairs a missing plan on %s start without discarding saved %s', async (route, content) => {
+    const existing = { ...makeWorkout(), sets: content === 'sets' ? [makeSet(1)] : [], notes: content === 'notes' ? 'Left shoulder' : null };
     let recovered: WorkoutDayPlan | null = null;
     const deletion = vi.fn();
     backend.from.mockImplementation((table: string) => {
@@ -177,9 +256,13 @@ describe('flexible start recovery', () => {
       }
       return chain;
     });
-    expect(await useAppStore.getState().startFlexibleWorkout('Recovered')).toEqual(existing);
+    const store = useAppStore.getState();
+    expect(await (route === 'program' ? store.startWorkout('day') : store.startFlexibleWorkout('Recovered'))).toEqual(existing);
     expect(deletion).not.toHaveBeenCalled();
-    expect(useAppStore.getState().currentWorkout?.sets).toEqual([makeSet(1)]);
-    expect(useAppStore.getState().currentWorkoutDayPlan).toMatchObject({ id: 'repaired', day_label: 'Recovered', items: [{ exercise_id: 'row', target_sets: 1 }] });
+    expect(useAppStore.getState().currentWorkout).toEqual(existing);
+    expect(useAppStore.getState().currentWorkoutDayPlan).toMatchObject({
+      id: 'repaired', day_label: route === 'program' ? 'Flexible workout' : 'Recovered',
+      items: content === 'sets' ? [{ exercise_id: 'row', target_sets: 1 }] : [],
+    });
   });
 });

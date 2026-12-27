@@ -6,6 +6,8 @@ import { answer, backend, flush, hold, supabase } from './helpers/queuedSupabase
 
 vi.mock('@/lib/supabase', () => import('./helpers/queuedSupabase'));
 
+const { rpc } = supabase;
+
 import { resetAppData, useAppStore } from '@/stores/appStore';
 
 const workout: Workout = { id: 'workout-1', user_id: 'user-1', split_day_id: null, date: '2026-11-03', notes: null, completed: false, sets: [] };
@@ -87,38 +89,49 @@ describe('starting a program day changed before it started', () => {
   });
   const items = [item('row', 0), item('bench', 1, { skipped: true })];
 
-  it('saves its sets and its own plan together, and never reads the program day', async () => {
-    const saved = { id: 'plan-1', workout_id: started.id, day_label: 'Workout', items };
+  const saved = { ...plan, day_label: 'Workout', items };
+  const sets = ['row', 'bench'].flatMap(exercise_id => [1, 2].map(set_number => ({
+    id: `${exercise_id}-${set_number}`, workout_id: started.id, exercise_id, set_number, completed: false,
+  })));
+  it('saves the customized plan with its sets and never reads the program day', async () => {
     answer('workouts', null);
     answer('workouts', started);
-    answer('sets', []);
-    answer('workout_day_plans', saved);
-    expect(await useAppStore.getState().startWorkout('split-day-1', items)).toEqual(started);
-    expect(backend.mutations).toEqual(['workouts.insert', 'workout_day_plans.insert', 'sets.insert']);
+    rpc.mockResolvedValueOnce({ data: { plan: saved, sets }, error: null });
+    expect(await useAppStore.getState().startWorkout('split-day-1', items)).toEqual({ ...started, sets });
+    expect(backend.mutations).toEqual(['workouts.insert']);
     expect(backend.calls).not.toContain('split_exercises');
-    expect(backend.inserted.sets).toEqual([
-      ...[1, 2].map((set_number) => expect.objectContaining({ exercise_id: 'row', set_number })),
-      ...[1, 2].map((set_number) => expect.objectContaining({ exercise_id: 'bench', set_number })),
-    ]);
-    expect(backend.inserted.workout_day_plans).toMatchObject({ workout_id: started.id, items: [{ exercise_id: 'row' }, { exercise_id: 'bench', skipped: true }] });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('start_planned_workout', {
+      p_workout_id: started.id, p_day_label: 'Workout', p_items: items,
+    });
     expect(useAppStore.getState().currentWorkoutDayPlan?.items.map((entry) => [entry.exercise_id, Boolean(entry.skipped)])).toEqual([['row', false], ['bench', true]]);
   });
 
-  it('waits for the customized plan before creating sets and acknowledges only the created workout', async () => {
+  it('waits for the customized plan and its sets and acknowledges only the created workout', async () => {
     answer('workouts', null);
     answer('workouts', started);
-    const release = hold('workout_day_plans');
-    answer('sets', []);
+    let release!: (value: unknown) => void;
+    rpc.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
     const created = vi.fn();
     const starting = useAppStore.getState().startWorkout('split-day-1', [...items, items[0]], created);
     await flush();
-    expect(backend.mutations).toEqual(['workouts.insert', 'workout_day_plans.insert']);
+    expect(rpc.mock.calls[0][1].p_items).toHaveLength(2);
     expect(created).not.toHaveBeenCalled();
-    release({ data: { ...plan, items }, error: null });
+    release({ data: { plan: saved, sets }, error: null });
     await starting;
     expect(created).toHaveBeenCalledWith(started.id);
-    expect(backend.inserted.sets).toHaveLength(4);
+    expect(useAppStore.getState().currentWorkout?.sets).toHaveLength(4);
     expect(useAppStore.getState().currentWorkoutDayPlan?.items).toHaveLength(2);
+  });
+
+  it('resumes the saved plan and sets when the first confirmation went missing', async () => {
+    answer('workouts', null);
+    answer('workouts', started);
+    rpc.mockResolvedValueOnce({ data: null, error: new Error('lost response') }).mockResolvedValueOnce({ data: false, error: null });
+    await expect(useAppStore.getState().startWorkout('split-day-1', items)).rejects.toThrow();
+    answer('workouts', { ...started, sets, created_at: new Date().toISOString(), workout_day_plans: saved });
+    expect((await useAppStore.getState().startWorkout('split-day-1', items))?.sets).toEqual(sets);
+    expect(backend.mutations).toEqual(['workouts.insert']);
+    expect(rpc.mock.calls.map(call => call[0])).toEqual(['start_planned_workout', 'discard_empty_workout']);
   });
 
   it('never consumes a local plan when resuming another device’s session', async () => {
@@ -133,10 +146,10 @@ describe('starting a program day changed before it started', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     answer('workouts', null);
     answer('workouts', started);
-    answer('sets', []);
-    answer('workout_day_plans', null, new Error('offline'));
+    rpc.mockResolvedValueOnce({ data: null, error: new Error('offline') }).mockResolvedValueOnce({ data: true, error: null });
     await expect(useAppStore.getState().startWorkout('split-day-1', items)).rejects.toThrow();
-    expect(backend.mutations).toContain('workouts.delete');
+    expect(rpc).toHaveBeenLastCalledWith('discard_empty_workout', { p_workout_id: started.id, p_split_day_id: 'split-day-1' });
+    expect(backend.mutations).not.toContain('workouts.delete');
     expect(backend.mutations).not.toContain('sets.insert');
     expect(useAppStore.getState().currentWorkout).toBeNull();
     quiet.mockRestore();

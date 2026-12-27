@@ -39,6 +39,8 @@ export default function ActivitySheet() {
   const [kept, setKept] = useState(stored);
   if (stored && stored !== kept) setKept(stored);
   const editing = params.id ? (stored ?? kept) : null;
+  // Save and Retry in this sheet refer to the same new activity.
+  const [newId] = useState(() => params.id ? undefined : crypto.randomUUID());
   const [initial] = useState(() => ({
     type: editing?.activity_type ?? 'bike_ride',
     customType: editing?.custom_type ?? '',
@@ -90,7 +92,7 @@ export default function ActivitySheet() {
           duration: minutes === initial.minutes,
         })
       : built;
-    const saved = await saveActivity(editing, input).catch(() => false);
+    const saved = await saveActivity(editing, input, newId).catch(() => false);
     if (saved) {
       haptics.success();
       announce(editing ? 'Activity saved' : 'Activity added');
