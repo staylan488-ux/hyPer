@@ -223,21 +223,52 @@ export interface PlaceholderSetSpec {
 export async function insertPlaceholderSets(
   workoutId: string,
   specs: PlaceholderSetSpec[],
+  pending?: Map<string, string>,
 ): Promise<{ data: WorkoutSet[]; error: unknown }> {
-  const rows: { workout_id: string; exercise_id: string; set_number: number; completed: boolean }[] = [];
+  const rows: { id?: string; workout_id: string; exercise_id: string; set_number: number; completed: boolean }[] = [];
+  const keys = new Map<string, string>();
   for (const { exerciseId, from, to } of specs) {
     for (let setNumber = from; setNumber <= to; setNumber += 1) {
-      rows.push({ workout_id: workoutId, exercise_id: exerciseId, set_number: setNumber, completed: false });
+      const row = { workout_id: workoutId, exercise_id: exerciseId, set_number: setNumber, completed: false };
+      if (pending) {
+        const key = `${workoutId}:${exerciseId}:${setNumber}`;
+        const id = pending.get(key) ?? crypto.randomUUID();
+        pending.set(key, id);
+        keys.set(id, key);
+        rows.push({ ...row, id });
+      } else {
+        rows.push(row);
+      }
     }
   }
 
   if (rows.length === 0) return { data: [], error: null };
 
-  const { data, error } = await supabase
-    .from('sets')
-    .insert(rows)
-    .select('*, exercise:exercises!exercise_id(*)');
-  return { data: (data || []) as WorkoutSet[], error };
+  const select = '*, exercise:exercises!exercise_id(*)';
+  const insert = (batch: typeof rows) => supabase.from('sets').insert(batch).select(select);
+  let { data, error } = await insert(rows);
+  if (pending && error?.code === '23505') {
+    // Some or all of this tap may already be saved. Never overwrite a set
+    // logged on another phone, even if the retry now asks for a larger group.
+    const read = await supabase.from('sets').select(select)
+      .eq('workout_id', workoutId).in('id', [...keys.keys()]);
+    if (read.error) return { data: [], error: read.error };
+    const found = new Map((read.data ?? []).map(row => [row.id, row]));
+    const missing = rows.filter(row => !found.has(row.id));
+    if (missing.length === rows.length) return { data: [], error };
+    if (missing.length > 0) {
+      const extra = await insert(missing);
+      if (extra.error) return { data: [], error: extra.error };
+      for (const row of extra.data ?? []) found.set(row.id, row);
+    }
+    data = rows.map(row => found.get(row.id));
+    if (data.some((row, i) => row?.exercise_id !== rows[i].exercise_id)) return { data: [], error };
+    error = null;
+  }
+  if (pending && !error) {
+    for (const [id, key] of keys) if (pending.get(key) === id) pending.delete(key);
+  }
+  return { data: (data ?? []) as WorkoutSet[], error };
 }
 
 /**
@@ -303,10 +334,33 @@ export function readFlexTemplate(userId: string, label: string) {
   return read;
 }
 
-// Removes the workout row a failed start just created (its plan cascades).
-export async function discardStartedWorkout(workoutId: string) {
-  const { error } = await supabase.from('workouts').delete().eq('id', workoutId);
-  if (error) console.error('Error removing workout after a failed start:', error);
+// Automatic recovery must never cascade-delete a set, note or plan that
+// another phone saved after the earlier read. A missing reply is not consent
+// to try a broader delete.
+export async function discardStartedWorkout(workoutId: string, splitDayId: string | null): Promise<boolean> {
+  const { data, error } = await supabase.rpc('discard_empty_workout', {
+    p_workout_id: workoutId, p_split_day_id: splitDayId,
+  });
+  if (error || typeof data !== 'boolean') throw new Error(START_WORKOUT_ERROR);
+  return data;
+}
+
+// A lost response leaves either a whole usable plan, or a genuinely empty
+// start. Never guess whether an older empty plan needs its sets rebuilt.
+export async function startPlannedWorkout(workoutId: string, label: string, items: FlexiblePlanItem[]) {
+  if (!items.length) {
+    const { plan, error } = await insertDayPlan({ workout_id: workoutId, day_label: label, items });
+    if (!error && plan?.workout_id === workoutId) return { plan, sets: [] as WorkoutSet[] };
+  } else {
+    const { data, error } = await supabase.rpc('start_planned_workout', {
+      p_workout_id: workoutId, p_day_label: label, p_items: items,
+    });
+    if (!error && data?.plan?.workout_id === workoutId && Array.isArray(data.sets)) {
+      const plan = toDayPlan(data.plan);
+      if (deepEqual(plan.items, normalizeFlexiblePlanItems(items))) return { plan, sets: data.sets as WorkoutSet[] };
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -490,10 +544,12 @@ export async function addSingleSetForWorkout(
     knownSets?: WorkoutSet[];
     /** History can insert the recorded set in one write, without a blank row first. */
     log?: SetLog;
+    /** One identity per + or open History form, shared by its retries. */
+    additionId?: string;
     errorLog: string;
   },
 ): Promise<WorkoutSet | null> {
-  const { isAccountCurrent, access, knownSets, log, errorLog } = options;
+  const { isAccountCurrent, access, knownSets, log, additionId, errorLog } = options;
 
   return workoutSetAddFlight.run(workoutSetAddKey(workoutId, exerciseId), async () => {
     let nextSetNumber: number;
@@ -521,9 +577,10 @@ export async function addSingleSetForWorkout(
     }
 
     if (!isAccountCurrent()) return null;
-    const { data: createdSet, error } = await supabase
+    const inserted = await supabase
       .from('sets')
       .insert({
+        ...(additionId && { id: additionId }),
         workout_id: workoutId,
         exercise_id: exerciseId,
         set_number: nextSetNumber,
@@ -532,6 +589,13 @@ export async function addSingleSetForWorkout(
       })
       .select('*, exercise:exercises!exercise_id(*)')
       .single();
+
+    // A retry can find its own row already saved. Read it back rather than
+    // overwriting its number or any figures logged since the original tap.
+    const { data: createdSet, error } = inserted.error?.code === '23505' && additionId && isAccountCurrent()
+      ? await supabase.from('sets').select('*, exercise:exercises!exercise_id(*)')
+        .eq('id', additionId).eq('workout_id', workoutId).eq('exercise_id', exerciseId).single()
+      : inserted;
 
     if (error || !createdSet) {
       if (error) console.error(errorLog, error);

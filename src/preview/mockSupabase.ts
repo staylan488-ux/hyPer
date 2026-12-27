@@ -585,6 +585,40 @@ export function createMockClient(options?: { setSaveFailures?: number }): Supaba
     auth,
     from: (table: string) => new MockBuilder(table, scenario),
     rpc: async (name: string, params: Row) => {
+      if (name === 'start_planned_workout') {
+        const id = params.p_workout_id;
+        const workout = previewTables.workouts.find(row => row.id === id && row.user_id === PREVIEW_USER_ID
+          && row.completed === false && row.completed_at == null);
+        if (!workout || !Array.isArray(params.p_items) || ['sets', 'workout_day_plans'].some(table =>
+          previewTables[table]?.some(row => row.workout_id === id))) return { data: null, error: null };
+        const plan = stampRow({ workout_id: id, day_label: params.p_day_label, items: params.p_items });
+        const seen = new Set<string>();
+        const sets = (params.p_items as Row[]).flatMap(item => {
+          const exercise_id = String(item.exercise_id);
+          if (item.hidden || seen.has(exercise_id)) return [];
+          seen.add(exercise_id);
+          const target = typeof item.target_sets === 'number' ? item.target_sets : null;
+          const length = Math.max(1, Math.min(12, Math.round(target || 3)));
+          return Array.from({ length }, (_, i) => stampRow({
+            workout_id: id, exercise_id, set_number: i + 1, completed: false,
+            weight: null, reps: null, rpe: null, completed_at: null,
+          }));
+        });
+        (previewTables.workout_day_plans ??= []).push(plan);
+        (previewTables.sets ??= []).push(...sets);
+        return { data: { plan, sets: sets.map(row => hydrate('sets', row, '*, exercise:exercises!exercise_id(*)')) }, error: null };
+      }
+      if (name === 'discard_empty_workout') {
+        const id = params.p_workout_id;
+        const workouts = previewTables.workouts;
+        const index = workouts.findIndex(row => row.id === id && row.user_id === PREVIEW_USER_ID
+          && row.completed === false && row.completed_at == null && row.split_day_id === params.p_split_day_id
+          && !String(row.notes ?? '').trim());
+        const empty = index >= 0 && !['sets', 'workout_day_plans'].some(table =>
+          previewTables[table]?.some(row => row.workout_id === id));
+        if (empty) workouts.splice(index, 1);
+        return { data: empty, error: null };
+      }
       if (name === 'replace_saved_food') return replaceMockSavedFood(params);
       if (name === 'save_split_snapshot') return saveMockSplitSnapshot(params);
       if (name === 'agent_grants') {

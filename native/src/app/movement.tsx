@@ -190,7 +190,8 @@ function MovementDetail({
       announce(`${count} ${count === 1 ? 'set' : 'sets'}`);
     } else {
       haptics.error();
-      Alert.alert(change === 'add' ? 'Set not added' : 'Set not removed', problem);
+      // An uneven superset may have saved the addition before a removal failed.
+      Alert.alert(flexible ? 'Couldn’t finish changing sets' : change === 'add' ? 'Set not added' : 'Set not removed', problem);
     }
   };
 

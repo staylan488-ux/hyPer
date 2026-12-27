@@ -216,6 +216,36 @@ describe('shared store reads', () => {
     expect(useAppStore.getState().flexTemplates).toEqual([kept]);
   });
 
+  it('replaces the confirmed quick start by its identity even when the spelling changes case', async () => {
+    const target = { id: 'target', user_id: 'user-1', label: 'Push', items: [] };
+    const source = { ...target, id: 'source', label: 'Legs', items: [{ exercise_id: 'squat', order: 0, target_sets: 3, notes: null }] };
+    useAppStore.setState({ flexTemplates: [source, target] });
+    const { renameFlexTemplate } = useAppStore.getState();
+
+    expect(await renameFlexTemplate(source.id, ' push ')).toEqual({ ok: false, conflictLabel: 'Push' });
+    expect(backend.writes).toHaveLength(0);
+    answer('flex_day_templates', { id: target.id });
+    answer('flex_day_templates', null);
+    expect(await renameFlexTemplate(source.id, ' push ', true)).toEqual({ ok: true });
+
+    // Matching the new spelling by name would insert another row alongside "Push".
+    expect(backend.writes).toMatchObject([
+      { op: 'update', filters: expect.arrayContaining([['id', target.id], ['user_id', 'user-1']]), payload: { label: 'push', items: source.items } },
+      { op: 'delete', filters: expect.arrayContaining([['id', source.id]]) },
+    ]);
+    expect(useAppStore.getState().flexTemplates).toEqual([{ ...source, id: target.id, label: 'push' }]);
+  });
+
+  it('keeps the original quick start if its replacement disappeared before confirmation', async () => {
+    const target = { id: 'target', user_id: 'user-1', label: 'Push', items: [] };
+    const source = { ...target, id: 'source', label: 'Legs' };
+    useAppStore.setState({ flexTemplates: [source, target] });
+    answer('flex_day_templates', null);
+    expect(await useAppStore.getState().renameFlexTemplate(source.id, 'push', true)).toMatchObject({ ok: false });
+    expect(backend.writes).toHaveLength(1);
+    expect(useAppStore.getState().flexTemplates).toContain(source);
+  });
+
   it('keeps a quick start whose delete failed', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const template = { id: 'template-1', user_id: 'user-1', label: 'Arms', items: [] };

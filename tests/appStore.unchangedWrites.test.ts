@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FlexDayTemplate, MacroTarget, WhoopConnection, Workout } from '@/types';
 
-import { answer, backend, flush, hold, reject } from './helpers/queuedSupabase';
+import { answer, backend, flush, hold, reject, supabase } from './helpers/queuedSupabase';
 
 vi.mock('@/lib/supabase', () => import('./helpers/queuedSupabase'));
 
@@ -178,13 +178,14 @@ describe('startWorkout reads the day while checking for a workout to resume', ()
     answer('workouts', null);
     answer('workouts', inserted);
     answer('split_exercises', null, { message: 'offline' });
+    supabase.rpc.mockResolvedValueOnce({ data: true, error: null });
 
     await expect(useAppStore.getState().startWorkout('day-1')).rejects.toThrow("Couldn't start the workout");
 
     expect(backend.writes.map(({ table, op, payload, filters }) => ({ table, op, payload, filters }))).toEqual([
       { table: 'workouts', op: 'insert', payload: { user_id: 'user-1', split_day_id: 'day-1', date: '2026-11-04', completed: false }, filters: [] },
-      { table: 'workouts', op: 'delete', payload: undefined, filters: [['id', 'workout-new']] },
     ]);
+    expect(supabase.rpc).toHaveBeenCalledExactlyOnceWith('discard_empty_workout', { p_workout_id: 'workout-new', p_split_day_id: 'day-1' });
     expect(useAppStore.getState().currentWorkout).toBeNull();
     quiet.mockRestore();
   });
@@ -199,10 +200,7 @@ describe('startWorkout reads the day while checking for a workout to resume', ()
     expect(useAppStore.getState().currentWorkout).toBeNull();
     const [create, ...cleanup] = backend.writes;
     expect(create).toMatchObject({ table: 'workouts', op: 'insert' });
-    // Allow a repair of the unfinished start, but no writes to any other workout.
-    if (cleanup.length) expect(cleanup).toEqual([
-      { table: 'workouts', op: 'delete', payload: undefined, filters: [['id', 'workout-new']] },
-    ]);
+    expect(cleanup).toEqual([]);
   });
 
   it('resumes a workout without using the day read, and an unused failed read stays handled', async () => {

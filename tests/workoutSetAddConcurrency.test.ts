@@ -46,6 +46,45 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('adding workout sets while an insert is pending', () => {
+  it.each(['live', 'history'])('recovers one %s set after its save reply is lost, then allows a new set', async (route) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const rows = [firstSet];
+    let loseReply = true;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') {
+        const saved = { ...firstSet, id: `generated-${rows.length}`, ...JSON.parse(String(init.body)) };
+        if (rows.some((row) => row.id === saved.id)) {
+          return Response.json({ code: '23505', message: 'Already saved' }, { status: 409 });
+        }
+        rows.push(saved);
+        if (loseReply) {
+          loseReply = false;
+          throw new TypeError('Lost reply');
+        }
+        return Response.json(saved);
+      }
+      const id = new URL(String(input)).searchParams.get('id')?.slice(3);
+      return Response.json(id ? rows.find((row) => row.id === id) : rows);
+    });
+
+    const log = { weight: 100, reps: 8, rpe: null, completed: true, completed_at: '2026-10-25T19:00:00.000Z' };
+    const store = useAppStore.getState();
+    const add = (id: string) => route === 'live'
+      ? store.addWorkoutSet(firstSet.exercise_id)
+      : store.addSetToWorkout(workout.id, firstSet.exercise_id, log, id);
+    await add('addition');
+    expect(rows).toHaveLength(2);
+    expect(useAppStore.getState().currentWorkout?.sets).toEqual([firstSet]);
+    // If a different device logged the new live set, a retry cannot blank it.
+    if (route === 'live') Object.assign(rows[1], log);
+    await add('addition');
+    expect(rows).toHaveLength(2);
+    expect(useAppStore.getState().currentWorkout?.sets).toMatchObject([firstSet, { ...log, set_number: 2 }]);
+    await add('another');
+    expect(rows.map((row) => row.set_number)).toEqual([1, 2, 3]);
+    expect(useAppStore.getState().currentWorkout?.sets).toEqual(rows);
+  });
+
   it('saves a past set with its figures and time in the original insert, leaving a different live workout alone', async () => {
     const log = { weight: 97.5, reps: 7, rpe: null, completed: true, completed_at: '2026-10-20T19:00:00.000Z' };
     fetchMock.mockImplementation(async (_input, init) => init?.method === 'POST'

@@ -46,9 +46,11 @@ export default function PastSetSheet() {
   const [weight, setWeight] = useState(initial.weight);
   const [reps, setReps] = useState(initial.reps);
   const [rpe, setRpe] = useState(initial.rpe);
-  // A write can succeed and the subsequent refresh fail. Retry that same
-  // row, even if the refreshed History hasn't reached the sheet yet.
+  // The save or the subsequent refresh can lose its reply. Keep the same
+  // identity even if History hasn't seen the new row yet.
+  const [additionId] = useState(() => adding ? crypto.randomUUID() : undefined);
   const created = useRef<WorkoutSet | null>(null);
+  const submitted = useRef<Pick<WorkoutSet, 'weight' | 'reps' | 'rpe'> | null>(null);
   const savingNow = useRef(false);
   const effortScale = useEffortScaleStore((state) => state.scale);
   const [saving, setSaving] = useState(false);
@@ -81,18 +83,37 @@ export default function PastSetSheet() {
     const ok = await editPastWorkout(workout.id, async () => {
       // A logged set takes its time from the workout as it is when the save runs.
       const latest = useHistoryStore.getState().workouts.find((entry) => entry.id === workout.id) ?? workout;
-      const existing = set ?? created.current;
-      const log = buildPastSetUpdate(existing, values, latest);
-      if (existing) {
-        await useAppStore.getState().updateSet(existing.id, log);
-        return withPastSet(existing, log);
+      if (set) {
+        const log = buildPastSetUpdate(set, values, latest);
+        await useAppStore.getState().updateSet(set.id, log);
+        return withPastSet(set, log);
       }
-      created.current = await useAppStore.getState().addSetToWorkout(workout.id, movement.exercise_id, log);
-      if (!created.current) throw new Error('Could not add that set.');
-      // A simultaneous add for this movement can return the same blank
-      // row to both callers. Finish recording it before acknowledging it.
-      if (log.completed && !created.current.completed) await useAppStore.getState().updateSet(created.current.id, log);
-      return withPastSet(created.current, log);
+
+      // The first submission may have succeeded without a reply. A plain
+      // retry must accept any corrections made on another phone since then.
+      const retry = submitted.current !== null;
+      const original = submitted.current ??= values;
+      const saved = latest.sets.find((row) => row.id === additionId) ?? created.current
+        ?? await useAppStore.getState().addSetToWorkout(workout.id, movement.exercise_id, buildPastSetUpdate(null, values, latest), additionId);
+      if (!saved) throw new Error('Could not add that set.');
+      created.current = saved;
+      if (retry && saved.id === additionId && values.weight === original.weight && values.reps === original.reps && values.rpe === original.rpe) {
+        return withPastSet(saved, {});
+      }
+      const corrections = saved.completed ? {
+        weight: values.weight !== original.weight ? values.weight : saved.weight,
+        reps: values.reps !== original.reps ? values.reps : saved.reps,
+        rpe: values.rpe !== original.rpe ? values.rpe : saved.rpe,
+      } : values;
+      if (saved.completed && saved.weight === corrections.weight && saved.reps === corrections.reps && saved.rpe === corrections.rpe) {
+        return withPastSet(saved, {});
+      }
+      // A simultaneous + can hand back a blank row. Fill it before confirming.
+      const log = buildPastSetUpdate(saved, corrections, latest);
+      await useAppStore.getState().updateSet(saved.id, log);
+      created.current = { ...saved, ...log };
+      submitted.current = values;
+      return withPastSet(saved, log);
     });
     if (ok) {
       haptics.success();
