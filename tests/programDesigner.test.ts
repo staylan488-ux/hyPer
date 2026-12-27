@@ -17,7 +17,7 @@ import { BEGINNER_STARTING_SETS, thinMuscles } from '@/lib/programFill';
 import { guidedDraft } from '@/lib/programQuestions';
 import type { SplitTemplate } from '@/types';
 
-import { seededLibrary } from './helpers/seededLibrary';
+import { previousLibrary, seededLibrary } from './helpers/seededLibrary';
 
 const base: ProgramDesignAnswers = {
   daysPerWeek: 4,
@@ -124,6 +124,19 @@ describe('the built-in programs', () => {
 });
 
 describe('a designed plan, for every set of answers', () => {
+  it('keeps every movement, set count and rep range for new plans and rebuilds when the library grows', () => {
+    const old = previousLibrary();
+    const prescription = (draft: ReturnType<typeof guidedDraft>['draft']) => draft.days.map(day =>
+      day.exercises.map(row => [row.exercise_id, row.target_sets, row.target_reps_min, row.target_reps_max]));
+    expect(plans).toHaveLength(216);
+    for (const { answers, draft } of plans) {
+      const original = guidedDraft(answers, old).draft;
+      expect(prescription(draft), key(answers)).toEqual(prescription(original));
+      expect(prescription(guidedDraft(answers, library, original).draft), key(answers))
+        .toEqual(prescription(guidedDraft(answers, old, original).draft));
+    }
+  });
+
   it('builds the requested day count in the plan and the editor for all 216 combinations', () => {
     expect(byAnswers.size).toBe(216);
     for (const { answers, plan, draft } of plans) {

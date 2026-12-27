@@ -10,8 +10,9 @@
  * person's own movement, or a library movement for the same muscle, instead
  * of leaving the day short.
  */
-/** Muscle values as the library stores them, some outside the app's own list (brachialis). */
-type Row = readonly [string, string | null, boolean, string];
+import type { MuscleGroup } from '@/types';
+
+type Row = readonly [MuscleGroup, MuscleGroup | null, boolean, string];
 
 export const DESIGNER_MOVEMENTS: Readonly<Record<string, Row>> = {
   '45° Back Extension': ['glutes', 'hamstrings', true, 'machine'],
@@ -33,7 +34,7 @@ export const DESIGNER_MOVEMENTS: Readonly<Record<string, Row>> = {
   'Flat Barbell Bench Press': ['chest', 'triceps', true, 'barbell'],
   'Flat Dumbbell Bench Press': ['chest', 'triceps', true, 'dumbbells'],
   'Goblet Squat': ['quads', 'glutes', true, 'dumbbells'],
-  'Hammer Curl': ['biceps', 'brachialis', false, 'dumbbells'],
+  'Hammer Curl': ['biceps', null, false, 'dumbbells'],
   'Hanging Leg Raise': ['core', null, false, 'bodyweight'],
   'Hip Thrust': ['glutes', 'hamstrings', true, 'barbell'],
   'Incline Barbell Bench Press': ['chest', 'triceps', true, 'barbell'],

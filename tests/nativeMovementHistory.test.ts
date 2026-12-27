@@ -154,6 +154,17 @@ describe('the Lifts browser', () => {
     session(`${name}-${day}-${hour}`, day, [[100, 5], [95, 6]], { exercise: name, hour, completed })
       .map((row) => ({ ...row, exercise: { name } }));
 
+  it('keeps separate records for a private exercise and a new shared movement with the same name', () => {
+    const rows = [
+      ...lift('Dumbbell Shrug', '2026-10-01').map((set) => ({ ...set, exercise_id: 'private', weight: 45 })),
+      ...lift('Dumbbell Shrug', todayKey).map((set) => ({ ...set, exercise_id: 'shared', weight: 85 })),
+    ];
+    expect(buildLiftSummaries(rows, { todayKey, now })).toMatchObject([
+      { exerciseId: 'shared', sessionCount: 1, latestTopLoad: { weight: 85 } },
+      { exerciseId: 'private', sessionCount: 1, latestTopLoad: { weight: 45 } },
+    ]);
+  });
+
   it('sorts today by start, frequency and name, then the rest by frequency, day, start and name', () => {
     const rows = [
       ...lift('Row', todayKey, 19), ...lift('Curl', todayKey, 9), ...lift('Press', todayKey, 9),

@@ -65,6 +65,8 @@ export function isCloseRelative(exercise: Named, relative: Named): boolean {
   const b = movementProfile(relative);
   if (!carries(a) || !carries(b)) return false;
   if (MUCH_LIGHTER.test(plain(exercise.name))) return false;
+  // Turning with the cable and resisting the turn use very different loads.
+  if (a.pattern === 'rotation' && /\bwood ?chop/.test(plain(exercise.name)) !== /\bwood ?chop/.test(plain(relative.name))) return false;
   return a.pattern === b.pattern && a.equipment === b.equipment && a.unilateral === b.unilateral;
 }
 

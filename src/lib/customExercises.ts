@@ -1,6 +1,6 @@
 /**
  * Exercises typed in by hand while a program is edited. They live in the draft
- * with a placeholder id and reach the shared library only when the program is
+ * with a placeholder id and reach the person's library only when the program is
  * saved, all in one insert.
  */
 import type { DraftSplit } from '@/lib/splitDraft';
@@ -24,7 +24,10 @@ export function isPendingExerciseId(id: string): boolean {
 export function customExercise(name: string, muscleGroup: MuscleGroup, library: readonly Exercise[]): Exercise {
   const trimmed = name.trim().replace(/\s+/g, ' ');
   const key = normalizeExerciseName(trimmed);
-  const existing = library.find((exercise) => normalizeExerciseName(exercise.name) === key);
+  // A typed name should still pick the person's own exercise in either row order.
+  const matches = library.filter(row => normalizeExerciseName(row.name) === key);
+  const existing = matches.find(row => row.user_id && row.name === trimmed)
+    ?? matches.find(row => row.user_id) ?? matches[0];
   if (existing) return existing;
   return {
     id: `${PENDING_PREFIX}${key.replace(/ /g, '-')}`,
@@ -58,11 +61,9 @@ export interface ExerciseInsertClient {
 }
 
 /**
- * Gives every placeholder a real library id. Names already in the library
- * (compared loosely, like the picker) reuse that row; the rest go in a single
- * insert. If someone else added one of the names meanwhile, the unique name
- * rejects the insert, so the library is read again and only what is still
- * missing is inserted.
+ * A placeholder means the person already chose to create a private exercise.
+ * A new shared row with that name must not take its place. Only a prior
+ * private save (possibly from another phone) can satisfy the draft.
  */
 export async function insertPendingExercises(
   pending: readonly Exercise[],
@@ -71,16 +72,34 @@ export async function insertPendingExercises(
   const resolved = new Map<string, string>();
   if (pending.length === 0) return resolved;
 
-  const idsByName = new Map<string, string>();
-  const remember = (rows: ReadonlyArray<{ id: string; name: string }>) => {
-    for (const row of rows) idsByName.set(normalizeExerciseName(row.name), row.id);
+  const privateIds = async () => {
+    const mine = (await loadLibrary()).filter(row => row.user_id);
+    const ids = new Map<string, string>();
+    for (const exercise of pending) {
+      const key = normalizeExerciseName(exercise.name);
+      // Case and punctuation can differ between two *private* rows. On
+      // retry, prefer the precise spelling saved for this draft.
+      const matches = mine.filter(row => normalizeExerciseName(row.name) === key);
+      const exact = matches.find(row => row.name === exercise.name);
+      if (!exact && matches.length > 1) {
+        throw new Error('Several custom exercises have similar names. Choose the one you meant or give this exercise a new name.');
+      }
+      const existing = exact ?? matches[0];
+      if (!existing) continue;
+      if (existing.muscle_group !== exercise.muscle_group) {
+        throw new Error(`Your exercise “${existing.name}” uses a different muscle. Choose it or give this movement another name.`);
+      }
+      ids.set(key, existing.id);
+    }
+    return ids;
   };
+  let known = await privateIds();
 
   const missing = () => {
     const seen = new Set<string>();
     return pending.filter((exercise) => {
       const key = normalizeExerciseName(exercise.name);
-      if (idsByName.has(key) || seen.has(key)) return false;
+      if (known.has(key) || seen.has(key)) return false;
       seen.add(key);
       return true;
     });
@@ -93,16 +112,17 @@ export async function insertPendingExercises(
         name, muscle_group, muscle_group_secondary, equipment, is_compound,
       })))
       .select('id, name');
-    if (!error && data) remember(data);
+    if (!error && data) {
+      for (const row of data) known.set(normalizeExerciseName(row.name), row.id);
+    }
     return error;
   };
 
-  remember(await loadLibrary());
   let toInsert = missing();
   if (toInsert.length > 0) {
     const error = await insert(toInsert);
     if (error?.code === '23505') {
-      remember(await loadLibrary());
+      known = await privateIds();
       toInsert = missing();
       if (toInsert.length > 0 && await insert(toInsert)) {
         throw new Error(`Could not create exercise: ${toInsert[0].name}`);
@@ -113,7 +133,7 @@ export async function insertPendingExercises(
   }
 
   for (const exercise of pending) {
-    const id = idsByName.get(normalizeExerciseName(exercise.name));
+    const id = known.get(normalizeExerciseName(exercise.name));
     if (!id) throw new Error(`Could not create exercise: ${exercise.name}`);
     resolved.set(exercise.id, id);
   }
