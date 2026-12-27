@@ -31,6 +31,15 @@ describe('saved barcode catalog selection', () => {
     expect(pickSavedBarcodeFood([])).toBeNull();
   });
 
+  it('rechecks older catalog zeros but keeps a personal zero, including a corrected provider row', () => {
+    const old = row({ source: 'open_food_facts', external_source: 'open_food_facts', calories: '0.0' });
+    expect(pickSavedBarcodeFood([old])).toBeNull();
+    const personal = row({ calories: 0 });
+    const corrected = { ...old, id: 'corrected', source: 'saved_meal' };
+    expect(pickSavedBarcodeFood([old, personal])).toBe(personal);
+    expect(pickSavedBarcodeFood([{ ...old, calories: 180 }, corrected])).toBe(corrected);
+  });
+
   it('prefers the owner-created product over a cached provider record', () => {
     const providerRow = row({ id: 'off-1', external_source: 'open_food_facts' });
     const personalRow = row({ id: 'mine-1', external_source: PERSONAL_BARCODE_SOURCE });

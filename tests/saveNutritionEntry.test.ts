@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   upsert: vi.fn(),
   eq: vi.fn(),
+  select: vi.fn(),
+  maybeSingle: vi.fn(),
 }));
 
 vi.mock('@/lib/supabase', () => ({
@@ -28,9 +30,9 @@ const payload = {
 function mockWrite(error: unknown = null) {
   mocks.insert.mockResolvedValue({ error });
   mocks.upsert.mockReturnValue({ abortSignal: async () => ({ error }) });
-  mocks.eq.mockImplementation((column: string) => (
-    column === 'user_id' ? Promise.resolve({ error }) : mocks
-  ));
+  mocks.eq.mockReturnValue(mocks);
+  mocks.select.mockReturnValue(mocks);
+  mocks.maybeSingle.mockResolvedValue({ data: error ? null : { id: 'entry-1' }, error });
 }
 
 beforeEach(() => {
@@ -42,6 +44,13 @@ beforeEach(() => {
 });
 
 describe('nutrition entry persistence', () => {
+  it('does not report success or recreate a diary entry that was already removed', async () => {
+    mocks.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    await expect(persistNutritionEntry(payload, 'removed')).rejects.toThrow(/no longer in your diary/);
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.insert).not.toHaveBeenCalled();
+  });
+
   it('inserts the selected date, time, group and source together', async () => {
     await persistNutritionEntry(payload);
 

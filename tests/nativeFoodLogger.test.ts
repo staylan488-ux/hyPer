@@ -269,7 +269,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   const saveMeal = vi.fn(async () => {});
   const refill = vi.fn(async (foods: Food[]) => ({ foods, incomplete: true }));
   const resolveDestination = vi.fn(async (groupId: string | null) => ({ groupId, mealType: groupId ? 'lunch' as const : null }));
-  const saveFood = vi.fn(async () => {});
+  const saveFood = vi.fn<(input: { pending: pendingEntry.PendingEntryId }) => Promise<void>>(async () => {});
   const saveTogether = vi.fn<typeof mealFoods.saveMealFoods>(async () => true);
   const entries = new Map<string, unknown>();
   const persistEntry = vi.fn(async (payload: unknown, _editingId?: string, retryId?: string) => {
@@ -287,11 +287,11 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
   };
   const loadSaved = vi.fn(async (): Promise<{ meals: Food[]; error?: unknown }> => ({ meals: savedFoods }));
   const loadYou = vi.fn(async () => { mealsState.meals = savedFoods; });
-  type Replaced = { id: string | null; retireFailed: boolean };
+  type Replaced = { id: string | null; message?: string };
   const replaceSimple = vi.fn(async (_userId: string, id: string, values: Pick<Food, 'name' | 'calories' | 'protein' | 'carbs' | 'fat'>): Promise<Replaced> => {
     const replacement = { ...savedMilk, ...values, id: `replacement-${id}` };
     savedFoods = [...savedFoods.filter((food) => food.id !== id), replacement];
-    return { id: replacement.id, retireFailed: false };
+    return { id: replacement.id };
   });
   const back = vi.fn();
   const push = vi.fn();
@@ -421,6 +421,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
     '@/lib/foodDescription': {},
     '@/lib/foodPersistence': { ensureFoodRow: ensureFood },
     '@/lib/manualFood': { resolveManualFood: resolveFood },
+    '@/lib/saveNutritionEntry': saveNutrition,
     '@/lib/savedBarcodeFoods': {},
     '@/lib/foodUnits': foodUnits,
     '@/lib/genericFoods': { prepareGenericFoods, searchGenericFoods: () => [] },
@@ -591,7 +592,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
       ...imports,
       '@/lib/foodUnits': foodUnits,
       '@/lib/recentFoods': { usualAmountInput },
-      '@/lib/saveNutritionEntry': { chosenFoodLogSource: () => 'search' },
+      '@/lib/saveNutritionEntry': { ...saveNutrition, chosenFoodLogSource: () => 'search' },
       '@/lib/barcodeLookup': { barcodeProviderLabel: String },
       '~/components/FigureInput': {
         FigureInput: (props: { value: string; onChangeText: (text: string) => void; onBlur?: () => void; accessibilityLabel?: string }) => {
@@ -729,7 +730,7 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
         ...imports,
         '@/lib/foodUnits': foodUnits,
         '@/lib/recentFoods': { usualAmountInput },
-        '@/lib/saveNutritionEntry': { chosenFoodLogSource: () => 'search' },
+        '@/lib/saveNutritionEntry': { ...saveNutrition, chosenFoodLogSource: () => 'search' },
         '@/lib/barcodeLookup': { barcodeProviderLabel: String },
         '~/components/FigureInput': {
           FigureInput: (props: { value: string; onChangeText: (text: string) => void; onBlur?: () => void; accessibilityLabel?: string }) => {
@@ -831,6 +832,29 @@ function loggerHarness({ adaptive = false, editing = false, entry = loggedMilk, 
 }
 
 describe('editing measured food entries', () => {
+  it('keeps the changed amount on screen and explains a deletion instead of confirming the edit', async () => {
+    const h = loggerHarness({ editing: true, realReview: true });
+    await h.render();
+    h.saveFood.mockRejectedValueOnce(new saveNutrition.MissingFoodEntryError());
+    await act(async () => { h.captured.fields.Amount.onChangeText('120'); });
+    await h.click('Save changes');
+    expect(h.text()).toContain('no longer in your diary');
+    expect(h.captured.fields.Amount.value).toBe('120');
+    expect(h.back).not.toHaveBeenCalled();
+    expect(h.success).not.toHaveBeenCalled();
+  });
+
+  it('unlocks a recipe after learning that its diary entry is gone', async () => {
+    const h = loggerHarness({ editing: true, entry: { ...loggedMilk, food_id: recipe.id, food: recipe, servings: 0.5 } });
+    await h.render();
+    h.saveMeal.mockRejectedValueOnce(new saveNutrition.MissingFoodEntryError());
+    await act(async () => { h.captured.fields.Amount.onChangeText('1'); });
+    await h.click('Save changes');
+    expect(h.text()).toContain('no longer in your diary');
+    expect(h.captured.review!.draft).toMatchObject({ locked: false, amount: 1 });
+    expect(h.back).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['g', 100, 2, '200', '250', 2.5],
     ['ml', 240, 1, '240', '120', 0.5],
@@ -2774,7 +2798,20 @@ describe('native food logger amounts and replacements', () => {
     expect(h.replaceSimple).toHaveBeenCalledWith('user-a', savedMilk.id, expect.objectContaining({ calories: 130.5 }));
   });
 
-  // A barcode a failed edit could not give back is kept by replaceSavedMeal for that meal, so a retry only has to name the same meal.
+  it('shows a competing edit without closing the saved meal editor or discarding the typed calories', async () => {
+    const h = loggerHarness();
+    await h.render();
+    await h.tab('saved');
+    await act(async () => { h.captured.saved!.onEditSavedMeal(savedMilk); });
+    const editor = await h.openSavedEditor();
+    await act(async () => { h.captured.fields.Calories.onChangeText('130'); });
+    h.replaceSimple.mockResolvedValueOnce({ id: null, message: 'Reopen the latest saved meal.' });
+    await h.click('Save');
+    expect(editor.textContent).toContain('Reopen the latest saved meal.');
+    expect(h.back).not.toHaveBeenCalled();
+    expect(h.captured.fields.Calories.value).toBe('130');
+  });
+
   it('retries a failed saved meal edit on the same meal', async () => {
     const h = loggerHarness();
     await h.render();
@@ -2782,7 +2819,7 @@ describe('native food logger amounts and replacements', () => {
     await act(async () => { h.captured.saved!.onEditSavedMeal(savedMilk); });
     await h.openSavedEditor();
     await act(async () => { h.captured.fields.Calories.onChangeText('130'); });
-    h.replaceSimple.mockResolvedValueOnce({ id: null, retireFailed: false });
+    h.replaceSimple.mockResolvedValueOnce({ id: null });
     await h.click('Save');
     expect(h.back).not.toHaveBeenCalled();
 
@@ -2802,7 +2839,7 @@ describe('native food logger amounts and replacements', () => {
         selectedSavedMealId: savedMilk.id,
       }));
     });
-    h.replaceSimple.mockResolvedValueOnce({ id: null, retireFailed: false });
+    h.replaceSimple.mockResolvedValueOnce({ id: null });
     await h.click('Update saved meal');
     expect(h.captured.manual!.draft.selectedSavedMealId).toBe(savedMilk.id);
 
@@ -2827,12 +2864,12 @@ describe('native food logger amounts and replacements', () => {
       });
     };
     await pick(savedMilk, '130');
-    const reply = deferred<{ id: string | null; retireFailed: boolean }>();
+    const reply = deferred<{ id: string | null; message?: string }>();
     h.replaceSimple.mockImplementationOnce(() => reply.promise);
     await h.click('Update saved meal');
     // Another saved meal is picked before the answer arrives.
     await pick(recipe, '200');
-    await act(async () => { reply.resolve({ id: `replacement-${savedMilk.id}`, retireFailed: false }); });
+    await act(async () => { reply.resolve({ id: `replacement-${savedMilk.id}` }); });
     await h.flush();
     expect(h.captured.manual!.draft.selectedSavedMealId).toBe(recipe.id);
     expect(h.captured.manual!.draft.fields.calories).toBe('200');
@@ -3090,6 +3127,31 @@ describe('native food logger holds the sheet while a save runs', () => {
     expect(h.back).toHaveBeenCalledOnce();
   });
 
+  it('logs one manual entry when the reply is lost and the retry comes after switching tabs', async () => {
+    const h = loggerHarness();
+    const oneOff = { id: 'oats', key: 'user-a|oats|100|0|0|0' };
+    const choice = { foodId: oneOff.id, createdSavedMeal: false, oneOff };
+    h.resolveFood.mockResolvedValue(choice);
+    h.saveFood.mockImplementation(async ({ pending }) => {
+      h.entries.set(pending.take(), oneOff.id);
+      if (h.saveFood.mock.calls.length === 1) throw new Error('Reply lost');
+      pending.clear();
+    });
+    await h.render();
+    await h.tab('manual');
+    await act(async () => { h.captured.fields.Name.onChangeText('Oats'); });
+    await h.click('Log entry');
+    expect(h.text()).toContain('Not logged. Try again.');
+    await h.tab('recent');
+    await h.tab('manual');
+    expect(h.captured.fields.Name.value).toBe('Oats');
+    await h.click('Log entry');
+    expect(h.saveFood).toHaveBeenCalledTimes(2);
+    expect([...h.entries.values()]).toEqual(['oats']);
+    expect(h.resolveFood).toHaveBeenLastCalledWith(expect.objectContaining({ cachedOneOff: oneOff }));
+    expect(h.back).toHaveBeenCalledOnce();
+  });
+
   it('keeps Manual on screen while its entry saves, so a failure is not lost on another tab', async () => {
     const h = loggerHarness();
     const write = deferred<void>();
@@ -3100,7 +3162,7 @@ describe('native food logger holds the sheet while a save runs', () => {
     await h.tab('manual');
     await act(async () => { h.captured.fields.Name.onChangeText('Oats'); });
     await h.click('Log entry');
-    // Another tab would unmount Manual with its error and retry-safe ids.
+    // Wait for the result before leaving Manual and its error message.
     expect(h.captured.picker!.disabled).toBe(true);
     expect(h.captured.buttons['Build a meal']).toBeUndefined();
     await act(async () => { h.captured.picker!.onSelectionChange('describe'); });

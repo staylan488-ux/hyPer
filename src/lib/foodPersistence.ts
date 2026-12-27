@@ -83,17 +83,36 @@ export async function persistExternalFood(
     return null;
   }
 
-  const { data: existingFood, error: lookupError } = await supabase
-    .from('foods')
-    .select('id')
+  const lookup = () => (deviceOnly
+    ? supabase.from('foods').select('id')
+    : supabase.from('foods').select('id,source,calories'))
     .eq('user_id', userId)
     .eq('external_source', source)
     .eq('external_id', food.external_id)
     .limit(1)
     .maybeSingle();
 
+  const { data: existingFood, error: lookupError } = await lookup();
   if (lookupError) console.error(`Error looking up ${label} food:`, lookupError);
-  if (existingFood) return existingFood.id;
+  const staleZero = (row: { id: string; source?: string; calories?: number | string }) =>
+    !deviceOnly && row.source === 'open_food_facts' && Number(row.calories) === 0 && food.calories > 0;
+  if (existingFood) {
+    if (!staleZero(existingFood)) return existingFood.id;
+    // Release only this stale catalog binding. Its nutrition and past logs
+    // stay intact. Never detach a personal correction made in the meantime.
+    const { data: released, error } = await supabase.from('foods')
+      .update({ external_id: null, external_source: null })
+      .eq('id', existingFood.id).eq('user_id', userId).eq('source', source)
+      .eq('external_source', source).eq('external_id', food.external_id).eq('calories', 0)
+      .select('id').maybeSingle();
+    if (error) return null;
+    if (!released) {
+      // The barcode moved during the scan. Use the owner's current version,
+      // or ask for another scan if it no longer belongs to this product.
+      const { data: latest } = await lookup();
+      return latest && !staleZero(latest) ? latest.id : null;
+    }
+  }
 
   const { data: newFood, error: insertError } = await supabase
     .from('foods')
@@ -117,15 +136,8 @@ export async function persistExternalFood(
   if (insertError || !newFood) {
     // A concurrent log may have just created the same (user_id, external_source, external_id) row.
     if ((insertError as { code?: string } | null)?.code === '23505') {
-      const { data: conflictFood } = await supabase
-        .from('foods')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('external_source', source)
-        .eq('external_id', food.external_id)
-        .limit(1)
-        .maybeSingle();
-      if (conflictFood) return conflictFood.id;
+      const { data: conflictFood } = await lookup();
+      if (conflictFood && !staleZero(conflictFood)) return conflictFood.id;
     }
     console.error(`Error creating ${label} food:`, insertError);
     return null;
@@ -137,8 +149,8 @@ export async function persistExternalFood(
  * The foods row a chosen food logs against, found or created per source.
  * Returns null when it could not be saved.
  *
- * - USDA: reuse the user's own row only when its fdc_id and serving basis
- *   (default 100 g) both match, otherwise insert one for the user. Rows are
+ * - USDA: reuse the user's own row only when its fdc_id, serving basis
+ *   (default 100 g) and nutrition match, otherwise insert a new version. Rows are
  *   per person so nobody can plant numbers that someone else then logs; the
  *   server refuses shared rows. Existing rows are never changed, because past
  *   logs point at them (older shared rows still read for those logs).
@@ -166,16 +178,21 @@ export async function ensureFoodRow(food: Food): Promise<string | null> {
       return food.id;
     }
 
-    // Match on the serving basis too: a food cached before portions existed has a
-    // 100 g basis and is tied to historical logs. Reuse only a same-basis row;
-    // otherwise insert a new one. Never mutate existing rows.
+    // A scan can correct missing nutrition for the very same serving. Reuse
+    // only a matching version at the precision the diary actually stores.
+    // Past entries must continue to point to their original values.
     const { data: existingFood, error: lookupError } = await supabase
       .from('foods')
       .select('id')
       .eq('user_id', userId)
       .eq('fdc_id', food.fdc_id)
-      .eq('serving_size', servingSize)
+      .eq('source', 'usda')
+      .eq('serving_size', Math.round(servingSize * 100 + 1e-7) / 100)
       .eq('serving_unit', servingUnit)
+      .eq('calories', Math.round(food.calories * 10 + 1e-7) / 10)
+      .eq('protein', Math.round(food.protein * 10 + 1e-7) / 10)
+      .eq('carbs', Math.round(food.carbs * 10 + 1e-7) / 10)
+      .eq('fat', Math.round(food.fat * 10 + 1e-7) / 10)
       .limit(1)
       .maybeSingle();
 

@@ -21,7 +21,7 @@ import {
 import { serializeSetRangeNotes } from '@/lib/setRangeNotes';
 import { serializeWorkoutNotes } from '@/lib/workoutNotes';
 import type { Food, NutritionGroup } from '@/types';
-import { saveFoodVersions } from '../supabase/functions/_shared/foodVersions';
+import { foodBarcode, FoodVersionChanged } from '../supabase/functions/_shared/foodVersions';
 import { NOT_APPROVED, approvalRefusal } from '../supabase/functions/_shared/approval';
 import {
   DEFAULT_MACRO_TARGETS,
@@ -168,22 +168,17 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
       async saveFoodVersions(previous, replacement) {
         expect(previous.user_id).toBe(callerUserId);
         expect(replacement.user_id).toBe(callerUserId);
-        return saveFoodVersions<FoodRow>({
-          async read(id) {
-            return structuredClone(db.foods.find(food => food.id === id && food.user_id === callerUserId) ?? null);
-          },
-          async changeListing(expected, listing) {
-            const index = db.foods.findIndex(food => food.id === expected.id && food.user_id === callerUserId
-              && (['source', 'external_source', 'external_id'] as const).every(k => (food[k] ?? null) === (expected[k] ?? null)));
-            if (index === -1) return false;
-            db.foods[index] = { ...db.foods[index], ...listing };
-            return true;
-          },
-          async insert(row) {
-            if (db.foods.some(food => food.id === row.id)) throw Object.assign(new Error('Already exists'), { code: '23505' });
-            db.foods.push(row);
-          },
-        }, previous, replacement);
+        const index = db.foods.findIndex(row => row.id === previous.id && row.user_id === callerUserId);
+        const current = db.foods[index];
+        const saved = db.foods.find(row => row.id === replacement.id && row.user_id === callerUserId);
+        if (current?.source === 'manual_entry' && saved?.source === 'saved_meal') return { food: saved, replay: true };
+        if (!current || saved || JSON.stringify(current) !== JSON.stringify(previous)) throw new FoodVersionChanged();
+        const empty = { external_source: null, external_id: null };
+        const barcode = foodBarcode(current);
+        const food = { ...replacement, ...(barcode ?? empty) };
+        db.foods[index] = { ...current, source: 'manual_entry', ...(barcode ? empty : {}) };
+        db.foods.push(food);
+        return { food, replay: false };
       },
       async updateFood(userId: string, expected: FoodRow, patch: FoodPatch) {
         const found = db.foods.find((f) => f.id === expected.id && f.user_id === callerUserId && f.user_id === userId);
@@ -1513,8 +1508,9 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
         return seen;
       },
     }) });
-    await callTool(handler, 'update_food', { food_id: toast.id, name: 'Rye toast' });
-    expect(db.foods[0]).toMatchObject({ id: toast.id, calories: 160, description: 'Corrected' });
+    const result = await callTool(handler, 'update_food', { food_id: toast.id, name: 'Rye toast' });
+    expect(result.rpc.result?.isError).toBe(true);
+    expect(db.foods).toEqual([{ ...toast, calories: 160, description: 'Corrected' }]);
   });
 
   it('does not restore an old replacement over a subsequent correction or a newer version', async () => {

@@ -21,6 +21,13 @@ export type NutritionEntryPayload = {
 
 const SAVE_TIMED_OUT = 'Could not save this entry.';
 
+/** A confirmed missing edit target. Retrying cannot bring it back. */
+export class MissingFoodEntryError extends Error {
+  constructor(message = 'This entry is no longer in your diary. Your changes haven’t been saved.') {
+    super(message);
+  }
+}
+
 async function validatedUserId(): Promise<string | null> {
   const { data: { user } } = await supabase.auth.getUser();
   return user?.id ?? null;
@@ -80,16 +87,21 @@ export async function persistNutritionEntry(
     throw new Error('Your account changed. Reopen this meal before saving.');
   }
 
-  const { error } = entryId
-    ? await supabase.from('nutrition_logs')
+  if (entryId) {
+    const { data, error } = await supabase.from('nutrition_logs')
       .update(payload)
       .eq('id', entryId)
       .eq('user_id', userId)
-    : retryEntryId
-      ? await upsertWithRetry({ id: retryEntryId, user_id: userId, ...payload }, isAccountCurrent, alreadySaved)
-      : await supabase.from('nutrition_logs')
-        .insert({ user_id: userId, ...payload });
+      .select('id')
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new MissingFoodEntryError();
+    return;
+  }
 
+  const { error } = retryEntryId
+    ? await upsertWithRetry({ id: retryEntryId, user_id: userId, ...payload }, isAccountCurrent, alreadySaved)
+    : await supabase.from('nutrition_logs').insert({ user_id: userId, ...payload });
   if (error) throw error;
 }
 

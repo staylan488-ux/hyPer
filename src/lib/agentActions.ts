@@ -1,7 +1,7 @@
 // Recent AI agent actions (public.agent_actions): read, format, and 1-tap Undo.
 import { format } from 'date-fns';
 
-import { changeFoodListing } from '../../supabase/functions/_shared/foodVersions';
+import { FoodVersionChanged, saveFoodVersions } from '../../supabase/functions/_shared/foodVersions';
 import type {
   AgentActionToolName as FoodAndWeightAction,
   AgentUndoPayload as FoodAndWeightUndo,
@@ -313,22 +313,20 @@ async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, {
       throw new Error('Couldn’t check this barcode. Check your connection and try again.');
     });
     if (holder) throw new Error(changed);
-  } else {
-    if (!current || !holds(current) || current.source !== 'saved_meal') throw new Error(changed);
-    // Releasing only the listing keeps a simultaneous diary correction on
-    // either version. If the reply is lost, the retired path above resumes.
-    const released = await changeFoodListing(supabase.from('foods').update({
-      source: 'manual_entry', external_source: null, external_id: null,
-    }), current);
-    if (!released) throw new Error(changed);
-  }
-  try {
-    const restored = await changeFoodListing(supabase.from('foods').update({
-      source: edit.old_source, ...barcode,
-    }), previous);
+    const { data: restored, error: restoreError } = await supabase.from('foods')
+      .update({ source: edit.old_source, ...barcode })
+      .eq('id', previous.id).eq('user_id', userId).eq('source', 'manual_entry')
+      .is('external_source', null).is('external_id', null).select('id').maybeSingle();
+    if (errorCode(restoreError) === '23505') throw new Error(changed);
+    if (restoreError) throw restoreError;
     if (!restored) throw new Error(changed);
+    return;
+  }
+  if (!current || !holds(current) || current.source !== 'saved_meal') throw new Error(changed);
+  try {
+    await saveFoodVersions(supabase, current, { ...previous, source: edit.old_source }, true);
   } catch (error) {
-    if (errorCode(error) === '23505') throw new Error(changed);
+    if (error instanceof FoodVersionChanged || errorCode(error) === '23505') throw new Error(changed);
     throw error;
   }
 }

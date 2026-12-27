@@ -13,7 +13,7 @@ import {
   type HydratedFatSecretServing,
 } from '../_shared/fatsecret.ts';
 import { parseWorkoutNotes } from '../_shared/workoutNotes.ts';
-import { foodBarcode, foodLink, FoodVersionChanged } from '../_shared/foodVersions.ts';
+import { foodBarcode, foodRequestId, FoodVersionChanged } from '../_shared/foodVersions.ts';
 import { ToolValidationError, asRecord, parseNonEmptyString, parseUuidArg } from './input.ts';
 import { PROGRAM_CHANGES, changeProgram, formatProgram, newProgram } from './programs.ts';
 import type {
@@ -2338,12 +2338,7 @@ async function replacementFoodId(
     return [[key, typeof value === 'string' ? value.trim() : value]];
   });
   const input = JSON.stringify(['hyPer/update_food/v1', userId, foodId.toLowerCase(), fields]);
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input)));
-  // UUIDv8, with the first 122 usable bits of the request digest.
-  bytes[6] = (bytes[6] & 0x0f) | 0x80;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes.slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+  return foodRequestId(input);
 }
 
 function existingFoodEdit(previousId: string, saved: FoodRow, userId: string) {
@@ -2470,7 +2465,7 @@ async function runUpdateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
       });
     const inserted = result.food;
     if (result.replay) return existingFoodEdit(existing.id, inserted, ctx.userId);
-    const barcode = foodBarcode(foodLink(existing, replacementId));
+    const barcode = foodBarcode(existing);
     const formatted = formatFoodOutput(inserted);
     const action = await recordAgentAction(ctx, 'update_food', `Updated ${formatted.name}`, {
       kind: 'update_food',

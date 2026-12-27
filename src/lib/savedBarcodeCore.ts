@@ -23,9 +23,13 @@ export const PERSONAL_BARCODE_SOURCE = 'barcode';
 export const RESOLVABLE_EXTERNAL_SOURCES = [PERSONAL_BARCODE_SOURCE, 'open_food_facts'];
 
 export function pickSavedBarcodeFood(rows: SavedBarcodeFoodRow[]): SavedBarcodeFoodRow | null {
-  if (rows.length === 0) return null;
-  // the owner's own label-captured product wins over a cached provider record
-  return rows.find((row) => row.external_source === PERSONAL_BARCODE_SOURCE) ?? rows[0];
+  // A personal label or correction wins even when it really is zero. Older
+  // catalog rows used zero for missing energy. Let the phone's confirmed
+  // result or a fresh scan decide that case.
+  return rows.find(row => row.external_source === PERSONAL_BARCODE_SOURCE)
+    ?? rows.find(row => row.source === 'saved_meal' || row.source === 'custom')
+    ?? rows.find(row => row.source !== 'open_food_facts' || Number(row.calories) > 0)
+    ?? null;
 }
 
 export function mapSavedBarcodeFood(row: SavedBarcodeFoodRow): Food {

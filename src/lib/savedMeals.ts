@@ -1,7 +1,10 @@
+import { mealKeychain } from '@/lib/mealKeychain';
+import { withTimeout } from '@/lib/withTimeout';
 import { supabase } from '@/lib/supabase';
 import { refillDeviceFoodsFor } from '@/lib/deviceFoodRefill';
 import { normalizeFoodName, numbersNearlyEqual } from '@/lib/foodLoggerUtils';
-import { insertOneServingFood, type OneServingFoodValues } from '@/lib/foodPersistence';
+import type { OneServingFoodValues } from '@/lib/foodPersistence';
+import { FoodVersionChanged, foodRequestId, saveFoodVersions } from '../../supabase/functions/_shared/foodVersions';
 import type { Food } from '@/types';
 
 // Saved meals are foods rows with one of these sources. Deleting or replacing
@@ -109,88 +112,89 @@ export function filterSavedMeals<T extends { name: string }>(meals: readonly T[]
   return meals.filter((meal) => normalizeFoodName(meal.name).includes(query));
 }
 
-type SavedMealBarcode = { external_source: string | null; external_id: string | null };
-type BoundBarcode = { external_source: string; external_id: string };
+type PendingMeal = { previous: string; next: string; attempt: string };
+type LegacyBarcode = { external_source: string; external_id: string };
 
-function setBarcode(userId: string, foodId: string, barcode: SavedMealBarcode) {
-  return supabase.from('foods').update(barcode).eq('id', foodId).eq('user_id', userId);
+// Older versions kept only the barcode after releasing it. New attempts keep
+// the two ids until confirmation so they never need to guess which food won.
+const previewAttempts = new Map<string, string>();
+const bounded = <T>(call: Promise<T>) => withTimeout(call, 3000, 'Could not check the saved meal. Try again.');
+
+// Compare a recovered save with the old request at the precision the diary
+// stores. The random attempt id keeps separate edits of identical food distinct.
+function manualMealId(attempt: string, food: OneServingFoodValues) {
+  return foodRequestId(JSON.stringify([
+    'hyPer/manual-meal/v1', attempt, food.name.trim(),
+    ...[food.calories, food.protein, food.carbs, food.fat].map(value => Math.round(Number(value) * 10 + 1e-7)),
+  ]));
 }
 
-function boundBarcode(barcode: SavedMealBarcode | null | undefined): BoundBarcode | null {
-  return barcode?.external_source && barcode.external_id ? { external_source: barcode.external_source, external_id: barcode.external_id } : null;
-}
-
-// Written before releasing a barcode. Expo's SQLite localStorage keeps this
-// small, owner-scoped retry record across editor closes and app relaunches.
-const barcodeRecoveryKey = (userId: string, mealId: string) => `hyper:saved-meal-barcode:${userId}:${mealId}`;
-
-function clearBarcodeRecovery(key: string) {
-  try { globalThis.localStorage?.removeItem(key); } catch { /* Retry can still reconcile the holder. */ }
-}
-
-/**
- * Inserts new nutrition values and retires the previous rows, preserving past
- * logs. A retry reconciles the actual barcode holder, including an INSERT that
- * committed without returning its response. Recovery is local to this device;
- * these separate writes do not provide atomic edits across multiple devices.
- */
 export async function replaceSavedMeal(
   userId: string,
   oldMealId: string,
   values: OneServingFoodValues,
-): Promise<{ id: string | null; retireFailed: boolean }> {
-  const key = barcodeRecoveryKey(userId, oldMealId);
-  const failed = { id: null, retireFailed: false };
+): Promise<{ id: string | null; message?: string }> {
+  const key = `hyper:meal-edit:${userId}:${oldMealId}`;
+  const legacyKey = `hyper:saved-meal-barcode:${userId}:${oldMealId}`;
+  const failed = { id: null };
+  const changed = { id: null, message: new FoodVersionChanged().message };
+  const confirmed = async (id: string) => {
+    try {
+      if (mealKeychain) await bounded(mealKeychain.removeSecureValue({ key }));
+      else previewAttempts.delete(key);
+      globalThis.localStorage?.removeItem(legacyKey);
+    } catch { /* The id will still match on a retry. */ }
+    return { id };
+  };
   try {
-    const raw = globalThis.localStorage?.getItem(key);
-    const held = raw ? boundBarcode(JSON.parse(raw)) : null;
-    const { data: old, error: readError } = await supabase
-      .from('foods')
-      .select('serving_size, serving_unit, external_source, external_id')
-      .eq('id', oldMealId)
-      .eq('user_id', userId)
-      .maybeSingle();
-    if (readError) return failed;
-    const row = old as ({ serving_size: number | string | null; serving_unit: string | null } & SavedMealBarcode) | null;
-    const onRow = boundBarcode(row);
-    const barcode = onRow ?? held;
-    let holderId: string | null = onRow ? oldMealId : null;
-    if (barcode) {
-      // If durable recovery cannot be saved, leave the server untouched.
-      if (!globalThis.localStorage) return failed;
-      globalThis.localStorage.setItem(key, JSON.stringify(barcode));
-      if (!onRow) {
-        const { data: holder, error } = await supabase.from('foods')
-          .select('id').eq('user_id', userId)
-          .eq('external_source', barcode.external_source).eq('external_id', barcode.external_id)
-          .maybeSingle();
-        if (error) return failed;
-        holderId = holder?.id ?? null;
-      }
-      // A barcode belongs to one row. A failed release may still have landed;
-      // keep the durable record until a later retry verifies the actual holder.
-      if (holderId && (await setBarcode(userId, holderId, { external_source: null, external_id: null })).error) return failed;
+    const attemptRecord = mealKeychain
+      ? (await bounded(mealKeychain.getSecureValue({ key }))).value
+      : previewAttempts.get(key);
+    const raw = attemptRecord ?? globalThis.localStorage?.getItem(legacyKey);
+    const recovery: PendingMeal | LegacyBarcode | null = raw ? JSON.parse(raw) : null;
+    const pending = recovery && 'next' in recovery ? recovery : null;
+    const ids = pending ? [pending.previous, pending.next] : [oldMealId];
+    const { data, error } = await supabase.from('foods')
+      .select('id,user_id,name,calories,protein,carbs,fat,serving_size,serving_unit,description,source,external_source,external_id')
+      .eq('user_id', userId).in('id', ids);
+    if (error) return failed;
+    let row = data?.find(food => food.id === ids[0]);
+    const saved = pending && data?.find(food => food.id === pending.next);
+    if (pending && saved) {
+      if (saved.source !== 'saved_meal') return changed;
+      if (await manualMealId(pending.attempt, values) === saved.id) return confirmed(saved.id);
+      // A deliberately changed retry can replace our own earlier save. Stop
+      // if another device has corrected it or turned it into a recipe.
+      if (saved.description || await manualMealId(pending.attempt, saved) !== saved.id) return changed;
+      row = saved;
     }
-    const { id } = await insertOneServingFood(userId, values, 'saved_meal', {
-      serving_size: Number(row?.serving_size) || 1,
-      serving_unit: row?.serving_unit || 'serving',
-      ...barcode,
+    if (!row || !SAVED_MEAL_SOURCES.some(source => source === row?.source)) return changed;
+
+    if (recovery && 'external_id' in recovery && !row.external_id && !row.external_source) {
+      // Finish a release made by an older app. The unique barcode constraint
+      // refuses this if another product now owns it. Never detach that product.
+      const { external_source, external_id } = recovery;
+      if (!external_id || !['barcode', 'open_food_facts'].includes(external_source)) return failed;
+      const { data: restored, error: restoreError } = await supabase.from('foods')
+        .update({ external_source, external_id }).eq('user_id', userId).eq('id', row.id).eq('source', row.source)
+        .is('external_source', null).is('external_id', null).select('id').maybeSingle();
+      if (restoreError?.code === '23505') return changed;
+      if (restoreError || !restored) return failed;
+      row = { ...row, external_source, external_id };
+    }
+
+    const attempt = pending && !saved ? pending.attempt : crypto.randomUUID();
+    const id = await manualMealId(attempt, values);
+    const record = JSON.stringify({ previous: row.id, next: id, attempt } satisfies PendingMeal);
+    if (mealKeychain) await bounded(mealKeychain.setSecureValue({ key, value: record }));
+    else previewAttempts.set(key, record);
+    const result = await saveFoodVersions(supabase, row, {
+      id, user_id: userId, ...values, source: 'saved_meal',
+      serving_size: Number(row.serving_size) || 1, serving_unit: row.serving_unit || 'serving',
     });
-    if (!id) {
-      if (barcode) {
-        const { error } = await setBarcode(userId, holderId ?? oldMealId, barcode);
-        // 23505 can mean our INSERT committed: retain recovery and reconcile
-        // that holder on retry instead of saving a barcode-less replacement.
-        if (!error && (!holderId || holderId === oldMealId)) clearBarcodeRecovery(key);
-      }
-      return failed;
-    }
-    const { error } = await retireSavedMeal(userId, oldMealId);
-    const abandoned = holderId && holderId !== oldMealId ? await retireSavedMeal(userId, holderId) : null;
-    clearBarcodeRecovery(key);
-    return { id, retireFailed: Boolean(error || abandoned?.error) };
-  } catch {
-    // Storage or transport exceptions must leave the editor retryable too.
-    return failed;
+    return confirmed(result.food.id);
+  } catch (error) {
+    // On a lost reply, preserve both ids across tab changes and app restarts.
+    return error instanceof FoodVersionChanged ? changed : failed;
   }
 }

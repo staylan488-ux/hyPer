@@ -122,7 +122,11 @@ function answer(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise
   const hang = () => new Promise<Response>((_resolve, reject) => {
     init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
   });
-  const done = () => { land(); return new Response(null, { status: 201 }); };
+  const done = () => {
+    land();
+    if (method === 'PATCH' && url.searchParams.has('select')) return Response.json(rows.has(target) ? [{ id: target }] : []);
+    return new Response(null, { status: 201 });
+  };
   const drop = drops.shift();
   if (drop === 'lost') return hang();
   if (drop === 'answer lost') { land(); return hang(); }

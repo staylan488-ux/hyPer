@@ -11,7 +11,7 @@
 //   Postgres RLS enforces tenant isolation automatically.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
-import { changeFoodListing, saveFoodVersions } from '../_shared/foodVersions.ts';
+import { saveFoodVersions } from '../_shared/foodVersions.ts';
 import { approvalRefusal } from '../_shared/approval.ts';
 import { createFatSecretFoodResolver, fatSecretConfigFrom } from '../_shared/fatsecret.ts';
 import {
@@ -218,14 +218,7 @@ function createUserRepository(client: SupabaseClient): McpRepository {
     },
 
     async saveFoodVersions(previous, replacement) {
-      return saveFoodVersions<FoodRow>({
-        read: (id) => this.getFoodById(id),
-        changeListing: (expected, listing) => changeFoodListing(client.from('foods').update(listing), expected),
-        async insert(row) {
-          const { error } = await client.from('foods').insert(row);
-          if (error) throw error;
-        },
-      }, previous, replacement);
+      return saveFoodVersions(client, previous, replacement);
     },
 
     async insertFoods(foods: NewFoodInsert[]): Promise<FoodRow[]> {

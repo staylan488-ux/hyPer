@@ -61,7 +61,7 @@ vi.mock('@/lib/supabase', () => {
     in(column: string, values: unknown[]) { this.filters.push((row) => values.includes(row[column])); return this; }
     upsert(rows: Row[]) { this.verb = 'save'; this.run = () => this.write(rows); return this; }
     insert(row: Omit<Row, 'id'>) { this.verb = 'save'; this.run = () => this.write([{ ...row, id: `server-${this.all().length}` } as Row]); return this; }
-    update(values: Partial<Row>) { this.verb = 'edit'; this.run = () => { for (const row of this.rows()) Object.assign(row, values); return landed(); }; return this; }
+    update(values: Partial<Row>) { this.verb = 'edit'; this.run = () => landed(this.rows().map((row) => Object.assign(row, values))); return this; }
     delete() {
       this.verb = 'remove';
       this.run = () => { const gone = new Set(this.rows()); db.tables[this.table] = this.all().filter((row) => !gone.has(row)); return landed(); };
@@ -164,6 +164,15 @@ describe('logging several foods together', () => {
     expect(entries()[0]).toMatchObject({ id: 'entry', food_id: 'item-0', servings: 1 });
     await expect(save(plate(2), { editingId: 'entry' })).resolves.toBe(false);
     expect(entries()[0].food_id).toBe('item-0');
+  });
+
+  it('reports a missing entry to the photo or description editor and never shows it as saved', async () => {
+    const onMissingEntry = vi.fn();
+    const onSaved = vi.fn();
+    await expect(save(plate(1), { editingId: 'removed', onMissingEntry, onSaved })).resolves.toBe(false);
+    expect(onMissingEntry).toHaveBeenCalledWith(expect.stringContaining('no longer in your diary'));
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(entries()).toEqual([]);
   });
 });
 

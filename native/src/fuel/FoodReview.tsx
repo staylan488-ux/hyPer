@@ -27,7 +27,7 @@ import {
 import { createMealIngredient, tryAddIngredients } from '@/lib/mealComposition';
 import { createPendingEntryId } from '@/lib/pendingEntryId';
 import { usualAmountInput } from '@/lib/recentFoods';
-import { chosenFoodLogSource } from '@/lib/saveNutritionEntry';
+import { chosenFoodLogSource, MissingFoodEntryError } from '@/lib/saveNutritionEntry';
 import type { Food } from '@/types';
 import { BlancText } from '~/components/BlancText';
 import { Capsule } from '~/components/Capsule';
@@ -64,11 +64,11 @@ async function persistFoodReview({
   editing: ReturnType<typeof useLoggerState>['editing'];
   destination: QuickAddDestination;
   pending: ReturnType<typeof createPendingEntryId>;
-}): Promise<boolean> {
+}): Promise<string | null> {
   try {
     const original = editing?.food?.id === food.id ? editing : null;
     const foodId = original ? original.food_id : await ensureFoodRow(food);
-    if (!foodId) return false;
+    if (!foodId) return SAVE_FAILED;
     await saveFoodEntry({
       foodId,
       food,
@@ -79,9 +79,9 @@ async function persistFoodReview({
       editingId: editing?.id,
       pending,
     });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (failure) {
+    return failure instanceof MissingFoodEntryError ? failure.message : SAVE_FAILED;
   }
 }
 
@@ -198,7 +198,7 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
     setSaving(true);
     setError(null);
     const release = actions.beginSave();
-    const ok = await persistFoodReview({
+    const failure = await persistFoodReview({
       food,
       meta,
       servings,
@@ -206,12 +206,12 @@ export function FoodReview({ food, meta, servings: usual, onAmountChange, onChan
       destination: await (actions.resolveQuickAddDestination ?? actions.getDestination)(),
       pending,
     });
-    if (ok) {
+    if (!failure) {
       haptics.success();
       actions.complete();
     } else {
       haptics.error();
-      setError(SAVE_FAILED);
+      setError(failure);
     }
     setSaving(false);
     release();
