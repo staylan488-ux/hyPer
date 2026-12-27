@@ -15,6 +15,17 @@ export class FoodVersionChanged extends Error {
   }
 }
 
+// Both runtimes provide Web Crypto. The id is stable across a lost reply
+// without having to store a meal's name or nutrition on the device.
+export async function foodRequestId(input: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input)));
+  // UUIDv8, with the first 122 usable bits of the request digest.
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes.slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
 export function foodBarcode(row: Version) {
   return row.external_id && (row.external_source === 'barcode' || row.external_source === 'open_food_facts')
     ? { external_source: row.external_source, external_id: row.external_id } : null;

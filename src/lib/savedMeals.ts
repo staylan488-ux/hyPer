@@ -2,7 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { refillDeviceFoodsFor } from '@/lib/deviceFoodRefill';
 import { normalizeFoodName, numbersNearlyEqual } from '@/lib/foodLoggerUtils';
 import type { OneServingFoodValues } from '@/lib/foodPersistence';
-import { FoodVersionChanged, saveFoodVersions } from '../../supabase/functions/_shared/foodVersions';
+import { FoodVersionChanged, foodRequestId, saveFoodVersions } from '../../supabase/functions/_shared/foodVersions';
 import type { Food } from '@/types';
 
 // Saved meals are foods rows with one of these sources. Deleting or replacing
@@ -110,12 +110,21 @@ export function filterSavedMeals<T extends { name: string }>(meals: readonly T[]
   return meals.filter((meal) => normalizeFoodName(meal.name).includes(query));
 }
 
-type PendingMeal = { previous: string; next: string; values: OneServingFoodValues };
+type PendingMeal = { previous: string; next: string; attempt: string };
 type LegacyBarcode = { external_source: string; external_id: string };
 
 // Older versions kept only the barcode after releasing it. New attempts keep
 // the two ids until confirmation so they never need to guess which food won.
 const recoveryKey = (userId: string, mealId: string) => `hyper:saved-meal-barcode:${userId}:${mealId}`;
+
+// Compare a recovered save with the old request at the precision the diary
+// stores. The random attempt id keeps separate edits of identical food distinct.
+function manualMealId(attempt: string, food: OneServingFoodValues) {
+  return foodRequestId(JSON.stringify([
+    'hyPer/manual-meal/v1', attempt, food.name.trim(),
+    ...[food.calories, food.protein, food.carbs, food.fat].map(value => Math.round(Number(value) * 10 + 1e-7)),
+  ]));
+}
 
 export async function replaceSavedMeal(
   userId: string,
@@ -142,10 +151,10 @@ export async function replaceSavedMeal(
     const saved = pending && data?.find(food => food.id === pending.next);
     if (pending && saved) {
       if (saved.source !== 'saved_meal') return changed;
-      if (foodValuesMatch(pending.values, values)) return confirmed(saved.id);
+      if (await manualMealId(pending.attempt, values) === saved.id) return confirmed(saved.id);
       // A deliberately changed retry can replace our own earlier save. Stop
       // if another device has corrected it or turned it into a recipe.
-      if (!foodValuesMatch(saved, pending.values) || saved.description) return changed;
+      if (saved.description || await manualMealId(pending.attempt, saved) !== saved.id) return changed;
       row = saved;
     }
     if (!row || !SAVED_MEAL_SOURCES.some(source => source === row?.source)) return changed;
@@ -163,9 +172,10 @@ export async function replaceSavedMeal(
       row = { ...row, external_source, external_id };
     }
 
-    const id = pending && !saved && foodValuesMatch(pending.values, values) ? pending.next : crypto.randomUUID();
+    const attempt = pending && !saved ? pending.attempt : crypto.randomUUID();
+    const id = await manualMealId(attempt, values);
     if (!globalThis.localStorage && row.external_id) return failed;
-    globalThis.localStorage?.setItem(key, JSON.stringify({ previous: row.id, next: id, values } satisfies PendingMeal));
+    globalThis.localStorage?.setItem(key, JSON.stringify({ previous: row.id, next: id, attempt } satisfies PendingMeal));
     const result = await saveFoodVersions(supabase, row, {
       id, user_id: userId, ...values, source: 'saved_meal',
       serving_size: Number(row.serving_size) || 1, serving_unit: row.serving_unit || 'serving',

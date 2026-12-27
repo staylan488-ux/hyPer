@@ -174,7 +174,9 @@ describe('replacing a saved meal', () => {
     mocks.rpc.mockResolvedValueOnce({ error: { message: 'offline' } });
     expect((await save()).id).toBeNull();
     const pending = JSON.parse(localStorage.getItem(recovery)!);
-    expect(pending).toMatchObject({ previous: 'old', next: expect.any(String) });
+    // Recovery only needs the three opaque ids, never a name or nutrition.
+    expect(pending).toEqual({ previous: 'old', next: expect.stringMatching(/^[a-f0-9-]{36}$/), attempt: expect.stringMatching(/^[a-f0-9-]{36}$/) });
+    expect(localStorage.getItem(recovery)).not.toContain(values.name);
     expect((await save()).id).toEqual(pending.next);
     expect(mocks.rpc.mock.calls[0]).toEqual(mocks.rpc.mock.calls[1]);
     expect(mocks.chains).toHaveLength(2);

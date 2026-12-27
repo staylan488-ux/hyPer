@@ -42,7 +42,9 @@ const config = getDefaultConfig(projectRoot);
 // The Gemini food analyzer's shapes and serving rules live with its edge
 // function and are shared with this app through src/lib/foodTrial.
 const foodTrialShared = path.resolve(projectRoot, '..', 'supabase', 'functions', 'analyze-food-trial');
-config.watchFolders = [...(config.watchFolders ?? []), sharedSrc, foodTrialShared];
+// Shared meal versions, workout notes and set ranges run on the phone too.
+const functionShared = path.resolve(projectRoot, '..', 'supabase', 'functions', '_shared');
+config.watchFolders = [...(config.watchFolders ?? []), sharedSrc, foodTrialShared, functionShared];
 
 // `curl 'localhost:8081/hyper/go?route=/train'` opens a screen in a running
 // Debug app and answers when it is still (scripts/dev-screen.cjs).
