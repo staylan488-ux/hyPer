@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const secure = vi.hoisted(() => {
+  const items = new Map<string, string>();
+  return {
+    items,
+    getSecureValue: async ({ key }: { key: string }) => ({ value: items.get(key) ?? null }),
+    setSecureValue: async ({ key, value }: { key: string; value: string }) => { items.set(key, value); },
+    removeSecureValue: async ({ key }: { key: string }) => { items.delete(key); },
+  };
+});
+vi.mock('@/lib/mealKeychain', () => ({ mealKeychain: secure }));
+
 type Row = Record<string, unknown> & { id: string };
 const db = vi.hoisted(() => ({ rows: [] as Row[], loseInsertResponse: false, failRead: false }));
 vi.mock('@/lib/sessionUser', () => ({ getSessionUserId: async () => 'user-a' }));
@@ -54,6 +65,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: {
 const values = (calories: number) => ({ name: 'Oats', calories, protein: 10, carbs: 20, fat: 3 });
 const barcode = '0123456789012';
 beforeEach(() => {
+  secure.items.clear();
   const stored = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -103,7 +115,7 @@ describe('saved-meal recovery through the editor and scan paths', () => {
 
   it('leaves the food untouched if durable recovery cannot be stored', async () => {
     const original = structuredClone(db.rows);
-    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('disk full'); });
+    vi.spyOn(secure, 'setSecureValue').mockRejectedValueOnce(new Error('Keychain unavailable'));
     const { replaceSavedMeal } = await import('@/lib/savedMeals');
     expect((await replaceSavedMeal('user-a', 'old', values(200))).id).toBeNull();
     expect(db.rows).toEqual(original);

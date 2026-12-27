@@ -20,6 +20,7 @@ const platformDir = path.join(projectRoot, 'src', 'platform');
 
 /** Shared module (path inside ../src, without extension) -> native replacement. */
 const replacements = {
+  'lib/mealKeychain': 'mealKeychain.ts',
   'lib/supabase': 'supabase.ts',
   'lib/nativeBridge': 'nativeBridge.ts',
   'lib/nativeAuth': 'nativeAuth.ts',

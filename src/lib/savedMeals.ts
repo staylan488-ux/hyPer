@@ -1,3 +1,5 @@
+import { mealKeychain } from '@/lib/mealKeychain';
+import { withTimeout } from '@/lib/withTimeout';
 import { supabase } from '@/lib/supabase';
 import { refillDeviceFoodsFor } from '@/lib/deviceFoodRefill';
 import { normalizeFoodName, numbersNearlyEqual } from '@/lib/foodLoggerUtils';
@@ -115,7 +117,8 @@ type LegacyBarcode = { external_source: string; external_id: string };
 
 // Older versions kept only the barcode after releasing it. New attempts keep
 // the two ids until confirmation so they never need to guess which food won.
-const recoveryKey = (userId: string, mealId: string) => `hyper:saved-meal-barcode:${userId}:${mealId}`;
+const previewAttempts = new Map<string, string>();
+const bounded = <T>(call: Promise<T>) => withTimeout(call, 3000, 'Could not check the saved meal. Try again.');
 
 // Compare a recovered save with the old request at the precision the diary
 // stores. The random attempt id keeps separate edits of identical food distinct.
@@ -131,15 +134,23 @@ export async function replaceSavedMeal(
   oldMealId: string,
   values: OneServingFoodValues,
 ): Promise<{ id: string | null; message?: string }> {
-  const key = recoveryKey(userId, oldMealId);
+  const key = `hyper:meal-edit:${userId}:${oldMealId}`;
+  const legacyKey = `hyper:saved-meal-barcode:${userId}:${oldMealId}`;
   const failed = { id: null };
   const changed = { id: null, message: new FoodVersionChanged().message };
-  const confirmed = (id: string) => {
-    try { globalThis.localStorage?.removeItem(key); } catch { /* The id will still match on a retry. */ }
+  const confirmed = async (id: string) => {
+    try {
+      if (mealKeychain) await bounded(mealKeychain.removeSecureValue({ key }));
+      else previewAttempts.delete(key);
+      globalThis.localStorage?.removeItem(legacyKey);
+    } catch { /* The id will still match on a retry. */ }
     return { id };
   };
   try {
-    const raw = globalThis.localStorage?.getItem(key);
+    const attemptRecord = mealKeychain
+      ? (await bounded(mealKeychain.getSecureValue({ key }))).value
+      : previewAttempts.get(key);
+    const raw = attemptRecord ?? globalThis.localStorage?.getItem(legacyKey);
     const recovery: PendingMeal | LegacyBarcode | null = raw ? JSON.parse(raw) : null;
     const pending = recovery && 'next' in recovery ? recovery : null;
     const ids = pending ? [pending.previous, pending.next] : [oldMealId];
@@ -174,8 +185,9 @@ export async function replaceSavedMeal(
 
     const attempt = pending && !saved ? pending.attempt : crypto.randomUUID();
     const id = await manualMealId(attempt, values);
-    if (!globalThis.localStorage && row.external_id) return failed;
-    globalThis.localStorage?.setItem(key, JSON.stringify({ previous: row.id, next: id, attempt } satisfies PendingMeal));
+    const record = JSON.stringify({ previous: row.id, next: id, attempt } satisfies PendingMeal);
+    if (mealKeychain) await bounded(mealKeychain.setSecureValue({ key, value: record }));
+    else previewAttempts.set(key, record);
     const result = await saveFoodVersions(supabase, row, {
       id, user_id: userId, ...values, source: 'saved_meal',
       serving_size: Number(row.serving_size) || 1, serving_unit: row.serving_unit || 'serving',

@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const secure = vi.hoisted(() => {
+  const items = new Map<string, string>();
+  return {
+    items,
+    getSecureValue: async ({ key }: { key: string }) => ({ value: items.get(key) ?? null }),
+    setSecureValue: async ({ key, value }: { key: string; value: string }) => { items.set(key, value); },
+    removeSecureValue: async ({ key }: { key: string }) => { items.delete(key); },
+  };
+});
+vi.mock('@/lib/mealKeychain', () => ({ mealKeychain: secure }));
+
 // Each supabase.from() call starts a chain that records its method calls and,
 // when awaited (directly or via single/maybeSingle), resolves to the next
 // queued result.
@@ -43,6 +54,7 @@ const values = { name: 'Oats', calories: 300, protein: 10, carbs: 50, fat: 6 };
 const missingServingSize = { message: 'column "serving_size" of relation "foods" does not exist' };
 
 beforeEach(() => {
+  secure.items.clear();
   mocks.chains.length = 0;
   mocks.results.length = 0;
   mocks.rpc.mockImplementation((_name, { p_replacement }) => ({
@@ -173,11 +185,13 @@ describe('replacing a saved meal', () => {
     mocks.results.push({ data: [old] }, { data: [old] });
     mocks.rpc.mockResolvedValueOnce({ error: { message: 'offline' } });
     expect((await save()).id).toBeNull();
-    const pending = JSON.parse(localStorage.getItem(recovery)!);
+    expect(localStorage.getItem(recovery)).toBeNull();
+    const pending = JSON.parse(secure.items.get('hyper:meal-edit:user-a:old')!);
     // Recovery only needs the three opaque ids, never a name or nutrition.
     expect(pending).toEqual({ previous: 'old', next: expect.stringMatching(/^[a-f0-9-]{36}$/), attempt: expect.stringMatching(/^[a-f0-9-]{36}$/) });
-    expect(localStorage.getItem(recovery)).not.toContain(values.name);
+    expect(JSON.stringify(pending)).not.toContain(values.name);
     expect((await save()).id).toEqual(pending.next);
+    expect(secure.items.size).toBe(0);
     expect(mocks.rpc.mock.calls[0]).toEqual(mocks.rpc.mock.calls[1]);
     expect(mocks.chains).toHaveLength(2);
     expect(localStorage.getItem(recovery)).toBeNull();
