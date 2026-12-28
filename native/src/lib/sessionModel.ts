@@ -2,6 +2,7 @@
 // the root test suite can cover it (tests/nativeSessionModel.test.ts). Order,
 // targets, swaps and superset rounds follow the shared session plan rules
 // (src/lib/sessionPlan).
+import { savedMovementName, shownName } from '@/lib/exerciseNames';
 import { nextWorkoutSet } from '@/lib/workoutFocus';
 import {
   orderSessionSets,
@@ -163,7 +164,12 @@ export function buildSessionModel(
   const flexible = workout.split_day_id === null && items !== undefined;
   const planned = sessionExercises(items, day?.exercises);
   const plans = new Map(planned.map((exercise) => [exercise.exercise_id, exercise]));
-  const substitutions = sessionSubstitutions(items);
+  // A swap keeps the planned movement's name as it was saved; the program's own row says what it is called now.
+  const dayRows = new Map(day?.exercises?.map((entry) => [entry.exercise_id, entry.exercise]));
+  const substitutions = new Map([...sessionSubstitutions(items)].map(([exerciseId, planned]) => [
+    exerciseId,
+    { ...planned, exercise_name: shownName(dayRows.get(planned.exercise_id)) ?? savedMovementName(planned) },
+  ]));
   const ranges = sessionSetRanges(planned);
   const notes = parseWorkoutNotes(workout.notes).movementNotes;
   // A movement taken out of the session keeps its logged sets in the totals
@@ -183,7 +189,7 @@ export function buildSessionModel(
     byExercise.set(set.exercise_id, list);
   }
   const order = [...byExercise.keys()].filter((exerciseId) => !removed.has(exerciseId));
-  const names = new Map([...byExercise].map(([exerciseId, sets]) => [exerciseId, sets[0]?.exercise?.name ?? 'Exercise']));
+  const names = new Map([...byExercise].map(([exerciseId, sets]) => [exerciseId, shownName(sets.find((set) => set.exercise)?.exercise) ?? 'Exercise']));
   // A movement with every set logged is done, whatever its mark says.
   const skipped = new Set(
     order.filter((exerciseId) => markedSkipped(exerciseId) && (byExercise.get(exerciseId) ?? []).some((set) => !set.completed)),

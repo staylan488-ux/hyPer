@@ -95,7 +95,7 @@ describe('suggestions', () => {
   it('says "a set" for one', () => {
     const program = draft([{ name: 'Upper', moves: [['Lateral Raise', 3]] }]);
     const raise = volumeSuggestions(program, library, { aim: 4 }).find((entry) => entry.muscle === 'side_delts');
-    expect(raise?.title).toBe('Add a set to Lateral Raise on Upper');
+    expect(raise?.title).toBe('Add a set to Dumbbell Lateral Raise on Upper');
   });
 
   it('never raises a movement past 5 sets, and adds one from the library instead', () => {

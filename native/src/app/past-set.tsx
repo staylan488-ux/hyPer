@@ -4,6 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Keyboard, ScrollView, View } from 'react-native';
 
+import { shownName } from '@/lib/exerciseNames';
 import { buildPastSetUpdate, withPastSet } from '@/lib/historyMonth';
 import { useAppStore } from '@/stores/appStore';
 import type { WorkoutSet } from '@/types';
@@ -60,7 +61,7 @@ export default function PastSetSheet() {
   const selectedOnce = useRef(false);
   const startWithReps = bodyweight && !initial.weight;
   const number = params.number ?? String(set?.set_number ?? '');
-  const name = movement?.exercise?.name ?? 'Set';
+  const name = shownName(movement?.exercise) ?? 'Set';
 
   // Typed corrections hold the sheet: closing asks before they go.
   const dirty = weight.trim() !== initial.weight || reps.trim() !== initial.reps || rpe !== initial.rpe;

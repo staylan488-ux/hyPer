@@ -14,6 +14,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 
+import { exerciseName } from '@/lib/exerciseNames';
 import { dayLabel, daySummary, exerciseBlocks } from '@/lib/splitDraft';
 import { useSplitEditStore } from '@/stores/splitEditStore';
 import { BlancText } from '~/components/BlancText';
@@ -40,12 +41,12 @@ export default function ProgramReorderSheet() {
 
   const items: Item[] = day
     ? exerciseBlocks(day.exercises).map((block) => {
-        const title = block.map((exercise) => exercise.exercise.name).join(' + ');
+        const title = block.map((exercise) => exerciseName(exercise.exercise)).join(' + ');
         return {
           id: block[0].id,
           title,
           line: block.length > 1 ? 'Superset' : targetsLine(block[0]),
-          spoken: block.length > 1 ? `Superset, ${block.map((exercise) => exercise.exercise.name).join(' and ')}` : `${title}, ${speak(targetWords(targetsLine(block[0]), true))}`,
+          spoken: block.length > 1 ? `Superset, ${block.map((exercise) => exerciseName(exercise.exercise)).join(' and ')}` : `${title}, ${speak(targetWords(targetsLine(block[0]), true))}`,
         };
       })
     : (draft?.days ?? []).map((entry, index) => ({

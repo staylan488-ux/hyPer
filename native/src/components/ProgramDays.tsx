@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState, type ComponentProps } from '
 import { Alert, Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
+import { useExerciseNames } from '@/hooks/useExerciseNames';
 import { saveAdaptiveSplitScheduling } from '@/lib/adaptiveSplitScheduling';
 import { onAppVisible } from '@/lib/appVisibility';
 import { createScheduleResolver } from '@/lib/planSchedule';
@@ -527,7 +528,8 @@ export function useQuickStarts() {
 
 function QuickStarts() {
   const { shown, starting, start, remove } = useQuickStarts();
-  const stops = useMemo(() => quickStartStops(shown), [shown]);
+  const names = useExerciseNames();
+  const stops = useMemo(() => quickStartStops(shown, names), [shown, names]);
   const place = usePlanPlace(stops.length, 0);
   const mode = useModeItems();
   if (stops.length === 0) return <Plain bar="Quick starts" title="No quick starts yet" line="Finish a flexible session and keep it as a quick start." items={[mode]} />;

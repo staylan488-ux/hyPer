@@ -16,7 +16,9 @@ import {
 import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { customExercise, isPendingExerciseId, normalizeExerciseName } from '@/lib/customExercises';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
-import { exerciseCategory, offeredInPicker, pickerDuplicates, pickerMuscles, pickerName, searchExercises } from '@/lib/exerciseSearch';
+import { exerciseName } from '@/lib/exerciseNames';
+import { offeredInPicker, pickerDuplicates, pickerList, pickerMuscles, trainsDirectly } from '@/lib/exerciseSearch';
+import { creditChange, muscleLabel } from '@/lib/muscleVolume';
 import { suggestSwaps, swapNoteLine, type SwapMatch } from '@/lib/swapSuggestions';
 import { MUSCLE_GROUP_LABELS, type Exercise, type MuscleGroup } from '@/types';
 import { announce, useAnnounce, useLargeText } from '~/lib/accessibility';
@@ -67,7 +69,7 @@ type PickerProps = {
    * The movement being swapped out. The picker then opens on its closest
    * matches (src/lib/swapSuggestions.ts), ahead of the usual list.
    */
-  replacing?: Pick<Exercise, 'id' | 'name' | 'equipment' | 'category'> | null;
+  replacing?: Pick<Exercise, 'id' | 'name' | 'equipment' | 'category' | 'muscle_group'> | null;
   /**
    * Rows that lead the list under their own heading when nothing is being
    * swapped out (Add opens on what fits, src/lib/addSuggestions.ts): `pick`
@@ -135,7 +137,7 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   const muscle = chosenMuscle ?? (searching ? 'all' : initialMuscle ?? 'all');
   const duplicates = useMemo(() => pickerDuplicates(library ?? []), [library]);
   const rows = useMemo(() => {
-    const sorted = [...(library ?? [])].sort((a, b) => pickerName(a).localeCompare(pickerName(b)));
+    const sorted = [...(library ?? [])].sort((a, b) => exerciseName(a).localeCompare(exerciseName(b)));
     const seen = new Set<string>();
     return [...extras, ...sorted].filter((exercise) => {
       if (seen.has(exercise.id)) return false;
@@ -161,20 +163,10 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   );
   const matches: readonly LeadRow[] = swapMatches.length > 0 ? swapMatches : !replacing && !searching && muscle === 'all' ? fits : NO_LEAD;
   const leadTitle = swapMatches.length > 0 || !lead ? 'Closest matches' : lead.title;
-  const { gym, skills } = useMemo(() => {
-    const allowed = rows.filter(
-      (exercise) =>
-        (!exclude.has(exercise.id) || selected?.has(exercise.id)) &&
-        (muscle === 'all' || pickerMuscles(exercise).includes(muscle)) &&
-        // a ticked row stays, even one taken off the everyday list
-        (offeredInPicker(exercise, search, duplicates.has(exercise.id)) || (selected?.has(exercise.id) ?? false)),
-    );
-    const ranked = searchExercises(allowed, search);
-    return {
-      gym: ranked.filter((exercise) => exerciseCategory(exercise) !== 'calisthenics'),
-      skills: ranked.filter((exercise) => exerciseCategory(exercise) === 'calisthenics'),
-    };
-  }, [rows, duplicates, exclude, selected, muscle, search]);
+  const { gym, alsoWorks, skills, corrected } = useMemo(
+    () => pickerList(rows, { query: search, muscle, duplicates, exclude, ticked: selected }),
+    [rows, duplicates, exclude, selected, muscle, search],
+  );
   // A chip for each muscle the library has a movement for (and the one in
   // use): a muscle with nothing filed under it would open an empty list.
   const muscles = useMemo(() => {
@@ -187,17 +179,18 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
     return MUSCLES.filter((group) => group === muscle || filed.has(group));
   }, [library, rows, duplicates, muscle]);
   // Everyday gym movements first; bodyweight skills on request, or whenever a search finds them.
-  const skillsOpen = showSkills || searching || gym.length === 0;
+  const skillsOpen = showSkills || searching || gym.length + alsoWorks.length === 0;
 
   // A match is listed once: under Closest matches, not again below them.
-  const rest = useMemo(() => {
-    if (matches.length === 0) return gym;
+  const { rest, helpers } = useMemo(() => {
+    if (matches.length === 0) return { rest: gym, helpers: alsoWorks };
     const matched = new Set(matches.map((match) => match.exercise.id));
-    return gym.filter((exercise) => !matched.has(exercise.id));
-  }, [gym, matches]);
+    const unmatched = (exercise: Exercise) => !matched.has(exercise.id);
+    return { rest: gym.filter(unmatched), helpers: alsoWorks.filter(unmatched) };
+  }, [gym, alsoWorks, matches]);
   // A muscle chosen changes the list below the chips without a word: say
   // how many it shows. None is the empty line's to say.
-  const shown = matches.length + rest.length + (skillsOpen ? skills.length : 0);
+  const shown = matches.length + rest.length + helpers.length + (skillsOpen ? skills.length : 0);
   const announcedMuscle = useRef(muscle);
   const onMuscleChange = useEffectEvent(() => {
     if (library !== null && shown > 0) announce(`${shown} ${shown === 1 ? 'movement' : 'movements'}`);
@@ -212,17 +205,21 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   // The names are worked out once per library, not on every keystroke.
   const takenNames = useMemo(
     () => (library !== null
-      ? new Set(rows.flatMap((exercise) => [normalizeExerciseName(exercise.name), normalizeExerciseName(pickerName(exercise))]))
+      ? new Set(rows.flatMap((exercise) => [normalizeExerciseName(exercise.name), normalizeExerciseName(exerciseName(exercise))]))
       : null),
     [rows, library],
   );
   const typed = query.trim().replace(/\s+/g, ' ').slice(0, 80).trimEnd();
   const canCreate = query === search && typed.length > 0 && takenNames !== null && !takenNames.has(normalizeExerciseName(typed));
-  const empty = library !== null && matches.length === 0 && rest.length === 0 && skills.length === 0 && !canCreate;
+  const empty = library !== null && matches.length === 0 && rest.length === 0 && helpers.length === 0 && skills.length === 0 && !canCreate;
   const emptyLine = searching ? 'Nothing matches.' : 'No other movements for this muscle.';
   // Silent while a pick saves or the sheet closes: the picked exercise leaves
   // the list then, which can empty it.
   useAnnounce(busyId !== null ? null : loadFailed && library === null ? 'Couldn’t load movements.' : empty ? emptyLine : null);
+
+  // Put right only when nothing matches as typed, and said so: the words in the field stay as they are.
+  const correctedLine = corrected ? `Showing results for “${corrected}”` : null;
+  useAnnounce(correctedLine);
 
   const create = () => {
     if (!library) return;
@@ -251,17 +248,32 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
         data: matches.map((match) => ({ kind: 'match', key: `match:${match.exercise.id}`, match })),
       });
     }
-    if (rest.length > 0 || (skills.length > 0 && !skillsOpen)) {
-      const mainItems: PickerItem[] = [];
-      for (const exercise of rest) mainItems.push({ kind: 'exercise', key: `rest:${exercise.id}`, exercise });
-      if (skills.length > 0 && !skillsOpen) mainItems.push({ kind: 'show-skills', key: 'show-skills' });
+    // Bodyweight skills stay one tap away, at the foot of the gym movements.
+    const showSkillsRow: PickerItem[] = skills.length > 0 && !skillsOpen ? [{ kind: 'show-skills', key: 'show-skills' }] : [];
+    const named = muscle === 'all' ? null : muscleLabel(muscle);
+    if (rest.length > 0 || (helpers.length === 0 && showSkillsRow.length > 0)) {
       next.push({
         key: 'main',
-        title: matches.length > 0 && rest.length > 0 ? 'More movements' : undefined,
-        titleTop: 22,
+        // With a muscle chosen, what it is for and what only helps it are named apart.
+        title: rest.length === 0 ? undefined : matches.length > 0 ? 'More movements' : helpers.length > 0 && named ? named : undefined,
+        titleTop: matches.length > 0 ? 22 : 8,
         // Under "More movements" the list follows its heading; with nothing more to list, the skills row stands clear of the note.
         topGap: matches.length === 0 ? 4 : rest.length > 0 ? 0 : 14,
-        data: mainItems,
+        data: [
+          ...rest.map((exercise): PickerItem => ({ kind: 'exercise', key: `rest:${exercise.id}`, exercise })),
+          ...(helpers.length === 0 ? showSkillsRow : []),
+        ],
+      });
+    }
+    if (helpers.length > 0 && named) {
+      next.push({
+        key: 'helpers',
+        title: `Also works ${named.toLowerCase()}`,
+        titleTop: next.length > 0 ? 22 : 8,
+        data: [
+          ...helpers.map((exercise): PickerItem => ({ kind: 'exercise', key: `helper:${exercise.id}`, exercise })),
+          ...showSkillsRow,
+        ],
       });
     }
     if (skills.length > 0 && skillsOpen) {
@@ -276,9 +288,16 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
     // matches. Creating one stays first when there are no matches.
     if (canCreate) next.push({ key: 'create', topGap: 4, data: [{ kind: 'create', key: 'create', typed }] });
     return next;
-  }, [matches, leadTitle, swapFooter, canCreate, typed, rest, skills, skillsOpen]);
+  }, [matches, leadTitle, swapFooter, canCreate, typed, muscle, rest, helpers, skills, skillsOpen]);
 
-  const showMuscle = searching || muscle === 'all';
+  // A swap to another main muscle moves its sets there in the week's count: said on the row, before the tap.
+  const creditOf = (exercise: Exercise) => (replacing ? creditChange(replacing, exercise) : null);
+  // Why a movement is in the list. A muscle's own movements need no word for it.
+  const muscleOf = (exercise: Exercise) => {
+    const label = muscleLabel(exercise.muscle_group);
+    if (muscle !== 'all' && !trainsDirectly(exercise, muscle)) return `Mainly ${label.toLowerCase()}`;
+    return searching || exercise.muscle_group !== muscle ? label : null;
+  };
   const selectable = selected !== undefined;
   const locked = busyId !== null;
 
@@ -318,8 +337,8 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
             ticked={false}
             locked={locked}
             busy={busyId === item.match.exercise.id}
-            showMuscle={false}
             detail={item.match.line}
+            credit={creditOf(item.match.exercise)}
             onPick={onPick}
           />
         </Label>
@@ -391,7 +410,9 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
           ticked={selected?.has(item.exercise.id) ?? false}
           locked={locked}
           busy={busyId === item.exercise.id}
-          showMuscle={showMuscle}
+          // The credit line names the main muscle, so the row says it once.
+          detail={creditOf(item.exercise) ? null : muscleOf(item.exercise)}
+          credit={creditOf(item.exercise)}
           onPick={onPick}
         />
       </Label>
@@ -399,9 +420,14 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
   };
 
   const listHeader =
-    accessory || library === null ? (
+    accessory || correctedLine || library === null ? (
       <>
         {accessory ? <Label style={{ marginTop: 4, marginBottom: 14 }}>{accessory}</Label> : null}
+        {correctedLine ? (
+          <BlancText variant="footnote" tone="graphite" spoken={false} style={{ marginTop: 8, marginHorizontal: space.gutter }}>
+            {correctedLine}
+          </BlancText>
+        ) : null}
         {library === null && !loadFailed ? <ActivityIndicator style={{ marginTop: 32 }} /> : null}
         {loadFailed && library === null ? (
           <View style={{ alignItems: 'center', gap: 12, marginTop: 32 }}>
@@ -528,7 +554,7 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
         renderSectionFooter={renderSectionFooter}
         ListHeaderComponent={listHeader}
         ListFooterComponent={listFooter}
-        extraData={{ selected, busyId, showMuscle, large, c }}
+        extraData={{ selected, busyId, muscle, searching, large, c }}
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
         style={{ flex: 1, backgroundColor: c.ground }}
@@ -554,26 +580,26 @@ type RowProps = {
   locked: boolean;
   /** This row's pick is the one saving. */
   busy: boolean;
-  showMuscle: boolean;
-  /** A closest match's line: what stays the same and what changes. It takes the muscle's place. */
-  detail?: string;
+  /** The movement's muscle, or a match's line: what stays the same and what changes. */
+  detail: string | null;
+  /** On a swap, the muscle its sets would count toward instead. */
+  credit: string | null;
   onPick: (exercise: Exercise) => void;
 };
 
-const ExerciseRow = memo(function ExerciseRow({ exercise, first, selectable, ticked, locked, busy, showMuscle, detail, onPick }: RowProps) {
+const ExerciseRow = memo(function ExerciseRow({ exercise, first, selectable, ticked, locked, busy, detail, credit, onPick }: RowProps) {
   const c = useBlanc();
   const large = useLargeText();
-  const name = pickerName(exercise);
+  const name = exerciseName(exercise);
   const custom = exercise.user_id || isPendingExerciseId(exercise.id);
-  const subtitle = [custom ? 'Custom' : null, detail ?? (showMuscle ? MUSCLE_GROUP_LABELS[exercise.muscle_group] : null)]
-    .filter(Boolean).join(' · ');
+  const subtitle = [custom ? 'Custom' : null, detail].filter(Boolean).join(' · ');
   return (
     <View>
       {first ? null : <Hairline />}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ ...(selectable ? { selected: ticked } : null), ...(busy ? { busy: true } : null) }}
-        accessibilityLabel={subtitle ? `${name}, ${speak(subtitle)}` : name}
+        accessibilityLabel={[name, subtitle ? speak(subtitle) : null, credit].filter(Boolean).join(', ')}
         disabled={locked}
         onPress={() => {
           if (selectable) haptics.select();
@@ -597,9 +623,17 @@ const ExerciseRow = memo(function ExerciseRow({ exercise, first, selectable, tic
           </BlancText>
           {subtitle ? (
             // A match's line may wrap once on a narrow phone; a muscle never needs to.
-            <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : detail ? 2 : 1} spoken={false} style={{ marginTop: 1 }}>
+            <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 2} spoken={false} style={{ marginTop: 1 }}>
               {subtitle}
             </BlancText>
+          ) : null}
+          {credit ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+              <SymbolView name="exclamationmark.circle" size={13} weight="medium" tintColor={c.ink} />
+              <BlancText variant="secondary" numberOfLines={large ? undefined : 2} spoken={false} style={{ flexShrink: 1 }}>
+                {credit}
+              </BlancText>
+            </View>
           ) : null}
         </View>
         {busy ? <ActivityIndicator /> : null}

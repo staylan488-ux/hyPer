@@ -14,6 +14,7 @@ import { computeWeeklyVolume, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVo
 import { planSetCountChange } from '@/lib/workoutPlanOps';
 import { planExerciseSubstitution } from '@/lib/exerciseSubstitution';
 import { getExerciseLibrary } from '@/lib/exerciseLibrary';
+import { savedMovementName, shownName } from '@/lib/exerciseNames';
 import { invalidateMovementHistoryCache } from '@/lib/movementHistory';
 import { invalidatePreviousMovementNotesCache } from '@/lib/previousSetTargets';
 import { CLEARED_WHOOP_STATS, whoopStatsFor } from '@/lib/workoutWhoop';
@@ -748,7 +749,7 @@ export function createWorkoutSlice(
         items: plan.items,
         sets: currentWorkout.sets,
         sourceId: exerciseId,
-        sourceName: sourceSets[0]?.exercise?.name ?? null,
+        sourceName: shownName(sourceSets[0]?.exercise),
         replacement,
         splitSession: Boolean(currentWorkout.split_day_id),
       });
@@ -848,7 +849,7 @@ export function createWorkoutSlice(
       const planned = known
         ?? (await getExerciseLibrary().catch(() => [] as Exercise[])).find((entry) => entry.id === origin.exercise_id);
       if (!planned) {
-        throw new Error(`Could not load ${origin.exercise_name ?? 'the planned exercise'}. Check your connection and try again.`);
+        throw new Error(`Could not load ${savedMovementName(origin) ?? 'the planned exercise'}. Check your connection and try again.`);
       }
       await get().substituteWorkoutExercise(exerciseId, planned);
     },
@@ -1678,7 +1679,7 @@ export function createWorkoutSlice(
           .maybeSingle(),
         supabase
           .from('sets')
-          .select('exercise_id, set_number, exercise:exercises!exercise_id(id, name)')
+          .select('exercise_id, set_number, exercise:exercises!exercise_id(id, name, user_id, equipment)')
           .eq('workout_id', workoutId)
           .order('set_number', { ascending: true }),
       ]);
@@ -1706,7 +1707,7 @@ export function createWorkoutSlice(
         notes: string | null;
         exercise_order: number;
         superset_group_id: string | null;
-        exercise: { name?: string } | null;
+        exercise: { name?: string; user_id?: string | null; equipment?: string | null } | null;
       }> = [];
 
       if (splitDayId) {
@@ -1718,7 +1719,7 @@ export function createWorkoutSlice(
             .maybeSingle(),
           supabase
             .from('split_exercises')
-            .select('exercise_id, target_sets, target_reps_min, target_reps_max, notes, exercise_order, superset_group_id, exercise:exercises!exercise_id(name)')
+            .select('exercise_id, target_sets, target_reps_min, target_reps_max, notes, exercise_order, superset_group_id, exercise:exercises!exercise_id(name, user_id, equipment)')
             .eq('split_day_id', splitDayId)
             .order('exercise_order', { ascending: true }),
         ]);
@@ -1923,7 +1924,7 @@ export function createWorkoutSlice(
             exercise_id,
             completed,
             completed_at,
-            exercise:exercises (name, muscle_group, muscle_group_secondary)
+            exercise:exercises (name, user_id, equipment, muscle_group, muscle_group_secondary)
           )
         `)
         .eq('user_id', userId)

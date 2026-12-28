@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as customExercises from '@/lib/customExercises';
 import * as exerciseSearch from '@/lib/exerciseSearch';
+import * as muscleVolume from '@/lib/muscleVolume';
 import * as swapSuggestions from '@/lib/swapSuggestions';
 import * as types from '@/types';
 import type { Exercise, MuscleGroup } from '@/types';
@@ -119,6 +120,7 @@ function loadPicker() {
       '@/lib/customExercises': customExercises,
       '@/lib/exerciseLibrary': readLibrary,
       '@/lib/exerciseSearch': exerciseSearch,
+      '@/lib/muscleVolume': muscleVolume,
       '@/lib/swapSuggestions': swapSuggestions,
       '@/types': types,
       '~/lib/accessibility': silentAccessibility,
@@ -228,11 +230,74 @@ describe('shared and private movements in the picker', () => {
 
   it('includes overhead presses under front delts and hammer curls under forearms', async () => {
     await show([row('Overhead Barbell Press', 'shoulders', 'barbell', 'triceps'), row('Hammer Curl', 'biceps', 'dumbbells', 'forearms')]);
-    for (const [key, name] of [['front_delts', 'Overhead Barbell Press'], ['forearms', 'Hammer Curl']] as const) {
+    for (const [key, name] of [['front_delts', 'Overhead Barbell Press, Shoulders'], ['forearms', 'Hammer Curl, Mainly biceps']] as const) {
       const chip = host.querySelector<HTMLElement>(`[data-chip="${types.MUSCLE_GROUP_LABELS[key]}"]`)!;
       await act(async () => chip.click());
       expect(rows()).toContain(name);
     }
+  });
+});
+
+describe('a muscle chosen in the picker', () => {
+  const show = async (entries: Exercise[], props: Partial<PickerProps> = {}) => {
+    readLibrary = { getExerciseLibrary: async () => entries, peekExerciseLibrary: () => entries };
+    await open({ title: 'Add a movement', replacing: null, initialMuscle: undefined, exclude: new Set(), ...props });
+  };
+  const choose = (label: string) => act(async () => { host.querySelector<HTMLElement>(`[data-chip="${label}"]`)!.click(); });
+  const arms = [
+    row('Arnold Press', 'shoulders', 'dumbbells', 'triceps'),
+    row('Flat Barbell Bench Press', 'chest', 'barbell', 'triceps'),
+    row('Machine Dip', 'triceps', 'machine', 'chest'),
+    row('Skull Crushers', 'triceps', 'barbell'),
+  ];
+  afterEach(() => { readLibrary = libraryRead(); });
+
+  it('lists its own movements, then what also works it, each helper with its main muscle', async () => {
+    await show(arms);
+    expect(headers()).toEqual(['Add a movement']);
+    await choose('Triceps');
+    expect(headers()).toEqual(['Add a movement', 'Triceps', 'Also works triceps']);
+    expect(rows()).toEqual(['Machine Dip', 'Skull Crushers', 'Arnold Press, Mainly shoulders', 'Flat Barbell Bench Press, Mainly chest']);
+  });
+
+  it('needs no headings when everything there trains it directly, and only one when nothing does', async () => {
+    await show(arms.slice(2));
+    await choose('Triceps');
+    expect(headers()).toEqual(['Add a movement']);
+    await choose('Chest');
+    expect(headers()).toEqual(['Add a movement', 'Also works chest']);
+    expect(rows()).toEqual(['Machine Dip, Mainly triceps']);
+  });
+
+  it('keeps the two apart while searching within the muscle', async () => {
+    await show(arms);
+    await choose('Triceps');
+    await act(async () => typeSearch('press'));
+    expect(headers()).toEqual(['Add a movement', 'Also works triceps']);
+    expect(rows()).toEqual(['Flat Barbell Bench Press, Mainly chest', 'Arnold Press, Mainly shoulders', 'Create press']);
+  });
+
+  it('keeps bodyweight skills one tap away, below both', async () => {
+    const skill = { ...row('Ring Dip', 'triceps', 'rings', 'chest'), category: 'calisthenics' as const };
+    await show([...arms, skill]);
+    await choose('Triceps');
+    expect(host.textContent).toContain('Show bodyweight skills');
+    expect(rows()).not.toContain('Ring Dip');
+    expect(host.textContent!.indexOf('Show bodyweight skills')).toBeGreaterThan(host.textContent!.indexOf('Arnold Press'));
+  });
+});
+
+describe('a typing mistake', () => {
+  it('shows what was meant and says so, with the name as typed still there to create', async () => {
+    readLibrary = libraryRead();
+    await open({ title: 'Add a movement', replacing: null, initialMuscle: undefined, exclude: new Set() });
+    await act(async () => typeSearch('leg prss'));
+    expect(host.textContent).toContain('Showing results for “leg press”');
+    expect(rows()).toEqual(['Leg Press, Quadriceps', 'Create leg prss']);
+    await act(async () => typeSearch('leg press'));
+    expect(host.textContent).not.toContain('Showing results for');
+    await act(async () => typeSearch('Zottman Curl'));
+    expect(rows()).toEqual(['Create Zottman Curl']);
   });
 });
 
@@ -276,7 +341,7 @@ describe('closest matches on a swap', () => {
     await act(async () => { host.querySelector<HTMLElement>('[data-chip="All"]')!.click(); });
     expect(headers()).toEqual(['Swap for this workout']);
     expect(rows()).toEqual([
-      'Flat Barbell Bench Press, Chest',
+      'Flat Barbell Bench Press, Counts toward chest instead of quadriceps',
       'Front Squat, Quadriceps',
       'Hack Squat, Quadriceps',
       'Leg Extension, Quadriceps',
@@ -297,7 +362,7 @@ describe('closest matches on a swap', () => {
   it('searches beyond the starting muscle on a swap or superset and honors a filter picked by hand', async () => {
     await open();
     await act(async () => { typeSearch('bench'); });
-    expect(rows()).toEqual(['Flat Barbell Bench Press, Chest', 'Create bench']);
+    expect(rows()).toEqual(['Flat Barbell Bench Press, Counts toward chest instead of quadriceps', 'Create bench']);
     await act(async () => { typeSearch(''); });
     expect(headers()).toContain('Closest matches');
     await act(async () => { host.querySelector<HTMLElement>('[data-chip="Chest"]')!.click(); });
@@ -317,6 +382,18 @@ describe('closest matches on a swap', () => {
     await open({ replacing: null });
     expect(headers()).toEqual(['Swap for this workout']);
     expect(rows()).toEqual(['Front Squat', 'Hack Squat', 'Leg Extension', 'Leg Press', 'Smith Machine Squat']);
+  });
+
+  it('says, before the tap, when a swap moves its sets to another muscle, without moving the match', async () => {
+    const trapBar = row('Trap Bar Deadlift', 'quads', 'barbell', 'glutes');
+    const entries = [trapBar, row('Barbell Deadlift', 'glutes', 'barbell', 'hamstrings'), row('Leg Press', 'quads', 'machine', 'glutes')];
+    readLibrary = { getExerciseLibrary: async () => entries, peekExerciseLibrary: () => entries };
+    await open({ replacing: trapBar, exclude: new Set([trapBar.id]) });
+    expect(headers()[1]).toBe('Closest matches');
+    expect(rows()[0]).toBe('Barbell Deadlift, Same movement, Counts toward glutes instead of quadriceps');
+    expect(host.querySelector('[data-row^="Barbell Deadlift"]')?.textContent).toContain('Counts toward glutes instead of quadriceps');
+    expect(rows().find((name) => name?.startsWith('Leg Press'))).not.toContain('Counts toward');
+    readLibrary = libraryRead();
   });
 
   it('passes the movement being replaced only on a swap, from both swap screens', () => {

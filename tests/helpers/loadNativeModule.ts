@@ -9,6 +9,7 @@ import { JsxEmit, ModuleKind, ScriptTarget, transpileModule } from 'typescript';
 
 import * as retryWhenBack from '@/hooks/useRetryWhenBack';
 import * as pullRefresh from '@/hooks/usePullRefresh';
+import * as exerciseNames from '@/lib/exerciseNames';
 
 const nativeRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../native');
 
@@ -71,6 +72,9 @@ export function loadNativeModule<Exports>(file: string, imports: Record<string, 
   const dependencies = {
     '@/hooks/useRetryWhenBack': retryWhenBack,
     '@/hooks/usePullRefresh': pullRefresh,
+    // Pure words; the hook's read of the library is left out.
+    '@/lib/exerciseNames': exerciseNames,
+    '@/hooks/useExerciseNames': { useExerciseNames: exerciseNames.knownExerciseNames },
     ...imports,
     react: React,
     'react/jsx-runtime': jsxRuntime,

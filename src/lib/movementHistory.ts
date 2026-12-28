@@ -4,6 +4,7 @@
 // draws them (Train's movement page and Session complete).
 import { getAccountScopeGeneration } from '@/lib/accountScope';
 import { getExerciseLibrary } from '@/lib/exerciseLibrary';
+import { shownName } from '@/lib/exerciseNames';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
 import { calculateE1RM, toFiniteNumber } from '@/lib/workoutProgress';
@@ -25,6 +26,7 @@ export interface MovementSetRow {
 export interface AllMovementSetRow extends MovementSetRow {
   exercise?: {
     id?: string;
+    user_id?: string | null;
     name?: string | null;
     muscle_group?: MuscleGroup | null;
     muscle_group_secondary?: MuscleGroup | null;
@@ -93,7 +95,10 @@ export interface MovementHistory {
 
 export interface LiftSummary {
   exerciseId: string;
+  /** Its name on screen (src/lib/exerciseNames.ts). */
   name: string;
+  /** The library's stored name, which search knows its nicknames by. */
+  libraryName: string | null;
   muscleGroup: MuscleGroup | null;
   muscleGroupSecondary: MuscleGroup | null;
   equipment: string | null;
@@ -275,7 +280,7 @@ export interface NewRecord {
  * read yet) breaks nothing.
  */
 export function findNewRecords(
-  sets: ReadonlyArray<{ exercise_id: string; weight: number | string | null; reps: number | string | null; completed?: boolean | null; exercise?: { name?: string | null } | null }>,
+  sets: ReadonlyArray<{ exercise_id: string; weight: number | string | null; reps: number | string | null; completed?: boolean | null; exercise?: Parameters<typeof shownName>[0] }>,
   prior: Readonly<Record<string, MovementRecords | undefined>>,
 ): NewRecord[] {
   const order: string[] = [];
@@ -286,7 +291,7 @@ export function findNewRecords(
     if (!figures) continue;
     if (!byExercise.has(set.exercise_id)) {
       order.push(set.exercise_id);
-      byExercise.set(set.exercise_id, { name: set.exercise?.name || 'Movement', sets: [] });
+      byExercise.set(set.exercise_id, { name: shownName(set.exercise) ?? 'Movement', sets: [] });
     }
     byExercise.get(set.exercise_id)!.sets.push(figures);
   }
@@ -348,7 +353,8 @@ export function buildLiftSummaries(
     for (let i = sessions.length - 1; i > 0; i--) keepRecords(prior, sessions[i]);
     lifts.push({
       exerciseId,
-      name: exercise?.name?.trim() || 'Movement',
+      name: shownName(exercise) ?? 'Movement',
+      libraryName: exercise?.name?.trim() || null,
       muscleGroup: exercise?.muscle_group ?? null,
       muscleGroupSecondary: exercise?.muscle_group_secondary ?? null,
       equipment: exercise?.equipment ?? null,

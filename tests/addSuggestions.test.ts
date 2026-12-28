@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ADD_FIT_LIMIT, suggestAdds, weekCountLine, type AddFitInput, type SessionMovementSets } from '@/lib/addSuggestions';
+import { ADD_FIT_LIMIT, suggestAdds, suggestPartners, weekCountLine, type AddFitInput, type SessionMovementSets } from '@/lib/addSuggestions';
 import type { MuscleSets } from '@/lib/muscleVolume';
 import type { Exercise } from '@/types';
 import { seededLibrary } from './helpers/seededLibrary';
@@ -137,5 +137,46 @@ describe('what leads Add a superset', () => {
       }).map((row) => row.exercise.name);
     expect(pairedWith('Leg Extension')).toEqual(['Good Morning']);
     expect(pairedWith('Barbell Back Squat')).toEqual([]);
+  });
+});
+
+describe('what leads a superset partner in a program', () => {
+  const partners = (name: string, week: Record<string, number>, more: { day?: string[]; program?: string[] } = {}) => {
+    const day = [name, ...(more.day ?? [])].map(named);
+    const held = new Set(day.map((exercise) => exercise.id));
+    return suggestPartners({
+      library: library.filter((exercise) => !held.has(exercise.id)), pairWith: named(name), day, week: sets(week),
+      programExerciseIds: new Set((more.program ?? []).map((entry) => named(entry).id)),
+    });
+  };
+  const lines = (...input: Parameters<typeof partners>) => partners(...input).map((row) => `${row.exercise.name} | ${row.line}`);
+
+  it('offers the muscles a live superset would, never the movement’s own', () => {
+    expect(partners('Flat Barbell Bench Press', { chest: 3, triceps: 1.5 }).map((row) => row.muscle)).toEqual(['back', 'side_delts', 'biceps']);
+    expect(lines('Leg Extension', { quads: 3 })).toEqual([
+      'Lying Leg Curl | Hamstrings · none in this program yet',
+      'Hip Thrust | Glutes · none in this program yet',
+    ]);
+  });
+
+  it('starts with the muscle this program trains least, and says how much it holds', () => {
+    expect(lines('Flat Barbell Bench Press', { chest: 6, back: 8, biceps: 1, side_delts: 4.5 }, { day: ['Lat Pulldown'] })).toEqual([
+      'Dumbbell Curl | Biceps · 1 set a week in this program',
+      'Lateral Raise | Side delts · 4.5 sets a week in this program',
+      'Seated Cable Row | Back · 8 sets a week in this program',
+    ]);
+  });
+
+  it('still pairs a muscle whose week is full: a pair is about what alternates well', () => {
+    expect(partners('Barbell Curl', { biceps: 12, triceps: 20, chest: 20, back: 20, side_delts: 20 })).toHaveLength(3);
+  });
+
+  it('prefers the person’s own movements, and never loads the lower back twice', () => {
+    expect(partners('Flat Barbell Bench Press', {}, { program: ['T-Bar Row'] })[0].exercise.name).toBe('T-Bar Row');
+    for (const name of ['Barbell Row', 'Romanian Deadlift', 'Barbell Back Squat']) {
+      const own = new Set(partners(name, {}).map((row) => row.muscle));
+      expect(own.has(named(name).muscle_group as never), name).toBe(false);
+    }
+    expect(partners('Barbell Back Squat', {}).map((row) => row.exercise.name)).not.toContain('Romanian Deadlift');
   });
 });

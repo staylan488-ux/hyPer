@@ -146,7 +146,7 @@ describe('editor labels and the picker', () => {
     expect(exerciseBlocks(d.days[0].exercises).map((block) => block.length)).toEqual([2, 1]);
   });
 
-  it('opens add on every muscle, swap on the source muscle, and leaves out the day', () => {
+  it('opens an add and a superset on every muscle, a swap on the source muscle, and leaves out the day', () => {
     const d = draft();
     const [day] = d.days;
     const add = pickerTargetFor(d, day.id, 'add');
@@ -155,6 +155,10 @@ describe('editor labels and the picker', () => {
     expect(add.extraExercises.map((entry) => entry.name)).toEqual(['Band Pull']);
     const swap = pickerTargetFor(d, day.id, 'swap', day.exercises[1].id);
     expect(swap.initialMuscleGroup).toBe('back');
+    // A partner is usually for another muscle than the movement it joins.
+    const superset = pickerTargetFor(d, day.id, 'superset', day.exercises[1].id);
+    expect(superset.initialMuscleGroup).toBeUndefined();
+    expect(superset.excludeExerciseIds).toEqual(['bench', 'row', 'pending-exercise-band-pull']);
     expect(pickerTargetFor(d, d.days[1].id, 'add').excludeExerciseIds).toEqual([]);
   });
 });

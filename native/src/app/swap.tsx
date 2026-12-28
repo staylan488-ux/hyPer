@@ -2,9 +2,11 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 
-import { suggestAdds } from '@/lib/addSuggestions';
+import { suggestAdds, suggestPartners } from '@/lib/addSuggestions';
 import { insertPendingExercises, isPendingExerciseId, type ExerciseInsertClient } from '@/lib/customExercises';
 import { getExerciseLibrary, invalidateExerciseLibrary } from '@/lib/exerciseLibrary';
+import { exerciseName, shownName } from '@/lib/exerciseNames';
+import { programVolume } from '@/lib/muscleVolume';
 import { PROGRAM_PICKER_TITLES, pickerTargetFor, type ProgramPickMode } from '@/lib/splitDraft';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/appStore';
@@ -145,7 +147,7 @@ function LineupPick({ dayId, exerciseId }: { dayId: string; exerciseId?: string 
       return;
     }
     haptics.success();
-    announce(`${copy.done} ${exercise.name}`);
+    announce(`${copy.done} ${exerciseName(exercise)}`);
     leave();
   };
 
@@ -175,7 +177,7 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
   // tapped row and its neighbours in place through that transition.
   const [swapping, setSwapping] = useState<{ id: string; exclude: Set<string>; movement: Movement | null } | null>(null);
   const movement = swapping?.movement ?? session?.movements.find((entry) => entry.exerciseId === params.id) ?? null;
-  const baseName = movement?.name ?? (pastBase?.exercise as { name?: string } | undefined)?.name ?? null;
+  const baseName = movement?.name ?? shownName(pastBase?.exercise);
   const sourceMuscle = mode === 'swap' ? movement?.sets[0]?.exercise?.muscle_group : undefined;
 
   // Adding to a planned session: also keep the movement on its program day.
@@ -233,7 +235,7 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
     });
     if (saved) {
       haptics.success();
-      announce(`${copy.done} ${exercise.name}`);
+      announce(`${copy.done} ${exerciseName(exercise)}`);
       leave();
     } else {
       haptics.error();
@@ -265,10 +267,10 @@ function WorkoutPick({ params }: { params: { id?: string; mode?: string; workout
     const kept = keep && programDayId ? await keepInProgram(programDayId, picked.ready) : null;
     if (kept === false) {
       haptics.error();
-      Alert.alert(`${exercise.name} added to this workout only`, `Couldn't add it to ${session.dayName}. You can add it in Program.`);
+      Alert.alert(`${exerciseName(exercise)} added to this workout only`, `Couldn't add it to ${session.dayName}. You can add it in Program.`);
     } else {
       haptics.success();
-      announce(`${copy.done} ${exercise.name}${kept ? `, and to ${session.dayName}` : ''}`);
+      announce(`${copy.done} ${exerciseName(exercise)}${kept ? `, and to ${session.dayName}` : ''}`);
     }
     leave(exitTo === 'dismiss' ? () => router.dismiss(2) : undefined);
   };
@@ -318,6 +320,20 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
   const source = useSplitEditStore((state) =>
     exerciseId ? state.draft?.days.find((day) => day.id === dayId)?.exercises.find((entry) => entry.id === exerciseId) ?? null : null,
   );
+  // A superset opens on what alternates well with the movement, as on a live
+  // workout. Worked out once, so the rows never move.
+  const [lead] = useState(() => {
+    const draft = useSplitEditStore.getState().draft;
+    const day = draft?.days.find((entry) => entry.id === dayId);
+    if (mode !== 'superset' || !draft || !day || !source) return null;
+    const week = programVolume(draft);
+    const programExerciseIds = new Set(draft.days.flatMap((entry) => entry.exercises.map((row) => row.exercise_id)));
+    return {
+      title: 'Pairs well',
+      pick: (offered: Exercise[]) =>
+        suggestPartners({ library: offered, pairWith: source.exercise, day: day.exercises.map((entry) => entry.exercise), week, programExerciseIds }),
+    };
+  });
   const [picked, setPicked] = useState<Exercise[]>([]);
   const [created, setCreated] = useState<Exercise[]>([]);
   // One pick closes the sheet once; ticked picks are kept from a stray swipe down.
@@ -369,9 +385,10 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
   return (
     <ExercisePicker
       title={PROGRAM_PICKER_TITLES[mode]}
-      subtitle={source ? (mode === 'swap' ? `Replacing ${source.exercise.name}` : `With ${source.exercise.name}`) : null}
+      subtitle={source ? (mode === 'swap' ? `Replacing ${exerciseName(source.exercise)}` : `With ${exerciseName(source.exercise)}`) : null}
       initialMuscle={target.initialMuscleGroup}
       replacing={mode === 'swap' ? source?.exercise ?? null : null}
+      lead={lead}
       exclude={exclude}
       extras={extras}
       selected={mode === 'add' ? selected : undefined}

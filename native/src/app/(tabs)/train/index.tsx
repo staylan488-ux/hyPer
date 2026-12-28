@@ -11,8 +11,10 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
+import { useExerciseNames } from '@/hooks/useExerciseNames';
 import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { captureAccountScope } from '@/lib/accountScope';
+import { savedMovementName } from '@/lib/exerciseNames';
 import { heldMovement, moveMovementBlock, movementBlocks } from '@/lib/movementOrder';
 import { quickStartLine, visibleTemplateItems } from '@/lib/programSummary';
 import { previousSetTarget, type PreviousWorkoutSetMap } from '@/lib/setAutofill';
@@ -2076,7 +2078,8 @@ function StartFlexible() {
   // one-off name must not silently drop the selected exercises.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const template = templates.find((entry) => entry.id === selectedId);
-  const movements = template ? visibleTemplateItems(template).map((item) => item.exercise_name || 'Exercise').join(' · ') : '';
+  const names = useExerciseNames();
+  const movements = template ? visibleTemplateItems(template).map((item) => savedMovementName(item, names) ?? 'Exercise').join(' · ') : '';
   const [starting, setStarting] = useState(false);
   const label = name.trim();
   const refreshTemplates = useCallback(() => fetchFlexTemplates({ force: true }), [fetchFlexTemplates]);

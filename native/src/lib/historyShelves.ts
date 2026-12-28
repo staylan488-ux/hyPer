@@ -3,6 +3,7 @@
 import { addDays, format, getDaysInMonth, parseISO, startOfMonth, startOfWeek } from 'date-fns';
 
 import { getActivitySessionDateKey } from '@/lib/activitySessions';
+import { shownName } from '@/lib/exerciseNames';
 import { historyDayKey, type HistoryWorkout } from '@/lib/historyMonth';
 import type { NewRecord } from '@/lib/movementHistory';
 import type { ActivitySession, WorkoutSet } from '@/types';
@@ -56,7 +57,7 @@ export function bestsOf(sets: readonly WorkoutSet[], broken: readonly UnnamedBes
     // A movement taken out of the workout since took its best with it.
     .filter(({ exerciseId }) => order.includes(exerciseId))
     .sort((a, b) => order.indexOf(a.exerciseId) - order.indexOf(b.exerciseId))
-    .map((best) => ({ ...best, name: sets.find((set) => set.exercise_id === best.exerciseId)?.exercise?.name || 'Movement' }));
+    .map((best) => ({ ...best, name: shownName(sets.find((set) => set.exercise_id === best.exerciseId)?.exercise) ?? 'Movement' }));
 }
 
 /** "New best · Leg press 360 lb × 10", or "2 bests · Bench press 185 lb × 6" with the first of them named. */

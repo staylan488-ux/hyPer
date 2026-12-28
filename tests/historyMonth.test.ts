@@ -72,8 +72,9 @@ describe('orderHistoryMovements', () => {
 
   it('pairs superset partners, clamps targets and hides the set-range tag', () => {
     const [bench, row] = orderHistoryMovements([set('b', 1), set('r', 1)], plan);
-    expect(bench.partnerName).toBe('Row');
-    expect(row.partnerName).toBe('Bench');
+    // Named by their own rows; the plan only keeps what they were called that day.
+    expect(bench.partnerName).toBe('Name r');
+    expect(row.partnerName).toBe('Name b');
     expect(row.targetSets).toBe(12);
     expect(bench.planNote).toBe('Pause');
   });

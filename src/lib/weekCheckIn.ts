@@ -4,6 +4,7 @@
 import { addDays, format, parseISO, startOfWeek, subDays } from 'date-fns';
 
 import { fetchWeeklyNutrition, type DailyNutrition } from '@/hooks/useWeeklyNutrition';
+import { shownName } from '@/lib/exerciseNames';
 import type { NutritionGoal } from '@/lib/nutritionCalculator';
 import { supabase } from '@/lib/supabase';
 import { computeWeeklyVolume, type WeeklyVolumeWorkoutRow } from '@/lib/weeklyVolume';
@@ -240,7 +241,7 @@ type WeekSetRow = {
   weight: number | string | null;
   reps: number | string | null;
   completed: boolean | null;
-  exercise: { name: string | null; muscle_group: MuscleGroup; muscle_group_secondary: MuscleGroup | null } | null;
+  exercise: { name: string | null; user_id?: string | null; equipment?: string | null; muscle_group: MuscleGroup; muscle_group_secondary: MuscleGroup | null } | null;
 };
 
 type WeekWorkoutRow = { id: string; date: string; created_at?: string | null; completed: boolean | null; sets: WeekSetRow[] | null };
@@ -264,7 +265,7 @@ export async function readWeekCheckIn(input: {
   const workoutsAndPrior = (async () => {
     const workoutsRead = await supabase
       .from('workouts')
-      .select('id, date, created_at, completed, sets(exercise_id, weight, reps, completed, exercise:exercises(name, muscle_group, muscle_group_secondary))')
+      .select('id, date, created_at, completed, sets(exercise_id, weight, reps, completed, exercise:exercises(name, user_id, equipment, muscle_group, muscle_group_secondary))')
       .eq('user_id', input.userId)
       .gte('date', week.start)
       .lte('date', week.end);
@@ -285,7 +286,7 @@ export async function readWeekCheckIn(input: {
       if (!countsAsSession(workout)) continue;
       for (const row of workout.sets) {
         const figures = setFigures(row);
-        if (figures) weekSets.push({ exercise_id: row.exercise_id, name: row.exercise?.name ?? null, ...figures, date: workout.date });
+        if (figures) weekSets.push({ exercise_id: row.exercise_id, name: shownName(row.exercise), ...figures, date: workout.date });
       }
     }
     const exerciseIds = [...new Set(weekSets.map((set) => set.exercise_id))];

@@ -5,6 +5,7 @@ import { ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { isPendingExerciseId } from '@/lib/customExercises';
+import { exerciseName } from '@/lib/exerciseNames';
 import { dayLabel, exerciseBlocks, type DraftExercise } from '@/lib/splitDraft';
 import { useSplitEditStore } from '@/stores/splitEditStore';
 import { BlancText } from '~/components/BlancText';
@@ -110,7 +111,7 @@ function ExerciseRow({ dayId, exercise, partner, canMoveUp, canMoveDown }: {
   canMoveDown: boolean;
 }) {
   const store = useSplitEditStore.getState;
-  const name = exercise.exercise.name;
+  const name = exerciseName(exercise.exercise);
   const open = () => router.push({ pathname: '/program-exercise', params: { day: dayId, exercise: exercise.id } });
   const swap = () => router.push({ pathname: '/swap', params: { program: 'swap', day: dayId, id: exercise.id } });
   // A draft change: the Undo bar can bring it back.
@@ -153,7 +154,7 @@ function ExerciseRow({ dayId, exercise, partner, canMoveUp, canMoveDown }: {
     { title: 'Remove', symbol: 'trash', destructive: true, removes: true, run: remove },
   ];
   const notes = [
-    partner ? `superset with ${partner.exercise.name}` : null,
+    partner ? `superset with ${exerciseName(partner.exercise)}` : null,
     isPendingExerciseId(exercise.exercise_id) ? 'custom, added on save' : null,
   ];
   const detail = [targetsLine(exercise), ...notes].filter(Boolean).join(' · ');

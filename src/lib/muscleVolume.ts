@@ -126,6 +126,18 @@ export function addMovementSets(into: MuscleSets, exercise: MuscleSource | null 
   return into;
 }
 
+/**
+ * What swapping one movement for another does to weekly sets, when they would
+ * count toward another main muscle: "Counts toward glutes instead of
+ * quadriceps". Null when the credit stays where it was.
+ */
+export function creditChange(from: Pick<MuscleSource, 'muscle_group'>, to: Pick<MuscleSource, 'muscle_group'>): string | null {
+  const before = volumeMuscle(from.muscle_group);
+  const after = volumeMuscle(to.muscle_group);
+  if (!before || !after || before === after) return null;
+  return `Counts toward ${muscleLabel(after).toLowerCase()} instead of ${muscleLabel(before).toLowerCase()}`;
+}
+
 export function addMuscleSets(into: MuscleSets, from: MuscleSets, times = 1): MuscleSets {
   for (const [muscle, sets] of from) into.set(muscle, (into.get(muscle) ?? 0) + sets * times);
   return into;

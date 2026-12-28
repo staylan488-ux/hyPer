@@ -145,6 +145,11 @@ list the person opened to add something. A search or a muscle chip puts the
 plain list back. If the week's read has not landed or failed, the list opens
 plain and nothing moves afterwards.
 
+A superset partner in a program is chosen the same way with one difference:
+there is no week in progress, so nothing is left out for being full. A pair is
+about what alternates well, and a program may already hold enough of it. The
+muscle with the fewest planned sets comes first and the line says that count.
+
 ## Muscle tags
 
 Counts are only as good as the tags on each movement. The audit of

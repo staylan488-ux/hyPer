@@ -2,6 +2,7 @@
 // the workout is completed (completing clears the live workout).
 import { create } from 'zustand';
 
+import { shownName } from '@/lib/exerciseNames';
 import type { FirstTimeRead } from '@/lib/firstTimeTargets';
 import { betterLoad, estimatedMax, findNewRecords, isLoadSet, type MovementRecords, type NewRecord } from '@/lib/movementHistory';
 import type { PreviousWorkoutSetMap } from '@/lib/setAutofill';
@@ -84,7 +85,7 @@ function blockOf(session: SessionModel, records: readonly NewRecord[], known?: r
     const broke = own.find((set) => record && Number(set.weight ?? 0) === record.set.weight && Number(set.reps ?? 0) === record.set.reps);
     return {
       exerciseId,
-      name: own[0].exercise?.name ?? 'Movement',
+      name: shownName(own.find((set) => set.exercise)?.exercise) ?? 'Movement',
       layers: own.map((set) => layers.indexOf(set)),
       best: bestOf(own),
       record,
@@ -144,7 +145,7 @@ export function summarize(
     volume += weight * reps;
     if (weight === 0 && reps === 0) continue;
     if (!best || beats({ weight, reps }, best)) {
-      best = { name: set.exercise?.name ?? 'Set', weight, reps };
+      best = { name: shownName(set.exercise) ?? 'Set', weight, reps };
     }
   }
   const records = findNewRecords(done, prior);

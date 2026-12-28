@@ -1,3 +1,4 @@
+import { exerciseName, shownName } from '@/lib/exerciseNames';
 import { createSupersetGroupId } from '@/lib/splitDraft';
 import { supabase } from '@/lib/supabase';
 import { getAccountScopeGeneration } from '@/lib/accountScope';
@@ -154,7 +155,7 @@ export type ProgramDayRow = Pick<SplitExercise, 'exercise_id'> & {
   target_reps_max?: number | null;
   notes?: string | null;
   superset_group_id?: string | null;
-  exercise?: { name?: string } | null;
+  exercise?: Parameters<typeof shownName>[0];
 };
 
 /**
@@ -163,20 +164,21 @@ export type ProgramDayRow = Pick<SplitExercise, 'exercise_id'> & {
  */
 export function buildDayPlanItems(
   programDay: readonly ProgramDayRow[],
-  sets: ReadonlyArray<{ exercise_id: string; exercise?: { name?: string } | null }>,
+  sets: ReadonlyArray<{ exercise_id: string; exercise?: Parameters<typeof shownName>[0] }>,
 ): FlexiblePlanItem[] {
   const setCounts = new Map<string, number>();
   const setNames = new Map<string, string>();
   for (const { exercise_id: id, exercise } of sets) {
     setCounts.set(id, (setCounts.get(id) ?? 0) + 1);
-    if (exercise?.name) setNames.set(id, exercise.name);
+    const name = shownName(exercise);
+    if (name) setNames.set(id, name);
   }
   const planned = new Map(programDay.map((row) => [row.exercise_id, row]));
   return [...new Set([...programDay, ...sets].map((row) => row.exercise_id))].map((id, order) => {
     const row = planned.get(id);
     return {
       exercise_id: id,
-      exercise_name: row?.exercise?.name || setNames.get(id) || null,
+      exercise_name: shownName(row?.exercise) ?? setNames.get(id) ?? null,
       order,
       target_sets: normalizeTargetSets(row?.target_sets ?? setCounts.get(id) ?? 1),
       target_reps_min: row?.target_reps_min ?? 8,
@@ -381,7 +383,7 @@ export function buildAddedExercisePlanItems(
           ? {
               ...withoutSessionMarks(item),
               hidden: false,
-              exercise_name: exercise.name,
+              exercise_name: exerciseName(exercise),
               ...(defaultTargetSets === 1 ? { target_sets: item.target_sets ?? 1 } : {}),
             }
           : item
@@ -390,7 +392,7 @@ export function buildAddedExercisePlanItems(
         ...items,
         {
           exercise_id: exercise.id,
-          exercise_name: exercise.name,
+          exercise_name: exerciseName(exercise),
           order: items.length,
           target_sets: defaultTargetSets,
           target_reps_min: 8,
@@ -436,7 +438,7 @@ export function buildAddedSupersetPlanItems(
 
   const partnerItem: FlexiblePlanItem = {
     exercise_id: partner.id,
-    exercise_name: partner.name,
+    exercise_name: exerciseName(partner),
     order: (baseItem.order ?? baseIndex) + 1,
     target_sets: defaultTargetSets === 1
       ? normalizeTargetSets(baseItem.target_sets ?? 1)

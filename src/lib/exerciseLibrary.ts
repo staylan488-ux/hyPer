@@ -5,6 +5,7 @@
  * the last good copy straight away (including offline) and refresh it in the
  * background. Failures are never cached: the next call simply tries again.
  */
+import { learnExerciseNames } from '@/lib/exerciseNames';
 import { supabase } from '@/lib/supabase';
 import type { Exercise } from '@/types';
 
@@ -36,6 +37,7 @@ export function getExerciseLibrary(
     if (!data) throw new Error('No exercises returned');
 
     const rows = data as Exercise[];
+    learnExerciseNames(rows);
     // an empty answer is not worth keeping over a real list
     if (rows.length > 0 && requestGeneration === generation) {
       cached = rows;

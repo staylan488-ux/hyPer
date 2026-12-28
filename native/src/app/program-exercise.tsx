@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useRef } from 'react';
 import { ScrollView, View } from 'react-native';
 
+import { exerciseName } from '@/lib/exerciseNames';
 import { normalizeSetRange } from '@/lib/setRangeNotes';
 import { useSplitEditStore } from '@/stores/splitEditStore';
 import { BlancText } from '~/components/BlancText';
@@ -75,12 +76,12 @@ export default function ProgramExerciseSheet() {
           style={{ flex: 1, alignItems: 'center' }}
           accessible
           accessibilityRole="header"
-          accessibilityLabel={`${exercise.exercise.name}, ${partner ? `superset with ${partner.exercise.name}` : 'sets and reps'}`}>
+          accessibilityLabel={`${exerciseName(exercise.exercise)}, ${partner ? `superset with ${exerciseName(partner.exercise)}` : 'sets and reps'}`}>
           <BlancText variant="headline" numberOfLines={large ? undefined : 1} style={large ? { textAlign: 'center' } : undefined}>
-            {exercise.exercise.name}
+            {exerciseName(exercise.exercise)}
           </BlancText>
           <BlancText variant="footnote" tone="graphite" numberOfLines={large ? undefined : 1} style={large ? { textAlign: 'center' } : undefined}>
-            {partner ? `Superset with ${partner.exercise.name}` : 'Sets and reps'}
+            {partner ? `Superset with ${exerciseName(partner.exercise)}` : 'Sets and reps'}
           </BlancText>
         </View>
         <GlassButton symbol="checkmark" accessibilityLabel="Done" onPress={() => router.back()} />
