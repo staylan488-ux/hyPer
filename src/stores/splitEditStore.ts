@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { normalizeSetRange, serializeSetRangeNotes } from '@/lib/setRangeNotes';
 import { supabase } from '@/lib/supabase';
 import { getExerciseLibrary, invalidateExerciseLibrary } from '@/lib/exerciseLibrary';
+import { shownName } from '@/lib/exerciseNames';
 import { applyExerciseIds, insertPendingExercises, pendingExercises, type ExerciseInsertClient } from '@/lib/customExercises';
 import { applyVolumeSuggestion, type VolumeSuggestion } from '@/lib/volumeSuggestions';
 import {
@@ -587,7 +588,7 @@ export const useSplitEditStore = create<SplitEditState>((set, get) => ({
   removeExercise: (dayId, exerciseId) => {
     set((state) => {
       const day = state.draft?.days.find((entry) => entry.id === dayId);
-      const name = day?.exercises.find((entry) => entry.id === exerciseId)?.exercise.name ?? 'exercise';
+      const name = shownName(day?.exercises.find((entry) => entry.id === exerciseId)?.exercise) ?? 'exercise';
       return removeFromDraft(state, `Removed ${name}`, (draft) =>
         updateDay(draft, dayId, (exercises) => unlinkSuperset(exercises, exerciseId)
           .filter((entry) => entry.id !== exerciseId)

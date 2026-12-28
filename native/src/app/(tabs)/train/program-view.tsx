@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useRef, useState, type ComponentProps } from 'react';
 import { View } from 'react-native';
 
+import { shownName } from '@/lib/exerciseNames';
 import { programVolumeLine } from '@/lib/muscleProgress';
 import { lowMainMuscles, programVolume } from '@/lib/muscleVolume';
 import { exerciseTotal, plural } from '@/lib/programSummary';
@@ -155,8 +156,8 @@ function ProgramView({ split, onLeave }: { split: Split; onLeave: () => void }) 
                   <View key={block[0].id}>
                     {index > 0 ? <Hairline /> : null}
                     {block.map((exercise, offset) => {
-                      const name = exercise.exercise?.name ?? 'Exercise';
-                      const partner = block.length > 1 ? block[offset === 0 ? 1 : 0].exercise?.name : null;
+                      const name = shownName(exercise.exercise) ?? 'Exercise';
+                      const partner = block.length > 1 ? shownName(block[offset === 0 ? 1 : 0].exercise) : null;
                       const target = planTarget(exercise) ?? '';
                       return (
                         <View key={exercise.id}>

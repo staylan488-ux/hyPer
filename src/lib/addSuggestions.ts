@@ -103,12 +103,9 @@ export function suggestAdds<T extends Exercise>(input: AddFitInput<T>): AddFit<T
 
   const today = new Set(session.flatMap((movement) => musclesOf(movement.exercise)));
   const halves = new Set<string>([...today].map(half).filter((area) => area !== 'any'));
-  const paired = pairWith ? new Set(musclesOf(pairWith)) : null;
-  const pairProfile = pairWith ? movementProfile(pairWith) : null;
-  const pairHalf = pairWith ? half(volumeMuscle(pairWith.muscle_group) ?? 'core') : 'any';
 
   const fits = (muscle: MainMuscle): boolean => {
-    if (paired) return !paired.has(muscle) && (pairHalf === 'any' || half(muscle) === pairHalf);
+    if (pairWith) return alternates(pairWith, muscle);
     if (session.length === 0) return true;
     return flexible ? halves.size === 0 || halves.has(half(muscle)) : today.has(muscle);
   };
@@ -124,28 +121,87 @@ export function suggestAdds<T extends Exercise>(input: AddFitInput<T>): AddFit<T
     .filter((entry) => entry.room >= 1)
     .sort((a, b) => b.room - a.room || a.order - b.order);
 
-  const sessionProfiles = session.map((movement) => movementProfile(movement.exercise)).filter((profile): profile is MovementProfile => profile !== null);
+  return chooseMovements(open.map((entry) => entry.muscle), {
+    library, beside: session.map((movement) => movement.exercise), programExerciseIds, pairWith,
+  }).map(({ exercise, muscle }) => {
+    const weekDone = done.get(muscle) ?? 0;
+    const plan = open.find((entry) => entry.muscle === muscle)?.planned ?? null;
+    return { exercise, muscle, done: weekDone, planned: plan, line: `${muscleLabel(muscle)} · ${weekCountLine(weekDone, plan)}` };
+  });
+}
+
+export interface PartnerInput<T extends Exercise = Exercise> {
+  /** The movements on offer: the library without what the day already holds. */
+  library: readonly T[];
+  /** The movement the partner alternates with. */
+  pairWith: SessionMovementSets['exercise'];
+  /** The program day's movements, that one included. */
+  day: readonly SessionMovementSets['exercise'][];
+  /** The program's planned sets per muscle in a week. */
+  week: MuscleSets;
+  /** Movements the program holds on any day. */
+  programExerciseIds?: ReadonlySet<string>;
+}
+
+/**
+ * Up to three partners for a superset in a program: the choices a live
+ * superset makes, held against the program's own week. Every muscle that
+ * pairs well is offered, the one with the fewest planned sets first: a pair is
+ * about what alternates well, and the program may already hold enough of it.
+ */
+export function suggestPartners<T extends Exercise>({ library, pairWith, day, week, programExerciseIds }: PartnerInput<T>): Array<Pick<AddFit<T>, 'exercise' | 'muscle' | 'line'>> {
+  const muscles = MAIN_MUSCLES.filter((muscle) => alternates(pairWith, muscle))
+    .map((muscle, order) => ({ muscle, order, sets: week.get(muscle) ?? 0 }))
+    .sort((a, b) => a.sets - b.sets || a.order - b.order)
+    .map((entry) => entry.muscle);
+  return chooseMovements(muscles, { library, beside: day, programExerciseIds, pairWith }).map(({ exercise, muscle }) => {
+    const count = formatSetCount(week.get(muscle) ?? 0);
+    const planned = count === '0' ? 'none in this program yet' : `${count} ${count === '1' ? 'set' : 'sets'} a week in this program`;
+    return { exercise, muscle, line: `${muscleLabel(muscle)} · ${planned}` };
+  });
+}
+
+/** Whether a muscle rests while the movement works: in the same half of the body, and not one it trains. */
+function alternates(pairWith: SessionMovementSets['exercise'], muscle: MainMuscle): boolean {
+  const area = half(volumeMuscle(pairWith.muscle_group) ?? 'core');
+  return !musclesOf(pairWith).includes(muscle) && (area === 'any' || half(muscle) === area);
+}
+
+/** One movement for each muscle in turn, until there are enough to lead the list. */
+function chooseMovements<T extends Exercise>(
+  muscles: readonly MainMuscle[],
+  { library, beside, programExerciseIds, pairWith }: {
+    library: readonly T[];
+    /** What it is added next to: another of the same kind adds less. */
+    beside: readonly SessionMovementSets['exercise'][];
+    programExerciseIds?: ReadonlySet<string>;
+    pairWith: SessionMovementSets['exercise'] | null;
+  },
+): Array<{ exercise: T; muscle: MainMuscle }> {
+  const paired = pairWith ? new Set(musclesOf(pairWith)) : null;
+  const pairProfile = pairWith ? movementProfile(pairWith) : null;
+  const besideProfiles = beside.map((exercise) => movementProfile(exercise)).filter((profile): profile is MovementProfile => profile !== null);
   const offered = library.filter((exercise) => !exercise.retired_at && exercise.category !== 'calisthenics');
   const picked = new Set<string>();
-  const result: AddFit<T>[] = [];
+  const result: Array<{ exercise: T; muscle: MainMuscle }> = [];
 
-  for (const entry of open) {
+  for (const muscle of muscles) {
     if (result.length >= ADD_FIT_LIMIT) break;
-    const staples = SUGGESTED_MOVEMENTS[entry.muscle].map((name) => name.toLowerCase());
+    const staples = SUGGESTED_MOVEMENTS[muscle].map((name) => name.toLowerCase());
     let best: { exercise: T; score: number } | null = null;
     for (const exercise of offered) {
-      if (picked.has(exercise.id) || volumeMuscle(exercise.muscle_group) !== entry.muscle) continue;
+      if (picked.has(exercise.id) || volumeMuscle(exercise.muscle_group) !== muscle) continue;
       const profile = movementProfile(exercise);
       // A superset partner must leave the paired movement's muscles alone, and not load the lower back twice.
       if (paired) {
-        if (musclesOf(exercise).some((muscle) => paired.has(muscle))) continue;
+        if (musclesOf(exercise).some((trained) => paired.has(trained))) continue;
         if (profile?.loadsLowerBack && pairProfile?.loadsLowerBack) continue;
       }
       const staple = staples.indexOf(exercise.name.toLowerCase());
       const inProgram = programExerciseIds?.has(exercise.id) ?? false;
       // Only movements with a reason to lead: the person's own, or a staple for the muscle.
       if (!inProgram && staple < 0) continue;
-      const nearest = profile ? Math.max(0, ...sessionProfiles.map((other) => patternNearness(profile.pattern, other.pattern))) : 0;
+      const nearest = profile ? Math.max(0, ...besideProfiles.map((other) => patternNearness(profile.pattern, other.pattern))) : 0;
       const score =
         (inProgram ? IN_PROGRAM : 0) +
         (staple >= 0 ? Math.max(0, STAPLE_TOP - staple * 0.5) : 0) -
@@ -155,14 +211,7 @@ export function suggestAdds<T extends Exercise>(input: AddFitInput<T>): AddFit<T
     }
     if (!best) continue;
     picked.add(best.exercise.id);
-    const weekDone = done.get(entry.muscle) ?? 0;
-    result.push({
-      exercise: best.exercise,
-      muscle: entry.muscle,
-      done: weekDone,
-      planned: entry.planned,
-      line: `${muscleLabel(entry.muscle)} · ${weekCountLine(weekDone, entry.planned)}`,
-    });
+    result.push({ exercise: best.exercise, muscle });
   }
   return result;
 }

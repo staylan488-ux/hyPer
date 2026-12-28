@@ -1,4 +1,5 @@
 import { pendingExercises } from '@/lib/customExercises';
+import { exerciseName } from '@/lib/exerciseNames';
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
 import type { Exercise, Split } from '@/types';
 
@@ -213,7 +214,7 @@ export function dayLabel(day: Pick<DraftDay, 'day_name'>, index: number): string
 
 /** A day's exercises in one line, or "No exercises yet". */
 export function daySummary(day: Pick<DraftDay, 'exercises'>): string {
-  return day.exercises.map((exercise) => exercise.exercise.name).join(' · ') || 'No exercises yet';
+  return day.exercises.map((exercise) => exerciseName(exercise.exercise)).join(' · ') || 'No exercises yet';
 }
 
 export type ProgramPickMode = 'add' | 'swap' | 'superset';
@@ -222,7 +223,7 @@ export interface ProgramPickerTarget {
   dayId: string;
   mode: ProgramPickMode;
   exerciseId?: string;
-  /** Swap and superset open on the source's muscle; add opens on all. */
+  /** A swap opens on the source's muscle. An add or a superset partner can be for any. */
   initialMuscleGroup?: Exercise['muscle_group'];
   /** The day's exercises, never offered again. */
   excludeExerciseIds: string[];
@@ -244,7 +245,7 @@ export function pickerTargetFor(draft: DraftSplit, dayId: string, mode: ProgramP
     dayId,
     mode,
     exerciseId,
-    initialMuscleGroup: mode === 'add' ? undefined : source?.exercise.muscle_group,
+    initialMuscleGroup: mode === 'swap' ? source?.exercise.muscle_group : undefined,
     excludeExerciseIds: day?.exercises.map((entry) => entry.exercise_id) ?? [],
     extraExercises: pendingExercises(draft),
   };

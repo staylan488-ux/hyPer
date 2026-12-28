@@ -1,10 +1,11 @@
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 
+import { shownName } from '@/lib/exerciseNames';
 import { addMovementSets, type MuscleSets, type MuscleSource } from '@/lib/muscleVolume';
 import type { MuscleGroup, MuscleVolume } from '@/types';
 
 export type CompletedSetRow = {
-  exercise: (MuscleSource & { name?: string | null }) | null;
+  exercise: (MuscleSource & { name?: string | null; user_id?: string | null; equipment?: string | null }) | null;
   completed: boolean;
   completed_at?: string | null;
 };
@@ -28,7 +29,7 @@ export function computeWeeklyVolume(workouts: WeeklyVolumeWorkoutRow[]): MuscleV
       if (!set.completed) continue;
       const counted = addMovementSets(new Map(), set.exercise, 1);
       const at = loggedLive(workout.date, set.completed_at) ? set.completed_at : null;
-      const name = set.exercise?.name;
+      const name = shownName(set.exercise);
       for (const [muscle, count] of counted) {
         sets.set(muscle, (sets.get(muscle) ?? 0) + count);
         const last = lastSet.get(muscle);

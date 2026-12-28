@@ -7,6 +7,7 @@
  * the floor is the least that grows a muscle measurably, not the goal, so one
  * tap adds what one movement can take toward about 10.
  */
+import { exerciseName } from '@/lib/exerciseNames';
 import { programCandidates } from '@/lib/exerciseSearch';
 import {
   muscleRegion,
@@ -140,12 +141,12 @@ function raiseFor(draft: DraftSplit, muscle: MainMuscle, have: number, need: num
     dayId: day.id,
     dayName,
     draftExerciseId: exercise.id,
-    exerciseName: exercise.exercise.name,
+    exerciseName: exerciseName(exercise.exercise),
     fromSets: sets,
     toSets: sets + added,
     setsBefore: have,
     setsAfter: have + added,
-    title: `Add ${setsWord(added)} to ${exercise.exercise.name} on ${dayName}`,
+    title: `Add ${setsWord(added)} to ${exerciseName(exercise.exercise)} on ${dayName}`,
   };
 }
 
@@ -196,7 +197,7 @@ function addFor(draft: DraftSplit, muscle: MainMuscle, have: number, need: numbe
       sets,
       setsBefore: have,
       setsAfter: have + gained,
-      title: `Add ${sets} sets of ${exercise.name} to ${dayName}`,
+      title: `Add ${sets} sets of ${exerciseName(exercise)} to ${dayName}`,
     };
   }
   return null;

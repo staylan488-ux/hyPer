@@ -3,6 +3,7 @@ import { Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useSignalReturns } from '@/hooks/useRetryWhenBack';
 import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
+import { exerciseName } from '@/lib/exerciseNames';
 import { doneOfPlanned, movementsLine, programVolumeLine } from '@/lib/muscleProgress';
 import { addMovementSets, lowMainMuscles, muscleLabel, programVolume, volumeRows, VOLUME_AIM } from '@/lib/muscleVolume';
 import type { DraftSplit } from '@/lib/splitDraft';
@@ -77,7 +78,7 @@ export function ProgramWeek({ program, head, foot, active, wordsHeight, measureW
   const fix = useMemo(() => volumeSuggestions(program, library)[0] ?? null, [program, library]);
   const chosen = active ? picked : null;
   const movements = chosen
-    ? [...new Set(program.days.flatMap((day) => day.exercises.filter((row) => (addMovementSets(new Map(), row.exercise, 1).get(chosen) ?? 0) > 0).map((row) => row.exercise.name)))]
+    ? [...new Set(program.days.flatMap((day) => day.exercises.filter((row) => (addMovementSets(new Map(), row.exercise, 1).get(chosen) ?? 0) > 0).map((row) => exerciseName(row.exercise))))]
     : [];
   // The one the fix is for is the one to name when several are low.
   const title = chosen ? muscleLabel(chosen) : fix && low.length !== 1 && low.length !== 2 ? `${fix.label} ${/s$/.test(fix.label) ? 'are' : 'is'} low` : programVolumeLine(low.map((row) => row.label)).replace(/s is low$/, 's are low');

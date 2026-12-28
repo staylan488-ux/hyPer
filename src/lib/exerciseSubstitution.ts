@@ -1,3 +1,4 @@
+import { exerciseName } from '@/lib/exerciseNames';
 import { parseSetRangeNotes, serializeSetRangeNotes } from '@/lib/setRangeNotes';
 import type { Exercise, ExerciseSubstitution, FlexiblePlanItem } from '@/types';
 
@@ -59,7 +60,7 @@ export function planExerciseSubstitution({
   sets: readonly SessionSet[];
   sourceId: string;
   sourceName?: string | null;
-  replacement: Pick<Exercise, 'id' | 'name'>;
+  replacement: Pick<Exercise, 'id' | 'name'> & Partial<Exercise>;
   splitSession: boolean;
 }): SubstitutionPlan {
   const sourceSets = sets.filter((set) => set.exercise_id === sourceId);
@@ -94,7 +95,7 @@ export function planExerciseSubstitution({
     ...sourceItem,
     order: sourceItem?.order ?? items.length,
     exercise_id: replacement.id,
-    exercise_name: replacement.name,
+    exercise_name: exerciseName(replacement),
     target_sets: pending,
     target_reps_min: sourceItem?.target_reps_min ?? 8,
     target_reps_max: sourceItem?.target_reps_max ?? 12,

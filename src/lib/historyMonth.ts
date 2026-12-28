@@ -1,3 +1,4 @@
+import { savedMovementName, shownName } from '@/lib/exerciseNames';
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
 import { getSessionUserId } from '@/lib/sessionUser';
 import { supabase } from '@/lib/supabase';
@@ -40,7 +41,7 @@ export function historyWorkoutTitle(workout: HistoryWorkout, plan?: WorkoutDayPl
   return resolveWorkoutTitle({
     splitDayName: workout.split_day?.day_name,
     dayLabel: workout.day_label || plan?.day_label || null,
-    exerciseNames: workout.sets.map((set) => set.exercise?.name || null),
+    exerciseNames: workout.sets.map((set) => shownName(set.exercise)),
   });
 }
 
@@ -84,10 +85,11 @@ export function orderHistoryMovements(sets: WorkoutSet[], plan: WorkoutDayPlan |
     partnerByExercise.set(ids[0], ids[1]);
     partnerByExercise.set(ids[1], ids[0]);
   });
+  // The movement's own row first: the plan only keeps what it was called that day.
   const nameOf = (exerciseId: string, fallback: string) =>
-    planByExercise.get(exerciseId)?.exercise_name
-    || (groupedSets[exerciseId]?.[0]?.exercise as { name?: string } | undefined)?.name
-    || fallback;
+    shownName(groupedSets[exerciseId]?.find((set) => set.exercise)?.exercise)
+    ?? savedMovementName({ exercise_id: exerciseId, exercise_name: planByExercise.get(exerciseId)?.exercise_name })
+    ?? fallback;
 
   return orderedIds.map((exerciseId) => {
     const movementSets = groupedSets[exerciseId] ?? [];
@@ -99,7 +101,9 @@ export function orderHistoryMovements(sets: WorkoutSet[], plan: WorkoutDayPlan |
       sets: movementSets,
       plan: planItem,
       targetSets: Math.max(1, Math.min(12, planItem?.target_sets || movementSets.length || 1)),
-      substitutesFor: planItem?.substitutes_for ?? null,
+      substitutesFor: planItem?.substitutes_for
+        ? { ...planItem.substitutes_for, exercise_name: savedMovementName(planItem.substitutes_for) }
+        : null,
       supersetGroupId: planItem?.superset_group_id ?? null,
       partnerName: partnerId ? nameOf(partnerId, 'Exercise') : null,
       planNote: parseSetRangeNotes(planItem?.notes, 1).baseNotes || '',

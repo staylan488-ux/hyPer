@@ -111,6 +111,10 @@ Each of these changes which movements count as a match.
 
 ## What it does not do
 
+- It does not rank by the muscle the sets are counted toward. A trap bar
+  deadlift counts as quads and a barbell deadlift as glutes, yet they are the
+  same movement. The match keeps its place and its row says the credit moves
+  (owner decision, 2026-12-27).
 - A movement whose name the rules cannot place gets no matches, and the
   picker shows its usual list. Better nothing than a guess.
 - Bodyweight skills are matched only to each other.

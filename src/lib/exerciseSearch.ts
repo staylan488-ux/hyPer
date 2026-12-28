@@ -7,6 +7,7 @@
  * (older databases, exercises users added) are classified by name with the
  * same rules the backfill migration uses.
  */
+import { exerciseName, gearName } from '@/lib/exerciseNames';
 import type { Exercise, ExerciseCategory, MuscleGroup } from '@/types';
 import { MUSCLE_GROUP_LABELS } from '@/types';
 
@@ -54,33 +55,6 @@ export function exerciseCategory(
   return CALISTHENICS_PATTERNS.some((pattern) => pattern.test(name)) ? 'calisthenics' : 'gym';
 }
 
-// Labels for the picker only. A saved set, plan or template always uses the
-// original row. Check the equipment before expanding a short legacy name.
-const PICKER_LABELS = new Map<string, [string, string]>([
-  ['Pec Deck / Machine Fly', ['machine', 'Pec Deck']],
-  ['One-Arm Chest-Supported Machine Row', ['machine', 'One-Arm Machine Row']],
-  ['Lateral Raise', ['dumbbell', 'Dumbbell Lateral Raise']],
-  ['Front Raise', ['dumbbell', 'Dumbbell Front Raise']],
-  ['Rear Delt Fly', ['dumbbell', 'Dumbbell Rear Delt Fly']],
-  ['Preacher Curl', ['barbell', 'Barbell Preacher Curl']],
-  ['Tricep Pushdown', ['cable', 'Straight-Bar Triceps Pushdown']],
-  ['Rope Pushdown', ['cable', 'Rope Triceps Pushdown']],
-  ['Tricep Kickback', ['dumbbell', 'Dumbbell Triceps Kickback']],
-  ['Overhead Tricep Extension', ['dumbbell', 'Overhead Dumbbell Triceps Extension']],
-  ['Cable Overhead Tricep Extension', ['cable', 'Overhead Cable Triceps Extension']],
-  ['Skull Crushers', ['barbell', 'Barbell Skull Crushers']],
-  ['Hip Thrust', ['barbell', 'Barbell Hip Thrust']],
-  ['Calf Raise', ['machine', 'Standing Machine Calf Raise']],
-  ['Standing Calf Raise', ['dumbbell', 'Standing Dumbbell Calf Raise']],
-]);
-
-const gearName = (equipment?: string | null) => equipment?.trim().toLowerCase().replace(/^dumbbells$/, 'dumbbell');
-
-export function pickerName(exercise: Pick<Exercise, 'name' | 'user_id'> & { equipment?: string | null }): string {
-  const label = exercise.user_id === null && PICKER_LABELS.get(exercise.name);
-  return label && gearName(exercise.equipment) === label[0] ? label[1] : exercise.name;
-}
-
 /** Keep a legacy id reachable by full name without recommending it as a third kind of leg curl. */
 export function pickerDuplicates(library: readonly Exercise[]): Set<string> {
   const shared = library.filter((row) => row.user_id === null && !row.retired_at && exerciseCategory(row) === 'gym');
@@ -92,7 +66,7 @@ export function pickerDuplicates(library: readonly Exercise[]): Set<string> {
   for (const row of shared) {
     const key = (name: string) => [normalize(name), gearName(row.equipment), row.muscle_group, row.muscle_group_secondary].join('|');
     const stored = key(row.name);
-    const shown = key(pickerName(row));
+    const shown = key(exerciseName(row));
     if (seen.has(stored) || seen.has(shown) || (row.name === 'Leg Curl' && curls.has(row.name) && specificCurls)) hidden.add(row.id);
     seen.add(stored);
     seen.add(shown);
@@ -124,6 +98,15 @@ export function pickerMuscles(exercise: Pick<Exercise, 'muscle_group' | 'muscle_
   if (groups.includes('shoulders')) groups.push('front_delts');
   else if (groups.some((group) => group?.endsWith('_delts'))) groups.push('shoulders');
   return groups;
+}
+
+/**
+ * Whether the muscle is what the movement is for, by the same grouping as
+ * `pickerMuscles`; otherwise it only helps there, as a row does for biceps.
+ */
+export function trainsDirectly(exercise: Pick<Exercise, 'muscle_group'>, muscle: MuscleGroup): boolean {
+  const main = exercise.muscle_group;
+  return main === muscle || (muscle === 'front_delts' && main === 'shoulders') || (muscle === 'shoulders' && Boolean(main?.endsWith('_delts')));
 }
 
 /**
@@ -221,13 +204,31 @@ function words(text: string): string[] {
   return normalized ? normalized.split(' ') : [];
 }
 
+/**
+ * Words for a part of the body that also turn up inside exercise names: "legs"
+ * is not a Hanging Leg Raise, "arms" not a One-Arm Row, "lat" not a Lateral
+ * Raise. They ask for these main muscles.
+ */
+const BODY_PARTS: Readonly<Record<string, readonly MuscleGroup[]>> = {
+  legs: ['quads', 'hamstrings', 'glutes', 'calves', 'adductors'],
+  arms: ['biceps', 'triceps', 'forearms'],
+  lat: ['back'],
+  lats: ['back'],
+};
+
+/** A muscle asked for on its own, however it is spelled, gives the same list. */
+const MUSCLE_SPELLINGS: Readonly<Record<string, string>> = {
+  bicep: 'biceps', tricep: 'triceps', quad: 'quads', glute: 'glutes', hamstring: 'hamstrings', hams: 'hamstrings', arm: 'arms',
+};
+
 /** Query word forms to try: the word itself plus a simple singular. */
 function queryForms(word: string): string[] {
   const forms = [word];
   if (word === 'legged') forms.push('leg');
+  if (word === 'lats') forms.push('lat');
   // Short muscle names lose their meaning when shortened further
-  // ("abs" becomes abduction, "lats" becomes lateral raises).
-  if (/^(abs|lats|traps|hams)$/.test(word)) return forms;
+  // ("abs" becomes abduction, "arms" becomes one-arm rows).
+  if (/^(abs|arms|lats|traps|hams)$/.test(word)) return forms;
   if (word.length > 4 && word.endsWith('es')) forms.push(word.slice(0, -2));
   if (word.length > 2 && word.endsWith('s')) forms.push(word.slice(0, -1));
   return forms;
@@ -240,11 +241,15 @@ interface SearchFields {
   joinedWords: string[];
   primary: string;
   otherWords: string[];
+  /** One of the shared lifts the picker keeps for search. */
+  specialist: boolean;
 }
 
 /** Library rows and lift summaries both carry just these search terms. */
 interface SearchableExercise {
   name: string;
+  /** The stored name, where `name` already holds the one on screen. */
+  libraryName?: string | null;
   user_id?: string | null;
   equipment?: string | null;
   muscle_group?: MuscleGroup | null;
@@ -263,10 +268,11 @@ function searchFields(exercise: SearchableExercise): SearchFields {
   const cached = fieldsCache.get(exercise);
   if (cached) return cached;
 
-  const name = normalize(exercise.name);
-  // History summaries have no owner field. Include the current label as a
-  // search term there too, without changing the name shown on any old set.
-  const label = normalize(pickerName({ name: exercise.name, equipment: exercise.equipment, user_id: exercise.user_id ?? null }));
+  // Nicknames go by the stored name; the name on screen finds the row too.
+  // History summaries have no owner field.
+  const stored = exercise.libraryName ?? exercise.name;
+  const name = normalize(stored);
+  const label = normalize(exerciseName({ name: stored, equipment: exercise.equipment, user_id: exercise.user_id ?? null }));
   const aliases = NAME_ALIASES.filter(([pattern]) => pattern.test(name)).map(([, extra]) => extra);
   const equipment = normalize(exercise.equipment ?? '');
   const gear = name + ' ' + equipment;
@@ -287,6 +293,7 @@ function searchFields(exercise: SearchableExercise): SearchFields {
     joinedWords: parts.map((_, index) => parts.slice(index).join('')),
     primary: normalize(primary ?? ''),
     otherWords: words([...aliases, ...muscles, equipment].join(' ')),
+    specialist: !exercise.user_id && SEARCH_ONLY.test(name),
   };
   fieldsCache.set(exercise, fields);
   return fields;
@@ -299,8 +306,11 @@ interface SearchQuery {
 }
 
 function searchQuery(query: string): SearchQuery | null {
-  const queryWords = words(query);
-  if (queryWords.length === 0) return null;
+  const typed = words(query);
+  if (typed.length === 0) return null;
+  const queryWords = typed.length === 1 ? [MUSCLE_SPELLINGS[typed[0]] ?? typed[0]] : typed;
+  // On its own "legs" is only the muscles; beside another word it may be part of a name, as in "legs press".
+  if (queryWords.length === 1 && queryWords[0] === 'legs') return { wordForms: [['legs']], text: 'legs' };
   // "Pushdown with rope" and "rope pushdown" describe the same setup.
   const terms = queryWords.filter((word) => word !== 'with');
   return { wordForms: (terms.length ? terms : queryWords).map(queryForms), text: queryWords.join(' ') };
@@ -308,16 +318,21 @@ function searchQuery(query: string): SearchQuery | null {
 
 /** How well one query word fits: 3 starts a name word, 2 is inside the name, 1 matches other details, 0 none. */
 function wordScore(forms: string[], fields: SearchFields): number {
+  const parts = BODY_PARTS[forms[0]];
   let best = 0;
   for (const form of forms) {
-    if (fields.nameWords.some((nameWord) => nameWord.startsWith(form))) return 3;
+    // "Lat" is a whole word: a lateral raise only shares its first letters.
+    const starts = form === 'lat' ? (nameWord: string) => nameWord === form : (nameWord: string) => nameWord.startsWith(form);
+    if (fields.nameWords.some(starts)) return 3;
+    if (form === 'lat' && fields.nameWords.includes('lateral')) best = 1;
     // Join words from a boundary: "tbar" finds T-Bar Row without joining
-    // the last letter of "flat" to "barbell". Two-letter gear is explicit.
-    if (form.length > 2 && (fields.name.includes(form) || fields.joinedWords.some((joined) => joined.startsWith(form)))) best = Math.max(best, 2);
+    // the last letter of "flat" to "barbell". Two-letter gear is explicit,
+    // and three letters inside a word are chance: "lat" is not in "flat".
+    if (form.length > 2 && ((form.length > 3 && fields.name.includes(form)) || fields.joinedWords.some((joined) => joined.startsWith(form)))) best = Math.max(best, 2);
     // "Pull ups" should not match every pulldown tagged as upper back.
     else if (fields.otherWords.some((other) => other.startsWith(form) && !(form === 'up' && other === 'upper'))) best = Math.max(best, 1);
   }
-  return best;
+  return parts?.some((part) => part === fields.primary) ? Math.max(best, 2) : best;
 }
 
 function queryScore(exercise: SearchableExercise, query: SearchQuery): number {
@@ -335,7 +350,10 @@ function queryScore(exercise: SearchableExercise, query: SearchQuery): number {
   }
 
   if (fields.name === query.text || fields.label === query.text) total += 20;
-  else if (fields.primary === query.text) total += 15;
+  else if (fields.primary === query.text || BODY_PARTS[query.text]?.some((part) => part === fields.primary)) {
+    // Asked for a muscle: what trains it, the everyday lifts before a specialist one named after it.
+    total += fields.specialist ? 10 : 15;
+  }
   else if (fields.name.startsWith(query.text) || fields.label.startsWith(query.text)) total += 10;
   else if (fields.name.includes(query.text) || fields.label.includes(query.text)) total += 5;
   return total;
@@ -353,16 +371,148 @@ const BASICS = new Set([
   'seated cable row', 'cable curl', 'machine chest press',
 ]);
 
-/** Exercises matching the query, best match first. Other ties keep input order. */
-export function searchExercises<T extends SearchableExercise>(exercises: T[], query: string): T[] {
-  const prepared = searchQuery(query);
-  if (!prepared) return exercises;
+// The rest of what "legs" should open on. Elsewhere these win or lose on their names.
+const LEG_BASICS = new Set(['leg press', 'leg extension', 'lying leg curl', 'seated leg curl']);
+
+function rankExercises<T extends SearchableExercise>(exercises: readonly T[], query: SearchQuery): T[] {
+  const isBasic = (name: string) => BASICS.has(name) || (query.text === 'legs' && LEG_BASICS.has(name));
   return exercises
     .map((exercise, index) => ({
-      exercise, index, score: queryScore(exercise, prepared),
-      basic: Number(BASICS.has(searchFields(exercise).name)),
+      exercise, index, score: queryScore(exercise, query),
+      basic: Number(isBasic(searchFields(exercise).name)),
     }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || b.basic - a.basic || a.index - b.index)
     .map((entry) => entry.exercise);
+}
+
+// ── Typing mistakes ─────────────────────────────────────────────────
+
+/** Letters to add, drop, change or swap with a neighbour to turn one word into the other, or Infinity past `limit`. */
+function typingDistance(a: string, b: string, limit: number): number {
+  if (Math.abs(a.length - b.length) > limit) return Infinity;
+  let beforeLast: number[] = [];
+  let last = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1];
+      row[j] = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (same ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], beforeLast[j - 2] + 1);
+    }
+    beforeLast = last;
+    last = row;
+  }
+  return last[b.length] <= limit ? last[b.length] : Infinity;
+}
+
+/**
+ * The word most likely meant by one that matches nothing, or null. One wrong
+ * letter, two in a long word, and the first must be right: a new exercise's
+ * own name ("Zercher", "Seal") must not be taken for a mistake.
+ */
+function likelyWord(word: string, vocabulary: ReadonlyMap<string, number>): string | null {
+  if (word.length < 4) return null;
+  const limit = word.length >= 8 ? 2 : 1;
+  let best: { word: string; distance: number; uses: number } | null = null;
+  for (const [candidate, uses] of vocabulary) {
+    if (candidate[0] !== word[0]) continue;
+    let distance = typingDistance(word, candidate, limit);
+    // Still typing: "dumbel" is on its way to "dumbbell".
+    if (distance === Infinity && word.length >= 5 && candidate.length > word.length) {
+      for (const length of [word.length + 1, word.length, word.length - 1]) {
+        distance = Math.min(distance, typingDistance(word, candidate.slice(0, length), 1) + 0.5);
+      }
+    }
+    if (distance === Infinity) continue;
+    // As near as each other: "dumbbell" before "dumbbells", else the commoner word.
+    const nearer = !best || distance < best.distance || (distance === best.distance
+      && (best.word.startsWith(candidate) || (uses > best.uses && !candidate.startsWith(best.word))));
+    if (nearer) best = { word: candidate, distance, uses };
+  }
+  return best?.word ?? null;
+}
+
+/** The query with each word that matches no exercise put right, or null when none could be. */
+function correctQuery(exercises: readonly SearchableExercise[], query: string): string | null {
+  const fields = exercises.map(searchFields);
+  let vocabulary: Map<string, number> | null = null;
+  let changed = false;
+  const corrected = words(query).map((word) => {
+    const forms = queryForms(word);
+    if (word === 'with' || fields.some((entry) => wordScore(forms, entry) > 0)) return word;
+    if (!vocabulary) {
+      vocabulary = new Map();
+      for (const entry of fields) {
+        for (const known of new Set([...entry.nameWords, ...entry.joinedWords, ...entry.otherWords])) vocabulary.set(known, (vocabulary.get(known) ?? 0) + 1);
+      }
+    }
+    let meant: string | null = null;
+    for (const form of forms) meant ??= likelyWord(form, vocabulary);
+    if (meant) changed = true;
+    return meant ?? word;
+  });
+  return changed ? corrected.join(' ') : null;
+}
+
+/**
+ * Exercises matching the query, best match first. Other ties keep input
+ * order. When nothing matches as typed, a small typing mistake is put right
+ * and `corrected` says what was searched for instead.
+ */
+export function findExercises<T extends SearchableExercise>(exercises: T[], query: string): { found: T[]; corrected: string | null } {
+  const prepared = searchQuery(query);
+  if (!prepared) return { found: exercises, corrected: null };
+  const found = rankExercises(exercises, prepared);
+  if (found.length > 0) return { found, corrected: null };
+  const corrected = correctQuery(exercises, query);
+  const meant = corrected ? rankExercises(exercises, searchQuery(corrected)!) : [];
+  return { found: meant, corrected: meant.length > 0 ? corrected : null };
+}
+
+export function searchExercises<T extends SearchableExercise>(exercises: T[], query: string): T[] {
+  return findExercises(exercises, query).found;
+}
+
+// ── The picker's list ───────────────────────────────────────────────
+
+export interface PickerList<T extends Exercise = Exercise> {
+  /** Everyday gym movements; with a muscle chosen, only those that train it directly. */
+  gym: T[];
+  /** With a muscle chosen, the movements it only helps in. */
+  alsoWorks: T[];
+  /** Bodyweight skills, the direct ones first. */
+  skills: T[];
+  /** What was searched for when the words typed held a mistake. */
+  corrected: string | null;
+}
+
+/** The movements the picker lists for a search and a muscle, in the order `rows` has them until something is typed. */
+export function pickerList<T extends Exercise>(rows: readonly T[], { query = '', muscle = 'all', duplicates, exclude, ticked }: {
+  query?: string;
+  muscle?: MuscleGroup | 'all';
+  duplicates: ReadonlySet<string>;
+  exclude?: ReadonlySet<string>;
+  /** Rows picked so far where several can be: they stay listed, even one taken off the everyday list. */
+  ticked?: ReadonlySet<string>;
+}): PickerList<T> {
+  const allowed = rows.filter((row) => {
+    const kept = ticked?.has(row.id) ?? false;
+    if (!kept && (exclude?.has(row.id) || !offeredInPicker(row, query, duplicates.has(row.id)))) return false;
+    return muscle === 'all' || pickerMuscles(row).includes(muscle);
+  });
+  const { found, corrected } = findExercises(allowed, query);
+  // An old duplicate answers to its full name, behind the movements that
+  // replaced it: picking it by accident starts a second history.
+  const old = (row: T) => duplicates.has(row.id) || Boolean(row.retired_at);
+  const ranked = query.trim() ? [...found.filter((row) => !old(row)), ...found.filter(old)] : found;
+  const direct = (row: T) => muscle === 'all' || trainsDirectly(row, muscle);
+  const gym = ranked.filter((row) => exerciseCategory(row) !== 'calisthenics');
+  const skills = ranked.filter((row) => exerciseCategory(row) === 'calisthenics');
+  return {
+    gym: gym.filter(direct),
+    alsoWorks: gym.filter((row) => !direct(row)),
+    skills: [...skills.filter(direct), ...skills.filter((row) => !direct(row))],
+    corrected,
+  };
 }

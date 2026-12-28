@@ -7,8 +7,10 @@ import Animated from 'react-native-reanimated';
 
 import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { useAdaptiveSplitScheduling } from '@/hooks/useAdaptiveSplitScheduling';
+import { useExerciseNames } from '@/hooks/useExerciseNames';
 import { saveAdaptiveSplitScheduling } from '@/lib/adaptiveSplitScheduling';
 import { onAppVisible } from '@/lib/appVisibility';
+import { savedMovementName } from '@/lib/exerciseNames';
 import { exerciseTotal, plural, quickStartLine, shownActiveProgram, visibleTemplateItems } from '@/lib/programSummary';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -250,6 +252,7 @@ function Programs({ splits }: { splits: Split[] }) {
 
 function QuickStarts() {
   const large = useLargeText();
+  const names = useExerciseNames();
   const { shown, starting, start, remove } = useQuickStarts();
 
   if (shown.length === 0) {
@@ -274,7 +277,7 @@ function QuickStarts() {
       template.label,
       menu(template),
       visibleTemplateItems(template)
-        .map((item) => [item.exercise_name || 'Exercise', planTarget(item)].filter(Boolean).join(' · '))
+        .map((item) => [savedMovementName(item, names) ?? 'Exercise', planTarget(item)].filter(Boolean).join(' · '))
         .join('\n') || undefined,
     );
 

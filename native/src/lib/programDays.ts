@@ -2,6 +2,7 @@
 // day's first movement on top, and each movement's words stand beside its own layers.
 import { addDays, differenceInCalendarDays, format } from 'date-fns';
 
+import { exerciseName, savedMovementName, type KnownNames } from '@/lib/exerciseNames';
 import { exerciseBlocks, dayLabel, type DraftExercise, type DraftSplit } from '@/lib/splitDraft';
 import { plural, visibleTemplateItems } from '@/lib/programSummary';
 import type { FlexDayTemplate } from '@/types';
@@ -42,12 +43,12 @@ export function programStops(program: DraftSplit): PlanStop[] {
     const keys = keysOf(day.exercises.map((row) => row.exercise_id));
     const partners = new Map<DraftExercise, string>();
     for (const block of exerciseBlocks(day.exercises)) {
-      if (block.length > 1) block.forEach((row, at) => partners.set(row, block[at === 0 ? 1 : 0].exercise.name));
+      if (block.length > 1) block.forEach((row, at) => partners.set(row, exerciseName(block[at === 0 ? 1 : 0].exercise)));
     }
     return stop(day.id, dayLabel(day, index), day.exercises.map((row, at) => ({
       key: keys[at],
       id: row.id,
-      name: row.exercise.name,
+      name: exerciseName(row.exercise),
       sets: row.target_sets,
       line: targetWords(targetsLine(row)),
       partner: partners.get(row) ?? null,
@@ -55,17 +56,19 @@ export function programStops(program: DraftSplit): PlanStop[] {
   });
 }
 
-export function quickStartStops(templates: readonly FlexDayTemplate[]): PlanStop[] {
+export function quickStartStops(templates: readonly FlexDayTemplate[], names?: KnownNames): PlanStop[] {
   return templates.map((template) => {
     const items = visibleTemplateItems(template), keys = keysOf(items.map((item) => item.exercise_id));
-    const paired = (group: string | null | undefined, own: string) =>
-      (group ? items.find((item) => item.superset_group_id === group && item.exercise_id !== own)?.exercise_name ?? null : null);
+    const paired = (group: string | null | undefined, own: string) => {
+      const partner = group ? items.find((item) => item.superset_group_id === group && item.exercise_id !== own) : null;
+      return partner ? savedMovementName(partner, names) : null;
+    };
     return stop(template.id, template.label, items.map((item, at) => {
       const target = planTarget(item);
       return {
         key: keys[at],
         id: '',
-        name: item.exercise_name || 'Movement',
+        name: savedMovementName(item, names) ?? 'Movement',
         // One that names no sets still has its place in the block.
         sets: Math.max(1, Math.round(item.target_sets ?? 1)),
         line: target ? targetWords(target) : null,

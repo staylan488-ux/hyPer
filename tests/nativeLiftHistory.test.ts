@@ -126,11 +126,12 @@ afterEach(() => {
 describe('search in Lifts', () => {
   it('uses names, aliases, muscles and equipment, keeping frequency order within a score', async () => {
     const [bench] = movement.buildLiftSummaries((await movement.fetchAllMovementSets())!);
+    const called = (name: string) => ({ ...bench, name, libraryName: name });
     const lifts = [
-      { ...bench, name: 'Seated Dumbbell Shoulder Press', muscleGroup: 'shoulders' as const },
+      { ...called('Seated Dumbbell Shoulder Press'), muscleGroup: 'shoulders' as const },
       bench,
-      { ...bench, name: 'Romanian Deadlift', muscleGroup: 'hamstrings' as const, muscleGroupSecondary: null, equipment: 'barbell' },
-      { ...bench, name: 'Press', muscleGroup: null, muscleGroupSecondary: null, equipment: 'machine' },
+      { ...called('Romanian Deadlift'), muscleGroup: 'hamstrings' as const, muscleGroupSecondary: null, equipment: 'barbell' },
+      { ...called('Press'), muscleGroup: null, muscleGroupSecondary: null, equipment: 'machine' },
     ];
     const find = (text: string) => exerciseSearch.searchExercises(lifts, text);
     expect(find('  ')).toBe(lifts);

@@ -4,15 +4,23 @@ import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
+import * as addSuggestions from '@/lib/addSuggestions';
 import * as customExercises from '@/lib/customExercises';
+import * as muscleVolume from '@/lib/muscleVolume';
 import * as splitDraft from '@/lib/splitDraft';
 import type { Exercise } from '@/types';
 import { loadNativeModule } from './helpers/loadNativeModule';
+import { seededLibrary } from './helpers/seededLibrary';
 import { silentAccessibility } from './helpers/silentAccessibility';
 
 type PickerProps = {
   extras?: Exercise[];
   action?: { onPress: () => void };
+  title: string;
+  subtitle?: string | null;
+  initialMuscle?: string;
+  replacing?: Exercise | null;
+  lead?: { title: string; pick: (offered: Exercise[]) => Array<{ exercise: Exercise; line: string }> } | null;
   busyId?: string | null;
   accessory?: ReactNode;
   onPick: (exercise: Exercise) => void;
@@ -58,12 +66,13 @@ const { default: PickExerciseSheet } = loadNativeModule<{ default: () => ReactNo
       useLocalSearchParams: () => params,
     },
     'react-native': { Alert: { alert } },
-    '@/lib/addSuggestions': { suggestAdds: () => [] },
+    '@/lib/addSuggestions': { ...addSuggestions, suggestAdds: () => [] },
     '@/lib/customExercises': customExercises,
     '@/lib/exerciseLibrary': {
       getExerciseLibrary: async () => [],
       invalidateExerciseLibrary,
     },
+    '@/lib/muscleVolume': muscleVolume,
     '@/lib/splitDraft': splitDraft,
     '@/lib/supabase': { supabase },
     '@/stores/appStore': { useAppStore: create(() => ({ currentWorkout: { split_day_id: 'day-1' }, addExerciseToProgramDay })) },
@@ -187,5 +196,49 @@ describe('Program picker confirmation', () => {
     expect(haptics.success).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledTimes(2);
     expect(haptics.error).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('What the program picker opens on', () => {
+  const library = seededLibrary();
+  const named = (name: string) => library.find((exercise) => exercise.name === name)!;
+  const open = async (mode: string, id = 'source') => {
+    params = { program: mode, day: 'day', id };
+    const bench = { ...splitDraft.newDraftExercise(named('Flat Barbell Bench Press'), 0), id: 'source' };
+    const calf = { ...splitDraft.newDraftExercise(named('Calf Raise'), 1), id: 'calf' };
+    const pull = splitDraft.newDraftExercise(named('Lat Pulldown'), 0);
+    program.setState({ draft: { id: 'p', name: 'Plan', description: null, days_per_week: 2, days: [
+      { id: 'day', day_name: 'Push', day_order: 0, exercises: [bench, calf] },
+      { id: 'other', day_name: 'Pull', day_order: 1, exercises: [pull] },
+    ] } });
+    await act(async () => root.render(createElement(PickExerciseSheet)));
+    return pickerProps!;
+  };
+
+  it('is what pairs well with the movement for a superset, on every muscle', async () => {
+    const props = await open('superset');
+    expect(props.initialMuscle).toBeUndefined();
+    expect(props.replacing).toBeNull();
+    expect(props.lead?.title).toBe('Pairs well');
+    // The other day's pulldown already gives the back its sets, so it comes last, with the person's own movement.
+    expect(props.lead!.pick(library).map((row) => `${row.exercise.name} | ${row.line}`)).toEqual([
+      'Lateral Raise | Side delts · none in this program yet',
+      'Dumbbell Curl | Biceps · 1.5 sets a week in this program',
+      'Lat Pulldown | Back · 3 sets a week in this program',
+    ]);
+  });
+
+  it('stays the closest matches for a swap, named as the picker names them', async () => {
+    const swap = await open('swap', 'calf');
+    expect(swap.lead).toBeNull();
+    expect(swap.initialMuscle).toBe('calves');
+    expect(swap.replacing?.name).toBe('Calf Raise');
+    expect(swap.subtitle).toBe('Replacing Standing Machine Calf Raise');
+  });
+
+  it('stays the plain list for an add', async () => {
+    const add = await open('add');
+    expect(add.lead).toBeNull();
+    expect(add.initialMuscle).toBeUndefined();
   });
 });

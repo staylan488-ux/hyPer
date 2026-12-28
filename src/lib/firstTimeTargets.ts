@@ -7,6 +7,7 @@
 //   - or, for a true first time, a light start from a close relative the
 //     person has trained lately, when there is one.
 // Pure. What the choices rest on is in docs/set-targets.md, "The first time".
+import { exerciseName } from '@/lib/exerciseNames';
 import { movementProfile, type EquipmentKind, type MovementProfile } from '@/lib/movementProfiles';
 import type { MovementSetRow } from '@/lib/movementHistory';
 import {
@@ -21,7 +22,7 @@ import {
 import { toFiniteNumber } from '@/lib/workoutProgress';
 import type { Exercise } from '@/types';
 
-type Named = Pick<Exercise, 'id' | 'name' | 'equipment'>;
+type Named = Pick<Exercise, 'id' | 'name' | 'equipment' | 'user_id'>;
 
 /**
  * The share of a relative's weight a first session starts on. Variants of one
@@ -139,7 +140,7 @@ export function startFromRelatives({
   const weight = Math.round(Math.floor((working.weight * RELATIVE_START_SHARE) / step + 1e-6) * step * 100) / 100;
   if (weight <= 0) return null;
   const reps = range ? Math.min(range.max, Math.max(range.min, working.reps)) : working.reps;
-  return { weight, reps, from: best.exercise.name, step };
+  return { weight, reps, from: exerciseName(best.exercise), step };
 }
 
 export type FirstTimeRead = {

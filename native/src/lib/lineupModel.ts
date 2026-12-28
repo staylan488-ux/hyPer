@@ -6,6 +6,7 @@
 // starts from it needs nothing worked out again.
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 
+import { exerciseName, shownName } from '@/lib/exerciseNames';
 import { planExerciseSubstitution } from '@/lib/exerciseSubstitution';
 import { parseSetRangeNotes } from '@/lib/setRangeNotes';
 import { uniqueWorkoutMovements } from '@/lib/workoutSessions';
@@ -36,7 +37,7 @@ export function dayItems(day: Pick<SplitDay, 'exercises'>): FlexiblePlanItem[] {
   const items = uniqueWorkoutMovements([...day.exercises].sort((a, b) => a.exercise_order - b.exercise_order))
     .map((entry): FlexiblePlanItem => ({
       exercise_id: entry.exercise_id,
-      exercise_name: entry.exercise?.name ?? null,
+      exercise_name: shownName(entry.exercise),
       order: 0,
       target_sets: entry.target_sets,
       target_reps_min: entry.target_reps_min,
@@ -94,7 +95,7 @@ export function withSkip(items: readonly FlexiblePlanItem[], id: string, skip: b
 }
 
 /** Swaps a movement as a swap during a workout does; choosing the planned movement again puts it back as it was. */
-export function withSwap(items: readonly FlexiblePlanItem[], day: SplitDay, id: string, replacement: Pick<Exercise, 'id' | 'name'>): FlexiblePlanItem[] {
+export function withSwap(items: readonly FlexiblePlanItem[], day: SplitDay, id: string, replacement: Pick<Exercise, 'id' | 'name'> & Partial<Exercise>): FlexiblePlanItem[] {
   const source = items.find((item) => item.exercise_id === id);
   const planned = source?.substitutes_for?.exercise_id === replacement.id
     ? dayItems(day).find((item) => item.exercise_id === replacement.id)
@@ -109,11 +110,11 @@ export function withSwap(items: readonly FlexiblePlanItem[], day: SplitDay, id: 
   return planExerciseSubstitution({ items, sets: plannedSets(items), sourceId: id, replacement, splitSession: true }).items;
 }
 
-export function withAdded(items: readonly FlexiblePlanItem[], exercise: Pick<Exercise, 'id' | 'name'>): FlexiblePlanItem[] {
+export function withAdded(items: readonly FlexiblePlanItem[], exercise: Pick<Exercise, 'id' | 'name'> & Partial<Exercise>): FlexiblePlanItem[] {
   if (items.some((item) => item.exercise_id === exercise.id || item.substitutes_for?.exercise_id === exercise.id)) throw new Error('That exercise is already in this workout.');
   return inOrder([...items, {
     exercise_id: exercise.id,
-    exercise_name: exercise.name,
+    exercise_name: exerciseName(exercise),
     order: items.length,
     target_sets: ADDED_SETS,
     target_reps_min: 8,

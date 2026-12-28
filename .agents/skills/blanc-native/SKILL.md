@@ -139,8 +139,9 @@ Settled; do not reopen or "improve" them without being asked.
   [how to do a movement](../../../docs/movement-how-to.md).
 - Add a movement and Add a superset on a live workout open on up to three rows,
   "Fits today" or "Pairs well", each with its muscle's week as a count ("3 of 8
-  sets so far this week") and nothing else. Past workouts and the program editor
-  keep the plain list. Rules: [training volume](../../../docs/training-volume.md).
+  sets so far this week") and nothing else. A superset in the program editor
+  opens on "Pairs well" too, counted in the program's planned sets. Past workouts
+  and adding to a program keep the plain list. Rules: [training volume](../../../docs/training-volume.md).
 - Sets are rated in reps in reserve by default (Sinan, 2026-11-13), stored
   as RPE (2 in reserve = RPE 8); RPE is a per-phone choice in You › App. A
   rating is never carried over from another set: only a tap saves one.
