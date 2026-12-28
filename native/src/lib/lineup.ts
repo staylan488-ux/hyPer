@@ -87,6 +87,13 @@ export function changeLineup(day: SplitDay, change: (items: FlexiblePlanItem[]) 
   save(userId, [...others, { dayId: day.id, savedOn: today, base: dayBase(day), items, exercises }]);
 }
 
+/** An exercise brought into a changed day, renewed after its maker edited it. */
+export function renewInLineups(row: Exercise) {
+  const userId = useAuthStore.getState().user?.id;
+  if (!userId || !lineupsOf(userId).some((entry) => entry.exercises.some((exercise) => exercise.id === row.id))) return;
+  save(userId, lineupsOf(userId).map((entry) => ({ ...entry, exercises: entry.exercises.map((exercise) => (exercise.id === row.id ? row : exercise)) })));
+}
+
 /** Back to the day as planned. */
 export function resetLineup(dayId: string) {
   const userId = useAuthStore.getState().user?.id;

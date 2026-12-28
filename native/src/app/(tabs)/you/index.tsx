@@ -180,6 +180,8 @@ export default function YouScreen() {
               <Hairline />
               <EffortRow />
               <Hairline />
+              <Row title="Your exercises" chevron onPress={() => router.push('/you/exercises')} />
+              <Hairline />
               <Row title="About" chevron onPress={() => router.push('/you/about')} />
             </Label>
           </Section>

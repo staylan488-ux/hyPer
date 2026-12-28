@@ -15,7 +15,7 @@ import {
 
 import { useRetryWhenBack } from '@/hooks/useRetryWhenBack';
 import { customExercise, isPendingExerciseId, normalizeExerciseName } from '@/lib/customExercises';
-import { getExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
+import { getExerciseLibrary, onExerciseLibraryEdit, peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import { exerciseName } from '@/lib/exerciseNames';
 import { offeredInPicker, pickerDuplicates, pickerList, pickerMuscles, trainsDirectly } from '@/lib/exerciseSearch';
 import { creditChange, muscleLabel } from '@/lib/muscleVolume';
@@ -23,6 +23,7 @@ import { suggestSwaps, swapNoteLine, type SwapMatch } from '@/lib/swapSuggestion
 import { MUSCLE_GROUP_LABELS, type Exercise, type MuscleGroup } from '@/types';
 import { announce, useAnnounce, useLargeText } from '~/lib/accessibility';
 import { haptics } from '~/lib/haptics';
+import { editOwnExercise, hideOwnExercise, isOwnExercise } from '~/lib/ownExercises';
 import { speak } from '~/lib/spoken';
 import { space, type as typeScale, useBlanc } from '~/theme/blanc';
 
@@ -31,6 +32,7 @@ import { Capsule } from './Capsule';
 import { Chip } from './Chip';
 import type { TextField } from './Form';
 import { GlassButton } from './GlassButton';
+import { HoldMenu, hasHoldMenu, menuAccessibility, showActionSheet, type MenuAction } from './HoldMenu';
 import { Label } from './Label';
 import { Hairline } from './Row';
 
@@ -96,7 +98,8 @@ type PickerProps = {
  * The one exercise picker: search, muscle chips, everyday gym movements
  * first and bodyweight skills on request. A swap leads with the closest
  * matches for the movement it replaces, and an add with what fits, until a
- * search or another muscle asks for something else.
+ * search or another muscle asks for something else. A hold on one of the
+ * person's own offers to edit or hide it.
  */
 export function ExercisePicker({ title, subtitle, initialMuscle, replacing = null, lead = null, exclude, extras = NO_EXTRAS, selected, busyId = null, onPick, action, accessory }: PickerProps) {
   const c = useBlanc();
@@ -115,7 +118,8 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
     const hadCache = peekExerciseLibrary() !== null;
     getExerciseLibrary({ maxAgeMs: hadCache ? LIBRARY_MAX_AGE_MS : Infinity })
       .then((rows) => {
-        if (!cancelled && (rows.length > 0 || !hadCache)) setLibrary(rows);
+        // An edit saved while this was read is only in the kept copy.
+        if (!cancelled && (rows.length > 0 || !hadCache)) setLibrary(peekExerciseLibrary() ?? rows);
       })
       .catch(() => {
         if (!cancelled && !hadCache) setLoadFailed(true);
@@ -124,6 +128,9 @@ export function ExercisePicker({ title, subtitle, initialMuscle, replacing = nul
       cancelled = true;
     };
   }, [attempt]);
+
+  // One of the person's own, edited or hidden from its row here.
+  useEffect(() => onExerciseLibraryEdit(() => setLibrary(peekExerciseLibrary())), []);
 
   const retry = () => {
     setLoadFailed(false);
@@ -587,60 +594,81 @@ type RowProps = {
   onPick: (exercise: Exercise) => void;
 };
 
+/** What a hold on one of the person's own offers. */
+function ownActions(exercise: Exercise): MenuAction[] {
+  if (!isOwnExercise(exercise)) return [];
+  return [
+    { title: 'Edit', symbol: 'pencil', run: () => editOwnExercise(exercise) },
+    exercise.retired_at
+      ? { title: 'Show in lists', symbol: 'eye', run: () => void hideOwnExercise(exercise, false) }
+      : { title: 'Hide from lists', subtitle: 'Past workouts and programs keep it', symbol: 'eye.slash', run: () => void hideOwnExercise(exercise, true) },
+  ];
+}
+
 const ExerciseRow = memo(function ExerciseRow({ exercise, first, selectable, ticked, locked, busy, detail, credit, onPick }: RowProps) {
   const c = useBlanc();
   const large = useLargeText();
   const name = exerciseName(exercise);
   const custom = exercise.user_id || isPendingExerciseId(exercise.id);
-  const subtitle = [custom ? 'Custom' : null, detail].filter(Boolean).join(' · ');
+  const subtitle = [custom ? (exercise.retired_at ? 'Custom, hidden' : 'Custom') : null, detail].filter(Boolean).join(' · ');
+  const actions = ownActions(exercise);
+  const spoken = actions.length > 0 ? menuAccessibility(actions) : null;
   return (
     <View>
       {first ? null : <Hairline />}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ ...(selectable ? { selected: ticked } : null), ...(busy ? { busy: true } : null) }}
-        accessibilityLabel={[name, subtitle ? speak(subtitle) : null, credit].filter(Boolean).join(', ')}
-        disabled={locked}
-        onPress={() => {
-          if (selectable) haptics.select();
-          else haptics.tap();
-          onPick(exercise);
-        }}
-        style={({ pressed }) => ({
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 12,
-          minHeight: 60,
-          paddingVertical: 10,
-          paddingLeft: 18,
-          paddingRight: 16,
-          backgroundColor: pressed ? c.pressed : 'transparent',
-          opacity: locked && !busy ? 0.4 : 1,
-        })}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 2} spoken={false}>
-            {name}
-          </BlancText>
-          {subtitle ? (
-            // A match's line may wrap once on a narrow phone; a muscle never needs to.
-            <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 2} spoken={false} style={{ marginTop: 1 }}>
-              {subtitle}
+      <HoldMenu actions={actions} enabled={!locked}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ ...(selectable ? { selected: ticked } : null), ...(busy ? { busy: true } : null) }}
+          accessibilityLabel={[name, subtitle ? speak(subtitle) : null, credit].filter(Boolean).join(', ')}
+          accessibilityActions={spoken?.actions}
+          onAccessibilityAction={spoken ? (event) => spoken.run(event.nativeEvent.actionName) : undefined}
+          disabled={locked}
+          onLongPress={spoken && !hasHoldMenu ? () => {
+            haptics.select();
+            showActionSheet(name, actions);
+          } : undefined}
+          onPress={() => {
+            if (selectable) haptics.select();
+            else haptics.tap();
+            onPick(exercise);
+          }}
+          style={({ pressed }) => ({
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            minHeight: 60,
+            paddingVertical: 10,
+            paddingLeft: 18,
+            paddingRight: 16,
+            backgroundColor: pressed ? c.pressed : 'transparent',
+            opacity: locked && !busy ? 0.4 : 1,
+          })}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <BlancText variant="bodyStrong" numberOfLines={large ? undefined : 2} spoken={false}>
+              {name}
             </BlancText>
-          ) : null}
-          {credit ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
-              <SymbolView name="exclamationmark.circle" size={13} weight="medium" tintColor={c.ink} />
-              <BlancText variant="secondary" numberOfLines={large ? undefined : 2} spoken={false} style={{ flexShrink: 1 }}>
-                {credit}
+            {subtitle ? (
+              // A match's line may wrap once on a narrow phone; a muscle never needs to.
+              <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 2} spoken={false} style={{ marginTop: 1 }}>
+                {subtitle}
               </BlancText>
-            </View>
+            ) : null}
+            {credit ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+                <SymbolView name="exclamationmark.circle" size={13} weight="medium" tintColor={c.ink} />
+                <BlancText variant="secondary" numberOfLines={large ? undefined : 2} spoken={false} style={{ flexShrink: 1 }}>
+                  {credit}
+                </BlancText>
+              </View>
+            ) : null}
+          </View>
+          {busy ? <ActivityIndicator /> : null}
+          {selectable ? (
+            <SymbolView name={ticked ? 'checkmark.circle.fill' : 'circle'} size={22} weight="regular" tintColor={ticked ? c.ink : c.upcoming} />
           ) : null}
-        </View>
-        {busy ? <ActivityIndicator /> : null}
-        {selectable ? (
-          <SymbolView name={ticked ? 'checkmark.circle.fill' : 'circle'} size={22} weight="regular" tintColor={ticked ? c.ink : c.upcoming} />
-        ) : null}
-      </Pressable>
+        </Pressable>
+      </HoldMenu>
     </View>
   );
 });

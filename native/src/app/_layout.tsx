@@ -179,6 +179,7 @@ function RootShell() {
             <Stack.Screen name="targets-coach" options={editor('targets-coach', [1])} />
             <Stack.Screen name="saved-meal" options={editor('saved-meal', 'fitToContents')} />
             <Stack.Screen name="swap" options={editor('swap', [1])} />
+            <Stack.Screen name="own-exercise" options={editor('own-exercise', [1])} />
           </Stack.Protected>
           <Stack.Protected guard={screen === 'sign-in'}>
             <Stack.Screen name="sign-in" options={{ contentStyle: { backgroundColor: p.ground } }} />

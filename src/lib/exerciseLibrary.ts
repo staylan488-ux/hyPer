@@ -37,7 +37,7 @@ export function getExerciseLibrary(
     if (!data) throw new Error('No exercises returned');
 
     const rows = data as Exercise[];
-    learnExerciseNames(rows);
+    if (requestGeneration === generation) learnExerciseNames(rows);
     // an empty answer is not worth keeping over a real list
     if (rows.length > 0 && requestGeneration === generation) {
       cached = rows;
@@ -52,6 +52,26 @@ export function getExerciseLibrary(
   };
   request.then(clear, clear);
   return request;
+}
+
+const listeners = new Set<() => void>();
+
+/** Told when a row of the cached library is changed here, so a list already on screen can follow. */
+export function onExerciseLibraryEdit(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Puts a saved edit into the cached library. A read already on its way holds the row as it was, so it is not kept. */
+export function replaceInExerciseLibrary(row: Exercise): void {
+  learnExerciseNames([row]);
+  inflight = null;
+  generation += 1;
+  if (!cached) return;
+  cached = cached.map((entry) => (entry.id === row.id ? row : entry));
+  listeners.forEach((listener) => listener());
 }
 
 /** Drops the cached rows, e.g. after exercises were added or on sign-out. */

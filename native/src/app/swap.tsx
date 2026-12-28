@@ -4,7 +4,7 @@ import { Alert } from 'react-native';
 
 import { suggestAdds, suggestPartners } from '@/lib/addSuggestions';
 import { insertPendingExercises, isPendingExerciseId, type ExerciseInsertClient } from '@/lib/customExercises';
-import { getExerciseLibrary, invalidateExerciseLibrary } from '@/lib/exerciseLibrary';
+import { getExerciseLibrary, invalidateExerciseLibrary, peekExerciseLibrary } from '@/lib/exerciseLibrary';
 import { exerciseName, shownName } from '@/lib/exerciseNames';
 import { programVolume } from '@/lib/muscleVolume';
 import { PROGRAM_PICKER_TITLES, pickerTargetFor, type ProgramPickMode } from '@/lib/splitDraft';
@@ -379,7 +379,9 @@ function ProgramPick({ mode, dayId, exerciseId }: { mode: ProgramPickMode; dayId
 
   const add = () => {
     if (picked.length === 0 || done.current) return;
-    apply(picked);
+    // One ticked and then edited here goes in as it is now.
+    const library = peekExerciseLibrary() ?? [];
+    apply(picked.map((exercise) => library.find((entry) => entry.id === exercise.id) ?? exercise));
   };
 
   return (
