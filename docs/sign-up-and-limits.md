@@ -10,8 +10,12 @@ only shows the answer. Two migrations set it up, applied in this order:
   sign-up with brakes. Private custom exercises, per-person foods, the daily AI
   budget, lookup limits, Sign in with Apple revocation and size limits.
 
-Every switch below lives in one row, `public.app_config`, and takes effect on
-the next request. No redeploy. Run the one-liners in Supabase dashboard → SQL
+`supabase/migrations/20261228100000_storage_caps.sql` later added the most
+entries one account can store. Run [Accounts near a storage cap](#accounts-near-a-storage-cap)
+before applying it.
+
+Every switch below lives in one row, `public.app_config` (the storage caps in
+`public.storage_caps`), and takes effect on the next request. No redeploy. Run the one-liners in Supabase dashboard → SQL
 Editor. Emails are always **lower case**.
 
 ## How it works
@@ -112,6 +116,17 @@ locked out until it is:
 update public.app_config set min_app_version = '2.0.1';
 ```
 
+Storage caps: for each table, the most rows one account can have and the most
+bytes its text and JSON can take (`null`: rows only). They are set far above
+years of heavy use; a full account takes about 150 MB. At a cap a new entry is
+refused, while everything saved can still be read, changed and deleted. The
+assistant activity and target history drop their oldest rows instead.
+
+```sql
+select * from public.storage_caps order by table_name;
+update public.storage_caps set max_rows = 60000 where table_name = 'foods';
+```
+
 ## People
 
 Invite someone (needed only in `invite_only` mode):
@@ -189,7 +204,7 @@ select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
 where n.nspname = 'public' and c.relkind in ('r', 'p')
   and c.relname not in ('approved_users', 'beta_invites', 'food_analysis_ledger', 'app_config',
                         'blocked_emails', 'ai_spend_daily', 'ai_spend_claims', 'rate_limit_windows',
-                        'food_lookup_cache', 'apple_sign_in_tokens')
+                        'food_lookup_cache', 'apple_sign_in_tokens', 'storage_caps')
   and not exists (select from pg_policy p where p.polrelid = c.oid
                   and p.polname = 'Private beta: approved users only');
 ```
@@ -204,7 +219,7 @@ where table_schema = 'public' and (grantee = 'anon'
 ```
 
 Functions that skip row-level security (expect only `handle_new_user`,
-`save_split_snapshot` and the two migrations' own; anything else that reads or
+`save_split_snapshot` and these migrations' own; anything else that reads or
 writes app data needs its own approval check):
 
 ```sql
@@ -212,15 +227,60 @@ select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public' and p.prosecdef order by 1;
 ```
 
+### Accounts near a storage cap
+
+Accounts past half of a cap, the fullest first (expect no rows). It only reads,
+and works before the migration too. An account already past a cap keeps
+everything but cannot add to that table, so raise the cap in the migration if one
+shows up:
+
+```sql
+with entries as (
+  select 'foods' as kind, user_id, pg_column_size(t.*) as size from public.foods t
+  union all select 'nutrition_logs', user_id, pg_column_size(t.*) from public.nutrition_logs t
+  union all select 'nutrition_groups', user_id, pg_column_size(t.*) from public.nutrition_groups t
+  union all select 'nutrition_import_batches', user_id, pg_column_size(t.*) from public.nutrition_import_batches t
+  union all select 'body_weight_measurements', user_id, pg_column_size(t.*) from public.body_weight_measurements t
+  union all select 'exercises', user_id, pg_column_size(t.*) from public.exercises t
+  union all select 'splits', user_id, pg_column_size(t.*) from public.splits t
+  union all select 'workouts', user_id, pg_column_size(t.*) from public.workouts t
+  union all select 'flex_day_templates', user_id, pg_column_size(t.*) from public.flex_day_templates t
+  union all select 'activity_sessions', user_id, pg_column_size(t.*) from public.activity_sessions t
+  union all select 'activity_segments', user_id, pg_column_size(t.*) from public.activity_segments t
+  union all select 'volume_landmarks', user_id, pg_column_size(t.*) from public.volume_landmarks t
+  union all select 'agent_actions', user_id, pg_column_size(t.*) from public.agent_actions t
+  union all select 'macro_target_changes', user_id, pg_column_size(t.*) from public.macro_target_changes t
+  union all select 'split_days', s.user_id, pg_column_size(t.*) from public.split_days t join public.splits s on s.id = t.split_id
+  union all select 'split_exercises', s.user_id, pg_column_size(t.*) from public.split_exercises t
+    join public.split_days d on d.id = t.split_day_id join public.splits s on s.id = d.split_id
+  union all select 'sets', w.user_id, pg_column_size(t.*) from public.sets t join public.workouts w on w.id = t.workout_id
+  union all select 'workout_day_plans', w.user_id, pg_column_size(t.*) from public.workout_day_plans t join public.workouts w on w.id = t.workout_id
+), caps(kind, max_rows, max_bytes) as (values
+  ('foods', 30000, 20000000::bigint), ('nutrition_logs', 60000, 10000000), ('nutrition_groups', 20000, null),
+  ('nutrition_import_batches', 500, 1000000), ('body_weight_measurements', 20000, 5000000), ('exercises', 1000, 1000000),
+  ('splits', 200, 1000000), ('split_days', 2000, 1000000), ('split_exercises', 20000, 5000000),
+  ('workouts', 10000, 10000000), ('sets', 100000, null), ('workout_day_plans', 10000, 10000000),
+  ('flex_day_templates', 500, 2000000), ('activity_sessions', 20000, 10000000), ('activity_segments', 40000, 20000000),
+  ('volume_landmarks', 100, null), ('agent_actions', 2000, 10000000), ('macro_target_changes', 1000, null)
+)
+select kind, user_id, count(*) as entries, max_rows, sum(size) as bytes, max_bytes
+from entries join caps using (kind) where user_id is not null
+group by kind, user_id, max_rows, max_bytes
+having count(*) > max_rows / 2 or sum(size) > max_bytes / 2
+order by greatest(count(*)::numeric / max_rows, sum(size)::numeric / max_bytes) desc;
+```
+
 ## Checks on a local database
 
 On a disposable **local** Supabase database (for `auth.uid()` and its roles)
-with both migrations applied:
+with these migrations applied:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 <local database> -f tests/sql/privateBeta.sql
 psql -X -v ON_ERROR_STOP=1 <local database> -f tests/sql/publicSignup.sql
 HYPER_TEST_DATABASE_URL=<local database> python3 tests/sql/aiBudgetRace.py
+psql -X -v ON_ERROR_STOP=1 <local database> -f tests/sql/storageCaps.sql
+HYPER_TEST_DATABASE_URL=<local database> python3 tests/sql/storageCapsRace.py
 ```
 
 `privateBeta.sql` covers invite-only mode and the approval gate.
@@ -230,3 +290,7 @@ signed-out callers, size limits, the Apple token and the AI and lookup limits.
 SQL files roll back their fixtures; the race restores the config and removes its
 own. A new public table without the approval policy fails `privateBeta.sql`:
 add it to the migration's list (and to `supabase/schema.sql`) when you add one.
+
+`storageCaps.sql` fills one account to its caps beside a second one, and fails
+when a table clients can add to has no cap. `storageCapsRace.py` races many
+inserts against a cap, then restores it and removes its account.

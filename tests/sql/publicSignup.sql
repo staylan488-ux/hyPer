@@ -19,7 +19,7 @@ DO $$
 DECLARE t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY['app_config', 'blocked_emails', 'ai_spend_daily', 'ai_spend_claims',
-                           'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens'] LOOP
+                           'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens', 'storage_caps'] LOOP
     ASSERT NOT has_table_privilege('authenticated', 'public.' || t, 'SELECT,INSERT,UPDATE,DELETE'), 'Clients cannot touch ' || t;
     ASSERT NOT has_table_privilege('anon', 'public.' || t, 'SELECT,INSERT,UPDATE,DELETE'), 'Signed-out callers cannot touch ' || t;
   END LOOP;
