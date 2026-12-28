@@ -38,6 +38,8 @@ export function foodTrialUsageLine(value: unknown, now: Date = new Date()): stri
   if (status.aiEnabled === false) return 'AI estimates are paused for now.';
   // The limit shared by every account (a daily spend ceiling) can run out first.
   if (status.globalLimitReached === true) return `Today’s limit for everyone is reached. It starts over ${reset}.`;
+  // This account's share of that spend can run out before its count does.
+  if (status.accountLimitReached === true && (used as number) < (max as number)) return `You’ve used today’s analyses. They start over ${reset}.`;
   return (used as number) >= (max as number)
     ? `Daily limit reached: ${used} of ${max} used. It starts over ${reset}.`
     : `${used} of ${max} analyses used. The count starts over ${reset}.`;

@@ -1,7 +1,7 @@
 // Gemini interprets only the consumed amount; trusted serving definitions own all arithmetic.
 // A plain "number unit" amount (272 ml, 1.5 cups, 8 oz) converts here without Gemini.
 import { buildGeminiJsonBody, callGeminiJson } from './gemini.ts';
-import { FOOD_TRIAL_MODEL, mealUsage, MealAnalysisError, type TrialUsage } from './model.ts';
+import { FOOD_TRIAL_MODEL, geminiCallUsage, mealUsage, MealAnalysisError, type TrialUsage } from './model.ts';
 
 export interface ServingFood { name: string; serving_size: number; serving_unit: string; serving_label?: string }
 export interface ServingInput { action: 'interpret-serving'; text: string; food: ServingFood }
@@ -192,13 +192,15 @@ export function resolveServingInterpretation(food: ServingFood, raw: unknown): S
   return unresolved();
 }
 
+const MAX_OUTPUT_TOKENS = 2048;
+
 export async function interpretServing(input: ServingInput, apiKey: string, fetcher: typeof fetch = fetch): Promise<ServingResult> {
   const normalized = normalizeServingInput(input as unknown as Record<string, unknown>);
   if (!apiKey) throw new MealAnalysisError('Serving interpretation is not configured.');
   const started = Date.now();
-  let usage = mealUsage({}, new Date(), 0);
+  let usage = geminiCallUsage(null, MAX_OUTPUT_TOKENS, new Date(), 0);
   const local = resolveServingLocally(normalized.food, normalized.text);
-  if (local) return { provider: 'gemini', model: FOOD_TRIAL_MODEL, interpretation: local, usage: { ...usage, estimatedTokenUsd: 0, modelCalls: 0 } };
+  if (local) return { provider: 'gemini', model: FOOD_TRIAL_MODEL, interpretation: local, usage: { ...mealUsage({}, new Date(), 0), estimatedTokenUsd: 0, modelCalls: 0 } };
   const servingOptions = getServingOptions(normalized.food);
   const units = [...new Set([...servingOptions.map(option => option.unit), ...Object.keys(mass), ...Object.keys(volume)])];
   const schema = { type: 'object', properties: {
@@ -218,9 +220,9 @@ export async function interpretServing(input: ServingInput, apiKey: string, fetc
         userParts: [{ text: JSON.stringify({ text: normalized.text, food: normalized.food, servingOptions }) }],
         schema,
         thinkingLevel: 'MEDIUM',
-        maxOutputTokens: 2048,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
       }),
-      onEnvelope: (payload) => { usage = { ...mealUsage(payload, new Date(), Date.now() - started), modelCalls: 1 }; },
+      onEnvelope: (payload, ok) => { usage = { ...geminiCallUsage({ payload, ok }, MAX_OUTPUT_TOKENS, new Date(), Date.now() - started), modelCalls: 1 }; },
     });
     return { provider: 'gemini', model: FOOD_TRIAL_MODEL, interpretation: resolveServingInterpretation(normalized.food, result), usage };
   } catch (error) {

@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
 import { getAppUser } from '../_shared/http.ts';
-import { createTrialHandler } from './gateway.ts';
+import { createTrialHandler, type SpendBudget } from './gateway.ts';
 import { createStorageLedger } from './storageLedger.ts';
 import { createDatabaseLedger } from './databaseLedger.ts';
 import { analyzeMeal } from './model.ts';
@@ -63,19 +63,23 @@ Deno.serve(async (request: Request) => {
           return { approved: answer.approved, dailyLimit: answer.daily_limit };
         },
         budget: {
-          async status(date) {
-            const { data, error } = await authClient.rpc('ai_budget_status', { p_usage_date: date });
-            const answer = data as { enabled?: unknown; budget_micros?: unknown; committed_micros?: unknown } | null;
+          async status(date, userId) {
+            const { data, error } = await authClient.rpc('ai_budget_status', { p_usage_date: date, p_user_id: userId });
+            const answer = data as { enabled?: unknown; budget_micros?: unknown; committed_micros?: unknown; account_left_micros?: unknown; new_accounts_left_micros?: unknown } | null;
             if (error || !answer || typeof answer.enabled !== 'boolean') throw new Error('Budget unavailable');
-            return { enabled: answer.enabled, budgetUsd: usd(answer.budget_micros), committedUsd: usd(answer.committed_micros) };
+            return {
+              enabled: answer.enabled, budgetUsd: usd(answer.budget_micros), committedUsd: usd(answer.committed_micros),
+              accountLeftUsd: usd(answer.account_left_micros),
+              newAccountsLeftUsd: answer.new_accounts_left_micros === null ? null : usd(answer.new_accounts_left_micros),
+            };
           },
           async claim({ key, userId, date, feature, reserveUsd }) {
             const { data, error } = await authClient.rpc('claim_ai_spend', {
               p_claim_key: key, p_user_id: userId, p_feature: feature, p_usage_date: date,
               p_reserve_micros: Math.ceil(reserveUsd * MICROS),
             });
-            if (error || !['claimed', 'exhausted', 'disabled', 'duplicate'].includes(data as string)) throw new Error('Budget unavailable');
-            return data as 'claimed' | 'exhausted' | 'disabled' | 'duplicate';
+            if (error || !['claimed', 'exhausted', 'account_exhausted', 'new_accounts_exhausted', 'disabled', 'duplicate'].includes(data as string)) throw new Error('Budget unavailable');
+            return data as Awaited<ReturnType<SpendBudget['claim']>>;
           },
           async settle(key, costUsd) {
             const { error } = await authClient.rpc('settle_ai_spend', { p_claim_key: key, p_cost_micros: Math.ceil(costUsd * MICROS) });

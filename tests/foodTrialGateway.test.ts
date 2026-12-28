@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ANALYSIS_VERSION, RESERVE_USD, createTrialHandler, normalizeInput, recordedCostUsd, validateConfig } from '../supabase/functions/analyze-food-trial/gateway';
 import type { MealInput } from '../supabase/functions/analyze-food-trial/model';
 import type { AiAccess, TrialConfig, TrialLedger } from '../supabase/functions/analyze-food-trial/gateway';
-import { FOOD_TRIAL_MODEL } from '../supabase/functions/analyze-food-trial/model';
+import { FOOD_TRIAL_MODEL, analyzeMeal } from '../supabase/functions/analyze-food-trial/model';
+import { interpretServing } from '../supabase/functions/analyze-food-trial/serving';
+import { suggestTargets } from '../supabase/functions/analyze-food-trial/coach';
 import { memoryBudget } from './helpers/memoryBudget';
 import { createStorageLedger } from '../supabase/functions/analyze-food-trial/storageLedger';
 import type { ProgressListener } from '../supabase/functions/analyze-food-trial/progress';
@@ -15,7 +17,7 @@ const config: TrialConfig = {
 };
 const photo = { angle: 'top', mimeType: 'image/jpeg', imageBase64: btoa('\xff\xd8\xffmeal') };
 
-function harness(overrides: Partial<TrialConfig> = {}, budgetUsd = 5) {
+function harness(overrides: Partial<TrialConfig> = {}, budgetUsd = 5, shares: Parameters<typeof memoryBudget>[1] = {}) {
   const objects = new Map<string, unknown>();
   const ledger: TrialLedger = {
     assertPrivate: vi.fn(async () => {}),
@@ -34,7 +36,7 @@ function harness(overrides: Partial<TrialConfig> = {}, budgetUsd = 5) {
   const work: Promise<unknown>[] = [];
   // Approved unless a test says otherwise, with room up to config.maxAttempts.
   const access = vi.fn<(userId: string) => Promise<AiAccess>>(async () => ({ approved: true, dailyLimit: 40 }));
-  const budget = memoryBudget(budgetUsd);
+  const budget = memoryBudget(budgetUsd, shares);
   vi.spyOn(budget, 'status');
   vi.spyOn(budget, 'claim');
   vi.spyOn(budget, 'settle');
@@ -44,6 +46,9 @@ function harness(overrides: Partial<TrialConfig> = {}, budgetUsd = 5) {
   }));
   return { objects, ledger, analyze, interpretServing, authenticate, access, budget, handler, request, work, setTime: (value: number) => { time = value; } };
 }
+
+/** An up-front check that finds room in both shares. */
+const ROOM = { accountLeftUsd: 100, newAccountsLeftUsd: null };
 
 /** The data of each server-sent event in a followed response. */
 async function streamed(response: Response): Promise<Record<string, unknown>[]> {
@@ -561,7 +566,7 @@ describe('approval, each account’s limit, the daily budget and the off-switch'
   it('never reserves past the budget under concurrent requests from many accounts', async () => {
     const h = harness({}, 1);
     // Every request passes the up-front check before any claim lands.
-    h.budget.status = vi.fn(async () => ({ enabled: true, budgetUsd: 1, committedUsd: 0 }));
+    h.budget.status = vi.fn(async () => ({ enabled: true, budgetUsd: 1, committedUsd: 0, ...ROOM }));
     const tokens = ['valid', 'friend', 'other'];
     const responses = await Promise.all(Array.from({ length: 9 }, (_, index) => h.request({ hint: `meal number ${index}` }, tokens[index % 3])));
     const statuses = responses.map(response => response.status);
@@ -580,7 +585,7 @@ describe('approval, each account’s limit, the daily budget and the off-switch'
 
   it('keeps spending within the budget when every request costs up to its reservation', async () => {
     const h = harness({ maxAttempts: 40 }, 2);
-    h.budget.status = vi.fn(async () => ({ enabled: true, budgetUsd: 2, committedUsd: 0 }));
+    h.budget.status = vi.fn(async () => ({ enabled: true, budgetUsd: 2, committedUsd: 0, ...ROOM }));
     let spent = 0;
     let call = 0;
     h.analyze.mockImplementation(async () => {
@@ -648,9 +653,202 @@ describe('recorded cost of a request', () => {
     expect(recordedCostUsd({ estimatedTokenUsd: 0.02, webResearch: { estimatedUsd: 0.016 } })).toBeCloseTo(0.036, 9);
     expect(recordedCostUsd({ estimatedTokenUsd: 0.001 })).toBe(0.001);
     expect(recordedCostUsd({ estimatedTokenUsd: null, knownEstimatedTokenUsd: 0.01 })).toBeNull();
+    // A call that was never answered is charged at the most it can have cost.
+    expect(recordedCostUsd({ estimatedTokenUsd: null, maxTokenUsd: 0.05, webResearch: { estimatedUsd: 0.008 } })).toBeCloseTo(0.058, 9);
     expect(recordedCostUsd({ estimatedTokenUsd: 0.02, webResearch: {} })).toBeNull();
     expect(recordedCostUsd({ estimatedTokenUsd: -1 })).toBeNull();
     expect(recordedCostUsd(undefined)).toBeNull();
+  });
+});
+
+describe('a fair share of the daily budget', () => {
+  const DAY = '2026-09-05';
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const cheap = { items: [{ name: 'Meal' }], usage: { estimatedTokenUsd: 0.05 } };
+  /** Analyses that run until told to finish. */
+  const held = (h: ReturnType<typeof harness>) => {
+    const finish: Array<(value: Record<string, unknown>) => void> = [];
+    h.analyze.mockImplementation(() => new Promise(done => { finish.push(done); }));
+    return finish;
+  };
+
+  it('refuses an account at its own share while another account still runs', async () => {
+    const h = harness({ maxAttempts: 40 }, 5, { accountUsd: 1.25 });
+    // The mock reports no cost, so each request keeps its $0.40: three fit.
+    for (const meal of ['one', 'two', 'three']) expect((await h.request({ hint: `meal ${meal}` })).status).toBe(200);
+    const refused = await h.request({ hint: 'meal four' });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ code: 'daily_quota_exhausted', error: expect.stringContaining('your share') });
+    expect(await (await h.request({ action: 'status' })).json()).toMatchObject({ attemptsUsed: 3, accountLimitReached: true, globalLimitReached: false });
+    // Nothing was claimed for the refused meal, and nobody else notices.
+    expect([...h.objects.keys()].filter(path => path.includes('/claims/'))).toHaveLength(3);
+    expect(await (await h.request({ action: 'status' }, 'friend')).json()).toMatchObject({ accountLimitReached: false, globalLimitReached: false });
+    expect((await h.request({ hint: 'meal four' }, 'friend')).status).toBe(200);
+    expect(h.analyze).toHaveBeenCalledTimes(4);
+  });
+
+  it('holds one account to its share when its requests all arrive at once', async () => {
+    const h = harness({ maxAttempts: 40 }, 5, { accountUsd: 1.25 });
+    h.budget.status = vi.fn(async () => ({ enabled: true, budgetUsd: 5, committedUsd: 0, ...ROOM }));
+    const responses = await Promise.all(Array.from({ length: 12 }, (_, index) => h.request({ hint: `meal number ${index}` })));
+    expect(responses.filter(response => response.status === 200)).toHaveLength(3);
+    expect(h.budget.committedUsd(DAY)).toBeCloseTo(1.2, 6);
+    expect((await h.request({ hint: 'friend meal' }, 'friend')).status).toBe(200);
+  });
+
+  it('gives the room back as soon as its own analyses finish, and the same meal then runs', async () => {
+    const h = harness({ maxAttempts: 40 }, 5, { accountUsd: 1.25 });
+    const finish = held(h);
+    const running = ['one', 'two', 'three'].map(meal => h.request({ hint: `meal ${meal}` }));
+    await vi.waitFor(() => expect(finish).toHaveLength(3));
+    expect((await h.request({ hint: 'meal four' })).status).toBe(429);
+    finish.forEach(done => done(cheap));
+    await Promise.all(running);
+    h.analyze.mockResolvedValue(cheap);
+    expect((await h.request({ hint: 'meal four' })).status).toBe(200);
+  });
+
+  it('keeps new accounts, however many, out of the part everyone else has', async () => {
+    const h = harness({ maxAttempts: 40 }, 5, { accountUsd: 1.25, newAccountsUsd: 2.5, newAccounts: [USER, OTHER] });
+    // Two new accounts, five requests each: $2.50 holds six reservations.
+    const statuses: number[] = [];
+    for (let index = 0; index < 10; index++) statuses.push((await h.request({ hint: `meal number ${index}` }, index % 2 ? 'valid' : 'other')).status);
+    expect(statuses.filter(status => status === 200)).toHaveLength(6);
+    const g = harness({ maxAttempts: 40 }, 5, { newAccountsUsd: 0.4, newAccounts: [USER, OTHER] });
+    expect((await g.request({ hint: 'meal one' })).status).toBe(200);
+    const refused = await g.request({ hint: 'meal two' }, 'other');
+    expect(await refused.json()).toMatchObject({ code: 'global_quota_exhausted', error: expect.stringContaining('new accounts') });
+    expect(await (await g.request({ action: 'status' }, 'other')).json()).toMatchObject({ globalLimitReached: true, accountLimitReached: false });
+    // An account that is not new is not affected.
+    expect(await (await g.request({ action: 'status' }, 'friend')).json()).toMatchObject({ globalLimitReached: false });
+    expect((await g.request({ hint: 'meal two' }, 'friend')).status).toBe(200);
+  });
+
+  it('writes nothing for an account that is out of requests, however often it asks', async () => {
+    const h = harness({ maxAttempts: 2 });
+    h.ledger.listPrefix = vi.fn(async (prefix: string) =>
+      [...h.objects].filter(([path]) => path.startsWith(prefix)).map(([path, value]) => ({ path, value })));
+    for (const meal of ['one', 'two']) expect((await h.request({ hint: `meal ${meal}` })).status).toBe(200);
+    const rows = h.objects.size;
+    for (let index = 0; index < 5; index++) {
+      const refused = await h.request({ hint: `another meal ${index}` });
+      expect(refused.status).toBe(429);
+      expect(await refused.json()).toMatchObject({ code: 'daily_quota_exhausted' });
+    }
+    expect(h.objects.size).toBe(rows);
+    expect(h.budget.claim).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('every reservation is released', () => {
+  const DAY = '2026-09-05';
+  const HINT = { hint: 'six samosas' };
+  const gemini = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  /** The gateway with the real meal, serving or target adapter and a scripted Google. */
+  function live(fetcher: typeof fetch) {
+    vi.stubGlobal('fetch', fetcher);
+    const h = harness();
+    h.analyze.mockImplementation(async (input, onProgress) => ({ ...await analyzeMeal(input, 'gemini-key', 'tavily-key', onProgress) }));
+    const handler = createTrialHandler({
+      config, ledger: h.ledger, analyze: h.analyze, authenticate: h.authenticate, access: h.access, budget: h.budget, now: () => NOW,
+      interpretServing: input => interpretServing(input, 'gemini-key'), suggestTargets: input => suggestTargets(input, 'gemini-key'),
+    });
+    const request = (body: unknown) => handler(new Request('http://trial', {
+      method: 'POST', headers: { authorization: 'Bearer valid', 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }));
+    return { ...h, request };
+  }
+  const serving = { action: 'interpret-serving', text: 'six of them, I think', food: { name: 'Samosas', serving_size: 5, serving_unit: 'pieces' } };
+  const targets = {
+    action: 'suggest-targets', goals: 'Lose a little fat and keep my strength.',
+    context: { sex: 'male', age: 30, height_cm: 180, activity: 'moderately_active', current_goal: 'cut' },
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([400, 429, 500, 503])('charges nothing when Google refuses the request (%s)', async status => {
+    for (const body of [HINT, serving, targets]) {
+      const h = live(vi.fn(async () => gemini({ error: { message: 'no' } }, status)));
+      expect((await h.request(body)).status).toBe(502);
+      expect(h.budget.claims.size).toBe(1);
+      expect(h.budget.committedUsd(DAY)).toBe(0);
+    }
+  });
+
+  it('charges nothing for a prompt Google blocks', async () => {
+    const h = live(vi.fn(async () => gemini({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } })));
+    expect((await h.request(HINT)).status).toBe(502);
+    expect(h.budget.committedUsd(DAY)).toBe(0);
+  });
+
+  it('releases all but the one unanswered call when Google times out', async () => {
+    const h = live(vi.fn(async () => { throw new DOMException('timed out', 'TimeoutError'); }));
+    for (const body of [HINT, serving, targets]) expect((await h.request(body)).status).toBe(502);
+    const [meal, unit, coach] = [...h.budget.claims.values()].map(claim => claim.cost! / claim.reserved);
+    // Google may have billed that call, so it is charged at the most it can be.
+    for (const part of [meal, unit, coach]) {
+      expect(part).toBeGreaterThan(0);
+      expect(part).toBeLessThan(0.75);
+    }
+    expect(meal).toBeLessThan(0.3);
+  });
+
+  it('charges a half-finished analysis for the part that ran', async () => {
+    const planned = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ products: [], needsFoodIdentity: false }) }] } }],
+      usageMetadata: { promptTokenCount: 4000, candidatesTokenCount: 1000, thoughtsTokenCount: 1000 } };
+    const h = live(vi.fn().mockResolvedValueOnce(gemini(planned)).mockResolvedValueOnce(gemini({}, 503)));
+    expect((await h.request(HINT)).status).toBe(502);
+    expect(h.budget.committedUsd(DAY)).toBeGreaterThan(0);
+    expect(h.budget.committedUsd(DAY)).toBeLessThan(0.03);
+  });
+
+  it('settles even when the result cannot be saved, as when the account was just deleted', async () => {
+    for (const progress of [false, true]) {
+      const h = harness();
+      h.analyze.mockResolvedValue({ items: [{ name: 'Meal' }], usage: { estimatedTokenUsd: 0.02 } });
+      const insert = h.ledger.insert;
+      h.ledger.insert = vi.fn(async (path, value) => {
+        if (path.includes('/results/')) throw new Error('Ledger claim failed');
+        return insert(path, value);
+      });
+      const response = await h.request({ ...HINT, progress });
+      if (progress) expect((await streamed(response)).at(-1)).toMatchObject({ type: 'result', status: 503 });
+      else expect(response.status).toBe(503);
+      expect(h.budget.committedUsd(DAY)).toBeCloseTo(0.02, 6);
+    }
+  });
+
+  it('settles after the app goes away, with or without steps', async () => {
+    for (const progress of [false, true]) {
+      const h = harness();
+      let finish!: (value: Record<string, unknown>) => void;
+      h.analyze.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+      const response = h.request({ ...HINT, progress });
+      await vi.waitFor(() => expect(h.work).toHaveLength(1));
+      if (progress) await (await response).body!.cancel();
+      finish({ items: [{ name: 'Meal' }], usage: { estimatedTokenUsd: 0.02 } });
+      // The runtime was asked to keep the work alive, so it settles on its own.
+      await Promise.all(h.work);
+      expect(h.budget.committedUsd(DAY)).toBeCloseTo(0.02, 6);
+    }
+  });
+
+  it('gives back a reservation whose confirmation was lost', async () => {
+    const h = harness();
+    const claim = h.budget.claim.bind(h.budget);
+    h.budget.claim = vi.fn(async request => { await claim(request); throw new Error('connection lost'); });
+    expect((await h.request(HINT)).status).toBe(503);
+    expect(h.analyze).not.toHaveBeenCalled();
+    expect(h.budget.claims.size).toBe(1);
+    expect(h.budget.committedUsd(DAY)).toBe(0);
+  });
+
+  it('saves a result with characters the database refuses, without them', async () => {
+    const h = harness();
+    h.analyze.mockResolvedValueOnce({ items: [{ name: 'Sam\0osa', notes: 'cut \ud83c' }], summary: '\udf55 fine 🍕', usage: { estimatedTokenUsd: 0.02 } });
+    const body = await (await h.request(HINT)).json();
+    expect(body).toMatchObject({ items: [{ name: 'Samosa', notes: 'cut ' }], summary: ' fine 🍕' });
+    const saved = JSON.stringify([...h.objects].find(([path]) => path.includes('/results/'))![1]);
+    expect(saved).not.toMatch(/\\u0000|\\ud83c|\\udf55/);
   });
 });
 
@@ -668,10 +866,10 @@ describe('gateway P1 optimizations (prefix listing, assertPrivate cache, EdgeRun
     h.ledger.hasLegacyFallback = () => legacy;
     h.ledger.listPrefix = vi.fn(async (prefix: string) =>
       [...h.objects].filter(([path]) => path.startsWith(prefix)).map(([path, value]) => ({ path, value })));
-    h.budget.status = vi.fn(async () => ({ enabled: false, budgetUsd: 5, committedUsd: 5 }));
+    h.budget.status = vi.fn(async () => ({ enabled: false, budgetUsd: 5, committedUsd: 5, ...ROOM }));
     const summary = await (await h.request({ action: 'status', summaryOnly: true })).json();
     expect(summary).toEqual({
-      date: '2026-09-05', maxAttempts: 3, attemptsUsed: 2, aiEnabled: false, globalLimitReached: true,
+      date: '2026-09-05', maxAttempts: 3, attemptsUsed: 2, aiEnabled: false, globalLimitReached: true, accountLimitReached: false,
     });
     if (legacy) {
       expect(h.ledger.listPrefix).not.toHaveBeenCalled();

@@ -21,13 +21,27 @@ export interface AiAccess {
 
 export type AiFeature = 'food-analysis' | 'interpret-serving' | 'suggest-targets';
 
+/** Whose part of the day's budget has no room: everyone's, this account's own
+ * share, or the share all accounts under a week old have together. */
+export type BudgetLimit = 'exhausted' | 'account_exhausted' | 'new_accounts_exhausted';
+
+export interface BudgetStatus {
+  enabled: boolean;
+  budgetUsd: number;
+  committedUsd: number;
+  /** What is left of this account's own share. */
+  accountLeftUsd: number;
+  /** What new accounts have left together; null when this account is not new. */
+  newAccountsLeftUsd: number | null;
+}
+
 /** The daily dollar budget across all accounts and the AI off-switch
  * (public.app_config, ai_spend_daily and ai_spend_claims). */
 export interface SpendBudget {
-  /** Today's switch, budget and what is already reserved or spent. Free to ask. */
-  status(date: string): Promise<{ enabled: boolean; budgetUsd: number; committedUsd: number }>;
+  /** Today's switch, budget, what is already reserved or spent, and what this account may still use. Free to ask. */
+  status(date: string, userId: string): Promise<BudgetStatus>;
   /** Reserves `reserveUsd` of today's budget for one paid request, atomically. */
-  claim(request: { key: string; userId: string; date: string; feature: AiFeature; reserveUsd: number }): Promise<'claimed' | 'exhausted' | 'disabled' | 'duplicate'>;
+  claim(request: { key: string; userId: string; date: string; feature: AiFeature; reserveUsd: number }): Promise<'claimed' | BudgetLimit | 'disabled' | 'duplicate'>;
   /** Replaces the reservation with what the request cost, once it is known. */
   settle(key: string, costUsd: number): Promise<void>;
 }
@@ -44,7 +58,8 @@ export interface SpendBudget {
  * tokens count within the output limit; if Gemini bills more, the recorded
  * cost says so. The real cost replaces the reservation as soon as the request
  * ends, so the budget can only be passed if one request costs more than its
- * reservation, and ai_spend_claims shows any that did.
+ * reservation, and ai_spend_claims shows any that did. Keep an account's share
+ * of the budget (app_config) above the largest of these, or it can never run one.
  */
 export const RESERVE_USD: Record<AiFeature, number> = {
   'food-analysis': 0.40,
@@ -52,22 +67,41 @@ export const RESERVE_USD: Record<AiFeature, number> = {
   'suggest-targets': 0.10,
 };
 
-/** Whether reserving `reserveUsd` more would pass the budget, compared in
- * millionths of a dollar as the database does. */
-function wouldPassBudget(today: { budgetUsd: number; committedUsd: number }, reserveUsd: number): boolean {
-  return Math.round(today.committedUsd * 1e6) + Math.ceil(reserveUsd * 1e6) > Math.round(today.budgetUsd * 1e6);
+/** Which limit reserving `reserveUsd` more would pass, if any, compared in
+ * millionths of a dollar and in the same order as the database does. */
+function budgetLimit(today: BudgetStatus, reserveUsd: number): BudgetLimit | null {
+  const reserve = Math.ceil(reserveUsd * 1e6);
+  if (reserve > Math.round(today.budgetUsd * 1e6) - Math.round(today.committedUsd * 1e6)) return 'exhausted';
+  if (reserve > Math.round(today.accountLeftUsd * 1e6)) return 'account_exhausted';
+  if (today.newAccountsLeftUsd !== null && reserve > Math.round(today.newAccountsLeftUsd * 1e6)) return 'new_accounts_exhausted';
+  return null;
 }
 
-/** The recorded cost of a finished request in dollars, or null when any part
- * of it is unknown (the reservation then stands). */
+/** Installed apps know two codes: this account's day is used up, or everyone's is. */
+function budgetRefusal(limit: BudgetLimit): { code: string; error: string } {
+  if (limit === 'account_exhausted') return { code: 'daily_quota_exhausted', error: ACCOUNT_SHARE_MESSAGE };
+  return { code: 'global_quota_exhausted', error: limit === 'exhausted' ? GLOBAL_QUOTA_MESSAGE : NEW_ACCOUNTS_MESSAGE };
+}
+
+/** The value without the characters a JSONB column refuses (NUL and half of a
+ * surrogate pair), so an odd model answer can always be saved. */
+function storable(value: Record<string, unknown>): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(value), (_key, part: unknown) =>
+    typeof part === 'string' ? part.replaceAll('\0', '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') : part);
+}
+
+/** What to charge a finished request in dollars: its recorded cost, with the most
+ * it can be for any call that was never answered. Null when even that is
+ * unknown (the reservation then stands until the database closes it). */
 export function recordedCostUsd(usage: unknown): number | null {
   if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
-  const { estimatedTokenUsd, webResearch } = usage as { estimatedTokenUsd?: unknown; webResearch?: unknown };
-  if (typeof estimatedTokenUsd !== 'number' || !Number.isFinite(estimatedTokenUsd) || estimatedTokenUsd < 0) return null;
-  if (webResearch === undefined) return estimatedTokenUsd;
+  const { estimatedTokenUsd, maxTokenUsd, webResearch } = usage as { estimatedTokenUsd?: unknown; maxTokenUsd?: unknown; webResearch?: unknown };
+  const tokenUsd = estimatedTokenUsd ?? maxTokenUsd;
+  if (typeof tokenUsd !== 'number' || !Number.isFinite(tokenUsd) || tokenUsd < 0) return null;
+  if (webResearch === undefined) return tokenUsd;
   const web = webResearch && typeof webResearch === 'object' ? (webResearch as { estimatedUsd?: unknown }).estimatedUsd : undefined;
   if (typeof web !== 'number' || !Number.isFinite(web) || web < 0) return null;
-  return estimatedTokenUsd + web;
+  return tokenUsd + web;
 }
 
 export interface TrialLedger {
@@ -112,6 +146,8 @@ const HASH = /^[0-9a-f]{64}$/;
 // the same daily quota objects. A provider change must never refresh the quota.
 export const ANALYSIS_VERSION = 'gemini-tavily-v3';
 export const GLOBAL_QUOTA_MESSAGE = 'Food analysis has reached today’s limit for everyone. It starts over at midnight UTC. You can still enter the meal yourself.';
+const NEW_ACCOUNTS_MESSAGE = 'Food analysis for new accounts has reached today’s limit. It starts over at midnight UTC. You can still enter the meal yourself.';
+const ACCOUNT_SHARE_MESSAGE = 'You have used your share of today’s food analysis. It starts over at midnight UTC. You can still enter the meal yourself.';
 export const PAUSED_MESSAGE = 'Food analysis is switched off for now. You can still enter the meal yourself.';
 
 export function validateConfig(config: TrialConfig): void {
@@ -258,8 +294,11 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
           return claim ? pending(body.requestId) : respond(404, { code: 'analysis_not_found', error: 'Analysis not found.' });
         }
         // Free to ask; the everyone-limit and the switch are left out when they cannot be read.
-        const sharedPromise = deps.budget.status(date)
-          .then(today => ({ aiEnabled: today.enabled, globalLimitReached: wouldPassBudget(today, RESERVE_USD['food-analysis']) }))
+        const sharedPromise = deps.budget.status(date, userId)
+          .then(today => {
+            const limit = budgetLimit(today, RESERVE_USD['food-analysis']);
+            return { aiEnabled: today.enabled, globalLimitReached: limit !== null && limit !== 'account_exhausted', accountLimitReached: limit === 'account_exhausted' };
+          })
           .catch(() => undefined);
         // The phone shows only the count and shared limits. Keep the full
         // breakdown for existing callers without reading past meals for a count.
@@ -340,20 +379,13 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
       // Same user's identical input replays within this UTC date.
       const saved = await ledger.read(resultPath) as SavedResponse | null;
       if (saved) return respond(saved.status, { ...saved.body, replayed: true });
-      // Switched off, no allowance, or everyone's budget spent: refuse before
+      // Switched off, no allowance, or no room in the budget: refuse before
       // claiming anything, so nothing is counted and the same meal can run later.
-      const today = await deps.budget.status(date);
+      const today = await deps.budget.status(date, userId);
       if (!today.enabled) return respond(503, { code: 'analysis_paused', error: PAUSED_MESSAGE, requestId, analysisVersion });
       if (!dailyLimit) return respond(429, { code: 'daily_quota_exhausted', error: DAILY_QUOTA_MESSAGE, requestId, analysisVersion });
-      if (wouldPassBudget(today, reserveUsd)) {
-        return respond(429, { code: 'global_quota_exhausted', error: GLOBAL_QUOTA_MESSAGE, requestId, analysisVersion });
-      }
-      const claim = { requestId, createdAt: new Date(now()).toISOString(), analysisVersion };
-      if (!await ledger.insert(`${base}/claims/${requestId}.json`, claim)) {
-        const result = await ledger.read(resultPath) as SavedResponse | null;
-        return result ? respond(result.status, { ...result.body, replayed: true }) : pending(requestId);
-      }
-      let reserved = false;
+      const limit = budgetLimit(today, reserveUsd);
+      if (limit) return respond(429, { ...budgetRefusal(limit), requestId, analysisVersion });
       const usedSlots = new Set<number>();
       if (ledger.listPrefix) {
         const slotPrefix = `${base}/slots/`;
@@ -362,7 +394,18 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
           const match = /^(\d+)\.json$/.exec(row.path.slice(slotPrefix.length));
           if (match) usedSlots.add(Number(match[1]));
         }
+        // Nothing is written for an account that is out of requests, so asking
+        // again and again cannot fill the ledger.
+        if (Array.from({ length: dailyLimit }, (_, index) => index).every(index => usedSlots.has(index))) {
+          return respond(429, { code: 'daily_quota_exhausted', error: DAILY_QUOTA_MESSAGE, requestId, analysisVersion });
+        }
       }
+      const claim = { requestId, createdAt: new Date(now()).toISOString(), analysisVersion };
+      if (!await ledger.insert(`${base}/claims/${requestId}.json`, claim)) {
+        const result = await ledger.read(resultPath) as SavedResponse | null;
+        return result ? respond(result.status, { ...result.body, replayed: true }) : pending(requestId);
+      }
+      let reserved = false;
       for (let index = 0; index < dailyLimit; index++) {
         if (usedSlots.has(index)) continue;
         if (await ledger.insert(`${base}/slots/${index}.json`, claim)) { reserved = true; break; }
@@ -381,19 +424,21 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
           for (const field of ['provider', 'model', 'modelVersion', 'responseId', 'researchProvider', 'summary', 'clarification', 'items', 'sources', 'originalText', 'usage', ...(isServing ? ['interpretation'] : []), ...(isCoach ? ['recommendation'] : [])]) {
             if (field in result) normalized[field] = (result as Record<string, unknown>)[field];
           }
-          response = { status: 200, body: { ...normalized, requestId, analysisVersion, limits: { date, maxAttempts: dailyLimit } } };
+          response = { status: 200, body: { ...storable(normalized), requestId, analysisVersion, limits: { date, maxAttempts: dailyLimit } } };
         } catch (error) {
           // Never leak upstream response text, credentials or prompts. Preserve structured usage on failures.
           const usage = error && typeof error === 'object' && 'usage' in error ? error.usage : undefined;
           response = { status: 502, body: { code: 'analysis_failed', error: 'Analysis did not finish successfully. This attempt remains counted; review or enter the meal manually.', requestId, analysisVersion, ...(usage ? { usage } : {}) } };
         }
-        if (!await ledger.insert(resultPath, response)) throw new Error('Result already exists');
-        // The reservation stands when the cost is unknown or cannot be recorded.
+        // Settle before saving: a result that cannot be saved (the account was
+        // just deleted, the database is busy) must not keep its reservation. One
+        // that cannot be settled is closed by the database after 15 minutes.
         const cost = recordedCostUsd(response.body.usage);
-        if (cost !== null) {
-          const settlement = deps.budget.settle(resultPath, cost).catch(() => {});
-          if (!scheduleEdgeWaitUntil(settlement)) await settlement;
-        }
+        const settlement = cost === null ? null : deps.budget.settle(resultPath, cost).catch(() => {});
+        const scheduled = settlement !== null && scheduleEdgeWaitUntil(settlement);
+        try {
+          if (!await ledger.insert(resultPath, response)) throw new Error('Result already exists');
+        } finally { if (!scheduled) await settlement; }
         return response;
       };
       // Then this request's reservation of everyone's budget, claimed
@@ -403,9 +448,15 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
       if (!reserved) refusal = { status: 429, body: { code: 'daily_quota_exhausted', error: DAILY_QUOTA_MESSAGE, requestId, analysisVersion } };
       else {
         let outcome: Awaited<ReturnType<SpendBudget['claim']>> | null = null;
-        try { outcome = await deps.budget.claim({ key: resultPath, userId, date, feature, reserveUsd }); } catch { /* refused below */ }
-        if (outcome === 'exhausted') refusal = { status: 429, body: { code: 'global_quota_exhausted', error: GLOBAL_QUOTA_MESSAGE, requestId, analysisVersion } };
-        else if (outcome === 'disabled') refusal = { status: 503, body: { code: 'analysis_paused', error: PAUSED_MESSAGE, requestId, analysisVersion } };
+        try { outcome = await deps.budget.claim({ key: resultPath, userId, date, feature, reserveUsd }); }
+        catch {
+          // Refused below. The reservation may have been made and only its answer
+          // lost; no paid call will use it, so give it back.
+          await deps.budget.settle(resultPath, 0).catch(() => {});
+        }
+        if (outcome === 'exhausted' || outcome === 'account_exhausted' || outcome === 'new_accounts_exhausted') {
+          refusal = { status: 429, body: { ...budgetRefusal(outcome), requestId, analysisVersion } };
+        } else if (outcome === 'disabled') refusal = { status: 503, body: { code: 'analysis_paused', error: PAUSED_MESSAGE, requestId, analysisVersion } };
         else if (outcome !== 'claimed') refusal = { status: 503, body: { code: 'analysis_unavailable', error: UNAVAILABLE, requestId, analysisVersion } };
       }
       // A refusal after a claim is saved like any outcome: asking again replays
@@ -415,7 +466,10 @@ export function createTrialHandler(deps: Dependencies): (request: Request) => Pr
         return respond(refusal.status, refusal.body);
       }
       if (follow && !('action' in input)) return streamAnalysis(complete);
-      const response = await complete();
+      // Runs to its saved result, and settles, even if the app hangs up.
+      const work = complete();
+      deps.waitUntil?.(work.catch(() => {}));
+      const response = await work;
       return respond(response.status, response.body);
     } catch (error) {
       if (error instanceof RequestError) return respond(error.status, { error: error.message, code: error.code });

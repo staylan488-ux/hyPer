@@ -24,8 +24,8 @@ export interface GeminiJsonCallOptions {
   fetcher?: typeof fetch;
   /** Parse the first STOP candidate's non-thought JSON text (default true). */
   parseCandidateJson?: boolean;
-  /** Invoked with the parsed envelope (or null) before checking !response.ok. */
-  onEnvelope?: (payload: unknown) => void;
+  /** Invoked with the parsed envelope (or null) and response.ok, before checking it. */
+  onEnvelope?: (payload: unknown, ok: boolean) => void;
   /** Optional custom Error builder for non-2xx HTTP responses. */
   onHttpError?: (status: number, payload: unknown) => Error;
   /** Require JSON for successful responses unless the caller parses the response itself. */
@@ -125,7 +125,7 @@ export async function callGeminiJson(options: GeminiJsonCallOptions): Promise<Ge
     throw new Error('Unusable Gemini response.');
   }
 
-  options.onEnvelope?.(payload);
+  options.onEnvelope?.(payload, response.ok);
 
   if (!response.ok) {
     if (options.onHttpError) {

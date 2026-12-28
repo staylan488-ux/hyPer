@@ -415,6 +415,8 @@ describe('short status lines', () => {
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 24 }, now)).toBe(`Daily limit reached: 24 of 24 used. It starts over ${label}.`);
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, globalLimitReached: true }, now)).toBe(`Today’s limit for everyone is reached. It starts over ${label}.`);
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, globalLimitReached: false }, now)).toBe(`3 of 24 analyses used. The count starts over ${label}.`);
+    // This account's share of the day's spend ran out before its count did.
+    expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, globalLimitReached: false, accountLimitReached: true }, now)).toBe(`You’ve used today’s analyses. They start over ${label}.`);
     // Switched off for everyone: said before any count.
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, aiEnabled: false, globalLimitReached: false }, now)).toBe('AI estimates are paused for now.');
     expect(foodTrialUsageLine({ preview: true })).toBe('Sample data: no analyses counted.');
