@@ -1,6 +1,6 @@
 # Function-level config. whoop-oauth must accept the browser redirect from
 # WHOOP's consent screen, which carries no Supabase JWT — auth happens in-code
-# (JWT for action=start/disconnect, HMAC-signed state for the callback).
+# (JWT for start/confirm/disconnect, signed one-use state for the callback).
 [functions.whoop-oauth]
 verify_jwt = false
 

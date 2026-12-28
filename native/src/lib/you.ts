@@ -31,7 +31,8 @@ import { loadSavedMeals } from '@/lib/savedMeals';
 import { supabase } from '@/lib/supabase';
 import { getPreferredWeightUnit, setPreferredWeightUnit, type WeightUnit } from '@/lib/weightDisplayCore';
 import { mergeWeightHistory } from '@/lib/weightHistory';
-import { whoopCallbackStatus } from '@/lib/whoopStatus';
+import { confirmWhoopConnect } from '@/lib/whoopClient';
+import { WHOOP_RETURN, whoopCallbackReceipt } from '@/lib/whoopStatus';
 import { macroTargetSaves, nutritionProfileSaves, useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import type { Food } from '@/types';
@@ -452,14 +453,6 @@ export function editSavedMeal(meal: Food) {
 
 // ── WHOOP ────────────────────────────────────────────────────────────────
 
-/**
- * The return address WHOOP's consent screen may send back to. The whoop-oauth
- * function accepts only one app address, the released app's, so the test app
- * uses it too: iOS's sign-in sheet catches the return inside the sheet, so it
- * never reaches the released app.
- */
-const WHOOP_RETURN = 'app.hyper.mobile://settings';
-
 /** The first import; one that fails waits for Sync now or the next return to the app. */
 function startWhoopImport() {
   useAppStore.getState().syncWhoop().catch(() => {});
@@ -471,20 +464,24 @@ function startWhoopImport() {
  * would wait for the next return). Null when the person closed the sheet.
  */
 export async function connectWhoop(): Promise<{ ok: boolean; message: string } | null> {
+  const current = captureAccountScope();
   try {
-    const authorizeUrl = await useAppStore.getState().connectWhoop(WHOOP_RETURN);
-    if (!authorizeUrl) {
+    const start = await useAppStore.getState().connectWhoop(WHOOP_RETURN);
+    if (!current()) return null;
+    if (!start) {
       // Sample data connects without a consent screen.
       if (!isPreviewActive()) return { ok: false, message: 'WHOOP connection failed. Try again.' };
       startWhoopImport();
       return { ok: true, message: 'WHOOP connected.' };
     }
-    const result = await WebBrowser.openAuthSessionAsync(authorizeUrl, WHOOP_RETURN, { preferEphemeralSession: false });
-    if (result.type === 'cancel' || result.type === 'dismiss') return null;
-    if (result.type !== 'success' || whoopCallbackStatus(result.url) !== 'connected') {
-      return { ok: false, message: 'WHOOP connection failed. Try again.' };
-    }
+    const result = await WebBrowser.openAuthSessionAsync(start.authorizeUrl, WHOOP_RETURN, { preferEphemeralSession: false });
+    if (!current() || result.type === 'cancel' || result.type === 'dismiss') return null;
+    const receipt = result.type === 'success' ? whoopCallbackReceipt(result.url) : null;
+    const confirmed = receipt && await confirmWhoopConnect(start.proof, receipt).catch(() => false);
+    if (!current()) return null;
+    if (!confirmed) return { ok: false, message: 'WHOOP connection failed. Try again.' };
     await useAppStore.getState().fetchWhoopConnection();
+    if (!current()) return null;
     startWhoopImport();
     return { ok: true, message: 'WHOOP connected.' };
   } catch (error) {

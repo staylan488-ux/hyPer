@@ -20,6 +20,8 @@ import * as settingsUx from '@/lib/settingsUx';
 import * as weightDisplayCore from '@/lib/weightDisplayCore';
 import * as weightHistory from '@/lib/weightHistory';
 import * as weightTrend from '@/lib/weightTrend';
+import * as whoopStatus from '@/lib/whoopStatus';
+import type { WhoopLinkStart } from '@/lib/whoopClient';
 import * as menu from '../native/src/lib/menu';
 import type { MenuAction } from '../native/src/lib/menu';
 import * as weightRate from '../native/src/lib/weightRate';
@@ -91,14 +93,15 @@ function youHarness() {
     updateNutritionProfile: vi.fn<(input: unknown) => Promise<void>>(async () => {}),
     fetchTargetChange: vi.fn(async () => {}),
     fetchSplits: vi.fn(async () => {}),
-    connectWhoop: vi.fn<(returnTo: string) => Promise<string | null>>(async () => null),
+    connectWhoop: vi.fn<(returnTo: string) => Promise<WhoopLinkStart | null>>(async () => null),
     fetchWhoopConnection: vi.fn(async () => null),
     syncWhoop: vi.fn(async () => null),
   }));
   const saves = { target: createSaveGate(), profile: createSaveGate() };
   const useAuthStore = create(() => ({ user: { id: 'user-1' } as { id: string } | null, earlyAccess: false }));
+  const confirmWhoopConnect = vi.fn<(proof: string, receipt: string) => Promise<boolean>>(async () => true);
   const openAuthSessionAsync = vi.fn<(url: string, returnTo: string, options: unknown) => Promise<{ type: string; url?: string }>>(
-    async () => ({ type: 'success', url: 'app.hyper.mobile://settings?whoop=connected' }),
+    async () => ({ type: 'success', url: 'app.hyper.mobile://settings?whoop=pending&receipt=browser-response' }),
   );
   const imports = {
     'expo-router': { router: { push: vi.fn() } },
@@ -128,9 +131,8 @@ function youHarness() {
     '@/lib/supabase': { supabase },
     '@/lib/weightDisplayCore': { getPreferredWeightUnit: () => 'lb', setPreferredWeightUnit: vi.fn() },
     '@/lib/weightHistory': weightHistory,
-    '@/lib/whoopStatus': {
-      whoopCallbackStatus: (url: string) => (url.includes('whoop=connected') ? 'connected' : 'error'),
-    },
+    '@/lib/whoopStatus': whoopStatus,
+    '@/lib/whoopClient': { confirmWhoopConnect },
     '@/stores/appStore': { useAppStore, macroTargetSaves: saves.target, nutritionProfileSaves: saves.profile },
     '@/stores/authStore': { useAuthStore },
     '~/lib/aiConsent': { useAiConsentStore: create(() => ({ granted: false })) },
@@ -139,7 +141,7 @@ function youHarness() {
     '~/platform/previewFlag': { isPreviewActive: () => preview.active },
   };
   const you = loadNativeModule<YouModule>('lib/you.ts', imports);
-  return { you, reads, saves, health, preview, useAppStore, useAuthStore, openAuthSessionAsync, imports, getNutritionProfile, getBodyWeightHistorySince, getAllBodyWeights, deleteManualBodyWeight, loadSavedMeals, listAgentGrants, setAgentAccess, revokeAgentGrant, listAgentActions, undoAgentAction, refreshAfterWrite };
+  return { you, reads, saves, health, preview, useAppStore, useAuthStore, openAuthSessionAsync, confirmWhoopConnect, imports, getNutritionProfile, getBodyWeightHistorySince, getAllBodyWeights, deleteManualBodyWeight, loadSavedMeals, listAgentGrants, setAgentAccess, revokeAgentGrant, listAgentActions, undoAgentAction, refreshAfterWrite };
 }
 
 /** The app's own unsaved-target rules over this harness's stores. */
@@ -762,18 +764,21 @@ describe('Logging a missed weigh-in', () => {
 });
 
 describe('Connecting WHOOP', () => {
+  const request = { authorizeUrl: 'https://example.invalid/oauth', proof: 'app-only' };
   it('starts the first import once connected', async () => {
-    const { you, useAppStore } = youHarness();
-    useAppStore.getState().connectWhoop.mockResolvedValue('https://api.prod.whoop.com/oauth');
+    const { you, useAppStore, confirmWhoopConnect, openAuthSessionAsync } = youHarness();
+    useAppStore.getState().connectWhoop.mockResolvedValue(request);
 
     await expect(you.connectWhoop()).resolves.toEqual({ ok: true, message: 'WHOOP connected.' });
+    expect(openAuthSessionAsync).toHaveBeenCalledWith(request.authorizeUrl, whoopStatus.WHOOP_RETURN, expect.anything());
+    expect(confirmWhoopConnect).toHaveBeenCalledWith(request.proof, 'browser-response');
     expect(useAppStore.getState().fetchWhoopConnection).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().syncWhoop).toHaveBeenCalledTimes(1);
   });
 
   it('starts no import when the sign-in sheet is closed or fails', async () => {
     const { you, useAppStore, openAuthSessionAsync } = youHarness();
-    useAppStore.getState().connectWhoop.mockResolvedValue('https://api.prod.whoop.com/oauth');
+    useAppStore.getState().connectWhoop.mockResolvedValue(request);
     openAuthSessionAsync.mockResolvedValueOnce({ type: 'cancel' });
     await expect(you.connectWhoop()).resolves.toBeNull();
     openAuthSessionAsync.mockResolvedValueOnce({ type: 'success', url: 'app.hyper.mobile://settings?whoop=error' });
@@ -781,9 +786,33 @@ describe('Connecting WHOOP', () => {
     expect(useAppStore.getState().syncWhoop).not.toHaveBeenCalled();
   });
 
+  it('does not report a connection or import without signed-in confirmation', async () => {
+    const { you, useAppStore, confirmWhoopConnect, openAuthSessionAsync } = youHarness();
+    useAppStore.getState().connectWhoop.mockResolvedValue(request);
+    openAuthSessionAsync.mockResolvedValueOnce({ type: 'success', url: 'app.hyper.mobile://settings?whoop=connected' });
+    await expect(you.connectWhoop()).resolves.toMatchObject({ ok: false });
+    expect(confirmWhoopConnect).not.toHaveBeenCalled();
+    confirmWhoopConnect.mockResolvedValueOnce(false);
+    await expect(you.connectWhoop()).resolves.toMatchObject({ ok: false });
+    expect(useAppStore.getState().fetchWhoopConnection).not.toHaveBeenCalled();
+    expect(useAppStore.getState().syncWhoop).not.toHaveBeenCalled();
+  });
+
+  it('drops a browser return if the account changed while the sheet was open', async () => {
+    const { you, useAppStore, confirmWhoopConnect, openAuthSessionAsync } = youHarness();
+    useAppStore.getState().connectWhoop.mockResolvedValue(request);
+    openAuthSessionAsync.mockImplementationOnce(async () => {
+      invalidateAccountScope();
+      return { type: 'success', url: 'app.hyper.mobile://settings?whoop=pending&receipt=browser-response' };
+    });
+    await expect(you.connectWhoop()).resolves.toBeNull();
+    expect(confirmWhoopConnect).not.toHaveBeenCalled();
+    expect(useAppStore.getState().syncWhoop).not.toHaveBeenCalled();
+  });
+
   it('keeps a failed first import quiet', async () => {
     const { you, useAppStore } = youHarness();
-    useAppStore.getState().connectWhoop.mockResolvedValue('https://api.prod.whoop.com/oauth');
+    useAppStore.getState().connectWhoop.mockResolvedValue(request);
     useAppStore.getState().syncWhoop.mockRejectedValue(new Error('offline'));
     await expect(you.connectWhoop()).resolves.toMatchObject({ ok: true });
   });

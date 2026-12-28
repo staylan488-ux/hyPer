@@ -23,14 +23,17 @@ export function whoopSyncMessage(result: Pick<WhoopSyncResult, 'created' | 'upda
   return result.created + result.updated > 0 ? `${result.created} new · ${result.updated} updated` : 'Up to date';
 }
 
-/**
- * WHOOP's consent screen returns to `…settings?whoop=connected` or
- * `?whoop=error`; anything else counts as a failed connection.
- */
-export function whoopCallbackStatus(callbackUrl: string): 'connected' | 'error' {
+// The iOS sign-in sheet catches this address in both the test and released app.
+export const WHOOP_RETURN = 'app.hyper.mobile://settings';
+
+/** Only a pending receipt from our consent sheet can be presented for confirmation. */
+export function whoopCallbackReceipt(callbackUrl: string): string | null {
+  if (!callbackUrl.startsWith(`${WHOOP_RETURN}?`)) return null;
   try {
-    return new URL(callbackUrl).searchParams.get('whoop') === 'connected' ? 'connected' : 'error';
+    const params = new URL(callbackUrl).searchParams;
+    if (params.get('whoop') !== 'pending' || params.getAll('receipt').length !== 1) return null;
+    return params.get('receipt') || null;
   } catch {
-    return 'error';
+    return null;
   }
 }

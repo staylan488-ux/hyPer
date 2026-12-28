@@ -6,7 +6,7 @@ import { isPreviewActive } from '@/preview/flag';
 import { macroTargetColumns } from '@/lib/settingsUx';
 import type { WhoopSyncResult } from '@/lib/whoopSync';
 import { createSaveGate } from '@/lib/requestGate';
-import { disconnectWhoopRemote, startWhoopConnect } from '@/lib/whoopClient';
+import { disconnectWhoopRemote, startWhoopConnect, type WhoopLinkStart } from '@/lib/whoopClient';
 import { runWhoopSyncForCurrentUser } from '@/lib/whoopSyncRunner';
 import { estimateFromLogs, readBurnProgress } from '@/lib/activityDb';
 import { deepEqual } from '@/lib/workoutMutations';
@@ -137,8 +137,8 @@ export interface NutritionTargetsSlice {
   // WHOOP connection & sync
   syncWhoop: () => Promise<WhoopSyncResult | null>;
   fetchWhoopConnection: () => Promise<WhoopConnection | null>;
-  // returns a consent URL to redirect to (production) or null (preview: mock-connects in place)
-  connectWhoop: (returnTo?: string) => Promise<string | null>;
+  // Start a consent sheet with an app-only proof. Preview connects in place.
+  connectWhoop: (returnTo?: string) => Promise<WhoopLinkStart | null>;
   disconnectWhoop: () => Promise<void>;
 
   // Macro targets

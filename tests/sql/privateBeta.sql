@@ -80,7 +80,7 @@ BEGIN
   ASSERT NOT (SELECT (public.my_beta_access()->>'approved')::boolean), 'Removed account reads not approved';
   FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
            WHERE ns.nspname = 'public' AND c.relkind = 'r'
-             AND c.relname NOT IN ('approved_users', 'beta_invites', 'food_analysis_ledger', 'whoop_tokens', 'app_config', 'blocked_emails', 'ai_spend_daily', 'ai_spend_claims', 'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens')
+             AND c.relname NOT IN ('approved_users', 'beta_invites', 'food_analysis_ledger', 'whoop_tokens', 'whoop_link_requests', 'app_config', 'blocked_emails', 'ai_spend_daily', 'ai_spend_claims', 'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens')
   LOOP
     EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
     ASSERT n = 0, format('Unapproved account read %s rows from %s', n, t);

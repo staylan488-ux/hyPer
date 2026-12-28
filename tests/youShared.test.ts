@@ -42,7 +42,7 @@ import {
   targetDrift,
   targetsChanged,
 } from '@/lib/settingsUx';
-import { whoopCallbackStatus, whoopSyncMessage, whoopSyncedLabel } from '@/lib/whoopStatus';
+import { whoopCallbackReceipt, whoopSyncMessage, whoopSyncedLabel } from '@/lib/whoopStatus';
 
 const profile: NutritionProfile = {
   user_id: 'u1',
@@ -398,9 +398,12 @@ describe('WHOOP status words', () => {
     expect(whoopSyncMessage(null)).toBe('Sync unavailable');
     expect(whoopSyncMessage({ created: 0, updated: 0 })).toBe('Up to date');
     expect(whoopSyncMessage({ created: 2, updated: 1 })).toBe('2 new · 1 updated');
-    expect(whoopCallbackStatus('app.hyper.mobile://settings?whoop=connected')).toBe('connected');
-    expect(whoopCallbackStatus('app.hyper.mobile://settings?whoop=error')).toBe('error');
-    expect(whoopCallbackStatus('not a url')).toBe('error');
+    expect(whoopCallbackReceipt('app.hyper.mobile://settings?whoop=pending&receipt=one')).toBe('one');
+    for (const url of [
+      'app.hyper.mobile://settings?whoop=connected', 'app.hyper.mobile://settings?whoop=error',
+      'app.hyper.mobile://settings?whoop=pending', 'app.hyper.mobile://settings?whoop=pending&receipt=a&receipt=b',
+      'https://example.invalid/?whoop=pending&receipt=one', 'not a url',
+    ]) expect(whoopCallbackReceipt(url)).toBeNull();
   });
 });
 

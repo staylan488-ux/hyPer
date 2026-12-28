@@ -14,8 +14,13 @@ function extractError(data: unknown): string | null {
   return body && typeof body.error === 'string' ? body.error : null;
 }
 
-// returns the WHOOP consent URL for the sign-in sheet to open
-export async function startWhoopConnect(returnTo?: string): Promise<string> {
+export interface WhoopLinkStart {
+  authorizeUrl: string;
+  proof: string;
+}
+
+// Only the URL goes to the browser. Keep proof in the initiating call's memory.
+export async function startWhoopConnect(returnTo?: string): Promise<WhoopLinkStart> {
   const { data, error } = await supabase.functions.invoke('whoop-oauth', {
     body: { action: 'start', ...(returnTo ? { returnTo } : {}) },
   });
@@ -24,9 +29,16 @@ export async function startWhoopConnect(returnTo?: string): Promise<string> {
   const failure = extractError(data);
   if (failure) throw new Error(failure);
 
-  const authorizeUrl = (data as { authorizeUrl?: string })?.authorizeUrl;
-  if (!authorizeUrl) throw new Error('whoop-oauth start returned no authorize URL');
-  return authorizeUrl;
+  const { authorizeUrl, proof } = (data ?? {}) as Partial<WhoopLinkStart>;
+  if (!authorizeUrl || !proof) throw new Error('Please try again later.');
+  return { authorizeUrl, proof };
+}
+
+export async function confirmWhoopConnect(proof: string, receipt: string): Promise<boolean> {
+  const { data, error } = await supabase.functions.invoke('whoop-oauth', {
+    body: { action: 'confirm', proof, receipt },
+  });
+  return !error && data?.ok === true;
 }
 
 export async function disconnectWhoopRemote(): Promise<void> {
