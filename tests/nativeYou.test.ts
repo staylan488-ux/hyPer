@@ -2246,6 +2246,7 @@ describe('AI agents in Connections', () => {
     clock.key = '2026-11-23';
     const loggedAt = new Date(2026, 10, 23, 15, 12).toISOString();
     const foodAction: agentActions.AgentAction = {
+      server_recorded: true,
       id: 'act-1',
       user_id: 'user-1',
       created_at: loggedAt,
@@ -2265,6 +2266,7 @@ describe('AI agents in Connections', () => {
       undone_at: null,
     };
     const weightAction: agentActions.AgentAction = {
+      server_recorded: true,
       id: 'act-2',
       user_id: 'user-1',
       created_at: loggedAt,

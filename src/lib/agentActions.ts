@@ -19,6 +19,7 @@ export type AgentUndoPayload =
   | { kind: 'update_workout_set'; workout_id: string; set_id: string };
 
 export interface AgentAction {
+  server_recorded: boolean;
   id: string;
   user_id: string;
   created_at: string;
@@ -238,7 +239,7 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
 
 /** Normalizes a PostgREST row into a strongly typed AgentAction, or null if malformed. */
 export function normalizeAgentAction(row: unknown): AgentAction | null {
-  if (!isRecord(row)) return null;
+  if (!isRecord(row) || row.server_recorded !== true) return null;
   const id = typeof row.id === 'string' ? row.id.trim() : '';
   const userId = typeof row.user_id === 'string' ? row.user_id.trim() : '';
   const createdAt = typeof row.created_at === 'string' ? row.created_at : '';
@@ -247,9 +248,10 @@ export function normalizeAgentAction(row: unknown): AgentAction | null {
     : null;
   const summary = typeof row.summary === 'string' ? row.summary.trim() : '';
   const undoPayload = normalizeUndoPayload(row.undo_payload);
-  if (!id || !userId || !createdAt || !toolName || !summary || !undoPayload) return null;
+  if (!id || !userId || !createdAt || !toolName || !summary || undoPayload?.kind !== toolName) return null;
 
   return {
+    server_recorded: true,
     id,
     user_id: userId,
     created_at: createdAt,
@@ -341,6 +343,9 @@ export async function undoAgentAction(
   now: Date = new Date(),
 ): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'meals' | 'workout' | 'program' }> {
   const payload = action.undo_payload;
+  if (action.server_recorded !== true || action.user_id !== userId || payload?.kind !== action.tool_name) {
+    throw new Error('This activity could not be verified. Nothing was changed.');
+  }
   if (payload.kind === 'create_program' || payload.kind === 'update_program') {
     if (action.undone_at) return { undoneAt: action.undone_at, affected: 'program' };
     const { data, error } = await supabase.rpc('undo_agent_program', { p_action: action.id });
@@ -433,7 +438,9 @@ export async function undoAgentAction(
       .delete()
       .eq('id', payload.weight_id)
       .eq('user_id', userId)
-      .eq('source', 'manual');
+      .eq('source', 'manual')
+      .eq('source_bundle', 'agent')
+      .eq('external_id', `agent:${payload.weight_id}`);
     if (error) throw error;
   } else if (payload.kind === 'create_food') {
     // Retire to manual_entry rather than hard-deleting so any later log keeps its food row.

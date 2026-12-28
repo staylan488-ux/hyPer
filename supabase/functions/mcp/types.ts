@@ -218,17 +218,16 @@ export interface NewNutritionGroupInsert {
   sort_order: number;
 }
 
-export interface NewNutritionLogInsert {
+export type NewNutritionLogInsert = {
   user_id: string;
   date: string;
   logged_at: string;
-  food_id: string;
   servings: number;
   meal_type: MealName | null;
   group_id: string | null;
   sort_order: number;
   source: string;
-}
+} & ({ food_id: string; new_food?: never } | { new_food: NewFoodInsert; food_id?: never });
 
 export interface NutritionLogPatch {
   servings?: number;
@@ -239,16 +238,13 @@ export interface NutritionLogPatch {
   sort_order?: number;
 }
 
-export interface NewBodyWeightInsert {
-  id: string;
-  user_id: string;
-  source: 'manual';
-  external_id: string;
-  measured_at: string;
-  kilograms: number;
-  source_bundle: string;
-  source_name: string;
+export interface Recorded<T> {
+  saved: T;
+  action_id: string;
 }
+
+/** Repeating an edit with the current values creates no activity. */
+type Edited<T> = { saved: T; action_id?: string };
 
 export type AgentActionToolName =
   | 'log_food'
@@ -346,21 +342,6 @@ export type AgentUndoPayload =
       };
     };
 
-export interface NewAgentActionInsert {
-  user_id: string;
-  client_id?: string | null;
-  agent_name?: string | null;
-  tool_name: AgentActionToolName;
-  summary: string;
-  undo_payload: AgentUndoPayload;
-}
-
-export interface AgentActionRow extends NewAgentActionInsert {
-  id: string;
-  created_at: string;
-  undone_at: string | null;
-}
-
 /** User-scoped data access backed by Postgres RLS in production. */
 export interface McpRepository {
   getMacroTargets(userId: string): Promise<MacroTargetRow | null>;
@@ -371,17 +352,17 @@ export interface McpRepository {
   getFoodsByIds(ids: string[]): Promise<FoodRow[]>;
   getFoodById(foodId: string): Promise<FoodRow | null>;
   searchUserFoods(userId: string, query: string | null, limit: number): Promise<FoodRow[]>;
-  insertFood(food: NewFoodInsert): Promise<FoodRow>;
+  insertFood(food: NewFoodInsert): Promise<Recorded<FoodRow>>;
   /** Save once and retire only the old listing, leaving the diary intact. */
-  saveFoodVersions(previous: FoodRow, replacement: FoodRow): Promise<{ food: FoodRow; replay: boolean }>;
-  /** Optional bulk insert for multiple foods in one roundtrip. */
-  insertFoods?(foods: NewFoodInsert[]): Promise<FoodRow[]>;
-  updateFood(userId: string, expected: FoodRow, patch: FoodPatch): Promise<FoodRow | null>;
+  saveFoodVersions(previous: FoodRow, replacement: FoodRow): Promise<
+    { food: FoodRow; replay: true } | { food: FoodRow; replay: false; action_id: string }
+  >;
+  updateFood(userId: string, expected: FoodRow, patch: FoodPatch): Promise<Edited<FoodRow> | null>;
   insertNutritionGroup(group: NewNutritionGroupInsert): Promise<NutritionGroupRow>;
   updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number): Promise<void>;
-  insertNutritionLogs(logs: NewNutritionLogInsert[]): Promise<NutritionLogRow[]>;
-  updateNutritionLog(userId: string, logId: string, patch: NutritionLogPatch): Promise<NutritionLogRow | null>;
-  deleteNutritionLog(userId: string, logId: string): Promise<boolean>;
+  insertNutritionLogs(logs: NewNutritionLogInsert[]): Promise<Recorded<NutritionLogRow[]>>;
+  updateNutritionLog(userId: string, logId: string, patch: NutritionLogPatch): Promise<Edited<NutritionLogRow> | null>;
+  deleteNutritionLog(userId: string, logId: string): Promise<Recorded<NutritionLogRow> | null>;
   getNutritionDays(start: string, end: string): Promise<NutritionDay[]>;
   getWorkoutSets(start: string, end: string, offset: number): Promise<Record<string, unknown>[]>;
   /** Saves a new program (no base), or the next state of the one read at base.version. */
@@ -396,9 +377,7 @@ export interface McpRepository {
   getSetLimits(): Promise<Record<string, unknown>[] | null>;
   getFullNutritionProfile(): Promise<{ profile: Record<string, unknown> | null } | null>;
   getWeightHistory(start: string | null, end: string | null, timezone: string, offset: number): Promise<WeightReading[]>;
-  insertBodyWeight(row: NewBodyWeightInsert): Promise<BodyWeightRow>;
-  /** Records an undoable audit entry in public.agent_actions. Optional for partial test fakes. */
-  insertAgentAction?(action: NewAgentActionInsert): Promise<Pick<AgentActionRow, 'id'> | null>;
+  insertBodyWeight(measuredAt: string, kilograms: number): Promise<Recorded<BodyWeightRow>>;
   /** Reads the user's saved IANA timezone from public.profiles. Optional for partial test fakes. */
   getUserTimezone?(userId: string): Promise<string | null>;
   /** Saves the user's IANA timezone to public.profiles. Optional for partial test fakes. */
