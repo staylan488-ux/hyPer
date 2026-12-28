@@ -54,7 +54,7 @@ const loggedSet = (exercise: Exercise, more: Partial<WorkoutSet> = {}): WorkoutS
 }) as WorkoutSet;
 
 /** What nobody should read any more, wherever the movement turns up. */
-const oldNames = new RegExp(`"(?:${Object.keys(RENAMED).map((name) => name.replace(/[/]/g, '\\/')).join('|')})"`);
+const oldNames = new RegExp(`"(?:${Object.keys(RENAMED).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})"`);
 
 afterEach(() => vi.restoreAllMocks());
 
