@@ -34,6 +34,7 @@ const program = create(() => ({
 const haptics = { success: vi.fn(), error: vi.fn() };
 const alert = vi.fn();
 let pickerProps: PickerProps | null = null;
+let keptLibrary: Exercise[] | null = null;
 let keepToggle: ToggleProps | null = null;
 const addExerciseToProgramDay = vi.fn(async () => {});
 const addMovement = vi.fn(async () => {});
@@ -71,6 +72,7 @@ const { default: PickExerciseSheet } = loadNativeModule<{ default: () => ReactNo
     '@/lib/exerciseLibrary': {
       getExerciseLibrary: async () => [],
       invalidateExerciseLibrary,
+      peekExerciseLibrary: () => keptLibrary,
     },
     '@/lib/muscleVolume': muscleVolume,
     '@/lib/splitDraft': splitDraft,
@@ -121,6 +123,7 @@ beforeEach(() => {
   params = { mode: 'add' };
   vi.clearAllMocks();
   pickerProps = null;
+  keptLibrary = null;
   keepToggle = null;
   inserted.length = 0;
   addMovement.mockClear();
@@ -196,6 +199,22 @@ describe('Program picker confirmation', () => {
     expect(haptics.success).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledTimes(2);
     expect(haptics.error).toHaveBeenCalledTimes(2);
+  });
+
+  it('adds a ticked exercise as it is after an edit made in the picker', async () => {
+    params = { program: 'add', day: 'day' };
+    const addExercises = vi.fn();
+    program.setState({ draft: { id: 'p', name: 'Plan', description: null, days_per_week: 1, days: [{ id: 'day', day_name: 'Legs', day_order: 0, exercises: [] }] }, addExercises });
+    const mine: Exercise = { ...customExercises.customExercise('Pendulum', 'quads', []), id: 'mine', user_id: 'me' };
+    const shared: Exercise = { ...mine, id: 'shared', name: 'Leg Press', user_id: null };
+    await act(async () => root.render(createElement(PickExerciseSheet)));
+    await act(async () => pickerProps!.onPick(mine));
+    await act(async () => pickerProps!.onPick(shared));
+    const edited = { ...mine, name: 'Pendulum Squat', muscle_group: 'glutes' as const };
+    keptLibrary = [edited];
+    await act(async () => pickerProps!.action!.onPress());
+    expect(addExercises).toHaveBeenCalledTimes(1);
+    expect(addExercises.mock.calls[0]).toEqual(['day', [edited, shared]]);
   });
 });
 

@@ -212,6 +212,20 @@ export function dayLabel(day: Pick<DraftDay, 'day_name'>, index: number): string
   return day.day_name.trim() || `Day ${index + 1}`;
 }
 
+type HoldsExercises = { days: Array<{ exercises: Array<{ exercise_id: string; exercise?: Exercise }> }> };
+
+/** A program with an exercise's own row renewed after its maker edited it; the same object when it is not in there. */
+export function withExerciseRow<T extends HoldsExercises>(program: T, row: Exercise): T {
+  const uses = (entry: { exercise_id: string }) => entry.exercise_id === row.id;
+  if (!program.days.some((day) => day.exercises?.some(uses))) return program;
+  return {
+    ...program,
+    days: program.days.map((day) => (day.exercises?.some(uses)
+      ? { ...day, exercises: day.exercises.map((entry) => (uses(entry) ? { ...entry, exercise: row } : entry)) }
+      : day)),
+  };
+}
+
 /** A day's exercises in one line, or "No exercises yet". */
 export function daySummary(day: Pick<DraftDay, 'exercises'>): string {
   return day.exercises.map((exercise) => exerciseName(exercise.exercise)).join(' · ') || 'No exercises yet';

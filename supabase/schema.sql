@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS exercises (
   -- 'gym' or 'calisthenics'; NULL lets the app decide from the name
   category TEXT CONSTRAINT exercises_category_check CHECK (category IS NULL OR category IN ('gym', 'calisthenics')),
   created_at TIMESTAMPTZ DEFAULT NOW(),
-  -- set when the movement left the picker; the row stays for history and programs
+  -- set when the movement left the picker, or its maker hid it; the row stays for history and programs
   retired_at TIMESTAMPTZ
 );
 -- Shared rows have no owner; a custom exercise belongs to its maker.
@@ -496,9 +496,14 @@ CREATE POLICY "Users can update own profile" ON profiles FOR UPDATE USING ((SELE
 CREATE POLICY "Users can insert own profile" ON profiles FOR INSERT WITH CHECK ((SELECT auth.uid()) = id);
 
 -- Exercises policies
--- Shared rows and your own; you add only your own (no client update/delete).
+-- Shared rows and your own; you add and change only your own (no client delete: hide with retired_at).
 CREATE POLICY "Users can view shared and own exercises" ON exercises FOR SELECT TO authenticated USING (user_id IS NULL OR user_id = (SELECT auth.uid()));
 CREATE POLICY "Users can insert own exercises" ON exercises FOR INSERT TO authenticated WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "Users can update own exercises" ON exercises FOR UPDATE TO authenticated
+  USING (user_id = (SELECT auth.uid()))
+  WITH CHECK (user_id = (SELECT auth.uid()) AND btrim(name) <> '');
+REVOKE UPDATE ON exercises FROM anon, authenticated;
+GRANT UPDATE (name, muscle_group, muscle_group_secondary, equipment, retired_at) ON exercises TO authenticated;
 
 -- Splits policies
 CREATE POLICY "Users can view own splits" ON splits FOR SELECT USING ((SELECT auth.uid()) = user_id);

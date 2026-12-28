@@ -38,6 +38,8 @@ const library: Exercise[] = [
   row('Smith Machine Squat', 'quads', 'smith machine', 'glutes'),
 ];
 type LibraryRead = { getExerciseLibrary: () => Promise<Exercise[]>; peekExerciseLibrary: () => Exercise[] | null };
+type HoldAction = { title: string; run: () => void };
+type HoldMenuProps = PropsWithChildren<{ actions: HoldAction[]; enabled?: boolean }>;
 const libraryRead = (): LibraryRead => ({ getExerciseLibrary: async () => library, peekExerciseLibrary: () => library });
 let readLibrary = libraryRead();
 
@@ -56,8 +58,13 @@ let typeSearch: (text: string) => void = noop;
 const root = testPage();
 let host: HTMLDivElement;
 const onPick = vi.fn();
+const editOwnExercise = vi.fn();
+const hideOwnExercise = vi.fn();
+/** What a hold on each row offers, by the row's position; and the library's own word that a row changed. */
+let holds: HoldMenuProps[] = [];
+let libraryEdited: () => void = noop;
 
-type PressableProps = { accessibilityLabel?: string; onPress?: () => void; children?: ReactNode | ((state: { pressed: boolean }) => ReactNode) };
+type PressableProps = { accessibilityLabel?: string; accessibilityActions?: { name: string; label: string }[]; onPress?: () => void; children?: ReactNode | ((state: { pressed: boolean }) => ReactNode) };
 type MockSection<T = unknown> = { key?: string; data: readonly T[] };
 type SectionListProps<T = unknown, S extends MockSection<T> = MockSection<T>> = {
   sections: readonly S[];
@@ -107,8 +114,8 @@ function loadPicker() {
       'react-native': {
         ActionSheetIOS: { showActionSheetWithOptions: noop },
         ActivityIndicator: Empty,
-        Pressable: ({ accessibilityLabel, onPress, children }: PressableProps) =>
-          createElement('div', { 'data-row': accessibilityLabel, onClick: onPress }, typeof children === 'function' ? children({ pressed: false }) : children),
+        Pressable: ({ accessibilityLabel, accessibilityActions, onPress, children }: PressableProps) =>
+          createElement('div', { 'data-row': accessibilityLabel, 'data-actions': accessibilityActions?.map((action) => action.label).join(', '), onClick: onPress }, typeof children === 'function' ? children({ pressed: false }) : children),
         ScrollView: Wrap,
         SectionList: MockSectionList,
         TextInput: ({ onChangeText }: { onChangeText: (text: string) => void }) => {
@@ -118,13 +125,24 @@ function loadPicker() {
         View: Wrap,
       },
       '@/lib/customExercises': customExercises,
-      '@/lib/exerciseLibrary': readLibrary,
+      '@/lib/exerciseLibrary': {
+        ...readLibrary,
+        onExerciseLibraryEdit: (listener: () => void) => {
+          libraryEdited = listener;
+          return () => { libraryEdited = noop; };
+        },
+      },
       '@/lib/exerciseSearch': exerciseSearch,
       '@/lib/muscleVolume': muscleVolume,
       '@/lib/swapSuggestions': swapSuggestions,
       '@/types': types,
       '~/lib/accessibility': silentAccessibility,
       '~/lib/haptics': { haptics: { tap: noop, select: noop, success: noop, error: noop } },
+      '~/lib/ownExercises': {
+        editOwnExercise,
+        hideOwnExercise,
+        isOwnExercise: (exercise: Exercise) => Boolean(exercise.user_id) && !customExercises.isPendingExerciseId(exercise.id),
+      },
       '~/lib/spoken': { speak: silentAccessibility.speak },
       '~/theme/blanc': { space: { gutter: 16 }, type: {}, useBlanc: () => ({}) },
       './BlancText': {
@@ -136,6 +154,15 @@ function loadPicker() {
         Chip: ({ label, onPress }: { label: string; onPress: () => void }) => createElement('button', { 'data-chip': label, onClick: onPress }, label),
       },
       './GlassButton': { GlassButton: Empty },
+      './HoldMenu': {
+        HoldMenu: (props: HoldMenuProps) => {
+          if (props.actions.length > 0) holds.push(props);
+          return props.children;
+        },
+        hasHoldMenu: true,
+        menuAccessibility: (actions: HoldAction[]) => ({ actions: actions.map(({ title }) => ({ name: title, label: title })), run: noop }),
+        showActionSheet: noop,
+      },
       './Label': { Label: Wrap },
       './Row': { Hairline: Empty },
     },
@@ -164,6 +191,9 @@ const rows = () => Array.from(host.querySelectorAll('[data-row]'), (node) => nod
 
 beforeEach(() => {
   onPick.mockClear();
+  editOwnExercise.mockClear();
+  hideOwnExercise.mockClear();
+  holds = [];
   host = root.mount();
 });
 
@@ -298,6 +328,59 @@ describe('a typing mistake', () => {
     expect(host.textContent).not.toContain('Showing results for');
     await act(async () => typeSearch('Zottman Curl'));
     expect(rows()).toEqual(['Create Zottman Curl']);
+  });
+});
+
+describe("the person's own exercises in the picker", () => {
+  const mine: Exercise = { ...row('Pendulum Squat', 'quads', 'machine'), id: 'mine', user_id: 'me' };
+  const asLibrary = (entries: Exercise[]) => {
+    readLibrary = { getExerciseLibrary: async () => entries, peekExerciseLibrary: () => entries };
+  };
+  const plain = { replacing: null, exclude: new Set<string>() };
+  const actionsOf = (label: string) => host.querySelector(`[data-row="${label}"]`)?.getAttribute('data-actions');
+  afterEach(() => { readLibrary = libraryRead(); });
+
+  it('offers edit and hide on a hold, and to VoiceOver, for those alone', async () => {
+    const pending = customExercises.customExercise('Sissy Squat', 'quads', []);
+    asLibrary([...library, mine]);
+    await open({ ...plain, extras: [pending] });
+    expect(rows()).toContain('Sissy Squat, Custom');
+    expect(holds.at(-1)!.actions.map((action) => action.title)).toEqual(['Edit', 'Hide from lists']);
+    expect(actionsOf('Pendulum Squat, Custom')).toBe('Edit, Hide from lists');
+    // A shared movement, and one not saved yet, have nothing to edit.
+    expect(actionsOf('Leg Press')).toBeNull();
+    expect(actionsOf('Sissy Squat, Custom')).toBeNull();
+
+    holds.at(-1)!.actions[0].run();
+    expect(editOwnExercise).toHaveBeenCalledWith(mine);
+    holds.at(-1)!.actions[1].run();
+    expect(hideOwnExercise).toHaveBeenCalledWith(mine, true);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('follows an edit without being opened again', async () => {
+    let entries = [...library, mine];
+    readLibrary = { getExerciseLibrary: async () => entries, peekExerciseLibrary: () => entries };
+    await open(plain);
+    expect(rows().join()).toContain('Pendulum Squat, Custom');
+    entries = [...library, { ...mine, name: 'Pendulum Machine' }];
+    await act(async () => libraryEdited());
+    expect(rows().join()).toContain('Pendulum Machine, Custom');
+    entries = [...library, { ...mine, retired_at: '2026-12-01T00:00:00Z' }];
+    await act(async () => libraryEdited());
+    expect(rows().join()).not.toContain('Pendulum');
+  });
+
+  it('leaves a hidden one out until its name is typed, then says so and offers it back', async () => {
+    const hidden = { ...mine, retired_at: '2026-12-01T00:00:00Z' };
+    asLibrary([...library, hidden]);
+    await open(plain);
+    expect(rows().join()).not.toContain('Pendulum');
+    await act(async () => typeSearch('pendulum squat'));
+    expect(rows()[0]).toMatch(/^Pendulum Squat, Custom, hidden/);
+    expect(holds.at(-1)!.actions.map((action) => action.title)).toEqual(['Edit', 'Show in lists']);
+    holds.at(-1)!.actions[1].run();
+    expect(hideOwnExercise).toHaveBeenCalledWith(hidden, false);
   });
 });
 

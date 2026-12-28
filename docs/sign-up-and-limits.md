@@ -30,6 +30,9 @@ Editor. Emails are always **lower case**.
   nobody else sees it, and nobody can point their own sets, splits or food logs
   at it. Clients can no longer add to the shared exercise list or the shared
   foods. Shared rows that existed before stay shared.
+  Its maker can change or hide a custom exercise but not delete it, and there is
+  no delete permission to grant: saved workout plans and quick starts hold its id
+  with nothing in the database to stop them losing it.
 - **AI.** Paid food analysis (meal analysis, serving interpretation and target
   suggestions) has three brakes:
   - a daily dollar budget across everyone (UTC day). Each paid call reserves

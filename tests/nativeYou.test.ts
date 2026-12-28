@@ -1842,6 +1842,15 @@ describe("You's links", () => {
     rows.find((row) => row.title === 'History')!.onPress!();
     expect(pushed).toHaveBeenCalledWith('/you/history');
   });
+
+  it('leads to the exercises made by hand, in the App group', async () => {
+    const { harness, you } = youWeights();
+    const rows: RowSeen[] = [];
+    await mount(createElement(loadYouScreen(you, { rows }, harness, [], { compile: true })));
+    pushed.mockClear();
+    rows.find((row) => row.title === 'Your exercises')!.onPress!();
+    expect(pushed).toHaveBeenCalledWith('/you/exercises');
+  });
 });
 
 describe("You's targets row", () => {
