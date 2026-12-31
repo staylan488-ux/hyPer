@@ -200,21 +200,35 @@ DO $$ BEGIN
   END IF;
 END $$;
 -- Use the trusted role. Ordinary clients cannot insert actions after cutover.
+-- Both statements share a transaction, just as they do in an assistant save.
+CREATE FUNCTION pg_temp.weigh_with_history(p_title TEXT) RETURNS VOID LANGUAGE plpgsql AS $$
+DECLARE reading UUID;
+BEGIN
+  INSERT INTO public.body_weight_measurements(user_id,source,external_id,measured_at,kilograms)
+    VALUES(auth.uid(),'manual',p_title,now(),81) RETURNING id INTO reading;
+  INSERT INTO public.agent_actions(user_id,tool_name,summary,undo_payload)
+    VALUES(auth.uid(),'log_body_weight',p_title,jsonb_build_object('kind','log_body_weight','weight_id',reading));
+END $$;
 SET LOCAL ROLE service_role;
-INSERT INTO public.agent_actions(user_id,tool_name,summary,undo_payload)
-SELECT auth.uid(), 'log_food', 'Action ' || i, '{"kind":"log_food"}' FROM generate_series(1,3) i;
-SELECT pg_temp.refused($q$INSERT INTO public.agent_actions(user_id,tool_name,summary,undo_payload)
-  VALUES (auth.uid(),'log_food','One more','{"kind":"log_food"}')$q$);
+SELECT pg_temp.weigh_with_history('Action ' || i) FROM generate_series(1,3) i;
+SELECT pg_temp.refused($q$SELECT pg_temp.weigh_with_history('One more')$q$);
 RESET ROLE;
 UPDATE public.storage_caps SET max_rows = 4, max_bytes = 10 WHERE table_name = 'agent_actions';
 SET LOCAL ROLE service_role;
-SELECT pg_temp.refused($q$INSERT INTO public.agent_actions(user_id,tool_name,summary,undo_payload)
-  VALUES (auth.uid(),'log_food','Too big','{"kind":"log_food"}')$q$);
+SELECT pg_temp.refused($q$SELECT pg_temp.weigh_with_history('Too big')$q$);
 RESET ROLE;
+DO $$ BEGIN
+  ASSERT (SELECT count(*) FROM public.body_weight_measurements WHERE user_id = auth.uid()) = 3,
+    'Neither a row nor a byte refusal saves a weigh-in without its Undo';
+  ASSERT (SELECT array_agg(summary ORDER BY summary) FROM public.agent_actions WHERE user_id = auth.uid() AND tool_name = 'log_body_weight')
+    = ARRAY['Action 1','Action 2','Action 3'], 'All three activities stay stored';
+END $$;
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
-  ASSERT (SELECT array_agg(summary ORDER BY summary) FROM public.agent_actions WHERE user_id = auth.uid())
-    = ARRAY['Action 1','Action 2','Action 3'], 'New activity stays visible and previous Undo remains';
+  IF to_regprocedure('public.recent_agent_actions(integer)') IS NOT NULL THEN
+    ASSERT (SELECT array_agg(a->>'summary' ORDER BY a->>'summary') FROM public.recent_agent_actions(20) a)
+      = ARRAY['Action 1','Action 2','Action 3'], 'The updated app sees all three and no hidden history';
+  END IF;
 END $$;
 INSERT INTO public.macro_target_changes (changed_at, old_calories, old_protein, old_carbs, old_fat, new_calories, new_protein, new_carbs, new_fat,
   expenditure_kcal, expenditure_confidence, logged_days, weigh_in_days)
