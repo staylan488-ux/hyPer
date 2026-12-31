@@ -153,6 +153,18 @@ describe('WHOOP link confirmation', () => {
     expect(exchanges).toBe(1);
   });
 
+  it('waits for a slow confirmation that the status check overtook and never exchanges the code twice', async () => {
+    const { confirmWhoopConnect } = await import('@/lib/whoopClient');
+    const calls: string[] = [];
+    invoke.mockImplementation(async (_name, { body }) => {
+      calls.push(body.action);
+      if (body.action === 'confirm') throw new Error('response interrupted');
+      return { data: { status: calls.length === 2 ? 'pending' : 'connected' }, error: null };
+    });
+    await expect(confirmWhoopConnect(crypto.randomUUID(), crypto.randomUUID())).resolves.toBe(true);
+    expect(calls).toEqual(['confirm', 'status', 'status']);
+  });
+
   it('refuses a superseded link and starting without early access', async () => {
     const previous = await start();
     await start();

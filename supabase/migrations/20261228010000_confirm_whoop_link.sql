@@ -86,8 +86,10 @@ begin
     when exists (select 1 from public.whoop_tokens t join public.whoop_connections using (user_id)
       where user_id = p_user and t.confirmation_hash = sha256(uuid_send(p_proof) || uuid_send(p_receipt)))
       then 'connected'
+    -- A read can overtake the original confirmation before it claims the
+    -- approval. A matching, live receipt is still pending on either side.
     when exists (select 1 from public.whoop_link_requests where user_id = p_user and app_proof = p_proof
-      and receipt = p_receipt and claimed and expires_at > now()) then 'pending'
+      and receipt = p_receipt and expires_at > now()) then 'pending'
     else 'invalid' end);
 end $$;
 

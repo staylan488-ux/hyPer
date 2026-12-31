@@ -81,6 +81,8 @@ try {
   assert.equal(await scalar('select count(*)::int from whoop_connections'), 0);
 
   await stage();
+  assert.equal(await status(), 'pending', 'The status check can arrive ahead of the original confirmation');
+  assert.equal(await status(other), 'invalid', 'A pending receipt still needs the matching app proof');
   assert.equal(await claim(), 'test-code');
   assert.equal(await finish(), true);
   assert.equal(await finish(), false);
