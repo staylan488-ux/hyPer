@@ -36,14 +36,13 @@ Editor. Emails are always **lower case**.
   foods. Shared rows that existed before stay shared.
 - **AI.** Paid food analysis (meal analysis, serving interpretation and target
   suggestions) has these brakes:
-  - a daily dollar budget across everyone (UTC day). Each paid call reserves
-    its worst case before it starts (meal $0.40, serving $0.05, targets $0.10)
-    and is settled to its cost afterwards, so the day can only pass the
-    budget by the amount one call costs over its reservation. What Google
-    refuses or blocks is free (its billing page says so). A call it never
-    answered may have been billed, so that one call is charged at its worst case
-    and the rest of the reservation is released. A request that died without
-    settling is closed after 15 minutes at a quarter of its reservation;
+  - a firm $5 ceiling per UTC day, or the configured amount if lower.
+    Each paid request takes an attempt and a reservation together (meal $0.40,
+    serving $0.07, targets $0.10). The service checks the complete prompt size
+    before generation. A refusal for lack of budget leaves the meal retryable.
+    A saved result also records the cost if the separate update fails. After
+    15 minutes an unresolved request keeps the full reservation as an estimate
+    until a confirmed cost arrives, even across midnight;
   - each account's share of that budget, $1.25 a day: three meals running at
     once, or 8 researched meals one after another at 2027 prices;
   - accounts in their first 7 days share half the budget, which keeps the other
@@ -90,7 +89,7 @@ AI:
 ```sql
 update public.app_config set ai_enabled = false;              -- off for everyone, at once (Log food says it's paused)
 update public.app_config set ai_enabled = true;
-update public.app_config set ai_daily_budget_usd = 5;         -- dollars a day, everyone together (0–500)
+update public.app_config set ai_daily_budget_usd = 5;         -- dollars a day, everyone together (effective maximum 5)
 update public.app_config set ai_daily_requests_per_user = 8;  -- each account a day (0–40)
 update public.app_config set ai_daily_budget_per_user_usd = 1.25;   -- dollars a day, each account
 update public.app_config set ai_new_accounts_budget_percent = 50;   -- of the budget, all new accounts together (0–100)
@@ -187,11 +186,11 @@ from public.ai_spend_claims c left join public.approved_users a on a.user_id = c
 where c.usage_date = (now() at time zone 'utc')::date group by 1 order by dollars desc;
 ```
 
-Calls still holding their full reservation (running, or died in the last 15 minutes):
+Running requests and estimates awaiting a confirmed cost, including earlier days
 
 ```sql
-select feature, count(*), sum(reserved_micros) / 1e6 as dollars
-from public.ai_spend_claims where cost_micros is null group by feature;
+select feature, count(*), sum(coalesce(cost_micros, reserved_micros)) / 1e6 as dollars
+from public.ai_spend_claims where cost_micros is null or provisional group by feature;
 ```
 
 ## Sign in with Apple secrets

@@ -5,6 +5,39 @@
 
 export const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
+export const MAX_PROMPT_TOKENS = 30_000;
+
+// The hosted service creates one transport per paid request. Count the exact
+// input (photos, schema, instructions and research) before each generation.
+// Both requests share the original deadline. No count means no generation.
+export function budgetedGeminiFetch(model: string, maxOutput: number, calls: number, send: typeof fetch = fetch): typeof fetch {
+  const endpoint = `${GEMINI_API_BASE}/${model}`;
+  return async (url, init) => {
+    let body;
+    try {
+      if (String(url) !== endpoint + ':generateContent' || typeof init?.body !== 'string' || calls-- <= 0) {
+        return new Response(null, { status: 400 });
+      }
+      body = JSON.parse(init.body);
+      const limit = body.generationConfig?.maxOutputTokens;
+      if (!Number.isSafeInteger(limit) || limit <= 0 || limit > maxOutput || (body.generationConfig?.candidateCount ?? 1) !== 1) {
+        return new Response(null, { status: 400 });
+      }
+      const count = await send(endpoint + ':countTokens', {
+        ...init, body: JSON.stringify({ generateContentRequest: { ...body, model: 'models/' + model } }),
+      });
+      const tokens = count.ok ? (await count.json()).totalTokens : null;
+      if (!Number.isSafeInteger(tokens) || tokens <= 0 || tokens > MAX_PROMPT_TOKENS) {
+        return new Response(null, { status: 413 });
+      }
+    } catch {
+      // The preflight failed. No billable generation was sent.
+      return new Response(null, { status: 503 });
+    }
+    return send(url, init);
+  };
+}
+
 export type GeminiThinkingLevel = 'LOW' | 'MEDIUM' | 'HIGH';
 
 export interface GeminiJsonBodyOptions {

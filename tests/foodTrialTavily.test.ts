@@ -19,7 +19,7 @@ describe('bounded Tavily research adapter', () => {
     await adapter.search(product); await adapter.search(product);
     await expect(adapter.search(product)).rejects.toThrow('Search limit');
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(adapter.usage).toMatchObject({ searchRequests: 2, reportedCredits: 0, estimatedCredits: 2, complete: true });
+    expect(adapter.usage).toMatchObject({ searchRequests: 2, reportedCredits: 0, estimatedCredits: 2, estimatedUsd: 0, complete: true });
   });
   it('extracts only requested pages, bounds2 URLs and never retains unexpected or duplicate results', async () => {
     const fetcher = vi.fn().mockResolvedValue(response({ results: [{ url: source.url, raw_content: 'Nutrition facts' }, { url: 'https://evil.example/label', raw_content: 'Unsolicited' }, { url: source.url, raw_content: 'Duplicate' }], usage: { credits: 0 } })); vi.stubGlobal('fetch', fetcher);
@@ -35,6 +35,7 @@ describe('bounded Tavily research adapter', () => {
     const adapter = new TavilyResearch('key', Date.now() + 50000);
     await adapter.search(product); await expect(adapter.extract([source])).rejects.toThrow('not be retried');
     expect(adapter.usage).toMatchObject({ reportedCredits: null, knownReportedCredits: 1, complete: false, extractRequests: 1 });
+    expect(adapter.usage.estimatedUsd).toBeCloseTo(0.024, 8);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it('missing usage is unknown rather than free, and HTTP failures are not retried', async () => {

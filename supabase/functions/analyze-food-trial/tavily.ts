@@ -45,6 +45,10 @@ export class TavilyResearch {
     const remaining = this.deadline - Date.now();
     if (remaining <= 0) throw new Error('The analysis deadline was reached.');
     let payload: Record<string, unknown>;
+    // Keep the maximum while a request is unanswered, including extraction
+    // timeouts. Once reported, use the actual credits, including zero.
+    const held = path === 'search' ? 1 : 2;
+    this.usage.estimatedUsd += held * 0.008;
     try {
       const response = await fetch(`https://api.tavily.com/${path}`, {
         method: 'POST', headers: { Authorization: `Bearer ${this.key}`, 'Content-Type': 'application/json' },
@@ -55,6 +59,7 @@ export class TavilyResearch {
       payload = obj(JSON.parse(text));
       const credits = obj(payload.usage).credits;
       if (typeof credits === 'number' && Number.isFinite(credits) && credits >= 0) {
+        this.usage.estimatedUsd += (credits - held) * 0.008;
         this.usage.knownReportedCredits += credits;
         if (this.usage.reportedCredits !== null) this.usage.reportedCredits += credits;
       } else { this.usage.reportedCredits = null; this.usage.complete = false; }
@@ -72,7 +77,6 @@ export class TavilyResearch {
     if (this.deadline <= Date.now()) throw new Error('The analysis deadline was reached.');
     this.usage.searchRequests += 1;
     this.usage.estimatedCredits += 1;
-    this.usage.estimatedUsd = this.usage.estimatedCredits * 0.008;
     const payload = await this.request('search', { query, search_depth: 'basic', max_results: 5, topic: 'general', auto_parameters: false, include_answer: false, include_raw_content: false });
     if (!Array.isArray(payload.results)) { this.usage.complete = false; throw new Error('Web research returned no usable search results.'); }
     return payload.results.slice(0, 5).flatMap(value => {
@@ -99,7 +103,6 @@ export class TavilyResearch {
     });
     this.usage.extractedUrls += results.length;
     this.usage.estimatedCredits += results.length * 2 / 5;
-    this.usage.estimatedUsd = this.usage.estimatedCredits * 0.008;
     if (results.length !== unique.length) this.usage.complete = false;
     return results;
   }

@@ -49,9 +49,10 @@ export class FoodAnalysisRefusal extends Error {
  * daily requests are used up, the day's budget for everyone is, or the owner
  * switched food analysis off. Anything else is null (an ordinary failure).
  */
-export function aiLimitOf(error: unknown): 'daily' | 'everyone' | 'paused' | null {
+export function aiLimitOf(error: unknown): 'daily' | 'everyone' | 'newAccounts' | 'paused' | null {
   if (!(error instanceof FoodAnalysisRefusal)) return null;
   if (error.code === 'daily_quota_exhausted') return 'daily';
+  if (error.code === 'new_accounts_exhausted') return 'newAccounts';
   if (error.code === 'global_quota_exhausted') return 'everyone';
   if (error.code === 'analysis_paused') return 'paused';
   return null;

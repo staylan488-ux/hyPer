@@ -4,7 +4,7 @@
 --
 -- A and B have been here for months. N1 to N3 just signed up. One account, or any
 -- number of new ones, must never use up what the others need, and a request
--- that died must not keep its reservation.
+-- that died must not release money it may have spent.
 BEGIN;
 
 UPDATE public.app_config
@@ -23,7 +23,9 @@ WHERE user_id IN ('a0000000-0000-4000-8000-00000000000a', 'b0000000-0000-4000-80
 DO $$
 DECLARE f TEXT;
 BEGIN
-  FOREACH f IN ARRAY ARRAY['public.release_stale_ai_spend(date)', 'public.ai_spend_left(date, uuid)',
+  FOREACH f IN ARRAY ARRAY['public.release_stale_ai_spend(date)', 'public.apply_ai_cost(text,bigint,boolean)',
+                           'public.claim_food_analysis(uuid,text,date,bigint,text,text,integer,uuid)',
+                           'public.cancel_food_analysis(text,uuid)', 'public.ai_saved_cost(jsonb)', 'public.ai_spend_left(date, uuid)',
                            'public.ai_budget_status(date, uuid)', 'public.claim_ai_spend(text, uuid, text, date, bigint)'] LOOP
     ASSERT NOT has_function_privilege('authenticated', f, 'EXECUTE'), 'Clients cannot call ' || f;
     ASSERT NOT has_function_privilege('anon', f, 'EXECUTE'), 'Signed-out callers cannot call ' || f;
@@ -105,13 +107,77 @@ SET LOCAL ROLE service_role;
 DO $$
 DECLARE v_status JSONB := public.ai_budget_status('2001-03-09', 'b0000000-0000-4000-8000-00000000000b');
 BEGIN
-  -- One still running at $0.40, two closed at $0.10.
-  ASSERT (v_status ->> 'committed_micros')::BIGINT = 600000, 'The dead ones are closed: ' || v_status;
-  ASSERT (v_status ->> 'account_left_micros')::BIGINT = 650000, 'Their room is back: ' || v_status;
+  ASSERT (v_status ->> 'committed_micros')::BIGINT = 1200000, 'Unknown costs retain the full hold';
+  ASSERT (SELECT count(*) = 2 FROM public.ai_spend_claims WHERE provisional AND claim_key LIKE 'dead-%'), 'Closed as estimates';
   ASSERT public.ai_budget_status('2001-03-09', 'b0000000-0000-4000-8000-00000000000b') = v_status, 'Closed once';
-  ASSERT NOT public.settle_ai_spend('dead-2', 5), 'And stays closed';
+  ASSERT public.settle_ai_spend('dead-2', 180000), 'Accept a late actual charge';
+  ASSERT NOT public.settle_ai_spend('dead-2', 5), 'Do not replace a confirmed charge';
   ASSERT public.settle_ai_spend('dead-1', 5), 'The running one settles as usual';
+  ASSERT (public.ai_budget_status('2001-03-09')->>'committed_micros')::bigint = 580005;
 END $$;
 RESET ROLE;
 
+-- A lost cost update with the analysis saved. Simulate a result from before
+-- the independent result trigger, then run the next day's first check.
+ALTER TABLE public.food_analysis_ledger DISABLE TRIGGER settle_saved_analysis;
+DO $$
+DECLARE
+  u UUID := 'b0000000-0000-4000-8000-00000000000b';
+  k TEXT := 'food-v1/' || u || '/2001-03-10/results/' || repeat('a',64) || '.json';
+BEGIN
+  ASSERT public.claim_ai_spend(k,u,'food-analysis','2001-03-10',400000) = 'claimed';
+  INSERT INTO public.food_analysis_ledger(path,user_id,value)
+    VALUES (k,u,'{"body":{"usage":{"estimatedTokenUsd":0.164,"webResearch":{"estimatedUsd":0.016}}}}');
+  UPDATE public.ai_spend_claims SET created_at = now() - interval '16 minutes' WHERE claim_key=k;
+  PERFORM public.ai_budget_status('2001-03-11',u);
+  ASSERT (SELECT cost_micros = 180000 AND NOT provisional FROM public.ai_spend_claims WHERE claim_key=k);
+  ASSERT (SELECT committed_micros = 180000 FROM public.ai_spend_daily WHERE usage_date = '2001-03-10');
+  ASSERT NOT public.settle_ai_spend(k,100000);
+  ASSERT public.ai_saved_cost('{"body":{"usage":{"estimatedTokenUsd":null,"maxTokenUsd":0.06036}}}') = 60360;
+  ASSERT public.ai_saved_cost('{"body":{"usage":{"estimatedTokenUsd":0.10,"webResearch":{}}}}') IS NULL;
+END $$;
+ALTER TABLE public.food_analysis_ledger ENABLE TRIGGER settle_saved_analysis;
+
+-- The service takes money, the attempt and the right to run this meal together.
+SET LOCAL ROLE service_role;
+DO $$
+DECLARE
+  u UUID := 'b0000000-0000-4000-8000-00000000000b';
+  d DATE := '2001-03-12';
+  base TEXT := 'food-v1/' || u || '/' || d || '/';
+  ticket UUID := gen_random_uuid();
+  id TEXT := repeat('b',64);
+  k TEXT := base || 'results/' || id || '.json';
+BEGIN
+  ASSERT public.claim_food_analysis(u,'interpret-serving',d,50000,id,'v1',0,ticket) = 'disabled';
+  ASSERT public.claim_food_analysis(u,'food-analysis',d,400000,id,'v1',0,ticket) = 'claimed';
+  ASSERT public.claim_food_analysis(u,'food-analysis',d,400000,id,'v1',1,gen_random_uuid()) = 'duplicate';
+  ASSERT NOT public.cancel_food_analysis(k,gen_random_uuid()), 'Wrong caller cannot free the reservation';
+  ASSERT public.claim_food_analysis(u,'food-analysis',d,400000,repeat('c',64),'v1',0,gen_random_uuid()) = 'slot_taken';
+  ASSERT (SELECT committed_micros = 400000 AND requests = 1 FROM public.ai_spend_daily WHERE usage_date=d);
+  ASSERT public.cancel_food_analysis(k,ticket), 'A lost reply before work starts releases all three';
+  ASSERT (SELECT count(*) = 0 FROM public.food_analysis_ledger WHERE path LIKE base||'%');
+  ASSERT (SELECT committed_micros = 0 AND requests = 0 FROM public.ai_spend_daily WHERE usage_date=d);
+  FOR i IN 0..2 LOOP
+    ASSERT public.claim_food_analysis(u,'food-analysis',d,400000,repeat(i::text,64),'v1',i,gen_random_uuid()) = 'claimed';
+  END LOOP;
+  ASSERT public.claim_food_analysis(u,'food-analysis',d,400000,id,'v1',3,ticket) = 'account_exhausted';
+  ASSERT (SELECT count(*) = 3 FROM public.food_analysis_ledger WHERE path LIKE base||'slots/%');
+  ASSERT NOT EXISTS (SELECT 1 FROM public.food_analysis_ledger WHERE path LIKE base||'%'||id||'%');
+  ASSERT public.settle_ai_spend(base||'results/'||repeat('0',64)||'.json',10000);
+  ASSERT public.claim_food_analysis(u,'food-analysis',d,400000,id,'v1',3,ticket) = 'claimed';
+  INSERT INTO public.food_analysis_ledger(path,user_id,value) VALUES (k,u,'{"body":{"usage":{"estimatedTokenUsd":0.18}}}');
+  ASSERT (SELECT cost_micros = 180000 FROM public.ai_spend_claims WHERE claim_key=k), 'Saved result alone settles 18 cents';
+  ASSERT NOT public.cancel_food_analysis(k,ticket);
+END $$;
+RESET ROLE;
+
+-- Even an accidentally raised setting cannot pass the absolute ceiling.
+UPDATE public.app_config SET ai_daily_budget_usd = 500, ai_daily_budget_per_user_usd = 500, ai_new_accounts_budget_percent = 100;
+DO $$
+BEGIN
+  ASSERT public.claim_ai_spend('firm-cap',NULL,'food-analysis','2001-03-13',5000000) = 'claimed';
+  ASSERT public.claim_ai_spend('one-more',NULL,'food-analysis','2001-03-13',1) = 'exhausted';
+  ASSERT (public.ai_budget_status('2001-03-13')->>'budget_micros')::bigint = 5000000;
+END $$;
 ROLLBACK;

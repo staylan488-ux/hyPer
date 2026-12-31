@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { analyzeMeal, buildMealRequest, buildPlanningRequest, mealUsage, parseMealResponse, trialFoodTotals, validateTrialItems, MealAnalysisError } from '../supabase/functions/analyze-food-trial/model';
 const input = { images: [], hint: 'six Fixture samosas' };
 const labelText = 'Fixture samosas\nServing 3 pieces\nCalories 180\nProtein 6 g\nCarbs 24 g\nFat 7 g';
@@ -18,6 +18,7 @@ function researchFetch(final = meal(), planning: object = plan) {
     .mockResolvedValueOnce(json({ results: [{ url: source.url, raw_content: `${labelText}\nPRIVATE FULL PAGE MARKER` }], usage: { credits: 0 } }))
     .mockResolvedValueOnce(json(envelope(final)));
 }
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-05')); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 describe('Gemini + independent web food pipeline', () => {
   it('uses exact REST format with medium reasoning, no Google grounding or unsupported sampling', () => {
@@ -554,7 +555,6 @@ describe('Gemini + independent web food pipeline', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it('has one absolute deadline across research and models', async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-09-05'));
     const fetcher = vi.fn().mockImplementation(async () => { vi.setSystemTime(Date.now() + 90001); return json(envelope({ products: [], clarification: null })); });
     vi.stubGlobal('fetch', fetcher);
     await expect(analyzeMeal(input, 'g', 't')).rejects.toThrow('limit');

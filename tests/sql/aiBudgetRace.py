@@ -71,21 +71,40 @@ try:
     recount = int(sql(f"SELECT coalesce(sum(coalesce(cost_micros, reserved_micros)), 0) FROM public.ai_spend_claims WHERE usage_date = '{DATE}'"))
     assert recount == total, (recount, total)
 
-    # 3. Forty requests at once from one account in a $10 day: its $1.25 share
+    # 3. Forty requests at once from one account in a $5 day: its $1.25 share
     #    holds three $0.40 reservations. The same from a new account when all
-    #    new accounts together have 10% of the day: two.
+    #    new accounts together have 20% of the day: two.
     sql(f"INSERT INTO auth.users (id, email) VALUES ('{ACCOUNT}', 'race-account@example.com'), ('{NEWCOMER}', 'race-newcomer@example.com')")
     sql(f"UPDATE public.approved_users SET approved_at = now() - interval '30 days' WHERE user_id = '{ACCOUNT}'")
-    sql("UPDATE public.app_config SET ai_daily_budget_usd = 10.00, ai_daily_budget_per_user_usd = 1.25, ai_new_accounts_budget_percent = 100")
+    sql("UPDATE public.app_config SET ai_daily_budget_usd = 5.00, ai_daily_budget_per_user_usd = 1.25, ai_new_accounts_budget_percent = 100")
     with ThreadPoolExecutor(max_workers=40) as pool:
         mine = list(pool.map(lambda i: claim(f"share-{i}", 400_000, ACCOUNT), range(40)))
     assert mine.count("claimed") == 3 and mine.count("account_exhausted") == 37, mine
     sql(f"DELETE FROM public.ai_spend_claims WHERE usage_date = '{DATE}'; UPDATE public.ai_spend_daily SET committed_micros = 0 WHERE usage_date = '{DATE}'")
-    sql("UPDATE public.app_config SET ai_new_accounts_budget_percent = 10")
+    sql("UPDATE public.app_config SET ai_new_accounts_budget_percent = 20")
     with ThreadPoolExecutor(max_workers=40) as pool:
         newcomers = list(pool.map(lambda i: claim(f"new-{i}", 400_000, NEWCOMER), range(40)))
     assert newcomers.count("claimed") == 2 and newcomers.count("new_accounts_exhausted") == 38, newcomers
     assert claim("established", 400_000, ACCOUNT) == "claimed"
+    # 4. Four different meals race for three holds. Every request tries the
+    #    first slot first. No refusal can consume a slot or lock out that meal.
+    sql(f"DELETE FROM public.ai_spend_claims WHERE usage_date = '{DATE}'; UPDATE public.ai_spend_daily SET committed_micros = 0, requests = 0 WHERE usage_date = '{DATE}'")
+
+    def meal(i):
+        for slot in range(4):
+            answer = sql(f"SET ROLE service_role; SELECT public.claim_food_analysis('{ACCOUNT}', 'food-analysis', '{DATE}', 400000, '{i:064d}', 'race', {slot}, gen_random_uuid())")
+            if answer != 'slot_taken':
+                return answer
+        return "no_slot"
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        meals = list(pool.map(meal, range(4)))
+    assert meals.count("claimed") == 3 and meals.count("account_exhausted") == 1, meals
+    base = f"food-v1/{ACCOUNT}/{DATE}"
+    assert sql(f"SELECT count(*) FROM public.food_analysis_ledger WHERE path LIKE '{base}/slots/%'") == "3"
+    assert settle(f"{base}/results/{meals.index('claimed'):064d}.json", 10000) == "t"
+    assert meal(meals.index("account_exhausted")) == "claimed"
+    assert committed() == 1210000
     print(f"ok: 40 + {len(jobs)} concurrent calls, committed ${total / 1e6:.2f} of ${BUDGET_MICROS / 1e6:.2f}")
 finally:
     sql("UPDATE public.app_config SET " + ", ".join(f"{name} = '{value}'" for name, value in zip(SETTINGS, saved.split(","))))

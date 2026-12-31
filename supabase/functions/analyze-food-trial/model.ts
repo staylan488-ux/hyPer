@@ -1,7 +1,7 @@
 // Exact-model REST orchestration. No SDK retries, model fallback, or Google grounding.
 import { TavilyResearch, productSearchQuery, type ExtractedSource, type ProductQuery, type WebResearchUsage } from './tavily.ts';
 import { productLabel, siteLabel, type AnalysisProgress, type ProgressListener } from './progress.ts';
-import { buildGeminiJsonBody, callGeminiJson, extractCandidateText, type GeminiThinkingLevel } from './gemini.ts';
+import { MAX_PROMPT_TOKENS, buildGeminiJsonBody, callGeminiJson, extractCandidateText, type GeminiThinkingLevel } from './gemini.ts';
 export const FOOD_TRIAL_MODEL = 'gemini-3.8-flash' as const;
 export interface TrialFoodItem {
   name: string; quantity: number; unit: string; basisQuantity: number;
@@ -110,8 +110,6 @@ export function mealUsage(payload: unknown, now: Date, elapsedMs: number): Trial
     searchQueries: 0, estimatedTokenUsd, searchUsdIfAllowanceExhausted: 0, priceDate: now.toISOString().slice(0, 10), elapsedMs,
     raw: Object.fromEntries(Object.entries(raw).filter(([key, value]) => /TokenCount$/.test(key) && token(value) !== null)) };
 }
-/** The largest prompt a call sends (see RESERVE_USD in gateway.ts). */
-const MAX_PROMPT_TOKENS = 30_000;
 /**
  * What one Gemini call cost, for the daily budget. `answer` is null while no
  * answer has arrived. An answer with token counts costs what it says. Google
@@ -121,11 +119,22 @@ const MAX_PROMPT_TOKENS = 30_000;
  */
 export function geminiCallUsage(answer: { payload: unknown; ok: boolean } | null, maxOutputTokens: number, now: Date, elapsedMs: number): TrialUsage {
   const usage = mealUsage(answer?.payload, now, elapsedMs);
-  if (usage.estimatedTokenUsd !== null) return usage;
   const root = record(answer?.payload);
   const blocked = typeof record(root.promptFeedback).blockReason === 'string' && !(Array.isArray(root.candidates) && root.candidates.length);
-  if (answer && (!answer.ok || blocked)) return { ...usage, estimatedTokenUsd: 0 };
-  const price = tokenPrice(now);
+  // These calls are unary. Billing depends on how the request ended, even
+  // when Google includes usage counters with a free refusal.
+  const first = record(Array.isArray(root.candidates) ? root.candidates[0] : null);
+  const finish = first.finishReason;
+  const nonstandard = typeof finish === 'string' && !['STOP', 'MAX_TOKENS', 'CONTINUATION', 'SAFETY'].includes(finish);
+  if (answer && (!answer.ok || blocked || nonstandard)) return { ...usage, estimatedTokenUsd: 0 };
+  if (finish === 'SAFETY' && usage.estimatedTokenUsd !== null) {
+    const { input, cached } = tokenPrice(now);
+    const cost = ((usage.promptTokens! - usage.cachedTokens!) * input + usage.cachedTokens! * cached) / 1e6;
+    return { ...usage, estimatedTokenUsd: cost };
+  }
+  if (usage.estimatedTokenUsd !== null) return usage;
+  // An unanswered call that can cross the rate change keeps the higher allowance.
+  const price = tokenPrice(new Date(now.getTime() + 90_000));
   return { ...usage, maxTokenUsd: (MAX_PROMPT_TOKENS * price.input + maxOutputTokens * price.output) / 1e6 };
 }
 export interface MealUpstreamDiagnostic {
@@ -322,7 +331,7 @@ function aggregateUsage(calls: TrialUsage[], research: WebResearchUsage, now: Da
   return aggregate;
 }
 
-export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: string, onProgress?: ProgressListener): Promise<FoodTrialResult> {
+export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: string, onProgress?: ProgressListener, fetcher: typeof fetch = fetch): Promise<FoodTrialResult> {
   if (!apiKey || !tavilyKey) throw new MealAnalysisError('Food analysis is not configured.');
   const started = Date.now(), deadline = started + 90000;
   const calls: TrialUsage[] = [];
@@ -343,6 +352,7 @@ export async function analyzeMeal(input: MealInput, apiKey: string, tavilyKey: s
     const { payload } = await callGeminiJson({
       model: FOOD_TRIAL_MODEL,
       apiKey,
+      fetcher,
       body,
       timeoutMs: deadline - Date.now(),
       maxResponseBytes: 200000,

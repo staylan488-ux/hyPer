@@ -60,7 +60,7 @@ describe('mealRequestId parity with analyze-food-trial gateway', () => {
       ledger,
       authenticate: async () => USER,
       access: async () => ({ approved: true, dailyLimit: 10 }),
-      budget: memoryBudget(10),
+      budget: memoryBudget(ledger, 10),
       analyze: async () => previewFoodTrialResult,
       now: () => Date.parse('2026-11-27T12:00:00Z'),
     });

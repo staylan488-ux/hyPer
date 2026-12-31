@@ -17,7 +17,7 @@ const config: TrialConfig = {
 };
 const photo = { angle: 'top', mimeType: 'image/jpeg', imageBase64: btoa('\xff\xd8\xffmeal') };
 
-function harness(overrides: Partial<TrialConfig> = {}, budgetUsd = 5, shares: Parameters<typeof memoryBudget>[1] = {}) {
+function harness(overrides: Partial<TrialConfig> = {}, budgetUsd = 5, shares: Parameters<typeof memoryBudget>[2] = {}) {
   const objects = new Map<string, unknown>();
   const ledger: TrialLedger = {
     assertPrivate: vi.fn(async () => {}),
@@ -36,7 +36,7 @@ function harness(overrides: Partial<TrialConfig> = {}, budgetUsd = 5, shares: Pa
   const work: Promise<unknown>[] = [];
   // Approved unless a test says otherwise, with room up to config.maxAttempts.
   const access = vi.fn<(userId: string) => Promise<AiAccess>>(async () => ({ approved: true, dailyLimit: 40 }));
-  const budget = memoryBudget(budgetUsd, shares);
+  const budget = memoryBudget(ledger, budgetUsd, shares, objects);
   vi.spyOn(budget, 'status');
   vi.spyOn(budget, 'claim');
   vi.spyOn(budget, 'settle');
@@ -536,7 +536,7 @@ describe('approval, each account’s limit, the daily budget and the off-switch'
 
   it('stops paid calls for everyone at the budget, without using up anyone’s own count', async () => {
     // Room for two meal reservations, not three.
-    const h = harness({}, 0.85);
+    const h = harness({}, 0.87);
     expect((await h.request({ hint: 'first meal' })).status).toBe(200);
     expect((await h.request({ hint: 'friend meal' }, 'friend')).status).toBe(200);
     const refused = await h.request({ hint: 'second meal' });
@@ -575,12 +575,15 @@ describe('approval, each account’s limit, the daily budget and the off-switch'
     expect(statuses.filter(status => status === 429)).toHaveLength(7);
     expect(h.analyze).toHaveBeenCalledTimes(2);
     expect(h.budget.committedUsd('2026-09-05')).toBeLessThanOrEqual(1);
-    // A refusal after a claim is saved and replays, never becoming a paid call.
+    // A refusal leaves no saved failure. It can run as soon as there is room.
     const refusedIndex = statuses.findIndex(status => status === 429);
     const again = await h.request({ hint: `meal number ${refusedIndex}` }, tokens[refusedIndex % 3]);
     expect(again.status).toBe(429);
-    expect(await again.json()).toMatchObject({ replayed: true });
+    expect(await again.json()).not.toHaveProperty('replayed');
     expect(h.analyze).toHaveBeenCalledTimes(2);
+    expect([...h.objects.keys()].filter(path => path.includes('/slots/'))).toHaveLength(2);
+    h.budget.setBudget(2);
+    expect((await h.request({ hint: `meal number ${refusedIndex}` }, tokens[refusedIndex % 3])).status).toBe(200);
   });
 
   it('keeps spending within the budget when every request costs up to its reservation', async () => {
@@ -634,8 +637,8 @@ describe('approval, each account’s limit, the daily budget and the off-switch'
     const failed = await g.request({ hint: 'first meal', progress: true });
     expect(failed.status).toBe(503);
     expect(failed.headers.get('content-type')).toBe('application/json');
-    // The claimed attempt stays counted and replays its outcome; no paid call ever ran.
-    expect(await (await g.request({ hint: 'first meal' })).json()).toMatchObject({ code: 'analysis_unavailable', replayed: true });
+    expect(g.objects.size).toBe(0);
+    expect(await (await g.request({ hint: 'first meal' })).json()).toMatchObject({ code: 'analysis_unavailable' });
     expect(g.analyze).not.toHaveBeenCalled();
   });
 
@@ -696,6 +699,22 @@ describe('a fair share of the daily budget', () => {
     expect((await h.request({ hint: 'friend meal' }, 'friend')).status).toBe(200);
   });
 
+  it('uses only three attempts when four meals race and lets the fourth meal retry', async () => {
+    const h = harness({ maxAttempts: 4 }, 5, { accountUsd: 1.25 });
+    h.budget.status = vi.fn(async () => ({ enabled: true, budgetUsd: 5, committedUsd: 0, ...ROOM }));
+    const finish = held(h);
+    const hints = ['meal one', 'meal two', 'meal three', 'meal four'];
+    const responses = hints.map(hint => h.request({ hint }));
+    await vi.waitFor(() => expect(finish).toHaveLength(3));
+    expect(await (await h.request({ action: 'status' })).json()).toMatchObject({ attemptsUsed: 3 });
+    finish.forEach(done => done(cheap));
+    const rejected = (await Promise.all(responses)).findIndex(r => r.status === 429);
+    expect(rejected).toBeGreaterThanOrEqual(0);
+    h.analyze.mockResolvedValue(cheap);
+    expect((await h.request({ hint: hints[rejected] })).status).toBe(200);
+    expect(await (await h.request({ action: 'status' })).json()).toMatchObject({ attemptsUsed: 4 });
+  });
+
   it('gives the room back as soon as its own analyses finish, and the same meal then runs', async () => {
     const h = harness({ maxAttempts: 40 }, 5, { accountUsd: 1.25 });
     const finish = held(h);
@@ -717,8 +736,8 @@ describe('a fair share of the daily budget', () => {
     const g = harness({ maxAttempts: 40 }, 5, { newAccountsUsd: 0.4, newAccounts: [USER, OTHER] });
     expect((await g.request({ hint: 'meal one' })).status).toBe(200);
     const refused = await g.request({ hint: 'meal two' }, 'other');
-    expect(await refused.json()).toMatchObject({ code: 'global_quota_exhausted', error: expect.stringContaining('new accounts') });
-    expect(await (await g.request({ action: 'status' }, 'other')).json()).toMatchObject({ globalLimitReached: true, accountLimitReached: false });
+    expect(await refused.json()).toMatchObject({ code: 'new_accounts_exhausted', error: expect.stringContaining('new accounts') });
+    expect(await (await g.request({ action: 'status' }, 'other')).json()).toMatchObject({ globalLimitReached: false, accountLimitReached: false, newAccountsLimitReached: true });
     // An account that is not new is not affected.
     expect(await (await g.request({ action: 'status' }, 'friend')).json()).toMatchObject({ globalLimitReached: false });
     expect((await g.request({ hint: 'meal two' }, 'friend')).status).toBe(200);
@@ -775,21 +794,24 @@ describe('every reservation is released', () => {
   });
 
   it('charges nothing for a prompt Google blocks', async () => {
-    const h = live(vi.fn(async () => gemini({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } })));
+    const h = live(vi.fn(async () => gemini({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' }, usageMetadata: { promptTokenCount: 300 } })));
     expect((await h.request(HINT)).status).toBe(502);
     expect(h.budget.committedUsd(DAY)).toBe(0);
   });
 
-  it('releases all but the one unanswered call when Google times out', async () => {
-    const h = live(vi.fn(async () => { throw new DOMException('timed out', 'TimeoutError'); }));
-    for (const body of [HINT, serving, targets]) expect((await h.request(body)).status).toBe(502);
-    const [meal, unit, coach] = [...h.budget.claims.values()].map(claim => claim.cost! / claim.reserved);
-    // Google may have billed that call, so it is charged at the most it can be.
-    for (const part of [meal, unit, coach]) {
-      expect(part).toBeGreaterThan(0);
-      expect(part).toBeLessThan(0.75);
-    }
-    expect(meal).toBeLessThan(0.3);
+  it.each([
+    ['2026-12-30', [53220, 30180, 37860]],
+    ['2027-01-01', [106440, 60360, 75720]],
+  ] as const)('fully reserves and prices every timeout on %s', async (when, costs) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(when));
+      const h = live(vi.fn(async () => { throw new DOMException('timed out', 'TimeoutError'); }));
+      for (const body of [HINT, serving, targets]) expect((await h.request(body)).status).toBe(502);
+      const claims = [...h.budget.claims.values()];
+      expect(claims.map(c => c.cost)).toEqual(costs);
+      for (const claim of claims) expect(claim.cost!).toBeLessThanOrEqual(claim.reserved);
+    } finally { vi.useRealTimers(); }
   });
 
   it('charges a half-finished analysis for the part that ran', async () => {
@@ -838,8 +860,11 @@ describe('every reservation is released', () => {
     h.budget.claim = vi.fn(async request => { await claim(request); throw new Error('connection lost'); });
     expect((await h.request(HINT)).status).toBe(503);
     expect(h.analyze).not.toHaveBeenCalled();
-    expect(h.budget.claims.size).toBe(1);
+    expect(h.budget.claims.size).toBe(0);
+    expect(h.objects.size).toBe(0);
     expect(h.budget.committedUsd(DAY)).toBe(0);
+    h.budget.claim = claim;
+    expect((await h.request(HINT)).status).toBe(200);
   });
 
   it('saves a result with characters the database refuses, without them', async () => {

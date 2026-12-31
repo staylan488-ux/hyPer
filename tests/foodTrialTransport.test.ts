@@ -32,6 +32,7 @@ describe('hosted food trial transport', () => {
       return analyzeFoodTrial({ images: [], hint: 'six samosas', accessToken: 'user-token' }).catch((error: unknown) => error);
     };
     expect(aiLimitOf(await refusal('daily_quota_exhausted', 429))).toBe('daily');
+    expect(aiLimitOf(await refusal('new_accounts_exhausted', 429))).toBe('newAccounts');
     expect(aiLimitOf(await refusal('global_quota_exhausted', 429))).toBe('everyone');
     expect(aiLimitOf(await refusal('analysis_paused', 503))).toBe('paused');
     expect(aiLimitOf(await refusal('analysis_unavailable', 503))).toBeNull();

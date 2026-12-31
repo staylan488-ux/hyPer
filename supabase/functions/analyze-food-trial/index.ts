@@ -3,7 +3,8 @@ import { getAppUser } from '../_shared/http.ts';
 import { createTrialHandler, type SpendBudget } from './gateway.ts';
 import { createStorageLedger } from './storageLedger.ts';
 import { createDatabaseLedger } from './databaseLedger.ts';
-import { analyzeMeal } from './model.ts';
+import { analyzeMeal, FOOD_TRIAL_MODEL } from './model.ts';
+import { budgetedGeminiFetch } from './gemini.ts';
 import { interpretServing } from './serving.ts';
 import { suggestTargets } from './coach.ts';
 
@@ -73,24 +74,31 @@ Deno.serve(async (request: Request) => {
               newAccountsLeftUsd: answer.new_accounts_left_micros === null ? null : usd(answer.new_accounts_left_micros),
             };
           },
-          async claim({ key, userId, date, feature, reserveUsd }) {
-            const { data, error } = await authClient.rpc('claim_ai_spend', {
-              p_claim_key: key, p_user_id: userId, p_feature: feature, p_usage_date: date,
+          async claim({ userId, date, feature, reserveUsd, requestId, analysisVersion, slot, ticket }) {
+            const { data, error } = await authClient.rpc('claim_food_analysis', {
+              p_request_id: requestId, p_version: analysisVersion, p_slot: slot, p_ticket: ticket,
+              p_user_id: userId, p_feature: feature, p_usage_date: date,
               p_reserve_micros: Math.ceil(reserveUsd * MICROS),
             });
-            if (error || !['claimed', 'exhausted', 'account_exhausted', 'new_accounts_exhausted', 'disabled', 'duplicate'].includes(data as string)) throw new Error('Budget unavailable');
+            if (error || !['claimed', 'exhausted', 'account_exhausted', 'new_accounts_exhausted', 'disabled', 'duplicate', 'slot_taken'].includes(data as string)) throw new Error('Budget unavailable');
             return data as Awaited<ReturnType<SpendBudget['claim']>>;
           },
-          async settle(key, costUsd) {
-            const { error } = await authClient.rpc('settle_ai_spend', { p_claim_key: key, p_cost_micros: Math.ceil(costUsd * MICROS) });
+          async cancel(key, ticket) {
+            const { error } = await authClient.rpc('cancel_food_analysis', { p_key: key, p_ticket: ticket });
+            if (error) throw new Error('Budget cancellation unavailable');
+          },
+          async settle(key, costUsd, estimate) {
+            const { error } = await authClient.rpc('apply_ai_cost', {
+              p_claim_key: key, p_cost_micros: Math.ceil(costUsd * MICROS), p_estimate: estimate,
+            });
             if (error) throw new Error('Budget not settled');
           },
         },
-        analyze: (input, onProgress) => analyzeMeal(input, apiKey, tavilyKey, onProgress),
+        analyze: (input, onProgress) => analyzeMeal(input, apiKey, tavilyKey, onProgress, budgetedGeminiFetch(FOOD_TRIAL_MODEL, 8192, 3)),
         // Supabase's runtime keeps the function alive for this work after the app disconnects.
         waitUntil: work => (globalThis as { EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work),
-        interpretServing: input => interpretServing(input, apiKey),
-        suggestTargets: input => suggestTargets(input, apiKey),
+        interpretServing: input => interpretServing(input, apiKey, budgetedGeminiFetch(FOOD_TRIAL_MODEL, 2048, 1)),
+        suggestTargets: input => suggestTargets(input, apiKey, budgetedGeminiFetch(FOOD_TRIAL_MODEL, 4096, 1)),
       });
       cachedHandler = { key: cacheKey, handler };
     }

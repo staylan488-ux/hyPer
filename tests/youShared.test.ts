@@ -413,6 +413,7 @@ describe('short status lines', () => {
     const label = 'at 5 PM';
     expect(foodTrialUsageLine({ date: '2026-10-27', maxAttempts: 24, attemptsUsed: 3, attempts: [] }, now)).toBe(`3 of 24 analyses used. The count starts over ${label}.`);
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 24 }, now)).toBe(`Daily limit reached: 24 of 24 used. It starts over ${label}.`);
+    expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, newAccountsLimitReached: true }, now)).toBe(`New accounts have reached today’s shared limit. It starts over ${label}.`);
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, globalLimitReached: true }, now)).toBe(`Today’s limit for everyone is reached. It starts over ${label}.`);
     expect(foodTrialUsageLine({ maxAttempts: 24, attemptsUsed: 3, globalLimitReached: false }, now)).toBe(`3 of 24 analyses used. The count starts over ${label}.`);
     // This account's share of the day's spend ran out before its count did.
