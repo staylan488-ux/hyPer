@@ -17,8 +17,8 @@ and what has to be true before one is released.
   was stopped. Lists stay still.
 - The web gets a small public guide for the movements that have an animation,
   linked from the sample workout.
-- The owner checks the lifting form himself. No movement is released before he
-  has.
+- The owner checks the lifting form personally. No movement is released before
+  that.
 
 ## Which exercise gets one
 
