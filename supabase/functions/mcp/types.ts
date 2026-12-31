@@ -210,22 +210,16 @@ export interface FoodPatch {
   external_id?: string | null;
 }
 
-export interface NewNutritionGroupInsert {
-  user_id: string;
-  date: string;
-  kind: 'meal' | 'snack';
-  label: NamedMealLabel | null;
-  sort_order: number;
-}
+/** Original tool arguments before defaults or loading food details. */
+export type EntryRequest = Record<string, unknown> & { request_id: string };
+export type EntryReplay = { replayed: true; undone: boolean; action_id: string };
 
 export type NewNutritionLogInsert = {
   user_id: string;
   date: string;
   logged_at: string;
   servings: number;
-  meal_type: MealName | null;
-  group_id: string | null;
-  sort_order: number;
+  meal_type: MealName;
   source: string;
 } & ({ food_id: string; new_food?: never } | { new_food: NewFoodInsert; food_id?: never });
 
@@ -234,8 +228,6 @@ export interface NutritionLogPatch {
   date?: string;
   logged_at?: string;
   meal_type?: MealName | null;
-  group_id?: string | null;
-  sort_order?: number;
 }
 
 export interface Recorded<T> {
@@ -257,6 +249,7 @@ export type AgentActionToolName =
 export type AgentUndoPayload =
   | {
       kind: 'log_food';
+      keeps_saved_meals?: boolean;
       date: string;
       meal: MealName;
       log_ids: string[];
@@ -352,15 +345,15 @@ export interface McpRepository {
   getFoodsByIds(ids: string[]): Promise<FoodRow[]>;
   getFoodById(foodId: string): Promise<FoodRow | null>;
   searchUserFoods(userId: string, query: string | null, limit: number): Promise<FoodRow[]>;
-  insertFood(food: NewFoodInsert): Promise<Recorded<FoodRow>>;
+  insertFood(food: NewFoodInsert, request: EntryRequest): Promise<Recorded<FoodRow> | EntryReplay>;
   /** Save once and retire only the old listing, leaving the diary intact. */
   saveFoodVersions(previous: FoodRow, replacement: FoodRow): Promise<
     { food: FoodRow; replay: true } | { food: FoodRow; replay: false; action_id: string }
   >;
   updateFood(userId: string, expected: FoodRow, patch: FoodPatch): Promise<Edited<FoodRow> | null>;
-  insertNutritionGroup(group: NewNutritionGroupInsert): Promise<NutritionGroupRow>;
-  updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number): Promise<void>;
-  insertNutritionLogs(logs: NewNutritionLogInsert[]): Promise<Recorded<NutritionLogRow[]>>;
+  insertNutritionLogs(logs: NewNutritionLogInsert[], request: EntryRequest): Promise<
+    (Recorded<NutritionLogRow[]> & { group: NutritionGroupRow }) | EntryReplay
+  >;
   updateNutritionLog(userId: string, logId: string, patch: NutritionLogPatch): Promise<Edited<NutritionLogRow> | null>;
   deleteNutritionLog(userId: string, logId: string): Promise<Recorded<NutritionLogRow> | null>;
   getNutritionDays(start: string, end: string): Promise<NutritionDay[]>;
@@ -377,7 +370,7 @@ export interface McpRepository {
   getSetLimits(): Promise<Record<string, unknown>[] | null>;
   getFullNutritionProfile(): Promise<{ profile: Record<string, unknown> | null } | null>;
   getWeightHistory(start: string | null, end: string | null, timezone: string, offset: number): Promise<WeightReading[]>;
-  insertBodyWeight(measuredAt: string, kilograms: number): Promise<Recorded<BodyWeightRow>>;
+  insertBodyWeight(measuredAt: string, kilograms: number, request: EntryRequest): Promise<Recorded<BodyWeightRow> | EntryReplay>;
   /** Reads the user's saved IANA timezone from public.profiles. Optional for partial test fakes. */
   getUserTimezone?(userId: string): Promise<string | null>;
   /** Saves the user's IANA timezone to public.profiles. Optional for partial test fakes. */

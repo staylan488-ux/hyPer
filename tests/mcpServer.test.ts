@@ -60,7 +60,6 @@ import {
   type McpToolCallResult,
   type McpToolDefinition,
   type NewFoodInsert,
-  type NewNutritionGroupInsert,
   type NewNutritionLogInsert,
   type NutritionGroupRow,
   type NutritionLogPatch,
@@ -133,6 +132,23 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
       return row;
     }
 
+    function dayGroup(userId: string, date: string, meal: NutritionLogRow['meal_type']) {
+      const groups = db.groups.filter(g => g.user_id === userId && g.date === date);
+      const existing = groups.find(g => meal === 'snack' ? g.kind === 'snack' && !g.label : g.label === meal);
+      if (existing) return existing;
+      const group: NutritionGroupRow = {
+        id: nextId(), user_id: userId, date, kind: meal === 'snack' ? 'snack' : 'meal',
+        label: meal === 'snack' ? null : meal, sort_order: groups.length,
+        created_at: FIXED_NOW.toISOString(), updated_at: FIXED_NOW.toISOString(),
+      };
+      groups.push(group);
+      db.groups.push(group);
+      for (const ordered of mcpNormalizeGroupOrder(groups)) {
+        groups.find(g => g.id === ordered.id)!.sort_order = ordered.sort_order;
+      }
+      return group;
+    }
+
     return {
       async getMacroTargets(userId: string) {
         if (userId !== callerUserId) return null;
@@ -200,38 +216,26 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         Object.assign(found, patch);
         return { saved: { ...found }, action_id: receipt('update_food') };
       },
-      async insertNutritionGroup(group: NewNutritionGroupInsert) {
-        if (
-          group.label !== null
-          && db.groups.some((g) => g.user_id === group.user_id && g.date === group.date && g.label === group.label)
-        ) {
-          throw Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' });
-        }
-        const row: NutritionGroupRow = {
-          id: nextId(),
-          ...group,
-          created_at: FIXED_NOW.toISOString(),
-          updated_at: FIXED_NOW.toISOString(),
-        };
-        db.groups.push(row);
-        return row;
-      },
-      async updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number) {
-        const found = db.groups.find((g) => g.id === groupId && g.user_id === callerUserId && g.user_id === userId);
-        if (found) found.sort_order = sortOrder;
-      },
       async insertNutritionLogs(logs: NewNutritionLogInsert[]) {
+        const group = dayGroup(callerUserId, logs[0].date, logs[0].meal_type);
         const saved = logs.map(({ new_food, food_id, ...entry }) => {
           const food = new_food && insertFood(new_food);
-          const row = { ...entry, id: nextId(), food_id: food?.id ?? food_id!, created_at: FIXED_NOW.toISOString() };
+          const row = { ...entry, id: nextId(), food_id: food?.id ?? food_id!, created_at: FIXED_NOW.toISOString(),
+            group_id: group.id, sort_order: db.logs.filter(l => l.group_id === group.id).length };
           db.logs.push(row);
           return food ? { ...row, food } : row;
         });
-        return { saved, action_id: receipt('log_food') };
+        return { saved, group, action_id: receipt('log_food') };
       },
       async updateNutritionLog(userId: string, logId: string, patch: NutritionLogPatch) {
         const found = db.logs.find((l) => l.id === logId && l.user_id === callerUserId && l.user_id === userId);
         if (!found) return null;
+        if (patch.meal_type !== undefined || (patch.date !== undefined && patch.date !== found.date)) {
+          const target = patch.meal_type ?? found.meal_type;
+          const group = target ? dayGroup(userId, patch.date ?? found.date, target) : null;
+          if (group?.id !== found.group_id) found.sort_order = db.logs.filter(l => l.group_id === group?.id).length;
+          found.group_id = group?.id ?? null;
+        }
         Object.assign(found, patch);
         return { saved: { ...found }, action_id: receipt('update_food_log') };
       },
@@ -336,7 +340,8 @@ async function callTool(
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name, arguments: args },
+      params: { name, arguments: ['create_food','log_food','log_body_weight'].includes(name)
+        ? { request_id: crypto.randomUUID(), ...args } : args },
     }, { token }),
   );
   return { status: response.status, rpc: await response.json() };
@@ -975,26 +980,18 @@ describe('Tool 3: log_food', () => {
     expect(ordered.map((g) => `${g.label}:${g.sort_order}`)).toEqual(['breakfast:0', 'lunch:1', 'dinner:2']);
   });
 
-  it('recovers cleanly when concurrent named-meal group creation triggers unique violation (23505)', async () => {
+  it('uses the group chosen by the protected save if another entry got there first', async () => {
     const racedGroupId = 'b9999999-9999-4999-8999-999999999999';
     const { db, repositoryFor, nextId } = createMemoryDb();
-    let getCount = 0;
     const baseRepo = repositoryFor(USER_ID);
     const racingRepo: McpRepository = {
       ...baseRepo,
-      async getNutritionGroupsForDate(userId, date) {
-        getCount += 1;
-        if (getCount === 1) return [];
-        return baseRepo.getNutritionGroupsForDate(userId, date);
-      },
-      async insertNutritionGroup(group) {
+      async insertNutritionLogs(logs, request) {
         db.groups.push({
-          id: racedGroupId,
-          ...group,
-          created_at: FIXED_NOW.toISOString(),
-          updated_at: FIXED_NOW.toISOString(),
+          id: racedGroupId, date: logs[0].date, user_id: USER_ID, kind: 'meal', label: 'breakfast', sort_order: 0,
+          created_at: FIXED_NOW.toISOString(), updated_at: FIXED_NOW.toISOString(),
         });
-        throw Object.assign(new Error('duplicate key'), { code: '23505' });
+        return baseRepo.insertNutritionLogs(logs, request);
       },
     };
     const handler = createMcpHandler({
@@ -1321,6 +1318,58 @@ describe('Activity receipts', () => {
     await write('log_body_weight', { weight: 180, unit: 'lb' });
   });
 
+  it('requires a stable ID and carries the original entry across transport IDs and midnight', async () => {
+    const { repositoryFor, db } = createMemoryDb();
+    const repo = repositoryFor(USER_ID);
+    const insert = vi.fn(repo.insertNutritionLogs);
+    const reading = vi.fn(repo.insertBodyWeight);
+    const save = vi.fn(repo.insertFood);
+    let now = new Date('2026-11-22T23:59:59Z');
+    const { handler } = makeHarness({}, {
+      repositoryFor: () => ({ ...repo, insertNutritionLogs: insert, insertBodyWeight: reading, insertFood: save }),
+      now: () => now,
+    });
+    const meal = { name: 'Toast', calories: 150, protein: 3, carbs: 21, fat: 4, request_id: 'one-meal' };
+    const weight = { weight: 80, unit: 'kg', request_id: 'one-reading' };
+    for (const name of ['log_food', 'log_body_weight', 'create_food']) {
+      const bad = await callTool(handler, name, { ...(name === 'log_body_weight' ? weight : meal), request_id: undefined });
+      expect(bad.rpc.result?.isError).toBe(true);
+      expect(bad.rpc.result?.content[0].text).toContain('request_id');
+    }
+    expect(db.agentActions).toHaveLength(0);
+    const send = async (id: number, name: string, args: object) => {
+      const reply = await handler(mcpPost({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }));
+      return (await reply.json()).result;
+    };
+    const first = await send(1, 'log_food', meal);
+    const savedWeight = await send(2, 'log_body_weight', weight);
+    const savedFood = await send(3, 'create_food', { ...meal, request_id: 'saved-meal' });
+    now = new Date('2026-11-23T00:01:00Z');
+    const receipt = (value: McpToolCallResult) => ({ replayed: true as const, action_id: String(value.structuredContent?.action_id), undone: false });
+    insert.mockResolvedValueOnce(receipt(first));
+    reading.mockResolvedValueOnce(receipt(savedWeight));
+    save.mockResolvedValueOnce({ ...receipt(savedFood), undone: true });
+    expect((await send(20,'log_food',meal)).structuredContent).toEqual(receipt(first));
+    expect((await send(21,'log_body_weight',weight)).structuredContent).toEqual(receipt(savedWeight));
+    expect((await send(22,'create_food',{ ...meal, request_id: 'saved-meal' })).content[0].text).toContain('left undone');
+    expect(insert.mock.calls.map(call => call[1])).toEqual([meal, meal]);
+    expect(reading.mock.calls.map(call => call[2])).toEqual([weight, weight]);
+    expect(insert.mock.calls[0][0][0].logged_at).not.toEqual(insert.mock.calls[1][0][0].logged_at);
+    expect(db.agentActions).toHaveLength(3);
+  });
+
+  it('explains a full history without telling the assistant to try the same write repeatedly', async () => {
+    const { repositoryFor } = createMemoryDb();
+    const { handler } = makeHarness({}, { repositoryFor: () => ({
+      ...repositoryFor(USER_ID),
+      insertBodyWeight: async () => { throw { code: '23514', message: 'This account has reached its storage limit for assistant activity. Email support@thehyper.app for help keeping your history.' }; },
+    }) });
+    const reply = await callTool(handler, 'log_body_weight', { weight: 80, unit: 'kg' });
+    expect(reply.rpc.result?.isError).toBe(true);
+    expect(reply.rpc.result?.content[0].text).toContain('support@thehyper.app');
+    expect(reply.rpc.result?.content[0].text).toContain('Nothing was saved.');
+  });
+
   it('reports a failed transaction instead of claiming an unrecorded change succeeded', async () => {
     const { db, repositoryFor } = createMemoryDb();
     const { handler } = makeHarness({}, { repositoryFor: () => ({
@@ -1329,6 +1378,7 @@ describe('Activity receipts', () => {
     }) });
     const res = await callTool(handler, 'log_body_weight', { weight: 80, unit: 'kg' });
     expect(res.rpc.result?.isError).toBe(true);
+    expect(res.rpc.result?.content[0].text).toContain('same request_id and arguments');
     expect(db.weights).toEqual([]);
     expect(db.agentActions).toEqual([]);
   });
@@ -1893,6 +1943,8 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
       logged_totals: { calories: 250, protein: 19.5, carbs: 24, fat: 7.5 },
       day_totals: { calories: 250, protein: 19.5, carbs: 24, fat: 7.5 },
     });
+    expect(res.rpc.result?.structuredContent?.undo_scope).toBe('diary_only');
+    expect(res.rpc.result?.content[0].text).toContain('keeps the saved meals');
     expect(db.foods[0].source).toBe('saved_meal');
     expect(decodeMealComposition(db.foods[0].description)?.ingredients).toHaveLength(2);
     expect(db.logs[0].source).toBe('meal_builder');

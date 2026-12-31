@@ -2262,6 +2262,7 @@ describe('AI agents in Connections', () => {
         total_calories: 120,
         item_count: 1,
         first_food_name: 'Whey Shake',
+        keeps_saved_meals: true,
       },
       undone_at: null,
     };
@@ -2287,6 +2288,7 @@ describe('AI agents in Connections', () => {
     const page = await mount(createElement(Screen));
     expect(sections.map((section) => section.title)).toContain('Recent activity');
     expect(page.textContent).toContain('Logged Whey Shake');
+    expect(page.textContent).toContain('Undo removes diary entries only. Saved meals stay in your library.');
     expect(page.textContent).toContain('Claude · 120 kcal · Snack · Today, 3:12 PM');
     expect(page.textContent).toContain('Logged 176.4 lb');
 

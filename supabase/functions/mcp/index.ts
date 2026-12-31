@@ -21,7 +21,6 @@ import {
   type FoodRow,
   type MacroTargetRow,
   type McpRepository,
-  type NewNutritionGroupInsert,
   type NutritionGroupRow,
   type NutritionLogRow,
   type NutritionProfileRow,
@@ -208,8 +207,9 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return (data ?? []) as FoodRow[];
     },
 
-    async insertFood(food) {
-      const result = await write('agent_save_food', { p_previous: null, p_food: food, p_replace: false });
+    async insertFood(food, request) {
+      const result = await write('agent_save_food', { p_previous: null, p_food: food, p_replace: false, p_request: request });
+      if (result.replayed) return result;
       return { saved: result.food, action_id: result.action_id };
     },
 
@@ -228,27 +228,8 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return result ? { saved: result.food, action_id: result.action_id } : null;
     },
 
-    async insertNutritionGroup(group: NewNutritionGroupInsert): Promise<NutritionGroupRow> {
-      const { data, error } = await client
-        .from('nutrition_groups')
-        .insert(group)
-        .select('id, user_id, date, kind, label, sort_order, created_at, updated_at')
-        .single();
-      if (error || !data) throw error ?? new Error('Could not insert nutrition group');
-      return data as NutritionGroupRow;
-    },
-
-    async updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number): Promise<void> {
-      const { error } = await client
-        .from('nutrition_groups')
-        .update({ sort_order: sortOrder })
-        .eq('id', groupId)
-        .eq('user_id', userId);
-      if (error) throw error;
-    },
-
-    insertNutritionLogs(logs) {
-      return write('agent_log_food', { p_items: logs });
+    insertNutritionLogs(logs, request) {
+      return write('agent_log_food', { p_items: logs, p_request: request });
     },
 
     updateNutritionLog(_userId, logId, patch) {
@@ -332,8 +313,8 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data;
     },
 
-    insertBodyWeight(measuredAt, kilograms) {
-      return write('agent_log_weight', { p_measured_at: measuredAt, p_kilograms: kilograms });
+    insertBodyWeight(measuredAt, kilograms, request) {
+      return write('agent_log_weight', { p_measured_at: measuredAt, p_kilograms: kilograms, p_request: request });
     },
 
     async getUserTimezone() {

@@ -38,7 +38,7 @@ begin
     perform set_agent_access(auth.uid(),client_id,granted_at,'edit','edit','edit') from agent_access();
     raise exception 'agent escalated its own permissions';
   exception when insufficient_privilege then null; end;
-  perform agent_log_weight(now(),80);
+  perform agent_log_weight(now(),80,'{"request_id":"permission-check"}');
   begin
     insert into agent_actions(user_id,client_id,tool_name,summary,undo_payload)
       values(auth.uid(),auth.jwt()->>'client_id','log_food','Logged','{}');

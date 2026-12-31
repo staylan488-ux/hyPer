@@ -18,6 +18,8 @@ import { ToolValidationError, asRecord, parseNonEmptyString, parseUuidArg } from
 import { PROGRAM_CHANGES, changeProgram, formatProgram, newProgram } from './programs.ts';
 import type {
   AgentAccess,
+  EntryReplay,
+  EntryRequest,
   WeightReading,
   FatSecretFoodResolver,
   FoodPatch,
@@ -866,74 +868,21 @@ export function normalizeGroupOrder(groups: readonly NutritionGroupRow[]): Nutri
   }));
 }
 
-function isUniqueConstraintError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const code = (error as { code?: unknown }).code;
-  return code === '23505';
-}
-
-function isNamedMeal(meal: MealName): meal is NamedMealLabel {
-  return meal === 'breakfast' || meal === 'lunch' || meal === 'dinner';
-}
-
-/**
- * Finds or creates the day's nutrition_groups row for a meal, preserving
- * Breakfast < Lunch < Dinner ordering and schema constraints (snack groups use
- * kind = 'snack' and label = null).
- */
-async function resolveOrCreateGroup(
-  repo: McpRepository,
-  userId: string,
-  date: string,
-  meal: MealName,
-): Promise<{ group: NutritionGroupRow; allGroups: NutritionGroupRow[] }> {
-  const existingGroups = sortGroups(await repo.getNutritionGroupsForDate(userId, date));
-
-  if (isNamedMeal(meal)) {
-    const existing = existingGroups.find((group) => group.label === meal);
-    if (existing) return { group: existing, allGroups: existingGroups };
-
-    let created: NutritionGroupRow;
-    try {
-      created = await repo.insertNutritionGroup({
-        user_id: userId,
-        date,
-        kind: 'meal',
-        label: meal,
-        sort_order: existingGroups.length,
-      });
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        const refreshed = sortGroups(await repo.getNutritionGroupsForDate(userId, date));
-        const raced = refreshed.find((group) => group.label === meal);
-        if (raced) return { group: raced, allGroups: refreshed };
-      }
-      throw error;
-    }
-
-    const combined = [...existingGroups, created];
-    const normalized = normalizeGroupOrder(combined);
-    const previousOrder = new Map(combined.map((group) => [group.id, group.sort_order]));
-    const changed = normalized.filter((group) => previousOrder.get(group.id) !== group.sort_order);
-    await Promise.all(
-      changed.map((group) => repo.updateNutritionGroupSortOrder(userId, group.id, group.sort_order)),
-    );
-    const resolved = normalized.find((group) => group.id === created.id) ?? created;
-    return { group: resolved, allGroups: normalized };
+// A model retry may arrive under a different JSON-RPC message ID. Require a
+// stable per-intent ID and preserve the original input, before clock defaults,
+// ingredient IDs or a server-selected meal group can change.
+function entryRequest(args: Record<string, unknown>): EntryRequest {
+  if (typeof args.request_id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(args.request_id)) {
+    throw new ToolValidationError('Provide a unique request_id for this new entry. Reuse it and the same arguments on every retry.');
   }
+  return { ...args, request_id: args.request_id };
+}
 
-  // Snack group: label MUST be null per schema CHECK constraint.
-  const existingSnack = existingGroups.find((group) => group.kind === 'snack' && group.label === null);
-  if (existingSnack) return { group: existingSnack, allGroups: existingGroups };
-
-  const created = await repo.insertNutritionGroup({
-    user_id: userId,
-    date,
-    kind: 'snack',
-    label: null,
-    sort_order: existingGroups.length,
-  });
-  return { group: created, allGroups: [...existingGroups, created] };
+function replayedEntry(receipt: EntryReplay): McpToolCallResult {
+  const message = receipt.undone
+    ? 'This entry was already saved and later undone. It was left undone.'
+    : 'This request was already saved. No duplicate was added.';
+  return okResult(message, { ...receipt });
 }
 
 function logTimestampMs(log: Pick<NutritionLogRow, 'logged_at' | 'created_at' | 'date'>): number {
@@ -1297,6 +1246,12 @@ const MUSCLE_GROUPS = [
 const readOnlyHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const nonIdempotentWriteHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
+const newEntryHints = { ...nonIdempotentWriteHints, idempotentHint: true };
+const requestIdField = {
+  type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_.:-]+$',
+  description: 'Generate a new unique ID (such as a UUID) once per intended entry. Repeat the same ID and arguments after a timeout or lost reply, even on a new connection. Use a different ID only for a second intentional entry.',
+};
+
 export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'get_day_summary',
@@ -1353,8 +1308,9 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       'Saves a reusable food or ingredient-based composed meal to the user\'s Saved meals list without logging it to any day. Pass either flat macros (calories, protein, carbs, fat) or an `ingredients` array (macros are summed automatically and the meal opens with an editable ingredient list in hyPer).',
     inputSchema: {
       type: 'object',
-      required: ['name'],
+      required: ['request_id', 'name'],
       properties: {
+        request_id: requestIdField,
         name: {
           type: 'string',
           minLength: 1,
@@ -1412,7 +1368,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: nonIdempotentWriteHints,
+    annotations: newEntryHints,
   },
   {
     name: 'update_food',
@@ -1499,7 +1455,9 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       'Logs one or more food items to a meal on the specified date (defaults to today in the user\'s saved timezone, or the date of `logged_at` when an offset timestamp is given, and meal "snack"). Pass either an `items` array or top-level single-item fields. Each item can reference an existing `food_id`, provide flat inline macros, or build a composed meal with `ingredients`. Returns the logged entries plus updated `day_totals`, `macro_targets`, and `day_remaining` for that date.',
     inputSchema: {
       type: 'object',
+      required: ['request_id'],
       properties: {
+        request_id: requestIdField,
         date: {
           type: 'string',
           pattern: '^\\d{4}-\\d{2}-\\d{2}$',
@@ -1532,7 +1490,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: nonIdempotentWriteHints,
+    annotations: newEntryHints,
   },
   {
     name: 'update_food_log',
@@ -1610,8 +1568,9 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       'Records a body-weight measurement in lb or kg (stored accurately in kilograms) and returns the saved weigh-in in both kg and lb.',
     inputSchema: {
       type: 'object',
-      required: ['weight', 'unit'],
+      required: ['request_id', 'weight', 'unit'],
       properties: {
+        request_id: requestIdField,
         weight: {
           type: 'number',
           exclusiveMinimum: 0,
@@ -1630,7 +1589,7 @@ export const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
-    annotations: nonIdempotentWriteHints,
+    annotations: newEntryHints,
   },
   {
     name: 'get_nutrition_summary',
@@ -2198,6 +2157,7 @@ function parseOptionalDescription(value: unknown, field: string): string | null 
 
 async function runCreateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
+  const request = entryRequest(args);
   const name = parseNonEmptyString(args.name, 'name', MAX_FOOD_NAME_LEN);
   const hasIngredients = args.ingredients !== undefined;
   const hasMacroField = MACRO_FIELDS.some((key) => args[key] !== undefined);
@@ -2241,7 +2201,7 @@ async function runCreateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
     description = parseOptionalDescription(args.description, 'description');
   }
 
-  const { saved: inserted, action_id } = await ctx.repo.insertFood({
+  const result = await ctx.repo.insertFood({
     user_id: ctx.userId,
     name,
     calories,
@@ -2252,8 +2212,9 @@ async function runCreateFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToo
     serving_unit: servingUnit,
     source: 'saved_meal',
     ...(description !== null ? { description } : {}),
-  });
-
+  }, request);
+  if ('replayed' in result) return replayedEntry(result);
+  const { saved: inserted, action_id } = result;
   const formatted = formatFoodOutput(inserted);
   const payload: Record<string, unknown> = {
     created: true,
@@ -2590,6 +2551,7 @@ function parseLogItem(raw: unknown, prefix: string): ParsedLogItem {
 
 async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
+  const request = entryRequest(args);
   const now = ctx.now();
   const explicitTz = args.timezone === undefined ? undefined : parseTimezoneArg(args.timezone, 'timezone');
   const parsedLoggedAt = args.logged_at === undefined
@@ -2689,20 +2651,17 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
   }
   const existingFoodMap = existingHydration.byId;
 
-  const [{ group, allGroups }, existingLogs, targetRow] = await Promise.all([
-    resolveOrCreateGroup(ctx.repo, ctx.userId, date, meal),
+  const [groups, existingLogs, targetRow] = await Promise.all([
+    ctx.repo.getNutritionGroupsForDate(ctx.userId, date),
     ctx.repo.getNutritionLogsForDate(ctx.userId, date),
     ctx.repo.getMacroTargets(ctx.userId),
   ]);
-  const baseSortOrder = existingLogs.filter((log) => log.group_id === group.id).length;
-  const mealType = legacyMealTypeForGroup(group);
 
   // The database assigns the ids and records a single action for this batch,
   // including the inline foods. Hydrated brand data stays out of the request.
   const logInserts = parsedItems.map((item, index): NewNutritionLogInsert => {
     const log = {
-      user_id: ctx.userId, date, logged_at: loggedAt, servings: item.servings, meal_type: mealType,
-      group_id: group.id, sort_order: baseSortOrder + index,
+      user_id: ctx.userId, date, logged_at: loggedAt, servings: item.servings, meal_type: meal,
     };
     if (item.kind === 'existing') {
       const food = existingFoodMap.get(item.foodId)!;
@@ -2718,7 +2677,11 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
       },
     };
   });
-  const { saved: insertedLogs, action_id } = await ctx.repo.insertNutritionLogs(logInserts);
+  const result = await ctx.repo.insertNutritionLogs(logInserts, request);
+  if ('replayed' in result) return replayedEntry(result);
+  const { saved: insertedLogs, action_id, group } = result;
+  const allGroups = [...groups.filter(each => each.id !== group.id), group];
+  const keepsSavedMeals = logInserts.some(item => item.new_food?.source === 'saved_meal');
   const knownFoods = new Map(existingFoodMap);
   for (const log of insertedLogs) if (log.food) knownFoods.set(log.food_id, log.food);
   const loggedFood = (log: NutritionLogRow) => knownFoods.get(log.food_id) ?? null;
@@ -2745,13 +2708,15 @@ async function runLogFood(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCa
     ...dayState,
     entries,
     action_id,
+    ...(keepsSavedMeals ? { undo_scope: 'diary_only' } : {}),
     ...(existingHydration.usedFatSecret ? { food_data_attribution: FATSECRET_ATTRIBUTION } : {}),
   };
 
   const summary =
     `Logged ${entries.length} item${entries.length === 1 ? '' : 's'} to ${groupTitle(group, allGroups)} on ${date} `
     + `(${loggedTotals.calories} kcal, ${loggedTotals.protein}g P, ${loggedTotals.carbs}g C, ${loggedTotals.fat}g F). `
-    + dayTotalSummarySentence(dayState);
+    + dayTotalSummarySentence(dayState)
+    + (keepsSavedMeals ? ' Undo removes the diary entries and keeps the saved meals.' : '');
 
   return okResult(summary, payload);
 }
@@ -2785,27 +2750,10 @@ async function runUpdateFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
   if (nextServings !== undefined) patch.servings = nextServings;
   if (nextLoggedAt !== undefined) patch.logged_at = nextLoggedAt;
 
-  const targetDate = nextDateInput ?? existing.date;
-  const dateChanged = targetDate !== existing.date;
-  if (nextDateInput !== undefined) patch.date = targetDate;
+  if (nextDateInput !== undefined) patch.date = nextDateInput;
 
-  if (nextMeal !== undefined || dateChanged) {
-    const resolvedMeal: MealName | null = nextMeal ?? existing.meal_type ?? null;
-    if (resolvedMeal) {
-      const [{ group }, targetDayLogs] = await Promise.all([
-        resolveOrCreateGroup(ctx.repo, ctx.userId, targetDate, resolvedMeal),
-        ctx.repo.getNutritionLogsForDate(ctx.userId, targetDate),
-      ]);
-      patch.group_id = group.id;
-      patch.meal_type = legacyMealTypeForGroup(group);
-      if (group.id !== existing.group_id) {
-        patch.sort_order = targetDayLogs.filter((log) => log.id !== existing.id && log.group_id === group.id).length;
-      }
-    } else if (dateChanged) {
-      patch.group_id = null;
-      patch.meal_type = null;
-    }
-  }
+  // Reconcile the destination group inside the edit and its Undo record.
+  if (nextMeal !== undefined) patch.meal_type = nextMeal;
 
   const result = await ctx.repo.updateNutritionLog(ctx.userId, logId, patch);
   if (!result) throw new ToolValidationError('Food log entry not found.');
@@ -2870,6 +2818,7 @@ async function runDeleteFoodLog(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
 
 async function runLogBodyWeight(rawArgs: unknown, ctx: ToolContext): Promise<McpToolCallResult> {
   const args = asRecord(rawArgs);
+  const request = entryRequest(args);
 
   if (typeof args.weight !== 'number' || !Number.isFinite(args.weight) || args.weight <= 0) {
     throw new ToolValidationError('weight must be a positive finite number.');
@@ -2889,7 +2838,9 @@ async function runLogBodyWeight(rawArgs: unknown, ctx: ToolContext): Promise<Mcp
     throw new ToolValidationError('weight must convert to greater than 0 kg and less than 500 kg.');
   }
 
-  const { saved, action_id } = await ctx.repo.insertBodyWeight(measuredAt, kilograms);
+  const result = await ctx.repo.insertBodyWeight(measuredAt, kilograms, request);
+  if ('replayed' in result) return replayedEntry(result);
+  const { saved, action_id } = result;
   const savedKg = roundTo(num(saved.kilograms), 3);
   const savedLb = kgToLb(savedKg);
 
@@ -2951,7 +2902,18 @@ export async function executeTool(
     if (error instanceof ToolValidationError) {
       return errorResult(error.message);
     }
+    if (error && typeof error === 'object' && 'code' in error && 'message' in error && typeof error.message === 'string') {
+      if (error.code === '22023' && error.message.startsWith('This request_id was used')) {
+        return errorResult('That request_id was used with different details. Check Recent activity before trying again.');
+      }
+      if (error.code === '23514' && error.message.startsWith('This account has reached its storage limit for ')) {
+        return errorResult(`${error.message} Nothing was saved.`);
+      }
+    }
     log(`mcp: tool ${name} failed`, error);
+    if (name === 'log_food' || name === 'log_body_weight' || name === 'create_food') {
+      return errorResult(`Could not confirm ${name}. Retry only with the same request_id and arguments.`);
+    }
     return errorResult(`Failed to run ${name}. Try again.`);
   }
 }

@@ -676,12 +676,17 @@ CREATE TABLE IF NOT EXISTS public.agent_actions (
   tool_name TEXT NOT NULL CHECK (tool_name IN ('log_food', 'update_food_log', 'delete_food_log', 'log_body_weight',
     'create_food', 'update_food', 'update_workout_set', 'create_program', 'update_program')),
   summary TEXT NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 300),
-  undo_payload JSONB NOT NULL CHECK (octet_length(undo_payload::TEXT) <= 65536),
+  undo_payload JSONB NOT NULL CHECK (octet_length(undo_payload::TEXT) <= CASE
+    WHEN tool_name = 'update_food' AND undo_payload->>'mode' = 'in_place' THEN 524288 ELSE 65536 END),
+  request_key TEXT,
+  request_hash TEXT,
   server_recorded BOOLEAN NOT NULL DEFAULT TRUE,
   undone_at TIMESTAMPTZ,
   CONSTRAINT agent_actions_matching_undo CHECK ((undo_payload->>'kind') IS NOT DISTINCT FROM tool_name)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS agent_actions_one_request ON public.agent_actions(user_id, client_id, request_key)
+  WHERE request_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS agent_actions_user_created_idx
   ON public.agent_actions(user_id, created_at DESC);
 
@@ -694,7 +699,9 @@ GRANT ALL ON public.agent_actions TO service_role;
 CREATE POLICY "Users can view own agent actions" ON public.agent_actions
   FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
 CREATE POLICY agent_verified ON public.agent_actions AS RESTRICTIVE
-  FOR SELECT TO authenticated USING (server_recorded);
+  FOR SELECT TO authenticated USING (server_recorded AND tool_name IN ('update_workout_set','create_program','update_program'));
+CREATE POLICY agent_set_marker ON public.agent_actions AS RESTRICTIVE
+  FOR UPDATE TO authenticated USING (server_recorded AND tool_name = 'update_workout_set');
 CREATE POLICY "Users can update own agent actions" ON public.agent_actions
   FOR UPDATE TO authenticated
   USING (user_id = (SELECT auth.uid()))

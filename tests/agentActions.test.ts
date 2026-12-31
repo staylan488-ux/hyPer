@@ -21,16 +21,6 @@ import {
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 
-function chain(result: unknown) {
-  const api: Record<string, unknown> = {};
-  for (const method of ['select', 'eq', 'in', 'is', 'retry', 'order', 'limit', 'update', 'delete', 'insert', 'upsert', 'maybeSingle']) {
-    api[method] = vi.fn(() => api);
-  }
-  api.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
-    Promise.resolve(result).then(resolve, reject);
-  return api;
-}
-
 describe('agentActions pure helpers', () => {
   it('normalizes valid rows and drops malformed ones', () => {
     const normalized = normalizeAgentAction({
@@ -157,6 +147,7 @@ describe('agentActions pure helpers', () => {
 describe('listAgentActions and undoAgentAction', () => {
   beforeEach(() => {
     fromMock.mockReset();
+    rpcMock.mockReset();
   });
 
   it('rejects mismatched food and weight actions on both read and Undo, even after disconnect', async () => {
@@ -181,12 +172,12 @@ describe('listAgentActions and undoAgentAction', () => {
     await expect(undoAgentAction('other-account', food)).rejects.toThrow('Nothing was changed');
     expect(fromMock).not.toHaveBeenCalled();
     expect(rpcMock).not.toHaveBeenCalled();
-    fromMock.mockReturnValueOnce(chain({ data: [...invalid, food], error: null }));
+    rpcMock.mockResolvedValueOnce({ data: [...invalid, food], error: null });
     await expect(listAgentActions(USER_ID)).resolves.toEqual([food]);
   });
 
   it('lists recent actions and reports failed reads for retry', async () => {
-    fromMock.mockReturnValueOnce(chain({
+    rpcMock.mockResolvedValueOnce({
       data: [{
         server_recorded: true,
         id: 'a1',
@@ -200,22 +191,19 @@ describe('listAgentActions and undoAgentAction', () => {
         undone_at: null,
       }],
       error: null,
-    }));
+    });
     const listed = await listAgentActions(USER_ID);
+    expect(rpcMock).toHaveBeenCalledWith('recent_agent_actions', { p_limit: 20 });
     expect(listed).toMatchObject([{ id: 'a1', tool_name: 'log_body_weight' }]);
 
-    fromMock.mockReturnValueOnce(chain({ data: null, error: { code: 'PGRST205', message: 'not in schema cache' } }));
+    rpcMock.mockResolvedValueOnce({ data: null, error: { code: 'PGRST205', message: 'not in schema cache' } });
     await expect(listAgentActions(USER_ID)).rejects.toMatchObject({ code: 'PGRST205' });
 
-    fromMock.mockReturnValueOnce(chain({ data: null, error: new Error('offline') }));
+    rpcMock.mockResolvedValueOnce({ data: null, error: new Error('offline') });
     await expect(listAgentActions(USER_ID)).rejects.toThrow('offline');
   });
 
-  it('undoes log_food by deleting inserted nutrition_logs and marking undone_at', async () => {
-    const deleteLogs = chain({ data: null, error: null });
-    const markUndone = chain({ data: null, error: null });
-    fromMock.mockImplementation((table: string) => (table === 'nutrition_logs' ? deleteLogs : markUndone));
-
+  it('lets the server check and undo log_food without sending a client snapshot', async () => {
     const action: AgentAction = {
       server_recorded: true,
       id: 'a-log',
@@ -236,16 +224,18 @@ describe('listAgentActions and undoAgentAction', () => {
       },
       undone_at: null,
     };
-
-    const now = new Date('2026-11-23T13:00:00Z');
-    const result = await undoAgentAction(USER_ID, action, now);
-    expect(result).toEqual({ undoneAt: '2026-11-23T13:00:00.000Z', affected: 'nutrition' });
-    expect(deleteLogs.delete).toHaveBeenCalled();
-    expect(deleteLogs.in).toHaveBeenCalledWith('id', ['nl-1', 'nl-2']);
-    expect(markUndone.update).toHaveBeenCalledWith({ undone_at: '2026-11-23T13:00:00.000Z' });
+    const undoneAt = '2026-11-23T12:15:00Z';
+    rpcMock.mockResolvedValueOnce({ data: null, error: null });
+    await expect(undoAgentAction(USER_ID, action)).rejects.toThrow('latest edit is safe');
+    rpcMock.mockResolvedValueOnce({ data: undoneAt, error: null });
+    await expect(undoAgentAction(USER_ID, action)).resolves.toEqual({ undoneAt, affected: 'nutrition' });
+    expect(rpcMock).toHaveBeenLastCalledWith('undo_agent_entry', { p_action: action.id });
+    await expect(undoAgentAction(USER_ID, { ...action, undone_at: undoneAt })).resolves.toMatchObject({ undoneAt });
+    expect(rpcMock).toHaveBeenCalledTimes(2);
+    expect(fromMock).not.toHaveBeenCalled();
   });
 
-  it('undoes update_food_log, falling back to group_id null on FK error and reporting deleted entries', async () => {
+  it('lets the server check and undo update_food_log without sending a client snapshot', async () => {
     const action: AgentAction = {
       server_recorded: true,
       id: 'a-upd',
@@ -271,27 +261,18 @@ describe('listAgentActions and undoAgentAction', () => {
       },
       undone_at: null,
     };
-
-    const fkFail = chain({ data: null, error: { code: '23503', message: 'fk violation' } });
-    const retryOk = chain({ data: { id: 'nl-1' }, error: null });
-    const markOk = chain({ data: null, error: null });
-    fromMock
-      .mockReturnValueOnce(fkFail)
-      .mockReturnValueOnce(retryOk)
-      .mockReturnValueOnce(markOk);
-
-    await expect(undoAgentAction(USER_ID, action, new Date('2026-11-23T13:00:00Z'))).resolves.toEqual({
-      undoneAt: '2026-11-23T13:00:00.000Z',
-      affected: 'nutrition',
-    });
-    expect(retryOk.update).toHaveBeenCalledWith(expect.objectContaining({ group_id: null, servings: 1 }));
-
-    const missingRow = chain({ data: null, error: null });
-    fromMock.mockReturnValueOnce(missingRow);
-    await expect(undoAgentAction(USER_ID, action)).rejects.toThrow('This entry was already deleted.');
+    const undoneAt = '2026-11-23T12:15:00Z';
+    rpcMock.mockResolvedValueOnce({ data: null, error: null });
+    await expect(undoAgentAction(USER_ID, action)).rejects.toThrow('latest edit is safe');
+    rpcMock.mockResolvedValueOnce({ data: undoneAt, error: null });
+    await expect(undoAgentAction(USER_ID, action)).resolves.toEqual({ undoneAt, affected: 'nutrition' });
+    expect(rpcMock).toHaveBeenLastCalledWith('undo_agent_entry', { p_action: action.id });
+    await expect(undoAgentAction(USER_ID, { ...action, undone_at: undoneAt })).resolves.toMatchObject({ undoneAt });
+    expect(rpcMock).toHaveBeenCalledTimes(2);
+    expect(fromMock).not.toHaveBeenCalled();
   });
 
-  it('undoes delete_food_log by reinserting the snapshot (handling FK fallback and 23505 idempotency)', async () => {
+  it('lets the server check and undo delete_food_log without sending a client snapshot', async () => {
     const action: AgentAction = {
       server_recorded: true,
       id: 'a-del',
@@ -319,27 +300,18 @@ describe('listAgentActions and undoAgentAction', () => {
       },
       undone_at: null,
     };
-
-    const fkFail = chain({ data: null, error: { code: '23503', message: 'fk' } });
-    const duplicate = chain({ data: null, error: { code: '23505', message: 'already exists' } });
-    const markOk = chain({ data: null, error: null });
-    fromMock
-      .mockReturnValueOnce(fkFail)
-      .mockReturnValueOnce(duplicate)
-      .mockReturnValueOnce(markOk);
-
-    await expect(undoAgentAction(USER_ID, action, new Date('2026-11-23T13:00:00Z'))).resolves.toEqual({
-      undoneAt: '2026-11-23T13:00:00.000Z',
-      affected: 'nutrition',
-    });
-    expect(duplicate.insert).toHaveBeenCalledWith(expect.objectContaining({ id: 'nl-9', group_id: null }));
+    const undoneAt = '2026-11-23T12:15:00Z';
+    rpcMock.mockResolvedValueOnce({ data: null, error: null });
+    await expect(undoAgentAction(USER_ID, action)).rejects.toThrow('latest edit is safe');
+    rpcMock.mockResolvedValueOnce({ data: undoneAt, error: null });
+    await expect(undoAgentAction(USER_ID, action)).resolves.toEqual({ undoneAt, affected: 'nutrition' });
+    expect(rpcMock).toHaveBeenLastCalledWith('undo_agent_entry', { p_action: action.id });
+    await expect(undoAgentAction(USER_ID, { ...action, undone_at: undoneAt })).resolves.toMatchObject({ undoneAt });
+    expect(rpcMock).toHaveBeenCalledTimes(2);
+    expect(fromMock).not.toHaveBeenCalled();
   });
 
-  it('undoes log_body_weight by deleting the manual measurement and returns early if already undone', async () => {
-    const delWeight = chain({ data: null, error: null });
-    const markOk = chain({ data: null, error: null });
-    fromMock.mockImplementation((table: string) => (table === 'body_weight_measurements' ? delWeight : markOk));
-
+  it('lets the server check and undo log_body_weight without sending a client snapshot', async () => {
     const action: AgentAction = {
       server_recorded: true,
       id: 'a-w',
@@ -352,18 +324,14 @@ describe('listAgentActions and undoAgentAction', () => {
       undo_payload: { kind: 'log_body_weight', weight_id: 'w-9', kilograms: 81.5, measured_at: '2026-11-23T12:00:00Z' },
       undone_at: null,
     };
-
-    const result = await undoAgentAction(USER_ID, action, new Date('2026-11-23T13:00:00Z'));
-    expect(result).toEqual({ undoneAt: '2026-11-23T13:00:00.000Z', affected: 'weight' });
-    expect(delWeight.eq).toHaveBeenCalledWith('source', 'manual');
-    expect(delWeight.eq).toHaveBeenCalledWith('source_bundle', 'agent');
-    expect(delWeight.eq).toHaveBeenCalledWith('external_id', 'agent:w-9');
-
-    fromMock.mockClear();
-    await expect(undoAgentAction(USER_ID, { ...action, undone_at: '2026-11-23T13:00:00.000Z' })).resolves.toEqual({
-      undoneAt: '2026-11-23T13:00:00.000Z',
-      affected: 'weight',
-    });
+    const undoneAt = '2026-11-23T12:15:00Z';
+    rpcMock.mockResolvedValueOnce({ data: null, error: null });
+    await expect(undoAgentAction(USER_ID, action)).rejects.toThrow('latest edit is safe');
+    rpcMock.mockResolvedValueOnce({ data: undoneAt, error: null });
+    await expect(undoAgentAction(USER_ID, action)).resolves.toEqual({ undoneAt, affected: 'weight' });
+    expect(rpcMock).toHaveBeenLastCalledWith('undo_agent_entry', { p_action: action.id });
+    await expect(undoAgentAction(USER_ID, { ...action, undone_at: undoneAt })).resolves.toMatchObject({ undoneAt });
+    expect(rpcMock).toHaveBeenCalledTimes(2);
     expect(fromMock).not.toHaveBeenCalled();
   });
 
@@ -374,9 +342,7 @@ describe('listAgentActions and undoAgentAction', () => {
       id: 'change', user_id: USER_ID, created_at: '2026-11-23T12:00:00Z', tool_name: 'update_food', summary: 'Corrected yogurt',
       undo_payload: { kind: 'update_food', mode: 'barcode_snapshot', old_food_id: 'old', new_food_id: 'new', old_source: 'saved_meal', barcode },
     })!;
-    const old = { id: 'old', user_id: USER_ID, name: 'Yogurt', calories: 130, protein: 15, carbs: 10, fat: 3, source: 'manual_entry', external_source: null, external_id: null };
-    const corrected = { ...old, id: 'new', calories: 155, source: 'saved_meal', ...barcode };
-    return { barcode, snap, old, corrected };
+    return { barcode, snap };
   }
 
   it('never falls back to ordinary Undo for a barcode correction with a missing or invalid link', () => {
@@ -387,83 +353,15 @@ describe('listAgentActions and undoAgentAction', () => {
     }
   });
 
-  it.each([true, false])('restores an unclaimed barcode after the corrected product was deleted (retained for old logs %s)', async (retained) => {
-    const { barcode, snap, old } = correctedProduct();
-    const read = chain({ data: retained ? [old, { ...old, id: 'new' }] : [old], error: null });
-    const free = chain({ data: [], error: null });
-    const restore = chain({ data: { id: old.id }, error: null });
-    const mark = chain({ error: null });
-    fromMock.mockReturnValueOnce(read).mockReturnValueOnce(free).mockReturnValueOnce(restore).mockReturnValueOnce(mark);
+  it('keeps a later barcode edit and reports an interrupted reversal for retry', async () => {
+    const { snap } = correctedProduct();
+    rpcMock.mockResolvedValueOnce({ data: null, error: null });
+    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow('Scan the barcode');
+    rpcMock.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow('offline');
+    rpcMock.mockResolvedValueOnce({ data: '2026-11-23T12:15:00Z', error: null });
     await expect(undoAgentAction(USER_ID, snap)).resolves.toMatchObject({ affected: 'meals' });
-    expect(free.eq).toHaveBeenCalledWith('user_id', USER_ID);
-    expect(free.in).toHaveBeenCalledWith('external_id', expect.arrayContaining([barcode.external_id]));
-    expect(restore.update).toHaveBeenCalledWith({ source: 'saved_meal', ...barcode });
-    expect(restore.eq).toHaveBeenCalledWith('id', 'old');
-    expect(restore.eq).toHaveBeenCalledWith('user_id', USER_ID);
-    expect(restore.is).toHaveBeenCalledWith('external_id', null);
-    expect(mark.update).toHaveBeenCalledOnce();
-  });
-
-  it('leaves a barcode on its newer product and explains how to review it', async () => {
-    const { snap, old, corrected } = correctedProduct();
-    const changedAgain = chain({ data: [old, { ...old, id: 'new' }], error: null });
-    const taken = chain({ data: [{ ...corrected, id: 'newest' }], error: null });
-    fromMock.mockReturnValueOnce(changedAgain).mockReturnValueOnce(taken);
-    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow(/scan.*barcode/i);
-    expect(fromMock).toHaveBeenCalledTimes(2);
-    expect(taken.update).not.toHaveBeenCalled();
-  });
-
-  it('does not report success if a product claims the barcode just before Undo', async () => {
-    const { snap, old } = correctedProduct();
-    const read = chain({ data: [old], error: null });
-    const free = chain({ data: [], error: null });
-    const conflict = chain({ data: null, error: { code: '23505' } });
-    fromMock.mockReturnValueOnce(read).mockReturnValueOnce(free).mockReturnValueOnce(conflict);
-    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow(/scan.*barcode/i);
-    expect(fromMock).toHaveBeenCalledTimes(3);
-  });
-
-  it('never treats an unsuccessful barcode lookup as an unclaimed product', async () => {
-    const { snap, old } = correctedProduct();
-    const read = chain({ data: [old], error: null });
-    const offline = chain({ data: null, error: { message: 'offline' } });
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      fromMock.mockReturnValueOnce(read).mockReturnValueOnce(offline);
-      await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow(/connection/);
-      expect(fromMock).toHaveBeenCalledTimes(2);
-      expect(offline.update).not.toHaveBeenCalled();
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it('puts a barcode back on Undo and can retry after a lost confirmation', async () => {
-    const { barcode, snap, old, corrected } = correctedProduct();
-    const read = chain({ data: [old, corrected], error: null });
-    const mark = chain({ error: null });
-    fromMock.mockReturnValueOnce(read);
-    rpcMock.mockResolvedValueOnce({ error: new Error('Barcode in use') });
-    await expect(undoAgentAction(USER_ID, snap)).rejects.toThrow('Barcode in use');
-    expect(fromMock).toHaveBeenCalledTimes(1);
-
-    fromMock.mockReturnValueOnce(read).mockReturnValueOnce(mark);
-    rpcMock.mockResolvedValueOnce({ data: { status: 'saved', food: { ...old, source: 'saved_meal', ...barcode } }, error: null });
-    await expect(undoAgentAction(USER_ID, snap)).resolves.toMatchObject({ affected: 'meals' });
-    expect(read.eq).toHaveBeenCalledWith('user_id', USER_ID);
-    expect(rpcMock).toHaveBeenCalledWith('replace_saved_food', {
-      p_previous: corrected, p_replacement: { ...old, source: 'saved_meal' }, p_restore: true,
-    });
-    expect(read.upsert).not.toHaveBeenCalled();
-    expect(mark.update).toHaveBeenCalledOnce();
-
-    // Retry when the move went through but confirmation was lost.
-    const restored = chain({ data: [{ ...old, source: 'saved_meal', ...barcode }, { ...old, id: 'new' }], error: null });
-    fromMock.mockReturnValueOnce(restored).mockReturnValueOnce(mark);
-    await expect(undoAgentAction(USER_ID, snap)).resolves.toMatchObject({ affected: 'meals' });
-    expect(mark.upsert).not.toHaveBeenCalled();
-    expect(mark.update).toHaveBeenCalledTimes(2);
+    expect(fromMock).not.toHaveBeenCalled();
   });
 
   it('normalizes, formats, and undoes create_food and update_food (both snapshot and in_place modes)', async () => {
@@ -483,13 +381,6 @@ describe('listAgentActions and undoAgentAction', () => {
     expect(formatAgentActionDetail(created!, { todayKey: '2026-11-23', agentNamesByClientId: new Map([['c1', 'Claude']]) })).toBe(
       'Claude · 490 kcal · Saved food · Today, 3:12 PM',
     );
-
-    const retireFood = chain({ data: null, error: null });
-    const markOk = chain({ data: null, error: null });
-    fromMock.mockImplementation((table: string) => (table === 'foods' ? retireFood : markOk));
-    const undoCreated = await undoAgentAction(USER_ID, created!, new Date('2026-11-23T16:00:00Z'));
-    expect(undoCreated).toEqual({ undoneAt: '2026-11-23T16:00:00.000Z', affected: 'meals' });
-    expect(retireFood.update).toHaveBeenCalledWith({ source: 'manual_entry', external_source: null, external_id: null });
 
     const snapUpdate = normalizeAgentAction({
       server_recorded: true,
@@ -515,21 +406,6 @@ describe('listAgentActions and undoAgentAction', () => {
     expect(formatAgentActionDetail(snapUpdate!, { todayKey: '2026-11-23', agentNamesByClientId: new Map([['c1', 'Claude']]) })).toBe(
       'Claude · 450 → 520 kcal · Today, 3:12 PM',
     );
-
-    const retireNew = chain({ data: null, error: null });
-    const restoreOld = chain({ data: null, error: null });
-    const markSnap = chain({ data: null, error: null });
-    fromMock
-      .mockReturnValueOnce(retireNew)
-      .mockReturnValueOnce(restoreOld)
-      .mockReturnValueOnce(markSnap);
-    await expect(undoAgentAction(USER_ID, snapUpdate!, new Date('2026-11-23T16:00:00Z'))).resolves.toEqual({
-      undoneAt: '2026-11-23T16:00:00.000Z',
-      affected: 'meals',
-    });
-    expect(retireNew.eq).toHaveBeenCalledWith('id', 'f-2');
-    expect(restoreOld.update).toHaveBeenCalledWith({ source: 'saved_meal' });
-    expect(restoreOld.eq).toHaveBeenCalledWith('id', 'f-1');
 
     const inPlaceUpdate = normalizeAgentAction({
       server_recorded: true,
@@ -560,16 +436,13 @@ describe('listAgentActions and undoAgentAction', () => {
       },
       undone_at: null,
     });
-    const restoreInPlace = chain({ data: { id: 'f-2' }, error: null });
-    const markInPlace = chain({ data: null, error: null });
-    fromMock
-      .mockReturnValueOnce(restoreInPlace)
-      .mockReturnValueOnce(markInPlace);
-    await expect(undoAgentAction(USER_ID, inPlaceUpdate!, new Date('2026-11-23T16:00:00Z'))).resolves.toEqual({
-      undoneAt: '2026-11-23T16:00:00.000Z',
-      affected: 'meals',
-    });
-    expect(restoreInPlace.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Egg Panini', calories: 520 }));
+    for (const item of [created!, snapUpdate!, inPlaceUpdate!]) {
+      const undoneAt = '2026-11-23T12:15:00Z';
+      rpcMock.mockResolvedValueOnce({ data: undoneAt, error: null });
+      await expect(undoAgentAction(USER_ID, item)).resolves.toEqual({ undoneAt, affected: 'meals' });
+      expect(rpcMock).toHaveBeenLastCalledWith('undo_agent_entry', { p_action: item.id });
+    }
+    expect(fromMock).not.toHaveBeenCalled();
   });
 });
 

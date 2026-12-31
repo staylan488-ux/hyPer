@@ -64,6 +64,7 @@ insert into auth.sessions values ('30000000-0000-4000-8000-000000000001','100000
 alter table split_exercises add foreign key (split_day_id) references split_days on delete cascade;
 alter table workouts add foreign key (split_day_id) references split_days on delete set null;`);
   await db.exec(readFileSync('supabase/migrations/20261226120000_agent_program_changes.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261212222000_widen_composed_meal_description_size.sql', 'utf8'));
   await db.exec(readFileSync('supabase/migrations/20261227080000_replace_saved_food.sql', 'utf8'));
 }
 
