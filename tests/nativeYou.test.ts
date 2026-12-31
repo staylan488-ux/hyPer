@@ -1939,9 +1939,11 @@ describe("Body weight's recent weigh-ins, as the app compiles it", () => {
     expect(weighIn()).toBe('Today, 7:00 AM');
 
     // left open overnight; the screen renders again with the same weigh-ins
-    clock.key = dateFns.format(dateFns.addDays(weighedAt, 1), 'yyyy-MM-dd');
+    const next = dateFns.addDays(weighedAt, 1);
+    clock.key = dateFns.format(next, 'yyyy-MM-dd');
     await act(async () => { root!.render(createElement(Screen)); });
-    expect(weighIn()).toBe(`${dateFns.format(weighedAt, 'MMM d')}, 7:00 AM`);
+    // On New Year's Eve the night also ends the year, and the day then carries its year.
+    expect(weighIn()).toBe(`${dateFns.format(weighedAt, dateFns.isSameYear(weighedAt, next) ? 'MMM d' : 'MMM d, yyyy')}, 7:00 AM`);
   });
 });
 
