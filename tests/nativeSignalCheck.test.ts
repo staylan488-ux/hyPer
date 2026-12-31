@@ -20,7 +20,7 @@ const load = (preview = false) => {
     '@/lib/nativeSecureStorage': { createSecureAuthStorage: vi.fn() }, '@/lib/signal': { watchSignal },
     '@/lib/timedFetch': { createTimedFetch: vi.fn() }, '@/lib/withTimeout': { withTimeout }, '../../modules/hyper-keychain': {},
     '@/preview/mockSupabase': { createMockClient: () => ({}) },
-    './previewFlag': { isPreviewActive: () => preview }, './xhrFetch': { xhrFetch },
+    './previewFlag': { isPreviewActive: () => preview }, './storageHelp': { withStorageHelp: (send: unknown) => send }, './xhrFetch': { xhrFetch },
   });
   return watchSignal.mock.lastCall?.[0] as () => Promise<boolean>;
 };
@@ -118,7 +118,7 @@ it('asks again only once a sign-in that ran out with no signal is renewed', asyn
     }) },
     '@/lib/signal': { watchSignal: (check: () => Promise<boolean>) => { turnOff = signal.watchSignal(check); } },
     '@/lib/timedFetch': { createTimedFetch: () => createTimedFetch() }, '@/lib/withTimeout': { withTimeout }, '../../modules/hyper-keychain': {},
-    './previewFlag': { isPreviewActive: () => false }, './xhrFetch': { xhrFetch: send },
+    './previewFlag': { isPreviewActive: () => false }, './storageHelp': { withStorageHelp: (send: unknown) => send }, './xhrFetch': { xhrFetch: send },
   });
   const rows: { at: number; rows: unknown }[] = [];
   const forget = signal.onSignalBack(() => void supabase.from('sets').select('*').then(({ data }) => rows.push({ at: at(), rows: data })));
