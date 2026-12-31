@@ -11,25 +11,17 @@
 //   Postgres RLS enforces tenant isolation automatically.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
-import { saveFoodVersions } from '../_shared/foodVersions.ts';
+import { FoodVersionChanged } from '../_shared/foodVersions.ts';
 import { approvalRefusal } from '../_shared/approval.ts';
 import { createFatSecretFoodResolver, fatSecretConfigFrom } from '../_shared/fatsecret.ts';
 import {
   MCP_CORS_HEADERS,
   createMcpHandler,
   type AgentAccess,
-  type BodyWeightRow,
-  type FoodPatch,
   type FoodRow,
   type MacroTargetRow,
   type McpRepository,
-  type NewAgentActionInsert,
-  type NewBodyWeightInsert,
-  type NewFoodInsert,
-  type NewNutritionGroupInsert,
-  type NewNutritionLogInsert,
   type NutritionGroupRow,
-  type NutritionLogPatch,
   type NutritionLogRow,
   type NutritionProfileRow,
 } from './handler.ts';
@@ -88,6 +80,14 @@ function createUserRepository(client: SupabaseClient): McpRepository {
     return data as { timezone: string | null; nutrition: Omit<NutritionProfileRow, 'user_id'> | null } | null;
   };
   let preferences: ReturnType<typeof getPreferences> | undefined;
+
+  // Each food/weight write returns its own server-created activity id. Never
+  // retry via a direct table write if a routine is missing or fails.
+  async function write(name: string, args: Record<string, unknown>) {
+    const { data, error } = await client.rpc(name, args);
+    if (error) throw error;
+    return data;
+  }
 
   return {
     async getMacroTargets(userId: string): Promise<MacroTargetRow | null> {
@@ -207,92 +207,37 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return (data ?? []) as FoodRow[];
     },
 
-    async insertFood(food: NewFoodInsert): Promise<FoodRow> {
-      const { data, error } = await client
-        .from('foods')
-        .insert(food)
-        .select(FOOD_SELECT)
-        .single();
-      if (error || !data) throw error ?? new Error('Could not insert food');
-      return data as FoodRow;
+    async insertFood(food, request) {
+      const result = await write('agent_save_food', { p_previous: null, p_food: food, p_replace: false, p_request: request });
+      if (result.replayed) return result;
+      return { saved: result.food, action_id: result.action_id };
     },
 
     async saveFoodVersions(previous, replacement) {
-      return saveFoodVersions(client, previous, replacement);
-    },
-
-    async insertFoods(foods: NewFoodInsert[]): Promise<FoodRow[]> {
-      if (foods.length === 0) return [];
-      const { data, error } = await client
-        .from('foods')
-        .insert(foods)
-        .select(FOOD_SELECT);
-      if (error || !data) throw error ?? new Error('Could not insert foods');
-      return data as FoodRow[];
-    },
-
-    async updateFood(userId: string, expected: FoodRow, patch: FoodPatch): Promise<FoodRow | null> {
-      let query = client.from('foods').update(patch).eq('id', expected.id).eq('user_id', userId);
-      for (const field of ['source', 'external_source', 'external_id', 'calories', 'protein', 'carbs', 'fat',
-        'name', 'serving_size', 'serving_unit'] as const) {
-        const value = expected[field];
-        query = value == null ? query.is(field, null) : query.eq(field, value);
+      const result = await write('agent_save_food', { p_previous: previous, p_food: replacement, p_replace: true });
+      if (!result || result.food?.id !== replacement.id || result.food?.user_id !== previous.user_id) {
+        throw new FoodVersionChanged();
       }
-      const { data, error } = await query.select(FOOD_SELECT).maybeSingle();
-      if (error) throw error;
-      return (data as FoodRow | null) ?? null;
+      if (result.status === 'replayed') return { food: result.food, replay: true };
+      if (result.status !== 'saved' || !result.action_id) throw new FoodVersionChanged();
+      return { food: result.food, replay: false, action_id: result.action_id };
     },
 
-    async insertNutritionGroup(group: NewNutritionGroupInsert): Promise<NutritionGroupRow> {
-      const { data, error } = await client
-        .from('nutrition_groups')
-        .insert(group)
-        .select('id, user_id, date, kind, label, sort_order, created_at, updated_at')
-        .single();
-      if (error || !data) throw error ?? new Error('Could not insert nutrition group');
-      return data as NutritionGroupRow;
+    async updateFood(_userId, expected, patch) {
+      const result = await write('agent_save_food', { p_previous: expected, p_food: patch, p_replace: false });
+      return result ? { saved: result.food, action_id: result.action_id } : null;
     },
 
-    async updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number): Promise<void> {
-      const { error } = await client
-        .from('nutrition_groups')
-        .update({ sort_order: sortOrder })
-        .eq('id', groupId)
-        .eq('user_id', userId);
-      if (error) throw error;
+    insertNutritionLogs(logs, request) {
+      return write('agent_log_food', { p_items: logs, p_request: request });
     },
 
-    async insertNutritionLogs(logs: NewNutritionLogInsert[]): Promise<NutritionLogRow[]> {
-      const { data, error } = await client
-        .from('nutrition_logs')
-        .insert(logs)
-        .select('id, user_id, date, logged_at, food_id, servings, meal_type, group_id, sort_order, source, created_at');
-      if (error || !data) throw error ?? new Error('Could not insert nutrition logs');
-      return data as NutritionLogRow[];
+    updateNutritionLog(_userId, logId, patch) {
+      return write('agent_change_food_log', { p_log: logId, p_patch: patch });
     },
 
-    async updateNutritionLog(userId: string, logId: string, patch: NutritionLogPatch): Promise<NutritionLogRow | null> {
-      const { data, error } = await client
-        .from('nutrition_logs')
-        .update(patch)
-        .eq('id', logId)
-        .eq('user_id', userId)
-        .select('id, user_id, date, logged_at, food_id, servings, meal_type, group_id, sort_order, source, created_at')
-        .maybeSingle();
-      if (error) throw error;
-      return (data as NutritionLogRow | null) ?? null;
-    },
-
-    async deleteNutritionLog(userId: string, logId: string): Promise<boolean> {
-      const { data, error } = await client
-        .from('nutrition_logs')
-        .delete()
-        .eq('id', logId)
-        .eq('user_id', userId)
-        .select('id')
-        .maybeSingle();
-      if (error) throw error;
-      return Boolean(data);
+    deleteNutritionLog(_userId, logId) {
+      return write('agent_change_food_log', { p_log: logId, p_patch: null });
     },
 
     async getNutritionDays(start, end) {
@@ -368,18 +313,8 @@ function createUserRepository(client: SupabaseClient): McpRepository {
       return data;
     },
 
-    async insertBodyWeight(row: NewBodyWeightInsert): Promise<BodyWeightRow> {
-      // The ID is generated in the tool. No SELECT grant on the full history is necessary.
-      const { error } = await client.from('body_weight_measurements').insert(row);
-      if (error) throw error;
-      return row;
-    },
-
-    async insertAgentAction(action: NewAgentActionInsert) {
-      const id = crypto.randomUUID();
-      const { error } = await client.from('agent_actions').insert({ ...action, id });
-      if (error) throw error;
-      return { id };
+    insertBodyWeight(measuredAt, kilograms, request) {
+      return write('agent_log_weight', { p_measured_at: measuredAt, p_kilograms: kilograms, p_request: request });
     },
 
     async getUserTimezone() {

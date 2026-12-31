@@ -1,13 +1,11 @@
 // Recent AI agent actions (public.agent_actions): read, format, and 1-tap Undo.
 import { format } from 'date-fns';
 
-import { FoodVersionChanged, saveFoodVersions } from '../../supabase/functions/_shared/foodVersions';
 import type {
   AgentActionToolName as FoodAndWeightAction,
   AgentUndoPayload as FoodAndWeightUndo,
   MealName as AgentMealName,
 } from '../../supabase/functions/mcp/types';
-import { findSavedFoodByBarcode } from '@/lib/savedBarcodeFoods';
 import { supabase } from '@/lib/supabase';
 import { formatWeight, type WeightUnit } from '@/lib/weightDisplayCore';
 
@@ -19,6 +17,7 @@ export type AgentUndoPayload =
   | { kind: 'update_workout_set'; workout_id: string; set_id: string };
 
 export interface AgentAction {
+  server_recorded: boolean;
   id: string;
   user_id: string;
   created_at: string;
@@ -32,7 +31,6 @@ export interface AgentAction {
 
 export const MAX_RECENT_AGENT_ACTIONS = 20;
 
-const TABLE = 'agent_actions';
 const VALID_TOOLS = new Set<AgentActionToolName>([
   'create_program',
   'update_program',
@@ -85,6 +83,7 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
     if (logIds.length === 0) return null;
     return {
       kind: 'log_food',
+      ...(raw.keeps_saved_meals === true ? { keeps_saved_meals: true } : {}),
       date,
       meal,
       log_ids: logIds,
@@ -238,7 +237,7 @@ function normalizeUndoPayload(raw: unknown): AgentUndoPayload | null {
 
 /** Normalizes a PostgREST row into a strongly typed AgentAction, or null if malformed. */
 export function normalizeAgentAction(row: unknown): AgentAction | null {
-  if (!isRecord(row)) return null;
+  if (!isRecord(row) || row.server_recorded !== true) return null;
   const id = typeof row.id === 'string' ? row.id.trim() : '';
   const userId = typeof row.user_id === 'string' ? row.user_id.trim() : '';
   const createdAt = typeof row.created_at === 'string' ? row.created_at : '';
@@ -247,9 +246,10 @@ export function normalizeAgentAction(row: unknown): AgentAction | null {
     : null;
   const summary = typeof row.summary === 'string' ? row.summary.trim() : '';
   const undoPayload = normalizeUndoPayload(row.undo_payload);
-  if (!id || !userId || !createdAt || !toolName || !summary || !undoPayload) return null;
+  if (!id || !userId || !createdAt || !toolName || !summary || undoPayload?.kind !== toolName) return null;
 
   return {
+    server_recorded: true,
     id,
     user_id: userId,
     created_at: createdAt,
@@ -262,11 +262,6 @@ export function normalizeAgentAction(row: unknown): AgentAction | null {
   };
 }
 
-function errorCode(error: unknown): string {
-  if (!error || typeof error !== 'object') return '';
-  return typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : '';
-}
-
 // ── Reads & 1-tap Undo ───────────────────────────────────────────────────
 
 /** Lists recent agent actions, newest first. */
@@ -274,73 +269,23 @@ export async function listAgentActions(
   userId: string,
   limit = MAX_RECENT_AGENT_ACTIONS,
 ): Promise<AgentAction[]> {
-  const { data, error } = await supabase
-    .from(TABLE)
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-
+  const { data, error } = await supabase.rpc('recent_agent_actions', { p_limit: limit });
   if (error) throw error;
-
-  return (data ?? [])
-    .map((row) => normalizeAgentAction(row))
-    .filter((row): row is AgentAction => row !== null);
+  return (Array.isArray(data) ? data : [])
+    .map((row: unknown) => normalizeAgentAction(row))
+    .filter((row): row is AgentAction => row !== null && row.user_id === userId);
 }
 
-async function undoBarcodeEdit(userId: string, edit: Extract<AgentUndoPayload, { mode: 'barcode_snapshot' }>) {
-  const barcode = edit.barcode;
-  const { data, error } = await supabase.from('foods')
-    .select('id,user_id,source,external_source,external_id')
-    .eq('user_id', userId).in('id', [edit.new_food_id, edit.old_food_id]);
-  if (error) throw error;
-  const current = data?.find(row => row.id === edit.new_food_id);
-  const previous = data?.find(row => row.id === edit.old_food_id);
-  const holds = (row: { external_source: string | null; external_id: string | null }) =>
-    row.external_source === barcode.external_source && row.external_id === barcode.external_id;
-  const retired = !current || (current.source === 'manual_entry' && !current.external_source && !current.external_id);
-  const changed = 'This product has changed. Scan the barcode to review the current product.';
-  // Retry after the move succeeded but marking the action undone failed.
-  if (previous && holds(previous) && previous.source === edit.old_source && retired) return;
-  if (!previous || previous.external_id || previous.external_source || previous.source !== 'manual_entry') {
-    throw new Error(changed);
-  }
-  if (retired) {
-    // Deleting a product leaves old logs intact but releases its barcode.
-    // An edit looks the same on this row. Check for a newer holder first,
-    // including equivalent UPC and EAN forms, just as a fresh scan would.
-    const holder = await findSavedFoodByBarcode(barcode.external_id, userId).catch(() => {
-      throw new Error('Couldn’t check this barcode. Check your connection and try again.');
-    });
-    if (holder) throw new Error(changed);
-    const { data: restored, error: restoreError } = await supabase.from('foods')
-      .update({ source: edit.old_source, ...barcode })
-      .eq('id', previous.id).eq('user_id', userId).eq('source', 'manual_entry')
-      .is('external_source', null).is('external_id', null).select('id').maybeSingle();
-    if (errorCode(restoreError) === '23505') throw new Error(changed);
-    if (restoreError) throw restoreError;
-    if (!restored) throw new Error(changed);
-    return;
-  }
-  if (!current || !holds(current) || current.source !== 'saved_meal') throw new Error(changed);
-  try {
-    await saveFoodVersions(supabase, current, { ...previous, source: edit.old_source }, true);
-  } catch (error) {
-    if (error instanceof FoodVersionChanged || errorCode(error) === '23505') throw new Error(changed);
-    throw error;
-  }
-}
-
-/**
- * Reverses a single agent action using its stored before/after snapshot and
- * marks `undone_at`. Safe to retry if a prior attempt partially succeeded.
- */
+/** Only the action ID leaves the phone. The database verifies and reverses
+ * its own copy under lock, and supplies the same time on a retry. */
 export async function undoAgentAction(
   userId: string,
   action: AgentAction,
-  now: Date = new Date(),
 ): Promise<{ undoneAt: string; affected: 'nutrition' | 'weight' | 'meals' | 'workout' | 'program' }> {
   const payload = action.undo_payload;
+  if (action.server_recorded !== true || action.user_id !== userId || payload?.kind !== action.tool_name) {
+    throw new Error('This activity could not be verified. Nothing was changed.');
+  }
   if (payload.kind === 'create_program' || payload.kind === 'update_program') {
     if (action.undone_at) return { undoneAt: action.undone_at, affected: 'program' };
     const { data, error } = await supabase.rpc('undo_agent_program', { p_action: action.id });
@@ -369,120 +314,14 @@ export async function undoAgentAction(
     return { undoneAt: action.undone_at, affected };
   }
 
-  if (payload.kind === 'log_food') {
-    const { error } = await supabase
-      .from('nutrition_logs')
-      .delete()
-      .eq('user_id', userId)
-      .in('id', payload.log_ids);
-    if (error) throw error;
-  } else if (payload.kind === 'update_food_log') {
-    const restorePatch = {
-      date: payload.before.date,
-      logged_at: payload.before.logged_at,
-      servings: payload.before.servings,
-      meal_type: payload.before.meal_type,
-      group_id: payload.before.group_id,
-      sort_order: payload.before.sort_order,
-    };
-    let result = await supabase
-      .from('nutrition_logs')
-      .update(restorePatch)
-      .eq('id', payload.before.id)
-      .eq('user_id', userId)
-      .select('id')
-      .maybeSingle();
-
-    // If the original meal group was deleted later, still restore servings/date/time without it.
-    if (result.error && errorCode(result.error) === '23503' && payload.before.group_id !== null) {
-      result = await supabase
-        .from('nutrition_logs')
-        .update({ ...restorePatch, group_id: null })
-        .eq('id', payload.before.id)
-        .eq('user_id', userId)
-        .select('id')
-        .maybeSingle();
-    }
-    if (result.error) throw result.error;
-    if (!result.data) {
-      throw new Error('This entry was already deleted.');
-    }
-  } else if (payload.kind === 'delete_food_log') {
-    const restoreRow = {
-      id: payload.deleted_row.id,
-      user_id: userId,
-      date: payload.deleted_row.date,
-      logged_at: payload.deleted_row.logged_at,
-      food_id: payload.deleted_row.food_id,
-      servings: payload.deleted_row.servings,
-      meal_type: payload.deleted_row.meal_type,
-      group_id: payload.deleted_row.group_id,
-      sort_order: payload.deleted_row.sort_order,
-      source: payload.deleted_row.source,
-    };
-    let result = await supabase.from('nutrition_logs').insert(restoreRow);
-    if (result.error && errorCode(result.error) === '23503' && payload.deleted_row.group_id !== null) {
-      result = await supabase.from('nutrition_logs').insert({ ...restoreRow, group_id: null });
-    }
-    if (result.error && errorCode(result.error) !== '23505') {
-      throw result.error;
-    }
-  } else if (payload.kind === 'log_body_weight') {
-    const { error } = await supabase
-      .from('body_weight_measurements')
-      .delete()
-      .eq('id', payload.weight_id)
-      .eq('user_id', userId)
-      .eq('source', 'manual');
-    if (error) throw error;
-  } else if (payload.kind === 'create_food') {
-    // Retire to manual_entry rather than hard-deleting so any later log keeps its food row.
-    const { error } = await supabase
-      .from('foods')
-      .update({ source: 'manual_entry', external_source: null, external_id: null })
-      .eq('id', payload.food_id)
-      .eq('user_id', userId);
-    if (error) throw error;
-  } else if (payload.kind === 'update_food') {
-    if (payload.mode === 'barcode_snapshot') {
-      await undoBarcodeEdit(userId, payload);
-    } else if (payload.mode === 'snapshot') {
-      const { error: retireError } = await supabase
-        .from('foods')
-        .update({ source: 'manual_entry', external_source: null, external_id: null })
-        .eq('id', payload.new_food_id)
-        .eq('user_id', userId);
-      if (retireError) throw retireError;
-      const { error: restoreError } = await supabase
-        .from('foods')
-        .update({ source: payload.old_source })
-        .eq('id', payload.old_food_id)
-        .eq('user_id', userId);
-      if (restoreError) throw restoreError;
-    } else {
-      const { data, error } = await supabase
-        .from('foods')
-        .update(payload.before)
-        .eq('id', payload.food_id)
-        .eq('user_id', userId)
-        .select('id')
-        .maybeSingle();
-      if (error) throw error;
-      if (!data) {
-        throw new Error('This saved food was already deleted.');
-      }
-    }
+  const { data, error } = await supabase.rpc('undo_agent_entry', { p_action: action.id });
+  if (error) throw error;
+  if (typeof data !== 'string' || !data) {
+    throw new Error(payload.kind === 'update_food' && payload.mode === 'barcode_snapshot'
+      ? 'This product has changed. Scan the barcode to review the current product.'
+      : 'This entry changed or is no longer available. Your latest edit is safe.');
   }
-
-  const undoneAt = now.toISOString();
-  const { error: markError } = await supabase
-    .from(TABLE)
-    .update({ undone_at: undoneAt })
-    .eq('id', action.id)
-    .eq('user_id', userId);
-  if (markError) throw markError;
-
-  return { undoneAt, affected };
+  return { undoneAt: data, affected };
 }
 
 // ── Blanc presentation helpers ───────────────────────────────────────────

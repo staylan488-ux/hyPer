@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { normalizeAgentAction } from '@/lib/agentActions';
 import {
   DEVICE_ONLY_FOOD_NAME as CLIENT_DEVICE_ONLY_FOOD_NAME,
   deviceFoodStub,
@@ -51,7 +50,7 @@ import {
   MCP_SERVER_INFO,
   createMcpHandler,
   type AgentAccess,
-  type AgentActionRow,
+  type AgentActionToolName,
   type BodyWeightRow,
   type FoodPatch,
   type FoodRow,
@@ -60,10 +59,7 @@ import {
   type McpServices,
   type McpToolCallResult,
   type McpToolDefinition,
-  type NewAgentActionInsert,
-  type NewBodyWeightInsert,
   type NewFoodInsert,
-  type NewNutritionGroupInsert,
   type NewNutritionLogInsert,
   type NutritionGroupRow,
   type NutritionLogPatch,
@@ -87,7 +83,7 @@ interface MemoryDb {
   profiles: Map<string, NutritionProfileRow>;
   timezones: Map<string, string>;
   weights: BodyWeightRow[];
-  agentActions: AgentActionRow[];
+  agentActions: Array<{ id: string; tool_name: AgentActionToolName }>;
 }
 
 function makeUuid(counter: number): string {
@@ -111,6 +107,48 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
   };
 
   function repositoryFor(callerUserId: string): McpRepository {
+    // The SQL tests exercise the actual activity rows. Tools now get back
+    // only the id of the history entry committed with the change.
+    function receipt(tool_name: AgentActionToolName) {
+      const id = nextId();
+      db.agentActions.push({ id, tool_name });
+      return id;
+    }
+    function insertFood(food: NewFoodInsert) {
+      const description = food.description ?? null;
+      if (description !== null) {
+        const maxLen = description.startsWith(MEAL_COMPOSITION_PREFIX) ? 65_536 : 4000;
+        if (description.length > maxLen) {
+          throw Object.assign(new Error('new row for relation "foods" violates check constraint "foods_description_size"'), { code: '23514' });
+        }
+      }
+      const row: FoodRow = {
+        id: nextId(),
+        ...food,
+        description,
+        created_at: FIXED_NOW.toISOString(),
+      };
+      db.foods.push(row);
+      return row;
+    }
+
+    function dayGroup(userId: string, date: string, meal: NutritionLogRow['meal_type']) {
+      const groups = db.groups.filter(g => g.user_id === userId && g.date === date);
+      const existing = groups.find(g => meal === 'snack' ? g.kind === 'snack' && !g.label : g.label === meal);
+      if (existing) return existing;
+      const group: NutritionGroupRow = {
+        id: nextId(), user_id: userId, date, kind: meal === 'snack' ? 'snack' : 'meal',
+        label: meal === 'snack' ? null : meal, sort_order: groups.length,
+        created_at: FIXED_NOW.toISOString(), updated_at: FIXED_NOW.toISOString(),
+      };
+      groups.push(group);
+      db.groups.push(group);
+      for (const ordered of mcpNormalizeGroupOrder(groups)) {
+        groups.find(g => g.id === ordered.id)!.sort_order = ordered.sort_order;
+      }
+      return group;
+    }
+
     return {
       async getMacroTargets(userId: string) {
         if (userId !== callerUserId) return null;
@@ -148,22 +186,8 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
           .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
           .slice(0, limit);
       },
-      async insertFood(food: NewFoodInsert) {
-        const description = food.description ?? null;
-        if (description !== null) {
-          const maxLen = description.startsWith(MEAL_COMPOSITION_PREFIX) ? 65_536 : 4000;
-          if (description.length > maxLen) {
-            throw Object.assign(new Error('new row for relation "foods" violates check constraint "foods_description_size"'), { code: '23514' });
-          }
-        }
-        const row: FoodRow = {
-          id: nextId(),
-          ...food,
-          description,
-          created_at: FIXED_NOW.toISOString(),
-        };
-        db.foods.push(row);
-        return row;
+      async insertFood(food) {
+        return { saved: insertFood(food), action_id: receipt('create_food') };
       },
       async saveFoodVersions(previous, replacement) {
         expect(previous.user_id).toBe(callerUserId);
@@ -178,7 +202,7 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
         const food = { ...replacement, ...(barcode ?? empty) };
         db.foods[index] = { ...current, source: 'manual_entry', ...(barcode ? empty : {}) };
         db.foods.push(food);
-        return { food, replay: false };
+        return { food, replay: false, action_id: receipt('update_food') };
       },
       async updateFood(userId: string, expected: FoodRow, patch: FoodPatch) {
         const found = db.foods.find((f) => f.id === expected.id && f.user_id === callerUserId && f.user_id === userId);
@@ -190,48 +214,35 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
           }
         }
         Object.assign(found, patch);
-        return { ...found };
-      },
-      async insertNutritionGroup(group: NewNutritionGroupInsert) {
-        if (
-          group.label !== null
-          && db.groups.some((g) => g.user_id === group.user_id && g.date === group.date && g.label === group.label)
-        ) {
-          throw Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' });
-        }
-        const row: NutritionGroupRow = {
-          id: nextId(),
-          ...group,
-          created_at: FIXED_NOW.toISOString(),
-          updated_at: FIXED_NOW.toISOString(),
-        };
-        db.groups.push(row);
-        return row;
-      },
-      async updateNutritionGroupSortOrder(userId: string, groupId: string, sortOrder: number) {
-        const found = db.groups.find((g) => g.id === groupId && g.user_id === callerUserId && g.user_id === userId);
-        if (found) found.sort_order = sortOrder;
+        return { saved: { ...found }, action_id: receipt('update_food') };
       },
       async insertNutritionLogs(logs: NewNutritionLogInsert[]) {
-        const inserted: NutritionLogRow[] = logs.map((entry) => ({
-          id: nextId(),
-          ...entry,
-          created_at: FIXED_NOW.toISOString(),
-        }));
-        db.logs.push(...inserted);
-        return inserted;
+        const group = dayGroup(callerUserId, logs[0].date, logs[0].meal_type);
+        const saved = logs.map(({ new_food, food_id, ...entry }) => {
+          const food = new_food && insertFood(new_food);
+          const row = { ...entry, id: nextId(), food_id: food?.id ?? food_id!, created_at: FIXED_NOW.toISOString(),
+            group_id: group.id, sort_order: db.logs.filter(l => l.group_id === group.id).length };
+          db.logs.push(row);
+          return food ? { ...row, food } : row;
+        });
+        return { saved, group, action_id: receipt('log_food') };
       },
       async updateNutritionLog(userId: string, logId: string, patch: NutritionLogPatch) {
         const found = db.logs.find((l) => l.id === logId && l.user_id === callerUserId && l.user_id === userId);
         if (!found) return null;
+        if (patch.meal_type !== undefined || (patch.date !== undefined && patch.date !== found.date)) {
+          const target = patch.meal_type ?? found.meal_type;
+          const group = target ? dayGroup(userId, patch.date ?? found.date, target) : null;
+          if (group?.id !== found.group_id) found.sort_order = db.logs.filter(l => l.group_id === group?.id).length;
+          found.group_id = group?.id ?? null;
+        }
         Object.assign(found, patch);
-        return { ...found };
+        return { saved: { ...found }, action_id: receipt('update_food_log') };
       },
       async deleteNutritionLog(userId: string, logId: string) {
         const index = db.logs.findIndex((l) => l.id === logId && l.user_id === callerUserId && l.user_id === userId);
-        if (index < 0) return false;
-        db.logs.splice(index, 1);
-        return true;
+        if (index < 0) return null;
+        return { saved: db.logs.splice(index, 1)[0], action_id: receipt('delete_food_log') };
       },
       async getNutritionDays() { return []; },
       async getWorkoutSets() { return []; },
@@ -252,23 +263,14 @@ function createMemoryDb(seed: Partial<MemoryDb> = {}) {
           .sort((a, b) => b.measured_at.localeCompare(a.measured_at) || a.id.localeCompare(b.id))
           .slice(offset, offset + (start ? 101 : 7));
       },
-      async insertBodyWeight(row: NewBodyWeightInsert) {
-        const inserted: BodyWeightRow = {
-          ...row,
-          created_at: FIXED_NOW.toISOString(),
+      async insertBodyWeight(measured_at, kilograms) {
+        const id = nextId();
+        const saved: BodyWeightRow = {
+          id, user_id: callerUserId, source: 'manual', external_id: `agent:${id}`,
+          source_name: 'Agent', source_bundle: 'agent', measured_at, kilograms, created_at: FIXED_NOW.toISOString(),
         };
-        db.weights.push(inserted);
-        return inserted;
-      },
-      async insertAgentAction(action: NewAgentActionInsert) {
-        const inserted: AgentActionRow = {
-          id: nextId(),
-          created_at: FIXED_NOW.toISOString(),
-          undone_at: null,
-          ...action,
-        };
-        db.agentActions.push(inserted);
-        return inserted;
+        db.weights.push(saved);
+        return { saved, action_id: receipt('log_body_weight') };
       },
       async getUserTimezone(userId: string) {
         if (userId !== callerUserId) return null;
@@ -338,7 +340,8 @@ async function callTool(
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name, arguments: args },
+      params: { name, arguments: ['create_food','log_food','log_body_weight'].includes(name)
+        ? { request_id: crypto.randomUUID(), ...args } : args },
     }, { token }),
   );
   return { status: response.status, rpc: await response.json() };
@@ -977,26 +980,18 @@ describe('Tool 3: log_food', () => {
     expect(ordered.map((g) => `${g.label}:${g.sort_order}`)).toEqual(['breakfast:0', 'lunch:1', 'dinner:2']);
   });
 
-  it('recovers cleanly when concurrent named-meal group creation triggers unique violation (23505)', async () => {
+  it('uses the group chosen by the protected save if another entry got there first', async () => {
     const racedGroupId = 'b9999999-9999-4999-8999-999999999999';
     const { db, repositoryFor, nextId } = createMemoryDb();
-    let getCount = 0;
     const baseRepo = repositoryFor(USER_ID);
     const racingRepo: McpRepository = {
       ...baseRepo,
-      async getNutritionGroupsForDate(userId, date) {
-        getCount += 1;
-        if (getCount === 1) return [];
-        return baseRepo.getNutritionGroupsForDate(userId, date);
-      },
-      async insertNutritionGroup(group) {
+      async insertNutritionLogs(logs, request) {
         db.groups.push({
-          id: racedGroupId,
-          ...group,
-          created_at: FIXED_NOW.toISOString(),
-          updated_at: FIXED_NOW.toISOString(),
+          id: racedGroupId, date: logs[0].date, user_id: USER_ID, kind: 'meal', label: 'breakfast', sort_order: 0,
+          created_at: FIXED_NOW.toISOString(), updated_at: FIXED_NOW.toISOString(),
         });
-        throw Object.assign(new Error('duplicate key'), { code: '23505' });
+        return baseRepo.insertNutritionLogs(logs, request);
       },
     };
     const handler = createMcpHandler({
@@ -1300,107 +1295,92 @@ describe('Tool 6: log_body_weight', () => {
   });
 });
 
-describe('Agent action audit log (before/after undo snapshots)', () => {
-  it('records undo snapshots and client_id for all 4 write tools, and nothing for read-only tools', async () => {
-    const { handler, db } = makeHarness({}, {
-      authenticate: vi.fn(async (token: string) => (token === 'valid-token' ? { userId: USER_ID, clientId: 'oauth-claude' } : null)),
-    });
-
+describe('Activity receipts', () => {
+  it('propagates the database receipt for each write, and none for reads', async () => {
+    const { handler, db } = makeHarness();
     await callTool(handler, 'get_day_summary', {});
     await callTool(handler, 'search_foods', {});
     expect(db.agentActions).toHaveLength(0);
-
-    const logged = await callTool(handler, 'log_food', {
-      date: '2026-11-22',
-      meal: 'lunch',
-      name: 'Chicken Bowl',
-      calories: 550,
-      protein: 45,
-      carbs: 50,
-      fat: 16,
-    });
-    const logId = db.logs[0].id;
-    expect(logged.rpc.result?.structuredContent?.action_id).toBe(db.agentActions[0].id);
-    expect(db.agentActions[0]).toMatchObject({
-      user_id: USER_ID,
-      client_id: 'oauth-claude',
-      tool_name: 'log_food',
-      summary: 'Logged Chicken Bowl',
-      undo_payload: {
-        kind: 'log_food',
-        date: '2026-11-22',
-        meal: 'lunch',
-        log_ids: [logId],
-        total_calories: 550,
-        item_count: 1,
-        first_food_name: 'Chicken Bowl',
-      },
-    });
-
-    await callTool(handler, 'update_food_log', { log_id: logId, servings: 1.5 });
-    expect(db.agentActions[1]).toMatchObject({
-      client_id: 'oauth-claude',
-      tool_name: 'update_food_log',
-      summary: 'Updated Chicken Bowl',
-      undo_payload: {
-        kind: 'update_food_log',
-        food_name: 'Chicken Bowl',
-        before: { id: logId, date: '2026-11-22', servings: 1, meal_type: 'lunch' },
-        after: { date: '2026-11-22', servings: 1.5, meal_type: 'lunch' },
-      },
-    });
-
-    await callTool(handler, 'delete_food_log', { log_id: logId });
-    expect(db.agentActions[2]).toMatchObject({
-      client_id: 'oauth-claude',
-      tool_name: 'delete_food_log',
-      summary: 'Removed Chicken Bowl',
-      undo_payload: {
-        kind: 'delete_food_log',
-        food_name: 'Chicken Bowl',
-        calories: 825,
-        deleted_row: { id: logId, date: '2026-11-22', servings: 1.5, meal_type: 'lunch' },
-      },
-    });
-
-    await callTool(handler, 'log_body_weight', { weight: 180, unit: 'lb' });
-    expect(db.agentActions[3]).toMatchObject({
-      client_id: 'oauth-claude',
-      tool_name: 'log_body_weight',
-      summary: 'Logged body weight',
-      undo_payload: {
-        kind: 'log_body_weight',
-        weight_id: db.weights[0].id,
-        kilograms: lbToKg(180),
-      },
-    });
+    const write = async (tool: AgentActionToolName, args: Record<string, unknown>) => {
+      const count = db.agentActions.length;
+      const response = await callTool(handler, tool, args);
+      expect(db.agentActions).toHaveLength(count + 1);
+      expect(db.agentActions[count]).toEqual({ tool_name: tool, id: response.rpc.result?.structuredContent?.action_id });
+    };
+    const food = { name: 'Chicken Bowl', calories: 550, protein: 45, carbs: 50, fat: 16 };
+    await write('create_food', food);
+    await write('update_food', { food_id: db.foods[0].id, calories: 600 });
+    await write('update_food', { food_id: db.foods[1].id, name: 'Bowl', update_past_logs: true });
+    await write('log_food', { date: '2026-11-22', meal: 'lunch', ...food });
+    const log_id = db.logs[0].id;
+    await write('update_food_log', { log_id, servings: 1.5 });
+    await write('delete_food_log', { log_id });
+    await write('log_body_weight', { weight: 180, unit: 'lb' });
   });
 
-  it('still succeeds on primary writes if agent_actions has not been migrated yet', async () => {
-    const { db, repositoryFor, nextId } = createMemoryDb();
-    const logSpy = vi.fn();
-    const handler = createMcpHandler({
-      resourceUrl: RESOURCE_URL,
-      authIssuer: AUTH_ISSUER,
-      authenticate: async () => ({ userId: USER_ID, clientId: 'oauth-claude' }),
-      getAccess: allAccess,
-      checkApproval: async () => null,
-      repositoryFor: (userId) => ({
-        ...repositoryFor(userId),
-        insertAgentAction: async () => {
-          throw Object.assign(new Error("Could not find the table 'public.agent_actions'"), { code: 'PGRST205' });
-        },
-      }),
-      now: () => FIXED_NOW,
-      generateId: nextId,
-      log: logSpy,
+  it('requires a stable ID and carries the original entry across transport IDs and midnight', async () => {
+    const { repositoryFor, db } = createMemoryDb();
+    const repo = repositoryFor(USER_ID);
+    const insert = vi.fn(repo.insertNutritionLogs);
+    const reading = vi.fn(repo.insertBodyWeight);
+    const save = vi.fn(repo.insertFood);
+    let now = new Date('2026-11-22T23:59:59Z');
+    const { handler } = makeHarness({}, {
+      repositoryFor: () => ({ ...repo, insertNutritionLogs: insert, insertBodyWeight: reading, insertFood: save }),
+      now: () => now,
     });
+    const meal = { name: 'Toast', calories: 150, protein: 3, carbs: 21, fat: 4, request_id: 'one-meal' };
+    const weight = { weight: 80, unit: 'kg', request_id: 'one-reading' };
+    for (const name of ['log_food', 'log_body_weight', 'create_food']) {
+      const bad = await callTool(handler, name, { ...(name === 'log_body_weight' ? weight : meal), request_id: undefined });
+      expect(bad.rpc.result?.isError).toBe(true);
+      expect(bad.rpc.result?.content[0].text).toContain('request_id');
+    }
+    expect(db.agentActions).toHaveLength(0);
+    const send = async (id: number, name: string, args: object) => {
+      const reply = await handler(mcpPost({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }));
+      return (await reply.json()).result;
+    };
+    const first = await send(1, 'log_food', meal);
+    const savedWeight = await send(2, 'log_body_weight', weight);
+    const savedFood = await send(3, 'create_food', { ...meal, request_id: 'saved-meal' });
+    now = new Date('2026-11-23T00:01:00Z');
+    const receipt = (value: McpToolCallResult) => ({ replayed: true as const, action_id: String(value.structuredContent?.action_id), undone: false });
+    insert.mockResolvedValueOnce(receipt(first));
+    reading.mockResolvedValueOnce(receipt(savedWeight));
+    save.mockResolvedValueOnce({ ...receipt(savedFood), undone: true });
+    expect((await send(20,'log_food',meal)).structuredContent).toEqual(receipt(first));
+    expect((await send(21,'log_body_weight',weight)).structuredContent).toEqual(receipt(savedWeight));
+    expect((await send(22,'create_food',{ ...meal, request_id: 'saved-meal' })).content[0].text).toContain('left undone');
+    expect(insert.mock.calls.map(call => call[1])).toEqual([meal, meal]);
+    expect(reading.mock.calls.map(call => call[2])).toEqual([weight, weight]);
+    expect(insert.mock.calls[0][0][0].logged_at).not.toEqual(insert.mock.calls[1][0][0].logged_at);
+    expect(db.agentActions).toHaveLength(3);
+  });
 
+  it('explains a full history without telling the assistant to try the same write repeatedly', async () => {
+    const { repositoryFor } = createMemoryDb();
+    const { handler } = makeHarness({}, { repositoryFor: () => ({
+      ...repositoryFor(USER_ID),
+      insertBodyWeight: async () => { throw { code: '23514', message: 'This account has reached its storage limit for assistant activity. Email support@thehyper.app for help keeping your history.' }; },
+    }) });
+    const reply = await callTool(handler, 'log_body_weight', { weight: 80, unit: 'kg' });
+    expect(reply.rpc.result?.isError).toBe(true);
+    expect(reply.rpc.result?.content[0].text).toContain('support@thehyper.app');
+    expect(reply.rpc.result?.content[0].text).toContain('Nothing was saved.');
+  });
+
+  it('reports a failed transaction instead of claiming an unrecorded change succeeded', async () => {
+    const { db, repositoryFor } = createMemoryDb();
+    const { handler } = makeHarness({}, { repositoryFor: () => ({
+      ...repositoryFor(USER_ID),
+      insertBodyWeight: async () => { throw new Error('Could not record activity'); },
+    }) });
     const res = await callTool(handler, 'log_body_weight', { weight: 80, unit: 'kg' });
-    expect(res.rpc.result?.isError).toBeUndefined();
-    expect(db.weights).toHaveLength(1);
-    expect(res.rpc.result?.structuredContent?.action_id).toBeUndefined();
-    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('agent_actions'), expect.anything());
+    expect(res.rpc.result?.isError).toBe(true);
+    expect(res.rpc.result?.content[0].text).toContain('same request_id and arguments');
+    expect(db.weights).toEqual([]);
+    expect(db.agentActions).toEqual([]);
   });
 });
 
@@ -1627,11 +1607,7 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
       },
     });
     expect(db.agentActions).toHaveLength(1);
-    expect(db.agentActions[0]).toMatchObject({
-      tool_name: 'create_food',
-      summary: 'Saved Two-Egg Panini',
-      undo_payload: { kind: 'create_food', food_id: db.foods[0].id, food_name: 'Two-Egg Panini', calories: 480 },
-    });
+    expect(db.agentActions[0]).toMatchObject({ tool_name: 'create_food', id: res.rpc.result?.structuredContent?.action_id });
   });
 
   it('create_food builds composed meals compatible with decodeMealComposition and search_foods returns clean ingredients instead of JSON in description', async () => {
@@ -1731,12 +1707,7 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
     expect(db.foods.find((food) => food.id === saved.id)).toMatchObject({
       calories: 130, source: 'manual_entry', external_source: null, external_id: null,
     });
-    // Installed clients only understand snapshot and in_place. They must
-    // skip the action, since snapshot Undo would clear the barcode.
-    expect(db.agentActions[0].undo_payload).toMatchObject({ kind: 'update_food', mode: 'barcode_snapshot' });
-    expect(normalizeAgentAction(db.agentActions[0])?.undo_payload).toMatchObject({
-      mode: 'barcode_snapshot', old_food_id: saved.id, new_food_id: corrected!.id, barcode,
-    });
+    expect(db.agentActions[0]).toMatchObject({ tool_name: 'update_food', id: result.rpc.result?.structuredContent?.action_id });
   });
 
   it('update_food defaults to snapshot mode (preserving past logs) and supports update_past_logs: true in-place edits', async () => {
@@ -1830,8 +1801,6 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
     });
     expect(db.foods.find((f) => f.id === newFood.id)).toMatchObject({ name: 'Double-Egg Panini', calories: 560 });
     expect(db.agentActions.map((a) => a.tool_name)).toEqual(['update_food', 'update_food']);
-    expect(db.agentActions[0].undo_payload).toMatchObject({ kind: 'update_food', mode: 'snapshot', old_food_id: paniniId, new_food_id: newFood.id });
-    expect(db.agentActions[1].undo_payload).toMatchObject({ kind: 'update_food', mode: 'in_place', food_id: newFood.id, before: { name: 'Egg Panini', calories: 520 } });
   });
 
   it('uses user timezone for default dates after 4pm Pacific and derives date from logged_at offset', async () => {
@@ -1974,6 +1943,8 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
       logged_totals: { calories: 250, protein: 19.5, carbs: 24, fat: 7.5 },
       day_totals: { calories: 250, protein: 19.5, carbs: 24, fat: 7.5 },
     });
+    expect(res.rpc.result?.structuredContent?.undo_scope).toBe('diary_only');
+    expect(res.rpc.result?.content[0].text).toContain('keeps the saved meals');
     expect(db.foods[0].source).toBe('saved_meal');
     expect(decodeMealComposition(db.foods[0].description)?.ingredients).toHaveLength(2);
     expect(db.logs[0].source).toBe('meal_builder');
@@ -2256,12 +2227,8 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
       food_data_attribution: FATSECRET_ATTRIBUTION,
     });
     expect(logged.rpc.result?.structuredContent?.day_incomplete).toBeUndefined();
-    expect(db.agentActions[0].summary).toBe('Logged Brand food');
-    expect(db.agentActions[0].undo_payload).toMatchObject({
-      kind: 'log_food',
-      first_food_name: DEVICE_ONLY_FOOD_NAME,
-      total_calories: 0,
-    });
+    expect(JSON.stringify(db)).not.toContain('Protein Bar');
+    expect(db.foods[0]).toMatchObject({ name: DEVICE_ONLY_FOOD_NAME, calories: 0 });
 
     const logId = (logged.rpc.result?.structuredContent?.entries as Array<{ id: string }>)[0].id;
 
@@ -2271,11 +2238,8 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
       entry: { food_name: 'Protein Bar · Quest', calories: 400, servings: 2 },
       day_totals: { calories: 400, protein: 42, carbs: 44, fat: 16 },
     });
-    expect(db.agentActions[1].summary).toBe('Updated Brand food');
-    expect(db.agentActions[1].undo_payload).toMatchObject({
-      kind: 'update_food_log',
-      food_name: DEVICE_ONLY_FOOD_NAME,
-    });
+    expect(JSON.stringify(db)).not.toContain('Protein Bar');
+    expect(db.foods[0]).toMatchObject({ name: DEVICE_ONLY_FOOD_NAME, calories: 0 });
 
     // 3. Deleting returns hydrated entry & 0 remaining day_totals, keeps agent_actions free of FatSecret data.
     const deleted = await callTool(handler, 'delete_food_log', { log_id: logId });
@@ -2283,12 +2247,8 @@ describe('MCP v1.1 upgrades: create_food, composed meals, update_food, timezone 
       entry: { food_name: 'Protein Bar · Quest', calories: 400 },
       day_totals: { calories: 0, protein: 0, carbs: 0, fat: 0 },
     });
-    expect(db.agentActions[2].summary).toBe('Removed Brand food');
-    expect(db.agentActions[2].undo_payload).toMatchObject({
-      kind: 'delete_food_log',
-      food_name: DEVICE_ONLY_FOOD_NAME,
-      calories: 0,
-    });
+    expect(JSON.stringify(db)).not.toContain('Protein Bar');
+    expect(db.foods[0]).toMatchObject({ name: DEVICE_ONLY_FOOD_NAME, calories: 0 });
   });
 
   it('degrades gracefully to incomplete/device_only_stub when FatSecret lookup throws or misses a serving', async () => {
@@ -2526,12 +2486,15 @@ describe('MCP Edge Function module boundaries & security wiring', () => {
     expect(source).toContain('approvalRefusal(service, userId');
     expect(source).not.toContain('createUserRepository(service)');
     expect(source).toContain('food:foods(');
-    expect(source).toContain('insertFoods(foods: NewFoodInsert[])');
+    expect(source).not.toContain(".from('agent_actions')");
+    for (const routine of ['agent_log_food', 'agent_change_food_log', 'agent_save_food', 'agent_log_weight']) {
+      expect(source).toContain(`write('${routine}'`);
+    }
   });
 });
 
 describe('MCP P1 batching & PostgREST embed optimizations', () => {
-  it('batches food reads (getFoodsByIds) and bulk inserts (insertFoods) across composed meals and multi-item log_food', async () => {
+  it('batches food reads and saves inline foods together with their diary entries', async () => {
     const f1 = 'f7000000-0000-4000-8000-000000000001';
     const f2 = 'f7000000-0000-4000-8000-000000000002';
     const f3 = 'f7000000-0000-4000-8000-000000000003';
@@ -2547,7 +2510,7 @@ describe('MCP P1 batching & PostgREST embed optimizations', () => {
       getFoodById: vi.fn(baseRepo.getFoodById),
       getFoodsByIds: vi.fn(baseRepo.getFoodsByIds),
       insertFood: vi.fn(baseRepo.insertFood),
-      insertFoods: vi.fn(async (foods: NewFoodInsert[]) => Promise.all(foods.map((f) => baseRepo.insertFood(f)))),
+      insertNutritionLogs: vi.fn(baseRepo.insertNutritionLogs),
       getNutritionLogsForDate: vi.fn(baseRepo.getNutritionLogsForDate),
     };
     const handler = createMcpHandler({
@@ -2578,7 +2541,7 @@ describe('MCP P1 batching & PostgREST embed optimizations', () => {
     vi.clearAllMocks();
 
     // log_food mixing existing items, multiple inline foods, and a composed meal with existing ingredients:
-    // 1 batched getFoodsByIds, 1 bulk insertFoods, 1 getNutritionLogsForDate, 0 getFoodById, 0 single insertFood.
+    // 1 batched getFoodsByIds, 1 bulk diary write, 1 getNutritionLogsForDate, 0 getFoodById, 0 single insertFood.
     const logged = await callTool(handler, 'log_food', {
       date: '2026-11-22',
       meal: 'breakfast',
@@ -2600,8 +2563,10 @@ describe('MCP P1 batching & PostgREST embed optimizations', () => {
     expect(spies.getFoodsByIds).toHaveBeenCalledTimes(1);
     expect(spies.getFoodsByIds).toHaveBeenCalledWith([f3, f1, f2]);
     expect(spies.insertFood).not.toHaveBeenCalled();
-    expect(spies.insertFoods).toHaveBeenCalledTimes(1);
-    expect(spies.insertFoods.mock.calls[0][0]).toHaveLength(3);
+    expect(spies.insertNutritionLogs).toHaveBeenCalledTimes(1);
+    const batch = spies.insertNutritionLogs.mock.calls[0][0];
+    expect(batch).toHaveLength(4);
+    expect(batch.filter(item => item.new_food)).toHaveLength(3);
     expect(spies.getNutritionLogsForDate).toHaveBeenCalledTimes(1);
     expect(db.logs).toHaveLength(4);
     expect(logged.rpc.result?.structuredContent?.day_totals).toEqual({
@@ -2799,41 +2764,6 @@ describe('Cross-layer parity between MCP domain helpers and src/lib', () => {
     expect(mcpGroupTitle(singleSnackOnly[0], singleSnackOnly)).toBe(nutritionGroupTitle(singleSnackOnly[0], singleSnackOnly));
   });
 
-  it('emits agent_actions rows that all normalize cleanly through src/lib/agentActions', async () => {
-    const { db, handler } = makeHarness();
-
-    const created = await callTool(handler, 'create_food', {
-      name: 'Protein Shake',
-      calories: 160,
-      protein: 30,
-      carbs: 4,
-      fat: 2,
-    });
-    const foodId = (created.rpc.result?.structuredContent as { food: { id: string } }).food.id;
-
-    await callTool(handler, 'update_food', { food_id: foodId, calories: 170 });
-    const updatedFoodId = db.foods.at(-1)!.id;
-    await callTool(handler, 'update_food', { food_id: updatedFoodId, calories: 180, update_past_logs: true });
-
-    const logged = await callTool(handler, 'log_food', {
-      date: '2026-11-22',
-      meal: 'breakfast',
-      food_id: updatedFoodId,
-      servings: 1,
-    });
-    const logId = (logged.rpc.result?.structuredContent as { entries: Array<{ id: string }> }).entries[0].id;
-
-    await callTool(handler, 'update_food_log', { log_id: logId, servings: 1.5 });
-    await callTool(handler, 'delete_food_log', { log_id: logId });
-    await callTool(handler, 'log_body_weight', { weight: 180, unit: 'lb' });
-
-    expect(db.agentActions).toHaveLength(7);
-    for (const row of db.agentActions) {
-      const normalized = normalizeAgentAction(row);
-      expect(normalized, `tool=${row.tool_name}`).not.toBeNull();
-      expect(normalized?.tool_name).toBe(row.tool_name);
-    }
-  });
 });
 
 describe('Scale migration (RLS InitPlan + composite indexes) and schema.sql sync', () => {

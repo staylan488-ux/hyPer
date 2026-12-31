@@ -249,11 +249,11 @@ do $$ declare call text; begin
     $q$insert into agent_program_undo values (gen_random_uuid(),gen_random_uuid(),null,'x')$q$,
     $q$insert into agent_actions(user_id,client_id,tool_name,summary,undo_payload) values(auth.uid(),auth.jwt()->>'client_id','update_program','Nothing','{}')$q$,
     $q$insert into agent_actions(user_id,client_id,tool_name,summary,undo_payload) values(auth.uid(),auth.jwt()->>'client_id','create_program','Nothing','{}')$q$,
+    $q$insert into agent_actions(user_id,client_id,tool_name,summary,undo_payload) values(auth.uid(),auth.jwt()->>'client_id','log_food','Logged','{"kind":"log_food"}')$q$,
     $q$insert into splits(user_id,name,days_per_week) values(auth.uid(),'Direct',1)$q$
   ] loop
     assert pg_temp.refused(call, '42501'), call;
   end loop;
-  insert into agent_actions(user_id,client_id,tool_name,summary,undo_payload) values(auth.uid(),auth.jwt()->>'client_id','log_food','Logged','{}');
   assert not exists (select from splits);
 end $$;
 

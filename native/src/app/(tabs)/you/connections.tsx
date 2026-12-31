@@ -351,6 +351,8 @@ function RecentAgentActivity() {
             {visible.map((action, index) => {
               const title = formatAgentActionTitle(action, unit);
               const detail = formatAgentActionDetail(action, { todayKey, agentNamesByClientId });
+              const keepsMeal = action.undo_payload.kind === 'log_food' && action.undo_payload.keeps_saved_meals;
+              const scope = keepsMeal ? 'Undo removes diary entries only. Saved meals stay in your library.' : null;
               const undone = Boolean(action.undone_at);
               const undoing = undoingIds.includes(action.id);
               return (
@@ -368,7 +370,7 @@ function RecentAgentActivity() {
                     }}>
                     <View
                       accessible
-                      accessibilityLabel={speak(`${title}. ${detail}`)}
+                      accessibilityLabel={speak([title, detail, scope].filter(Boolean).join('. '))}
                       style={{ flex: large ? undefined : 1, minWidth: 0, gap: 1 }}>
                       <BlancText
                         variant={undone ? 'body' : 'bodyStrong'}
@@ -379,6 +381,7 @@ function RecentAgentActivity() {
                       <BlancText variant="secondary" tone="graphite" numberOfLines={large ? undefined : 2}>
                         {detail}
                       </BlancText>
+                      {scope ? <BlancText variant="secondary" tone="graphite">{scope}</BlancText> : null}
                     </View>
                     {undone ? null : (
                       <Capsule

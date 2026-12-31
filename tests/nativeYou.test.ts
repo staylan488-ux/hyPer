@@ -2255,6 +2255,7 @@ describe('AI agents in Connections', () => {
     clock.key = '2026-11-23';
     const loggedAt = new Date(2026, 10, 23, 15, 12).toISOString();
     const foodAction: agentActions.AgentAction = {
+      server_recorded: true,
       id: 'act-1',
       user_id: 'user-1',
       created_at: loggedAt,
@@ -2270,10 +2271,12 @@ describe('AI agents in Connections', () => {
         total_calories: 120,
         item_count: 1,
         first_food_name: 'Whey Shake',
+        keeps_saved_meals: true,
       },
       undone_at: null,
     };
     const weightAction: agentActions.AgentAction = {
+      server_recorded: true,
       id: 'act-2',
       user_id: 'user-1',
       created_at: loggedAt,
@@ -2294,6 +2297,7 @@ describe('AI agents in Connections', () => {
     const page = await mount(createElement(Screen));
     expect(sections.map((section) => section.title)).toContain('Recent activity');
     expect(page.textContent).toContain('Logged Whey Shake');
+    expect(page.textContent).toContain('Undo removes diary entries only. Saved meals stay in your library.');
     expect(page.textContent).toContain('Claude · 120 kcal · Snack · Today, 3:12 PM');
     expect(page.textContent).toContain('Logged 176.4 lb');
 
