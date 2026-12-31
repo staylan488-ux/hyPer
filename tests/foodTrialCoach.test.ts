@@ -41,7 +41,7 @@ function harness(maxAttempts = 2) {
   }));
   const handler = createTrialHandler({
     config: { maxAttempts, allowedOrigins: ['http://localhost:8081'] },
-    ledger, analyze, suggestTargets: suggest, access: async () => ({ approved: true, dailyLimit: 40 }), budget: memoryBudget(),
+    ledger, analyze, suggestTargets: suggest, access: async () => ({ approved: true, dailyLimit: 40 }), budget: memoryBudget(ledger),
     authenticate: async (token) => (token === 'valid' ? USER : null),
     now: () => Date.parse('2026-10-27T12:00:00Z'),
   });

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { analyzeMeal, buildMealRequest, buildPlanningRequest, mealUsage, parseMealResponse, trialFoodTotals, validateTrialItems, MealAnalysisError } from '../supabase/functions/analyze-food-trial/model';
 const input = { images: [], hint: 'six Fixture samosas' };
 const labelText = 'Fixture samosas\nServing 3 pieces\nCalories 180\nProtein 6 g\nCarbs 24 g\nFat 7 g';
@@ -18,6 +18,7 @@ function researchFetch(final = meal(), planning: object = plan) {
     .mockResolvedValueOnce(json({ results: [{ url: source.url, raw_content: `${labelText}\nPRIVATE FULL PAGE MARKER` }], usage: { credits: 0 } }))
     .mockResolvedValueOnce(json(envelope(final)));
 }
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-05')); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 describe('Gemini + independent web food pipeline', () => {
   it('uses exact REST format with medium reasoning, no Google grounding or unsupported sampling', () => {
@@ -42,7 +43,8 @@ describe('Gemini + independent web food pipeline', () => {
     vi.stubGlobal('fetch', fetcher);
     const error = await analyzeMeal(input, 'gemini-key', 'tavily-key').catch(e => e) as MealAnalysisError;
     expect(error.diagnostic).toEqual({ provider: 'gemini', phase: 'finalizer', httpStatus: 400, status: 'INVALID_ARGUMENT', category: 'schema_complexity' });
-    expect(error.usage).toMatchObject({ modelCalls: 2, estimatedTokenUsd: null, knownEstimatedTokenUsd: 0.01125 });
+    // Google does not bill the refused call, so the cost is the first one's.
+    expect(error.usage).toMatchObject({ modelCalls: 2, estimatedTokenUsd: 0.01125, knownEstimatedTokenUsd: 0.01125 });
     expect(JSON.stringify(error)).not.toMatch(/PRIVATE|gemini-key|private.example|too complex/);
     expect(error.message).not.toContain('schema');
     expect(fetcher).toHaveBeenCalledTimes(2);
@@ -547,10 +549,12 @@ describe('Gemini + independent web food pipeline', () => {
     const error = await analyzeMeal(input, 'g', 't').catch(e => e) as MealAnalysisError;
     expect(error.message).toContain('not be retried');
     expect(error.usage).toMatchObject({ modelCalls: 2, promptTokens: null, estimatedTokenUsd: null, knownEstimatedTokenUsd: 0.01125 });
+    // The unanswered call may have been billed: at most a full prompt and answer.
+    expect(error.usage!.maxTokenUsd! - 0.01125).toBeGreaterThan(0.05);
+    expect(error.usage!.maxTokenUsd! - 0.01125).toBeLessThan(0.11);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it('has one absolute deadline across research and models', async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-09-05'));
     const fetcher = vi.fn().mockImplementation(async () => { vi.setSystemTime(Date.now() + 90001); return json(envelope({ products: [], clarification: null })); });
     vi.stubGlobal('fetch', fetcher);
     await expect(analyzeMeal(input, 'g', 't')).rejects.toThrow('limit');

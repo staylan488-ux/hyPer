@@ -1,8 +1,9 @@
 -- Public sign-up regression. Run with psql -X -v ON_ERROR_STOP=1 against a
 -- disposable LOCAL Supabase database (it needs auth.uid(), auth.identities and
 -- the Supabase roles) after applying 20261109120000_private_beta_and_ai_caps.sql,
--- 20261111120000_public_signup_hardening.sql and
--- 20261212222000_widen_composed_meal_description_size.sql. All fixtures roll back.
+-- 20261111120000_public_signup_hardening.sql,
+-- 20261212222000_widen_composed_meal_description_size.sql and
+-- 20261228090000_ai_budget_shares.sql. All fixtures roll back.
 --
 -- Two strangers (A and B) sign up in open mode. B must not see or change
 -- anything of A's, must not add to any shared list, and a signed-out caller
@@ -353,6 +354,8 @@ BEGIN
 END $$;
 
 -- ─── AI budget ($1.00 for these fixtures) ────────────────────────────────
+-- Everyone's total alone; the shares within it are in aiBudgetShares.sql.
+UPDATE public.app_config SET ai_new_accounts_budget_percent = 100;
 SET LOCAL ROLE service_role;
 DO $$
 BEGIN

@@ -1,7 +1,7 @@
 # Sign-up and limits: who can use hyPer, and what it may spend
 
 The server decides who can sign up and how much each account may use. The app
-only shows the answer. Two migrations set it up, applied in this order:
+only shows the answer. Three migrations set it up, applied in this order:
 
 - `supabase/migrations/20261109120000_private_beta_and_ai_caps.sql`: the
   approved list, and a restrictive row-level-security policy on every app table.
@@ -9,6 +9,10 @@ only shows the answer. Two migrations set it up, applied in this order:
 - `supabase/migrations/20261111120000_public_signup_hardening.sql`: open
   sign-up with brakes. Private custom exercises, per-person foods, the daily AI
   budget, lookup limits, Sign in with Apple revocation and size limits.
+- `supabase/migrations/20261228090000_ai_budget_shares.sql`: a share of the AI
+  budget for each account and for new accounts together. Apply it before
+  deploying the `analyze-food-trial` that asks for shares, which answers 503 to
+  everyone without it.
 
 Every switch below lives in one row, `public.app_config`, and takes effect on
 the next request. No redeploy. Run the one-liners in Supabase dashboard → SQL
@@ -34,12 +38,19 @@ Editor. Emails are always **lower case**.
   no delete permission to grant: saved workout plans and quick starts hold its id
   with nothing in the database to stop them losing it.
 - **AI.** Paid food analysis (meal analysis, serving interpretation and target
-  suggestions) has three brakes:
-  - a daily dollar budget across everyone (UTC day). Each paid call reserves
-    its worst case before it starts (meal $0.40, serving $0.05, targets $0.10)
-    and is settled to its recorded cost afterwards, so the day can only pass the
-    budget by the amount one call costs over its reservation. A call with no
-    recorded cost keeps its full reservation;
+  suggestions) has these brakes:
+  - a firm $5 ceiling per UTC day, or the configured amount if lower.
+    Each paid request takes an attempt and a reservation together (meal $0.40,
+    serving $0.07, targets $0.10). The service checks the complete prompt size
+    before generation. A refusal for lack of budget leaves the meal retryable.
+    A saved result also records the cost if the separate update fails. After
+    15 minutes an unresolved request keeps the full reservation as an estimate
+    until a confirmed cost arrives, even across midnight;
+  - each account's share of that budget, $1.25 a day: three meals running at
+    once, or 8 researched meals one after another at 2027 prices;
+  - accounts in their first 7 days share half the budget, which keeps the other
+    half for everyone else however many sign up. A deleted account's spend
+    counts here too;
   - each account's daily number of requests;
   - an off-switch for everyone.
 
@@ -81,9 +92,14 @@ AI:
 ```sql
 update public.app_config set ai_enabled = false;              -- off for everyone, at once (Log food says it's paused)
 update public.app_config set ai_enabled = true;
-update public.app_config set ai_daily_budget_usd = 5;         -- dollars a day, everyone together (0–500)
+update public.app_config set ai_daily_budget_usd = 5;         -- dollars a day, everyone together (effective maximum 5)
 update public.app_config set ai_daily_requests_per_user = 8;  -- each account a day (0–40)
+update public.app_config set ai_daily_budget_per_user_usd = 1.25;   -- dollars a day, each account
+update public.app_config set ai_new_accounts_budget_percent = 50;   -- of the budget, all new accounts together (0–100)
 ```
+
+A meal needs $0.40 of room, so a share, or the new accounts' part, below that
+switches meal analysis off for whoever it covers.
 
 One account's own AI limit (0–40; `null` goes back to the default) and the
 early features (the app shows WHOOP, the Mac food worker and GPS runs only to
@@ -96,6 +112,12 @@ where email = 'friend@example.com';
 
 The accounts that existed before public sign-up get 24 and the early features
 when the migration runs.
+
+One account's own share of the budget (`null` goes back to the default):
+
+```sql
+update public.approved_users set ai_daily_budget_usd = 3 where email = 'friend@example.com';
+```
 
 `FOOD_ANALYSIS_MAX_DAILY_REQUESTS` (Edge Functions → Secrets, default 40) is a
 hard ceiling over every account's limit. It is optional.
@@ -158,11 +180,20 @@ select usage_date, committed_micros / 1e6 as dollars, requests
 from public.ai_spend_daily order by usage_date desc limit 7;
 ```
 
-Calls still holding their full reservation (no recorded cost):
+Each account's part of today:
 
 ```sql
-select feature, count(*), sum(reserved_micros) / 1e6 as dollars
-from public.ai_spend_claims where cost_micros is null group by feature;
+select coalesce(a.email, 'deleted account') as who, count(*) as requests,
+       sum(coalesce(c.cost_micros, c.reserved_micros)) / 1e6 as dollars
+from public.ai_spend_claims c left join public.approved_users a on a.user_id = c.user_id
+where c.usage_date = (now() at time zone 'utc')::date group by 1 order by dollars desc;
+```
+
+Running requests and estimates awaiting a confirmed cost, including earlier days
+
+```sql
+select feature, count(*), sum(coalesce(cost_micros, reserved_micros)) / 1e6 as dollars
+from public.ai_spend_claims where cost_micros is null or provisional group by feature;
 ```
 
 ## Sign in with Apple secrets
@@ -207,7 +238,7 @@ where table_schema = 'public' and (grantee = 'anon'
 ```
 
 Functions that skip row-level security (expect only `handle_new_user`,
-`save_split_snapshot` and the two migrations' own; anything else that reads or
+`save_split_snapshot` and these migrations' own; anything else that reads or
 writes app data needs its own approval check):
 
 ```sql
@@ -218,18 +249,20 @@ where n.nspname = 'public' and p.prosecdef order by 1;
 ## Checks on a local database
 
 On a disposable **local** Supabase database (for `auth.uid()` and its roles)
-with both migrations applied:
+with these migrations applied:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 <local database> -f tests/sql/privateBeta.sql
 psql -X -v ON_ERROR_STOP=1 <local database> -f tests/sql/publicSignup.sql
+psql -X -v ON_ERROR_STOP=1 <local database> -f tests/sql/aiBudgetShares.sql
 HYPER_TEST_DATABASE_URL=<local database> python3 tests/sql/aiBudgetRace.py
 ```
 
 `privateBeta.sql` covers invite-only mode and the approval gate.
 `publicSignup.sql` covers open sign-up, a second account against the first,
 signed-out callers, size limits, the Apple token and the AI and lookup limits.
-`aiBudgetRace.py` races many real claims and settles against the budget. The
-SQL files roll back their fixtures; the race restores the config and removes its
-own. A new public table without the approval policy fails `privateBeta.sql`:
+`aiBudgetShares.sql` covers each account's share, the new accounts' part and
+requests that died. `aiBudgetRace.py` races many real claims and settles against
+the budget and both shares. The SQL files roll back their fixtures; the race
+restores the config and removes its own. A new public table without the approval policy fails `privateBeta.sql`:
 add it to the migration's list (and to `supabase/schema.sql`) when you add one.

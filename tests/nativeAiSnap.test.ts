@@ -410,6 +410,16 @@ describe('AI tab: permission and limits', () => {
     expect(enterManually).toHaveBeenCalledWith('Six samosas');
   });
 
+  it('explains when only new accounts have reached their shared limit', async () => {
+    await render(0, { ...emptyAi('Six samosas') });
+    await act(async () => { capsules['Analyze meal'].onPress(); });
+    await settle();
+    await act(async () => { analysis.reject(new Refusal('newAccounts')); });
+    await settle();
+    expect(host.textContent).toContain('New accounts have reached today’s shared limit');
+    expect(host.textContent).not.toContain('for everyone');
+  });
+
   it('says when the limit for everyone is reached, or analysis is paused', async () => {
     await render(0, { ...emptyAi('Six samosas') });
     await act(async () => { capsules['Analyze meal'].onPress(); });
