@@ -1,0 +1,59 @@
+/**
+ * The movements that have a how-to animation: one silent rep of hyPer's own
+ * lifter, shown in "How to do it" on the phone and in the guide at
+ * thehyper.app/how-to/.
+ *
+ * Stricter than the written lines (src/lib/movementHowTo.ts), which match a
+ * typed name as well: a picture of nearly the right lift teaches the wrong one.
+ * So a demo belongs to a shared exercise by its exact stored name and
+ * equipment, and never to one a person made. Everything else keeps its words.
+ *
+ * Adding one: docs/exercise-demos.md.
+ */
+import { gearName } from '@/lib/exerciseNames';
+import type { Exercise } from '@/types';
+
+export interface ExerciseDemo {
+  /** Its folder under native/assets/demos and site/assets/demos, and its page at /how-to/. */
+  slug: string;
+  /** The shared exercise's stored name. */
+  name: string;
+  equipment: string;
+  /** What the sample workout calls it, where that is shorter. */
+  sampleName?: string;
+  /** Where the camera stands, in the words the guide uses. */
+  view: string;
+}
+
+/** In the order they were made, which is the order the guide lists them. */
+export const EXERCISE_DEMOS = [
+  {
+    slug: 'incline-dumbbell-bench-press',
+    name: 'Incline Dumbbell Bench Press',
+    equipment: 'dumbbell',
+    sampleName: 'Incline Dumbbell Press',
+    view: 'Seen from the foot of the bench, a little to one side',
+  },
+  {
+    slug: 'barbell-back-squat',
+    name: 'Barbell Back Squat',
+    equipment: 'barbell',
+    sampleName: 'Back Squat',
+    view: 'Seen from the side, turned slightly to the front',
+  },
+  {
+    slug: 'lat-pulldown',
+    name: 'Lat Pulldown',
+    equipment: 'cable',
+    view: 'Seen from the front, a little to one side',
+  },
+] as const satisfies readonly ExerciseDemo[];
+
+export type DemoSlug = (typeof EXERCISE_DEMOS)[number]['slug'];
+
+/** An exercise's demo, or null. A row whose owner is unknown counts as private. */
+export function exerciseDemo(exercise: Pick<Exercise, 'name' | 'user_id' | 'equipment'> | null | undefined): (typeof EXERCISE_DEMOS)[number] | null {
+  if (!exercise || exercise.user_id !== null) return null;
+  const gear = gearName(exercise.equipment);
+  return EXERCISE_DEMOS.find((demo) => demo.equipment === gear && (demo.name === exercise.name || ('sampleName' in demo && demo.sampleName === exercise.name))) ?? null;
+}

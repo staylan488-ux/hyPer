@@ -1,0 +1,121 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { DESIGNER_MOVEMENTS } from '@/lib/designerMovements';
+import { EXERCISE_DEMOS, exerciseDemo } from '@/lib/exerciseDemos';
+import { gearName } from '@/lib/exerciseNames';
+import { movementHowTo } from '@/lib/movementHowTo';
+
+// The how-to animations: which exercises have one, and that every file the
+// phone and the guide name is there, small enough and silent (docs/exercise-demos.md).
+
+const ROOT = path.resolve(__dirname, '..');
+const APP = path.join(ROOT, 'native/assets/demos');
+const SITE = path.join(ROOT, 'site/assets/demos');
+const FILES = ['dark.mp4', 'dark.webp', 'light.mp4', 'light.webp'];
+const slugs = EXERCISE_DEMOS.map((demo) => demo.slug);
+
+describe('which exercises have a demo', () => {
+  const shared = (name: string, equipment: string | null) => ({ name, equipment, user_id: null });
+
+  it('is a shared exercise by its own name and equipment, however the library spells the equipment', () => {
+    for (const demo of EXERCISE_DEMOS) expect(exerciseDemo(shared(demo.name, demo.equipment))?.slug, demo.name).toBe(demo.slug);
+    expect(exerciseDemo(shared('Incline Dumbbell Bench Press', 'Dumbbells'))?.slug).toBe('incline-dumbbell-bench-press');
+  });
+
+  it('is the sample workout’s shorter name for the same lift', () => {
+    expect(exerciseDemo(shared('Incline Dumbbell Press', 'Dumbbell'))?.slug).toBe('incline-dumbbell-bench-press');
+    expect(exerciseDemo(shared('Back Squat', 'Barbell'))?.slug).toBe('barbell-back-squat');
+  });
+
+  it('is never a person’s own exercise, a near name or other equipment', () => {
+    expect(exerciseDemo({ name: 'Lat Pulldown', equipment: 'cable', user_id: 'someone' })).toBeNull();
+    // Ownership missing from a joined read is not proof that it is shared.
+    expect(exerciseDemo({ name: 'Lat Pulldown', equipment: 'cable' })).toBeNull();
+    for (const [name, equipment] of [['Close-Grip Lat Pulldown', 'cable'], ['Machine Lat Pulldown', 'machine'], ['Lat Pulldown', 'machine'], ['Lat Pulldown', null], ['Front Squat', 'barbell'], ['Barbell Back Squat', 'smith machine'], ['Incline Barbell Bench Press', 'barbell'], ['lat pulldown', 'cable']] as const) {
+      expect(exerciseDemo(shared(name, equipment)), `${name}, ${equipment}`).toBeNull();
+    }
+    expect(exerciseDemo(null)).toBeNull();
+  });
+
+  it('is listed once, exists in the library, and has its steps', () => {
+    expect(new Set(slugs).size).toBe(slugs.length);
+    for (const demo of EXERCISE_DEMOS) {
+      expect(demo.slug).toBe(demo.name.toLowerCase().replace(/[^a-z]+/g, '-'));
+      expect(gearName(DESIGNER_MOVEMENTS[demo.name]?.[3]), demo.name).toBe(demo.equipment);
+      expect(movementHowTo(demo), demo.name).not.toBeNull();
+    }
+  });
+});
+
+describe('the demo files', () => {
+  /** Kilobytes of 1,000, as the limits are set. */
+  const size = (file: string) => statSync(file).size / 1000;
+
+  it('are the same four on the phone and in the guide, and nothing is left over', () => {
+    for (const place of [APP, SITE]) expect(readdirSync(place).filter((name) => !name.startsWith('.')).sort(), place).toEqual([...slugs].sort());
+    for (const slug of slugs) {
+      for (const place of [APP, SITE]) expect(readdirSync(path.join(place, slug)).sort(), slug).toEqual(FILES);
+      for (const file of FILES) expect(readFileSync(path.join(APP, slug, file)).equals(readFileSync(path.join(SITE, slug, file))), `${slug}/${file}`).toBe(true);
+    }
+  });
+
+  it('are named in full for Metro, each in its own place', () => {
+    const map = readFileSync(path.join(ROOT, 'native/src/lib/demoMedia.ts'), 'utf8');
+    for (const slug of slugs) {
+      for (const look of ['light', 'dark']) {
+        const at = `../../assets/demos/${slug}/${look}`;
+        expect(map).toContain(`${look}: { still: require('${at}.webp'), movie: require('${at}.mp4') },`);
+      }
+    }
+    expect(map.match(/require\('/g)).toHaveLength(slugs.length * 4);
+  });
+
+  it('stay within the size limits', () => {
+    let total = 0;
+    for (const slug of slugs) {
+      for (const file of FILES) {
+        const kb = size(path.join(APP, slug, file));
+        expect(kb, `${slug}/${file}`).toBeLessThanOrEqual(file.endsWith('.mp4') ? 300 : 25);
+        total += kb;
+      }
+    }
+    // 14 MB for all 27, so each movement's share of it.
+    expect(total / slugs.length).toBeLessThanOrEqual(14_000 / 27);
+  });
+
+  it('are silent H.264 that starts at once', () => {
+    for (const slug of slugs) {
+      for (const look of ['light', 'dark']) {
+        const file = path.join(APP, slug, `${look}.mp4`);
+        const bytes = readFileSync(file);
+        expect(bytes.includes('avc1'), file).toBe(true);
+        // No sound track: only a video handler.
+        expect(bytes.includes('soun'), file).toBe(false);
+        // The index before the picture, or a player waits for the end of the file.
+        expect(bytes.indexOf('moov'), file).toBeLessThan(bytes.indexOf('mdat'));
+      }
+    }
+  });
+
+  const hasProbe = !spawnSync('ffprobe', ['-version']).error;
+  it.skipIf(!hasProbe)('are 720 by 540 at 30 frames a second, both looks as long as each other', () => {
+    for (const slug of slugs) {
+      const [light, dark] = ['light', 'dark'].map((look) => {
+        const { stdout } = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,nb_frames,pix_fmt', '-of', 'csv=p=0', path.join(APP, slug, `${look}.mp4`)], { encoding: 'utf8' });
+        return stdout.trim();
+      });
+      expect(light, slug).toMatch(/^h264,720,540,yuv420p,30\/1,\d+$/);
+      expect(dark, slug).toBe(light);
+    }
+  });
+
+  it('are in the app’s folder and not in a list anyone has to scroll past', () => {
+    // The picker and every list stay still: only the How to do it section reaches for a demo.
+    const users = ['components/ExercisePicker.tsx', 'components/WorkoutDay.tsx', 'components/TrainingChrome.tsx'].filter((file) => existsSync(path.join(ROOT, 'native/src', file)));
+    expect(users.length).toBeGreaterThan(0);
+    for (const file of users) expect(readFileSync(path.join(ROOT, 'native/src', file), 'utf8'), file).not.toMatch(/demoMedia|MovementDemo|expo-video/);
+  });
+});

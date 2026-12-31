@@ -113,7 +113,8 @@ goes wrong. Three that come up often:
 
 ## What it does not do
 
-- It shows no pictures or video.
+- Its lines show no pictures. A few lifts have an animation above them, matched
+  more strictly than the lines are ([how-to animations](exercise-demos.md)).
 - It does not know the person's machine: "if the seat back moves" is as far
   as it goes.
 - It says nothing for a movement it cannot place, and never guesses.

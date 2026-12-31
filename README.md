@@ -54,6 +54,8 @@ Notes in `docs/`:
   open problems.
 - [sign-up-and-limits.md](docs/sign-up-and-limits.md): who can sign up, the
   daily AI budget and the other limits, and the switches for each.
+- [exercise-demos.md](docs/exercise-demos.md): the how-to animations, what was
+  decided and how to add one
 - [serving-entry.md](docs/serving-entry.md): how an amount typed in any unit
   (250 g, 200 ml, 6 pieces) turns into servings.
 - [program-design.md](docs/program-design.md): the built-in programs, how

@@ -34,7 +34,7 @@ export default defineConfig([
       'react-hooks/set-state-in-effect': 'off',
       // Metro requires static asset imports; lazy Expo module loads also let
       // shared tests import the module contracts without a native runtime.
-      '@typescript-eslint/no-require-imports': ['error', { allow: ['^expo$', '\\.(png|svg)$'] }],
+      '@typescript-eslint/no-require-imports': ['error', { allow: ['^expo$', '\\.(png|svg|webp|mp4)$'] }],
     },
   },
 ])

@@ -54,7 +54,7 @@ async function open(edit?: string) {
     'react-native': { ActivityIndicator: Empty, Alert: { alert }, Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: unknown) => styles }, TextInput: Empty, useWindowDimensions: () => ({ fontScale: 1 }), View: Box },
     'react-native-keyboard-controller': { KeyboardAwareScrollView: Box }, 'react-native-reanimated': { default: { View: Box }, FadeIn: { duration: () => ({}) } },
     '@/stores/appStore': { useAppStore }, '~/components/BlancText': { BlancText: Box }, '~/components/Capsule': { Capsule: Button }, '~/components/Chip': { Chip: Empty },
-    '~/components/Disclosure': {}, '~/components/Form': { FieldArea: Box, FormNote: Empty }, '~/components/GlassButton': { GlassButton: Empty }, '~/components/Label': { Label: Box },
+    '~/components/Disclosure': {}, '~/components/Form': { FieldArea: Box, FormNote: Empty }, '~/components/GlassButton': { GlassButton: Empty }, '~/components/HowToSection': {}, '~/components/Label': { Label: Box },
     '~/components/FigureInput': {
       FigureInput: ({ value, onChangeText, accessibilityLabel }: Props) => {
         inputs[accessibilityLabel as string] = onChangeText as (text: string) => void;

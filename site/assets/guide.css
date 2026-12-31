@@ -1,0 +1,207 @@
+/*
+ * The how-to guide (/how-to/): colours, type and the gutter are blanc.css's.
+ * The picture sits straight on the page, whose colour it was drawn on.
+ */
+.guide {
+  box-sizing: border-box;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px))
+    calc(28px + env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-left, 0px));
+}
+
+/* 44 px to touch; the mark's own foot stays on the gutter. */
+.guide__home {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.guide__up {
+  margin-top: 20px;
+}
+
+.guide__up a,
+.guide__back a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--graphite);
+}
+
+.guide__up a {
+  text-decoration: none;
+}
+
+.guide__lead {
+  margin-top: 8px;
+}
+
+main > .t-title:first-child {
+  margin-top: 28px;
+}
+
+.guide__list {
+  max-width: 40rem;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide__list li + li {
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.guide__list a {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  text-decoration: none;
+}
+
+.guide__cols {
+  display: grid;
+  gap: 24px;
+  margin-top: 12px;
+}
+
+.guide__lines {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: 14px 12px;
+  align-content: start;
+  margin: 0;
+}
+
+.guide__lines dt {
+  padding-top: 0.2rem;
+}
+
+.guide__lines dd {
+  margin: 0;
+}
+
+.guide__back {
+  margin-top: 28px;
+}
+
+.guide__foot {
+  margin-top: 40px;
+  padding-top: 14px;
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+
+.guide__foot p {
+  margin: 0;
+}
+
+.guide__foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+
+.guide__foot a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .guide__foot a:hover,
+  .guide__up a:hover,
+  .guide__back a:hover {
+    color: var(--ink);
+  }
+
+  .guide__list a:hover {
+    color: var(--graphite);
+  }
+}
+
+/* ── The rep ──────────────────────────────────────────────────────────── */
+
+.demo__stage {
+  position: relative;
+  aspect-ratio: 4 / 3;
+}
+
+.demo__stage img,
+.demo__stage video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Up only once its first frame is drawn, which is the still's own. */
+.demo__stage video {
+  opacity: 0;
+}
+
+.demo__stage video.is-drawn {
+  opacity: 1;
+}
+
+.demo__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 8px;
+}
+
+/* The app's quiet capsule: 36 pt drawn, 44 to touch. */
+.demo__play {
+  position: relative;
+  flex: none;
+  min-width: 96px;
+  min-height: 36px;
+  margin: 4px 0;
+  padding: 6px 16px;
+  border: 1px solid var(--mark);
+  border-radius: 20px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(16rem / 17);
+  line-height: calc(20 / 16);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.demo__play::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.demo__play:active {
+  background: var(--pressed);
+}
+
+.demo__problem:not(:empty) {
+  margin-top: 8px;
+}
+
+@media (min-width: 860px) {
+  .guide__cols {
+    grid-template-columns: minmax(0, 540px) minmax(0, 1fr);
+    gap: 40px;
+    align-items: center;
+  }
+
+  .guide__lines {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .guide__lines dd + dt {
+    margin-top: 16px;
+  }
+}
