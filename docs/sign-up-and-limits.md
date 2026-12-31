@@ -116,11 +116,18 @@ locked out until it is:
 update public.app_config set min_app_version = '2.0.1';
 ```
 
-Storage caps: for each table, the most rows one account can have and the most
-bytes its text and JSON can take (`null`: rows only). They are set far above
-years of heavy use; a full account takes about 150 MB. At a cap a new entry is
-refused, while everything saved can still be read, changed and deleted. The
-assistant activity and target history drop their oldest rows instead.
+Storage caps cover the row count and stored bytes of each account's variable
+fields. Read the limits below before turning them on. A full account can still
+keep or reduce what it has. Name swaps and replacing program days are checked
+together. The app names the affected area and offers support@thehyper.app.
+Hiding an exercise or removing a reusable meal can leave its data in place.
+Review the account before recommending any removal. Raise a limit if needed
+while deciding how people can safely free space.
+
+No history is automatically removed. New assistant activity must fit with its
+Undo or the whole assistant change fails. After the server-recorded activity
+migration, frozen older entries remain stored outside the new allowance. Until
+then all entries count. The target history limit also preserves existing rows.
 
 ```sql
 select * from public.storage_caps order by table_name;
@@ -229,10 +236,24 @@ where n.nspname = 'public' and p.prosecdef order by 1;
 
 ### Accounts near a storage cap
 
-Accounts past half of a cap, the fullest first (expect no rows). It only reads,
-and works before the migration too. An account already past a cap keeps
-everything but cannot add to that table, so raise the cap in the migration if one
-shows up:
+Run both read-only checks before installing. Review every result and resolve
+exceptions first. The first flags values that would prevent installation,
+including spaces in names and time zones. Do not trim or delete them in bulk.
+
+```sql
+select 'plan_schedules.weekdays' as field, user_id, cardinality(weekdays) as size
+from public.plan_schedules where cardinality(weekdays) > 7
+union all select 'volume_landmarks.muscle_group', user_id, char_length(muscle_group)
+from public.volume_landmarks where char_length(muscle_group) > 60
+union all select 'activity_sessions.custom_type', user_id, char_length(custom_type)
+from public.activity_sessions where char_length(custom_type) > 100
+union all select 'profiles.timezone', id, char_length(timezone)
+from public.profiles where char_length(timezone) > 100;
+```
+
+The second flags accounts past half a proposed limit, fullest first. This
+conservative estimate includes whole rows and old hidden history. Check how
+much of a flagged account's history is verified before changing its cap.
 
 ```sql
 with entries as (

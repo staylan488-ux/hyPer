@@ -16,6 +16,7 @@ import { withTimeout } from '@/lib/withTimeout';
 
 import { hyperKeychain } from '../../modules/hyper-keychain';
 import { isPreviewActive } from './previewFlag';
+import { withStorageHelp } from './storageHelp';
 import { xhrFetch } from './xhrFetch';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -46,7 +47,7 @@ function makeSupabaseClient(): SupabaseClient {
     },
     // A stalled connection is left for a fresh one, and a request with no
     // answer fails after a deadline instead of hanging.
-    global: { fetch: withRefreshDiagnostics(createTimedFetch(xhrFetch)) },
+    global: { fetch: withRefreshDiagnostics(withStorageHelp(createTimedFetch(xhrFetch))) },
   });
 }
 

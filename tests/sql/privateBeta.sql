@@ -12,18 +12,26 @@ UPDATE public.app_config SET signup_mode = 'invite_only';
 -- Every public table is either service-only or carries the approval policy,
 -- so a table added later without it fails here.
 DO $$
-DECLARE missing TEXT;
+DECLARE missing TEXT; private_table TEXT;
 BEGIN
   SELECT string_agg(c.relname, ', ') INTO missing
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-    AND c.relname NOT IN ('approved_users', 'beta_invites', 'food_analysis_ledger', 'app_config', 'blocked_emails', 'ai_spend_daily', 'ai_spend_claims', 'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens', 'storage_caps')
+    AND c.relname NOT IN ('approved_users', 'beta_invites', 'food_analysis_ledger', 'whoop_link_requests', 'storage_caps', 'app_config', 'blocked_emails', 'ai_spend_daily', 'ai_spend_claims', 'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens')
     AND NOT (c.relrowsecurity AND EXISTS (
       SELECT FROM pg_policy p
       WHERE p.polrelid = c.oid AND p.polname = 'Private beta: approved users only'
         AND NOT p.polpermissive AND p.polcmd = '*' AND p.polroles = '{0}'
     ));
   ASSERT missing IS NULL, 'Tables without the private beta policy: ' || missing;
+  -- These service-only tables arrive in separate migrations. Check every one
+  -- installed here directly, without trying to read it as an app user below.
+  FOREACH private_table IN ARRAY ARRAY['whoop_tokens', 'whoop_link_requests', 'storage_caps', 'agent_permissions', 'agent_program_undo'] LOOP
+    IF to_regclass('public.' || private_table) IS NOT NULL THEN
+      ASSERT NOT has_table_privilege('authenticated', 'public.' || private_table, 'SELECT,INSERT,UPDATE,DELETE'), 'Clients cannot touch ' || private_table;
+      ASSERT NOT has_table_privilege('anon', 'public.' || private_table, 'SELECT,INSERT,UPDATE,DELETE'), 'Signed-out callers cannot touch ' || private_table;
+    END IF;
+  END LOOP;
   ASSERT NOT has_table_privilege('authenticated', 'public.approved_users', 'SELECT,INSERT,UPDATE,DELETE'), 'Clients cannot touch approved_users';
   ASSERT NOT has_table_privilege('anon', 'public.approved_users', 'SELECT,INSERT,UPDATE,DELETE'), 'Signed-out callers cannot touch approved_users';
   ASSERT NOT has_table_privilege('authenticated', 'public.beta_invites', 'SELECT,INSERT,UPDATE,DELETE'), 'Clients cannot touch beta_invites';
@@ -80,7 +88,7 @@ BEGIN
   ASSERT NOT (SELECT (public.my_beta_access()->>'approved')::boolean), 'Removed account reads not approved';
   FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
            WHERE ns.nspname = 'public' AND c.relkind = 'r'
-             AND c.relname NOT IN ('approved_users', 'beta_invites', 'food_analysis_ledger', 'whoop_tokens', 'app_config', 'blocked_emails', 'ai_spend_daily', 'ai_spend_claims', 'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens', 'storage_caps')
+             AND c.relname NOT IN ('approved_users', 'beta_invites', 'food_analysis_ledger', 'whoop_tokens', 'whoop_link_requests', 'storage_caps', 'agent_permissions', 'agent_program_undo', 'app_config', 'blocked_emails', 'ai_spend_daily', 'ai_spend_claims', 'rate_limit_windows', 'food_lookup_cache', 'apple_sign_in_tokens')
   LOOP
     EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
     ASSERT n = 0, format('Unapproved account read %s rows from %s', n, t);

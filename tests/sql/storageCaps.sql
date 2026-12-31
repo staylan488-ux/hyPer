@@ -25,9 +25,8 @@ BEGIN
     AND c.relname NOT IN ('profiles', 'macro_targets', 'nutrition_profiles', 'program_preferences', 'plan_schedules', 'exercise_rest_preferences')
     AND NOT EXISTS (
       SELECT 1 FROM public.storage_caps s JOIN pg_trigger t ON t.tgrelid = c.oid AND t.tgenabled = 'O'
-      WHERE s.table_name = c.relname AND t.tgname IN ('storage_cap_insert', 'keep_newest_rows')
-        AND (s.max_bytes IS NULL OR t.tgname = 'keep_newest_rows'
-             OR EXISTS (SELECT 1 FROM pg_trigger u WHERE u.tgrelid = c.oid AND u.tgname = 'storage_cap_update')));
+      WHERE s.table_name = c.relname AND t.tgname = 'storage_cap_insert'
+        AND EXISTS (SELECT 1 FROM pg_trigger u WHERE u.tgrelid = c.oid AND u.tgname = 'storage_cap_update'));
   ASSERT v_missing IS NULL, 'No storage cap on: ' || v_missing;
   ASSERT NOT has_table_privilege('authenticated', 'public.storage_caps', 'SELECT,INSERT,UPDATE,DELETE'), 'Clients cannot touch the caps';
   ASSERT NOT has_table_privilege('anon', 'public.storage_caps', 'SELECT,INSERT,UPDATE,DELETE'), 'Nor can signed-out callers';
@@ -47,7 +46,7 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME, v_message = MESSAGE_TEXT;
     ASSERT v_constraint = 'storage_cap', 'Refused for another reason: ' || v_message;
-    ASSERT v_message LIKE 'This account has reached its storage limit for %', 'A plain message: ' || v_message;
+    ASSERT v_message LIKE 'This account has reached its storage limit for %. Email support@thehyper.app %', 'A plain message: ' || v_message;
     RETURN;
   END;
   RAISE EXCEPTION 'Not refused: %', p_statement;
@@ -82,11 +81,76 @@ SELECT pg_temp.refused($q$INSERT INTO public.split_days (split_id, day_name, day
 INSERT INTO public.split_exercises (split_day_id, exercise_id) SELECT ('60000000-0000-4000-8000-00000000000' || i)::UUID, 'e0000000-0000-4000-8000-0000000000e0' FROM generate_series(1, 3) i;
 SELECT pg_temp.refused($q$INSERT INTO public.split_exercises (split_day_id, exercise_id) VALUES ('60000000-0000-4000-8000-000000000001', 'e0000000-0000-4000-8000-0000000000e0')$q$);
 
+-- Replace a day AND its planned exercise at both row limits. A second edit
+-- replaces just the exercise on a retained day. A refused edit rolls back
+-- the program, the old rows and workout links as one unit.
+DO $$
+DECLARE
+  program UUID := '50000000-0000-4000-8000-000000000001';
+  day_id UUID;
+  planned UUID;
+  movement JSONB := '{"exercise_id":"e0000000-0000-4000-8000-0000000000e0","target_sets":3,
+    "target_reps_min":6,"target_reps_max":10,"exercise_order":0,"notes":"Warm up"}';
+  changed JSONB;
+BEGIN
+  changed := jsonb_build_object('day_name','Replacement','day_order',0,'exercises',jsonb_build_array(movement));
+  PERFORM public.save_split_snapshot(program, 'Replacement', NULL, 1, jsonb_build_array(changed));
+  SELECT id INTO STRICT day_id FROM public.split_days WHERE split_id = program;
+  SELECT id INTO STRICT planned FROM public.split_exercises WHERE split_day_id = day_id;
+  UPDATE public.workouts SET split_day_id = day_id WHERE id = 'd0000000-0000-4000-8000-000000000001';
+  changed := changed || jsonb_build_object('id',day_id);
+  PERFORM public.save_split_snapshot(program, 'Kept', NULL, 1, jsonb_build_array(changed));
+  ASSERT (SELECT id <> planned FROM public.split_exercises WHERE split_day_id = day_id), 'Replaced just the movement';
+  SELECT id INTO STRICT planned FROM public.split_exercises WHERE split_day_id = day_id;
+  changed := changed || jsonb_build_object('exercises',jsonb_build_array(
+    movement || jsonb_build_object('id',planned,'target_sets',4,'notes','New note')));
+  PERFORM public.save_split_snapshot(program, 'Kept', NULL, 1, jsonb_build_array(changed));
+  ASSERT (SELECT target_sets = 4 AND notes = 'New note' FROM public.split_exercises WHERE id = planned), 'Kept movement ID';
+  PERFORM pg_temp.refused(format('SELECT public.save_split_snapshot(%L, ''Too many'', NULL, 2, %L)', program,
+    jsonb_build_array(changed, '{"day_name":"One more","day_order":1,"exercises":[]}'::jsonb)));
+  ASSERT (SELECT name = 'Kept' FROM public.splits WHERE id = program), 'Failed save kept program';
+  ASSERT (SELECT split_day_id = day_id FROM public.workouts WHERE id = 'd0000000-0000-4000-8000-000000000001'), 'Workout still linked';
+  ASSERT (SELECT count(*) FROM public.split_days) = 3 AND (SELECT count(*) FROM public.split_exercises) = 3, 'Both at capacity';
+END $$;
+-- Verify a swap across two days at exactly the byte limit, with the growing
+-- day first. No short-lived double accounting and no extra slot needed.
+UPDATE public.split_days SET day_name = CASE day_order WHEN 1 THEN 'A' ELSE repeat('Z', 100) END
+  WHERE split_id = '50000000-0000-4000-8000-000000000002';
+RESET ROLE;
+UPDATE public.storage_caps SET max_bytes = (SELECT sum(pg_column_size(day_name)) FROM public.split_days) WHERE table_name = 'split_days';
+SET LOCAL ROLE authenticated;
+SELECT public.save_split_snapshot('50000000-0000-4000-8000-000000000002', 'Swapped', NULL, 2,
+  jsonb_build_array(jsonb_build_object('id','60000000-0000-4000-8000-000000000001','day_name',repeat('Z',100),'day_order',0),
+                    jsonb_build_object('id','60000000-0000-4000-8000-000000000003','day_name','A','day_order',1)));
+SELECT pg_temp.refused($q$UPDATE public.split_days SET day_name = 'Longer' WHERE day_name = 'A'$q$);
+
 -- ─── Space ───────────────────────────────────────────────────────────────
 -- md5 text does not compress, so 4,000 characters take about 4,000 bytes.
 CREATE FUNCTION pg_temp.noise(p_length INTEGER) RETURNS TEXT LANGUAGE sql AS $$
   SELECT left(string_agg(md5(i::TEXT), ''), p_length) FROM generate_series(1, p_length / 32 + 1) i
 $$;
+-- Compare real stored sizes even when an edit has equal or fewer letters.
+UPDATE public.foods SET description = repeat('a',4000) WHERE name = 'Renamed' OR name = 'Saved again';
+RESET ROLE;
+UPDATE public.storage_caps SET max_bytes = 2000 WHERE table_name = 'foods';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.refused($q$UPDATE public.foods SET description = pg_temp.noise(4000) WHERE name = 'Saved again'$q$);
+SELECT pg_temp.refused($q$UPDATE public.foods SET description = pg_temp.noise(3500) WHERE name = 'Saved again'$q$);
+DO $$ BEGIN
+  ASSERT (SELECT pg_column_size(description) < 2000 FROM public.foods WHERE name = 'Saved again'), 'Original intact';
+END $$;
+-- Lower the limit under a real record. A longer, compressible replacement
+-- that frees space must work even if the account will still be over.
+UPDATE public.foods SET description = pg_temp.noise(1200) WHERE name = 'Saved again';
+RESET ROLE;
+UPDATE public.storage_caps SET max_bytes = 10 WHERE table_name = 'foods';
+SET LOCAL ROLE authenticated;
+UPDATE public.foods SET description = repeat('a',4000) WHERE name = 'Saved again';
+UPDATE public.foods SET calories = 99 WHERE name = 'Saved again';
+SELECT pg_temp.refused($q$UPDATE public.foods SET description = pg_temp.noise(1000) WHERE name = 'Saved again'$q$);
+RESET ROLE;
+UPDATE public.storage_caps SET max_bytes = 20000000 WHERE table_name = 'foods';
+SET LOCAL ROLE authenticated;
 INSERT INTO public.activity_segments (user_id, source, external_id, started_at, ended_at, raw)
 VALUES (auth.uid(), 'gps', 'one', '2001-01-01', '2001-01-01', jsonb_build_object('n', pg_temp.noise(4000)));
 SELECT pg_temp.refused($q$INSERT INTO public.activity_segments (user_id, source, external_id, started_at, ended_at, raw)
@@ -124,23 +188,47 @@ INSERT INTO public.foods (name, calories, protein, carbs, fat) SELECT 'B''s food
 INSERT INTO public.workouts (id, user_id, date) VALUES ('d0000000-0000-4000-8000-0000000000b1', auth.uid(), '2001-01-01');
 INSERT INTO public.sets (workout_id, exercise_id, set_number) SELECT 'd0000000-0000-4000-8000-0000000000b1', 'e0000000-0000-4000-8000-0000000000e0', i FROM generate_series(1, 3) i;
 
--- ─── Histories keep the newest ───────────────────────────────────────────
-INSERT INTO public.agent_actions (user_id, created_at, tool_name, summary, undo_payload)
-SELECT auth.uid(), '2001-01-01'::DATE + i, 'log_food', 'Action ' || i, '{}' FROM generate_series(1, 5) i;
+-- ─── No silent loss of Undo or other history ─────────────────────────────
+-- Existing unverifiable entries used to be allowed to supply their own
+-- timestamps. Simulate those only on databases with the cutover applied.
+RESET ROLE;
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.agent_actions'::regclass AND attname = 'server_recorded') THEN
+    INSERT INTO public.agent_actions(user_id,created_at,tool_name,summary,undo_payload,server_recorded)
+    SELECT auth.uid(), now() + interval '5 years', 'log_food', 'Old hidden activity', '{"kind":"log_food"}', false
+    FROM generate_series(1,2000);
+  END IF;
+END $$;
+-- Use the trusted role. Ordinary clients cannot insert actions after cutover.
+SET LOCAL ROLE service_role;
+INSERT INTO public.agent_actions(user_id,tool_name,summary,undo_payload)
+SELECT auth.uid(), 'log_food', 'Action ' || i, '{"kind":"log_food"}' FROM generate_series(1,3) i;
+SELECT pg_temp.refused($q$INSERT INTO public.agent_actions(user_id,tool_name,summary,undo_payload)
+  VALUES (auth.uid(),'log_food','One more','{"kind":"log_food"}')$q$);
+RESET ROLE;
+UPDATE public.storage_caps SET max_rows = 4, max_bytes = 10 WHERE table_name = 'agent_actions';
+SET LOCAL ROLE service_role;
+SELECT pg_temp.refused($q$INSERT INTO public.agent_actions(user_id,tool_name,summary,undo_payload)
+  VALUES (auth.uid(),'log_food','Too big','{"kind":"log_food"}')$q$);
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(summary ORDER BY summary) FROM public.agent_actions WHERE user_id = auth.uid())
+    = ARRAY['Action 1','Action 2','Action 3'], 'New activity stays visible and previous Undo remains';
+END $$;
 INSERT INTO public.macro_target_changes (changed_at, old_calories, old_protein, old_carbs, old_fat, new_calories, new_protein, new_carbs, new_fat,
   expenditure_kcal, expenditure_confidence, logged_days, weigh_in_days)
-SELECT '2001-01-01'::DATE + i, i, 1, 1, 1, 1, 1, 1, 1, 2000, 'learning', 1, 1 FROM generate_series(1, 4) i;
+SELECT '2001-01-01'::DATE + i, i, 1, 1, 1, 1, 1, 1, 1, 2000, 'learning', 1, 1 FROM generate_series(1, 3) i;
+SELECT pg_temp.refused($q$INSERT INTO public.macro_target_changes (old_calories, old_protein, old_carbs, old_fat, new_calories, new_protein,
+  new_carbs, new_fat, expenditure_kcal, expenditure_confidence, logged_days, weigh_in_days)
+VALUES (4, 1, 1, 1, 1, 1, 1, 1, 2000, 'learning', 1, 1)$q$);
 RESET ROLE;
-DO $$
-BEGIN
-  ASSERT (SELECT array_agg(summary ORDER BY created_at) FROM public.agent_actions WHERE user_id = 'b0000000-0000-4000-8000-00000000000b')
-    = ARRAY['Action 3', 'Action 4', 'Action 5'], 'The oldest assistant activity makes room';
-  ASSERT (SELECT array_agg(old_calories ORDER BY changed_at) FROM public.macro_target_changes WHERE user_id = 'b0000000-0000-4000-8000-00000000000b')
-    = ARRAY[2, 3, 4], 'So do the oldest target changes';
-  -- By space too, and the newest always stays.
-  UPDATE public.storage_caps SET max_bytes = 10 WHERE table_name = 'agent_actions';
-  INSERT INTO public.agent_actions (user_id, tool_name, summary, undo_payload) VALUES ('b0000000-0000-4000-8000-00000000000b', 'log_food', 'Newest', '{}');
-  ASSERT (SELECT array_agg(summary) FROM public.agent_actions WHERE user_id = 'b0000000-0000-4000-8000-00000000000b') = ARRAY['Newest'], 'Only the newest fits';
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(old_calories ORDER BY changed_at) FROM public.macro_target_changes WHERE user_id = auth.uid())
+    = ARRAY[1, 2, 3], 'No target history deleted';
+  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.agent_actions'::regclass AND attname = 'server_recorded') THEN
+    ASSERT (SELECT count(*) FROM public.agent_actions WHERE NOT server_recorded AND user_id = auth.uid()) = 2000, 'Old activity preserved';
+  END IF;
 END $$;
 
 -- ─── Fields that had no size limit ───────────────────────────────────────
