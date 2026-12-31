@@ -1,8 +1,5 @@
-// Provider-agnostic OAuth helpers used by the WHOOP Edge Functions and kept
-// reusable for future integrations:
-// Stateless HMAC-signed OAuth `state` parameter that binds a browser callback
-// to the Supabase user who initiated it. Generic CORS/JSON helpers live in
-// ./http.ts and are re-exported here for existing callers.
+// Signed state identifies the start request. The caller must also store and
+// consume its nonce and authenticate the app completing the link.
 
 export { corsHeaders, jsonResponse } from './http.ts';
 
@@ -59,7 +56,7 @@ export async function signOAuthState(
   secret: string,
   userId: string,
   ttlMs = 10 * 60 * 1000,
-): Promise<string> {
+): Promise<{ state: string; nonce: string; expiresAtMs: number }> {
   const payload: OAuthStatePayload = {
     userId,
     expiresAtMs: Date.now() + ttlMs,
@@ -67,19 +64,19 @@ export async function signOAuthState(
   };
   const encoded = base64UrlEncode(encoder.encode(JSON.stringify(payload)));
   const mac = base64UrlEncode(await hmacSha256(secret, encoded));
-  return `${encoded}.${mac}`;
+  return { state: `${encoded}.${mac}`, nonce: payload.nonce, expiresAtMs: payload.expiresAtMs };
 }
 
 export async function verifyOAuthState(secret: string, state: string): Promise<OAuthStatePayload | null> {
-  const [encoded, mac] = state.split('.');
-  if (!encoded || !mac) return null;
+  const [encoded, mac, extra] = state.split('.');
+  if (!encoded || !mac || extra !== undefined) return null;
 
   if (!await verifyHmacSha256(secret, encoded, mac)) return null;
 
   try {
     const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(encoded))) as OAuthStatePayload;
-    if (!payload.userId || typeof payload.expiresAtMs !== 'number') return null;
-    if (payload.expiresAtMs < Date.now()) return null;
+    if (!payload.userId || !payload.nonce || typeof payload.expiresAtMs !== 'number') return null;
+    if (payload.expiresAtMs <= Date.now()) return null;
     return payload;
   } catch {
     return null;
