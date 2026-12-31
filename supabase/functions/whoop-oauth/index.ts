@@ -4,6 +4,7 @@
 //   POST {action:'start'}      — Supabase JWT required; returns the authorize URL
 //   GET  /callback?code&state  — stage a code for a live, signed start only
 //   POST {action:'confirm'}    — app JWT + start proof + one-time receipt
+//   POST {action:'status'}     — check one confirmation after a lost response
 //   POST {action:'disconnect'} — Supabase JWT required; revokes + deletes tokens
 // Tokens are written only here, with the service role; they never reach the client.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
@@ -20,7 +21,8 @@ import {
 import { NOT_APPROVED } from '../_shared/approval.ts';
 
 interface OAuthActionRequest {
-  action?: 'start' | 'confirm' | 'disconnect';
+  action?: 'start' | 'confirm' | 'status' | 'disconnect';
+  confirmsInApp?: boolean;
   proof?: string;
   receipt?: string;
 }
@@ -140,6 +142,12 @@ Deno.serve(async (req) => {
     if (!access) return jsonResponse(NOT_APPROVED, 403);
     if (access.early_access !== true) return jsonResponse({ error: 'WHOOP requires early access.' }, 403);
 
+    // Older apps already display an error in a successful start response.
+    // Stop before consent so they cannot start a flow they cannot finish.
+    if (body.confirmsInApp !== true) {
+      return jsonResponse({ error: 'Update hyPer to connect WHOOP.' }, 200, { noStore: true });
+    }
+
     const { state, nonce, expiresAtMs } = await signOAuthState(env.stateSecret, userId);
     const proof = crypto.randomUUID();
     const { error: startError } = await service.from('whoop_link_requests').upsert({
@@ -158,13 +166,19 @@ Deno.serve(async (req) => {
   }
 
   /* ── POST {action:'confirm'} ── */
-  if (body?.action === 'confirm') {
+  if (body?.action === 'confirm' || body?.action === 'status') {
     const { proof, receipt } = body;
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (typeof proof !== 'string' || !uuid.test(proof) || typeof receipt !== 'string' || !uuid.test(receipt)) {
       return invalid();
     }
     try {
+      if (body.action === 'status') {
+        const { data: status, error } = await service.rpc('whoop_link_status', {
+          p_user: userId, p_proof: proof, p_receipt: receipt,
+        });
+        return error ? unavailable() : jsonResponse({ status }, 200, { noStore: true });
+      }
       const { data: code, error } = await service.rpc('claim_whoop_link', {
         p_user: userId, p_proof: proof, p_receipt: receipt,
       });
@@ -189,36 +203,19 @@ Deno.serve(async (req) => {
 
   /* ── POST {action:'disconnect'} ── */
   if (body?.action === 'disconnect') {
-    // Invalidate even a confirmation currently waiting for WHOOP.
-    const { error: cancelError } = await service.from('whoop_link_requests').delete().eq('user_id', userId);
-
-    // best-effort remote revoke; local deletion is the source of truth
-    try {
-      const { data: tokenRow } = await service
-        .from('whoop_tokens')
-        .select('access_token')
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (tokenRow?.access_token) {
+    const { data: access, error } = await service.rpc('disconnect_whoop', { p_user: userId });
+    if (error) return jsonResponse({ error: 'Could not disconnect WHOOP. Please try again.' }, 500);
+    if (access) {
+      try {
         await fetch(`${WHOOP_API_BASE}/v2/user/access`, {
           method: 'DELETE',
-          headers: { Authorization: `Bearer ${tokenRow.access_token}` },
+          headers: { Authorization: `Bearer ${access}` },
           signal: AbortSignal.timeout(WHOOP_FETCH_TIMEOUT_MS),
         });
+      } catch {
+        // Local access is already gone. Never log remote response bodies.
+        console.error('WHOOP remote revoke unavailable');
       }
-    } catch {
-      console.error('whoop revoke failed (continuing with local delete)');
-    }
-
-    const [{ error: tokenDeleteError }, { error: connectionDeleteError }] = await Promise.all([
-      service.from('whoop_tokens').delete().eq('user_id', userId),
-      service.from('whoop_connections').delete().eq('user_id', userId),
-    ]);
-    if (cancelError || tokenDeleteError || connectionDeleteError) {
-      // Do not report success: the client would show "disconnected" while valid
-      // tokens may still be stored, and the next sync would silently resume.
-      console.error('whoop disconnect delete failed');
-      return jsonResponse({ error: 'Could not fully disconnect WHOOP. Please try again.' }, 500);
     }
     return jsonResponse({ ok: true });
   }

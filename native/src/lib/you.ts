@@ -477,10 +477,13 @@ export async function connectWhoop(): Promise<{ ok: boolean; message: string } |
     const result = await WebBrowser.openAuthSessionAsync(start.authorizeUrl, WHOOP_RETURN, { preferEphemeralSession: false });
     if (!current() || result.type === 'cancel' || result.type === 'dismiss') return null;
     const receipt = result.type === 'success' ? whoopCallbackReceipt(result.url) : null;
-    const confirmed = receipt && await confirmWhoopConnect(start.proof, receipt).catch(() => false);
+    const confirmed = receipt && await confirmWhoopConnect(start.proof, receipt).catch(() => null);
     if (!current()) return null;
+    if (receipt && confirmed === null) {
+      return { ok: false, message: 'Couldn’t check WHOOP. Refresh Connections to see if it linked.' };
+    }
     if (!confirmed) return { ok: false, message: 'WHOOP connection failed. Try again.' };
-    await useAppStore.getState().fetchWhoopConnection();
+    await useAppStore.getState().fetchWhoopConnection().catch(() => null);
     if (!current()) return null;
     startWhoopImport();
     return { ok: true, message: 'WHOOP connected.' };

@@ -54,11 +54,16 @@ import { copyText } from '../../../../modules/hyper-view';
 export default function ConnectionsScreen() {
   const early = useEarlyAccess();
   const connected = useAppStore((state) => Boolean(state.whoopConnection));
+  // A previously linked account can lose early access while signed out.
+  // Look up its link on entry so Disconnect is still reachable on a cold start.
+  useFocusEffect(useCallback(() => {
+    void useAppStore.getState().fetchWhoopConnection();
+  }, []));
   const { refreshing, refresh } = usePullRefresh(async () => {
     await Promise.allSettled([
       loadAgentGrants(),
       loadAgentActions(),
-      early || connected ? useAppStore.getState().fetchWhoopConnection() : Promise.resolve(),
+      useAppStore.getState().fetchWhoopConnection(),
     ]);
   });
   return (
@@ -420,10 +425,6 @@ function Whoop() {
   const [message, setMessage] = useState<{ text: string; alert?: boolean } | null>(null);
   // How a connect, sync or disconnect ended; errors announce themselves (FormNote).
   useAnnounce(message && !message.alert ? message.text : null);
-
-  useEffect(() => {
-    void useAppStore.getState().fetchWhoopConnection();
-  }, []);
 
   const connect = async () => {
     if (action) return;

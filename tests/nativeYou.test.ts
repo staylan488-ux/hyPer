@@ -99,7 +99,7 @@ function youHarness() {
   }));
   const saves = { target: createSaveGate(), profile: createSaveGate() };
   const useAuthStore = create(() => ({ user: { id: 'user-1' } as { id: string } | null, earlyAccess: false }));
-  const confirmWhoopConnect = vi.fn<(proof: string, receipt: string) => Promise<boolean>>(async () => true);
+  const confirmWhoopConnect = vi.fn<(proof: string, receipt: string) => Promise<boolean | null>>(async () => true);
   const openAuthSessionAsync = vi.fn<(url: string, returnTo: string, options: unknown) => Promise<{ type: string; url?: string }>>(
     async () => ({ type: 'success', url: 'app.hyper.mobile://settings?whoop=pending&receipt=browser-response' }),
   );
@@ -774,6 +774,14 @@ describe('Connecting WHOOP', () => {
     expect(confirmWhoopConnect).toHaveBeenCalledWith(request.proof, 'browser-response');
     expect(useAppStore.getState().fetchWhoopConnection).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().syncWhoop).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report a failed link when the final status is still unknown', async () => {
+    const { you, useAppStore, confirmWhoopConnect } = youHarness();
+    useAppStore.getState().connectWhoop.mockResolvedValue(request);
+    confirmWhoopConnect.mockResolvedValueOnce(null);
+    await expect(you.connectWhoop()).resolves.toMatchObject({ message: expect.stringContaining('Refresh Connections') });
+    expect(useAppStore.getState().syncWhoop).not.toHaveBeenCalled();
   });
 
   it('starts no import when the sign-in sheet is closed or fails', async () => {
@@ -2085,6 +2093,18 @@ describe('AI agents in Connections', () => {
       triggerForeground: () => { foregrounds.forEach((listener) => listener()); },
     };
   }
+
+  it('finds Disconnect on reopening even after losing early access', async () => {
+    const { harness, Screen, rows } = connectionsHarness();
+    expect(harness.useAuthStore.getState().earlyAccess).toBe(false);
+    harness.useAppStore.getState().fetchWhoopConnection.mockImplementationOnce(async () => {
+      harness.useAppStore.setState({ whoopConnection: { id: 'existing' } });
+      return null;
+    });
+    await mount(createElement(Screen));
+    expect(rows.some(row => row.title === 'Disconnect')).toBe(true);
+    expect(rows.some(row => row.title === 'Connect WHOOP')).toBe(false);
+  });
 
   it('copies, previews and shares the public prompt separately from the manual server address', async () => {
     clock.key = '2026-11-23';

@@ -8,6 +8,13 @@ import { jsonResponse, optionsResponse, requireRequestUser } from '../_shared/ht
 import { WHOOP_API_BASE, WHOOP_FETCH_TIMEOUT_MS, refreshAccessToken } from '../_shared/whoop.ts';
 import { approvalRefusal } from '../_shared/approval.ts';
 
+interface SyncTokens {
+  connection_id: string;
+  access_token: string;
+  refresh_token: string;
+  expires_at: string;
+}
+
 interface SyncRequest {
   start?: string;
   end?: string;
@@ -50,15 +57,11 @@ Deno.serve(async (req) => {
   // Overlap approval and token reads, still gating on approval first.
   const [refusal, { data: tokenRow, error: tokenError }] = await Promise.all([
     approvalRefusal(service, userId, 'WHOOP sync is temporarily unavailable.'),
-    service
-      .from('whoop_tokens')
-      .select('access_token, refresh_token, expires_at')
-      .eq('user_id', userId)
-      .maybeSingle(),
+    service.rpc('whoop_sync_tokens', { p_user: userId }).maybeSingle<SyncTokens>(),
   ]);
   if (refusal) return jsonResponse(refusal.body, refusal.status);
   if (tokenError) {
-    console.error('whoop token load failed:', tokenError);
+    console.error('whoop token load failed');
     return jsonResponse({ error: 'WHOOP sync is temporarily unavailable.' }, 503);
   }
   if (!tokenRow) return jsonResponse({ error: 'not_connected' }, 400);
@@ -74,31 +77,28 @@ Deno.serve(async (req) => {
         clientId,
         clientSecret,
       });
-      const { error } = await service.from('whoop_tokens').upsert({
-        user_id: userId,
-        access_token: rotated.access_token,
-        refresh_token: rotated.refresh_token,
-        expires_at: new Date(Date.now() + rotated.expires_in * 1000).toISOString(),
-        updated_at: new Date().toISOString(),
+      const { data: saved, error } = await service.rpc('rotate_whoop_tokens', {
+        p_user: userId,
+        p_connection: tokenRow.connection_id,
+        p_previous: tokenRow.refresh_token,
+        p_access: rotated.access_token,
+        p_refresh: rotated.refresh_token,
+        p_expires: new Date(Date.now() + rotated.expires_in * 1000).toISOString(),
       });
-      if (error) throw error;
+      if (error || saved !== true) throw new Error('WHOOP credentials changed');
       accessToken = rotated.access_token;
       tokenRow.refresh_token = rotated.refresh_token;
       return true;
-    } catch (error) {
-      console.error('whoop token refresh failed:', error);
+    } catch {
       // Concurrency: WHOOP invalidates a refresh token on first use, so if a
       // parallel sync (e.g. foreground auto-sync racing a manual sync) already
       // rotated it, our refresh fails on a now-dead token. Re-read the row —
       // if a fresh, unexpired token is now stored, adopt it instead of forcing
       // the user to reconnect. (A tiny window remains if the winner hasn't
       // persisted yet; the next sync then succeeds.)
-      const { data: latest } = await service
-        .from('whoop_tokens')
-        .select('access_token, refresh_token, expires_at')
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (latest && Date.parse(latest.expires_at as string) > Date.now() + REFRESH_MARGIN_MS) {
+      const { data: latest } = await service.rpc('whoop_sync_tokens', { p_user: userId }).maybeSingle<SyncTokens>();
+      if (latest && latest.connection_id === tokenRow.connection_id &&
+        latest.refresh_token !== tokenRow.refresh_token && Date.parse(latest.expires_at) > Date.now() + REFRESH_MARGIN_MS) {
         accessToken = latest.access_token as string;
         tokenRow.refresh_token = latest.refresh_token as string;
         return true;
@@ -134,8 +134,8 @@ Deno.serve(async (req) => {
       if (!ok) return jsonResponse({ error: 'reauth_required' }, 401);
       response = await fetchPage();
     }
-  } catch (error) {
-    console.error('whoop workouts fetch failed:', error);
+  } catch {
+    console.error('whoop workouts fetch failed');
     return jsonResponse({ error: 'whoop_error' }, 502);
   }
 
@@ -143,25 +143,18 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'rate_limited' }, 429);
   }
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    console.error('whoop workouts fetch failed:', response.status, detail.slice(0, 300));
+    console.error('whoop workouts fetch failed:', response.status);
     return jsonResponse({ error: 'whoop_error', status: response.status }, 502);
   }
 
   const page = (await response.json()) as WhoopWorkoutPage;
   const nextToken = page.next_token ?? null;
 
-  // stamp sync bookkeeping on the final page
-  if (!nextToken) {
-    await service
-      .from('whoop_connections')
-      .update({
-        last_synced_at: new Date().toISOString(),
-        last_sync_status: 'ok',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', userId);
-  }
+  const { data: current, error } = await service.rpc('finish_whoop_page', {
+    p_user: userId, p_connection: tokenRow.connection_id, p_last: !nextToken,
+  });
+  if (error) return jsonResponse({ error: 'WHOOP sync is temporarily unavailable.' }, 503);
+  if (current !== true) return jsonResponse({ error: 'not_connected' }, 400);
 
   return jsonResponse({ records: page.records ?? [], nextToken });
 });

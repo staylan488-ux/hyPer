@@ -22,7 +22,7 @@ export interface WhoopLinkStart {
 // Only the URL goes to the browser. Keep proof in the initiating call's memory.
 export async function startWhoopConnect(returnTo?: string): Promise<WhoopLinkStart> {
   const { data, error } = await supabase.functions.invoke('whoop-oauth', {
-    body: { action: 'start', ...(returnTo ? { returnTo } : {}) },
+    body: { action: 'start', confirmsInApp: true, ...(returnTo ? { returnTo } : {}) },
   });
   if (error) throw new Error(`whoop-oauth start failed: ${error.message}`);
 
@@ -34,11 +34,23 @@ export async function startWhoopConnect(returnTo?: string): Promise<WhoopLinkSta
   return { authorizeUrl, proof };
 }
 
-export async function confirmWhoopConnect(proof: string, receipt: string): Promise<boolean> {
-  const { data, error } = await supabase.functions.invoke('whoop-oauth', {
-    body: { action: 'confirm', proof, receipt },
-  });
-  return !error && data?.ok === true;
+export async function confirmWhoopConnect(proof: string, receipt: string): Promise<boolean | null> {
+  const ask = (action: 'confirm' | 'status') => supabase.functions.invoke('whoop-oauth', {
+    body: { action, proof, receipt },
+  }).catch(() => null);
+  const confirmation = await ask('confirm');
+  if (confirmation && !confirmation.error && confirmation.data?.ok === true) return true;
+
+  // A timeout can arrive after the server committed. Check the exact attempt,
+  // without exchanging the code twice or mistaking an older link for success.
+  for (const delay of [0, 400, 1200]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    const result = await ask('status');
+    if (!result || result.error) continue;
+    if (result.data?.status === 'connected') return true;
+    if (result.data?.status === 'invalid') return false;
+  }
+  return null;
 }
 
 export async function disconnectWhoopRemote(): Promise<void> {

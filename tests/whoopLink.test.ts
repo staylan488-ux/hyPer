@@ -6,6 +6,9 @@ import { whoopCallbackReceipt } from '@/lib/whoopStatus';
 
 vi.mock('https://esm.sh/@supabase/supabase-js@2.115.0', () => import('@supabase/supabase-js'));
 
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/supabase', () => ({ supabase: { functions: { invoke } } }));
+
 const root = 'https://hyper-test.invalid';
 const endpoint = root + '/functions/v1/whoop-oauth';
 const owner = crypto.randomUUID();
@@ -15,10 +18,13 @@ let early: boolean;
 let pending: { nonce: string; app_proof: string; receipt: string | null; claimed: boolean };
 let writes: string[];
 let exchanges: number;
+let confirmed: string | null;
 
 beforeEach(async () => {
   vi.resetModules();
   early = true;
+  confirmed = null;
+  invoke.mockReset();
   writes = [];
   exchanges = 0;
   vi.stubGlobal('Deno', {
@@ -58,6 +64,12 @@ beforeEach(async () => {
       pending.claimed = true;
       return Response.json('fixture-code');
     }
+    if (url.pathname === '/rest/v1/rpc/whoop_link_status') {
+      return Response.json(confirmed === [body.p_user, body.p_proof, body.p_receipt].join('.') ? 'connected' : 'invalid');
+    }
+    if (url.pathname === '/rest/v1/rpc/finish_whoop_link' && body.p_user === owner) {
+      confirmed = [owner, pending.app_proof, body.p_receipt].join('.');
+    }
     writes.push(url.pathname);
     return Response.json(url.pathname === '/rest/v1/rpc/finish_whoop_link' && body.p_user === owner);
   });
@@ -73,7 +85,7 @@ function post(body: object, user: string | null = owner) {
 }
 
 async function start() {
-  const response = await post({ action: 'start' });
+  const response = await post({ action: 'start', confirmsInApp: true });
   expect(response.status).toBe(200);
   const { authorizeUrl, proof } = await response.json();
   expect(authorizeUrl).not.toContain(proof);
@@ -115,12 +127,38 @@ describe('WHOOP link confirmation', () => {
     expect(writes).toEqual(['/rest/v1/rpc/finish_whoop_link']);
   });
 
+  it('stops an older build before consent, without replacing an existing request', async () => {
+    const original = await start();
+    const response = await post({ action: 'start' });
+    expect(await response.json()).toEqual({ error: 'Update hyPer to connect WHOOP.' });
+    expect(whoopCallbackReceipt((await original.callback()).headers.get('Location')!)).toBeTruthy();
+  });
+
+  it('recovers a lost confirmation reply only for that exact attempt, without a second exchange', async () => {
+    const { startWhoopConnect, confirmWhoopConnect } = await import('@/lib/whoopClient');
+    const actions: string[] = [];
+    invoke.mockImplementation(async (_name, { body }) => {
+      actions.push(body.action);
+      const response = await post(body);
+      if (body.action === 'confirm') throw new Error('reply lost');
+      return { data: await response.json(), error: null };
+    });
+    const { authorizeUrl, proof } = await startWhoopConnect();
+    const state = new URL(authorizeUrl).searchParams.get('state')!;
+    const redirect = await handle(new Request(endpoint + '/callback?' + new URLSearchParams({ state, code: 'fixture-code' })));
+    const receipt = whoopCallbackReceipt(redirect.headers.get('Location')!)!;
+    await expect(confirmWhoopConnect(proof, receipt)).resolves.toBe(true);
+    expect(actions).toEqual(['start', 'confirm', 'status']);
+    await expect(confirmWhoopConnect(crypto.randomUUID(), receipt)).resolves.toBe(false);
+    expect(exchanges).toBe(1);
+  });
+
   it('refuses a superseded link and starting without early access', async () => {
     const previous = await start();
     await start();
     expect(whoopCallbackReceipt((await previous.callback()).headers.get('Location')!)).toBeNull();
     early = false;
-    expect((await post({ action: 'start' })).status).toBe(403);
+    expect((await post({ action: 'start', confirmsInApp: true })).status).toBe(403);
     expect(exchanges).toBe(0);
     expect(writes).toEqual([]);
   });

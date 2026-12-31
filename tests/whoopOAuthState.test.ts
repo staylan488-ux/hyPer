@@ -50,12 +50,12 @@ describe('WHOOP OAuth state signing', () => {
       expect(source).toContain('@supabase/supabase-js@2.115.0');
       expect(source).toContain('../_shared/http.ts');
       expect(source).toContain('AbortSignal.timeout(WHOOP_FETCH_TIMEOUT_MS)');
-      expect(source).toContain('Promise.all([');
       expect(source).not.toContain('deno.land/std@0.224.0');
       expect(source).not.toContain('@supabase/supabase-js@2.57.4');
     }
-    // Final-page whoop_connections bookkeeping stays awaited in whoop-sync.
-    expect(syncSource).toMatch(/if\s*\(!nextToken\)\s*\{\s*await\s+service\s*\.from\('whoop_connections'\)/);
+    // Final-page bookkeeping and the connection check must finish before returning records.
+    expect(syncSource).toContain("await service.rpc('finish_whoop_page'");
+    expect(syncSource).toContain("p_last: !nextToken");
   });
 
   it('passes AbortSignal.timeout(10_000) to WHOOP token exchange and refresh calls', async () => {
