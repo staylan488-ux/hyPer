@@ -39,13 +39,13 @@ export const EXERCISE_DEMOS = [
     name: 'Barbell Back Squat',
     equipment: 'barbell',
     sampleName: 'Back Squat',
-    view: 'Seen from the side, turned slightly to the front',
+    view: 'Seen from behind, turned to the side',
   },
   {
     slug: 'lat-pulldown',
     name: 'Lat Pulldown',
     equipment: 'cable',
-    view: 'Seen from the front, a little to one side',
+    view: 'Seen from the side, turned to the front',
   },
 ] as const satisfies readonly ExerciseDemo[];
 
