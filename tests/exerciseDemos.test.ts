@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 import { DESIGNER_MOVEMENTS } from '@/lib/designerMovements';
@@ -117,5 +118,41 @@ describe('the demo files', () => {
     const users = ['components/ExercisePicker.tsx', 'components/WorkoutDay.tsx', 'components/TrainingChrome.tsx'].filter((file) => existsSync(path.join(ROOT, 'native/src', file)));
     expect(users.length).toBeGreaterThan(0);
     for (const file of users) expect(readFileSync(path.join(ROOT, 'native/src', file), 'utf8'), file).not.toMatch(/demoMedia|MovementDemo|expo-video/);
+  });
+});
+
+describe('the lifts drawn live', () => {
+  const folder = path.join(ROOT, 'native/modules/hyper-glass-field/ios/Resources');
+  type Header = { rawLength: number; arrays: Record<string, { offset: number; count: number; components: number; type: string }>; parts: { name: string; material: string }[]; bones?: unknown[]; frames?: number; fps?: number; nodeCount?: number };
+  /** As LiftScene.swift reads it: HYL1, the header's length, the header, the arrays. */
+  const read = (name: string) => {
+    const bytes = readFileSync(path.join(folder, `${name}.bin`));
+    expect(bytes.toString('latin1', 0, 4), name).toBe('HYL1');
+    const end = 8 + bytes.readUInt32LE(4);
+    const header = JSON.parse(bytes.toString('utf8', 8, end)) as Header;
+    expect(inflateRawSync(bytes.subarray(end)).length, name).toBe(header.rawLength);
+    return header;
+  };
+  const live = [...readFileSync(path.join(ROOT, 'native/src/components/LiveLift.tsx'), 'utf8').match(/const LIVE[^=]*= \[(.*)\]/)![1].matchAll(/'([^']+)'/g)].map(([, slug]) => slug);
+  const lifter = read('lifter');
+
+  it('each have their file beside the lifter they share, and nothing else is there', () => {
+    expect(live.length).toBeGreaterThan(0);
+    for (const slug of live) expect(slugs).toContain(slug);
+    expect(readdirSync(folder).filter((name) => !name.startsWith('.')).sort()).toEqual(['body.bin', 'lifter.bin', ...live.map((slug) => `${slug}.bin`)].sort());
+  });
+
+  it.each(live)('%s moves the lifter’s every point and is a whole rep', (slug) => {
+    const lift = read(slug);
+    const points = lifter.arrays.position.count + lift.arrays.position.count;
+    const corrections = lift.arrays.fixScale.count;
+    expect(lift.arrays.openMean.count).toBe(points);
+    expect(lift.arrays.fixBasis.count).toBe(points * corrections);
+    expect(lift.arrays.rotation.count).toBe(lift.frames! * lift.nodeCount!);
+    expect(lift.nodeCount).toBeGreaterThanOrEqual(lifter.bones!.length);
+    // The weight is glass with a warm body inside.
+    for (const glass of lift.parts.filter((part) => part.material === 'glass')) expect(lift.parts.map((part) => part.name)).toContain(`${glass.name}Core`);
+    expect(lift.fps).toBe(30);
+    expect(lift.frames! / 30).toBeGreaterThan(3);
   });
 });

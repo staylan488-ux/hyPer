@@ -11,6 +11,7 @@ import { space, useBlanc, useBlancTheme } from '~/theme/blanc';
 
 import { BlancText } from './BlancText';
 import { Capsule } from './Capsule';
+import { drawsLive, LiveLift } from './LiveLift';
 import { MovementDemo } from './MovementDemo';
 import { Section } from './Section';
 
@@ -43,6 +44,11 @@ export function HowToSection({ how, name, demo, fold }: {
   const phase = run.dark === dark ? run.phase : 'still';
   const setPhase = (next: Phase) => setRun({ phase: next, dark });
   const control = CONTROLS[phase];
+  const live = demo !== null && phase !== 'failed' && drawsLive(demo.slug);
+  const failed = () => {
+    setPhase('failed');
+    announce('The animation did not play. The steps are below it.');
+  };
 
   return (
     <Section
@@ -62,23 +68,30 @@ export function HowToSection({ how, name, demo, fold }: {
             variant="quiet"
             icon={<ControlMark name={control.symbol} />}
             accessibilityLabel={speak(phase === 'playing' || phase === 'paused' ? control.spoken : `${control.spoken}, ${name}`)}
-            onPress={() => setPhase(phase === 'playing' ? 'paused' : 'playing')}
+            onPress={() => setPhase(phase !== 'playing' ? 'playing' : live ? 'still' : 'paused')}
           />
         ) : undefined
       }
       style={{ marginTop: 14 }}>
       {fold.open ? (
         <Animated.View entering={FadeIn.duration(180)} style={{ marginHorizontal: space.gutter, gap: 10 }}>
-          {demo ? (
+          {demo && live ? (
+            <LiveLift
+              slug={demo.slug}
+              name={name}
+              playing={phase === 'playing'}
+              onToggle={() => setPhase(phase === 'playing' ? 'still' : 'playing')}
+              onEnd={() => setPhase('ended')}
+              onStop={() => setPhase('still')}
+              onFail={failed}
+            />
+          ) : demo ? (
             <MovementDemo
               media={DEMO_MEDIA[demo.slug][dark ? 'dark' : 'light']}
               state={phase === 'playing' || phase === 'paused' ? phase : 'still'}
               onEnd={() => setPhase('ended')}
               onStop={() => setPhase('still')}
-              onFail={() => {
-                setPhase('failed');
-                announce('The animation did not play. The steps are below it.');
-              }}
+              onFail={failed}
             />
           ) : null}
           <HowLine label="Setup" text={how.setup} />

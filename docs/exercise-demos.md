@@ -6,8 +6,13 @@ and what has to be true before one is released.
 
 ## The owner's decisions (2026-12-30)
 
-- One original graphite lifter, made in Blender and exported as short silent
-  video. Never footage from another fitness product, bought or copied.
+- One original graphite lifter, made in Blender. Never footage from another
+  fitness product, bought or copied.
+- **In the app it is live 3D, and no video** (2026-12-31): "it just doesnt make a
+  lot of sense to me to even have a video in the app at all". It opens at the
+  angle that shows the lift best, so left alone it is as good as one. It may not
+  look worse than the rendered video. The squat goes first; the press and the
+  pulldown stay movies until he has judged it. The web keeps its videos.
 - **The weight is the glass.** The lifter, benches and frames are matte
   graphite; what is lifted is the app's smoked glass. It warms from inside while
   it is lifted and is cool again as the rep settles, because heat here means
@@ -60,6 +65,22 @@ The tests name whatever is missing, too big, noisy or out of date.
 - The ground is the page's own colour to the edge: chalk #F2F1ED, black #000000.
 - The still is the movie's first frame, and the last frame leads back into it.
   The player goes away at the end, so a still from anywhere else would jump.
+
+## The lifts drawn live
+
+The app draws them with its own Metal code
+([LiftWorld](../native/modules/hyper-glass-field/ios/LiftWorld.swift)), not
+SceneKit, which Apple has retired, or RealityKit, which cannot light it like the
+renders. `lifter.bin` holds the lifter every lift shares, and one file for each
+lift adds what moves and what is lifted.
+
+- The studio, the graphite and the glass are the Blender scenes' own numbers.
+  Change them there and here together.
+- `native/scripts/lift-shots/run.sh` draws a lift on the Mac with the same code,
+  without building the app, and holds it against pictures or true points. The
+  squat was within 3 brightness steps of 255 of Blender's renders on average, and
+  half its points within 0.12 mm (the worst 1.2).
+- Exports and the 24 reference pictures of the squat are with the art.
 
 ## Where the art is
 

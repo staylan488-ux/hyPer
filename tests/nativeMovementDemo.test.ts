@@ -9,7 +9,8 @@ import { silentAccessibility } from './helpers/silentAccessibility';
 import { testPage } from './helpers/testPage';
 
 // "How to do it" with its animation: one tap is one rep, everything that takes
-// the screen away stops it, and a folded section loads nothing.
+// the screen away stops it, and a folded section loads nothing. A lift this
+// binary can draw live is drawn in place of the movie.
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 type Player = { events: Map<string, (payload?: unknown) => void>; calls: string[]; released: boolean } & Record<string, unknown>;
@@ -46,6 +47,17 @@ function useVideoPlayer(source: number, setup: (player: Player) => void): Player
 }
 
 let Section: (props: Props) => ReactNode;
+/** What the live view was last given, or null while it is not on screen. */
+let lift: Record<string, unknown> | null = null;
+/** An older binary has no live view. */
+let hasLive = true;
+const tap = vi.fn();
+
+function Lift(props: Props) {
+  useEffect(() => { lift = props; });
+  useEffect(() => () => { lift = null; }, []);
+  return createElement('canvas');
+}
 
 function load() {
   const { MovementDemo } = loadNativeModule<{ MovementDemo: unknown }>('components/MovementDemo.tsx', {
@@ -64,13 +76,22 @@ function load() {
     },
     '~/lib/accessibility': { ...silentAccessibility, useReduceMotion: () => phone((state) => state.reduceMotion) },
   }, { compile: true });
+  const live = loadNativeModule<Record<string, unknown>>('components/LiveLift.tsx', {
+    'expo-router': { useIsFocused: () => phone((state) => state.focused) },
+    'react-native': { StyleSheet: { absoluteFill: {} }, View: Box },
+    '~/lib/accessibility': silentAccessibility,
+    '~/lib/haptics': { haptics: { tap } },
+    '~/theme/blanc': { useBlancTheme: () => ({ dark, contrast: false, c: { ink: 'ink', hairline: 'line' } }) },
+    '../../modules/hyper-glass-field': { HyperLiftView: hasLive ? Lift : null, LIFT_LINE_HEIGHT: 44 },
+  }, { compile: true });
   ({ HowToSection: Section } = loadNativeModule<{ HowToSection: typeof Section }>('components/HowToSection.tsx', {
     'expo-symbols': { SymbolView: Empty }, 'react-native': { View: Box }, 'react-native-reanimated': { default: { View: Box }, FadeIn: { duration: () => ({}) } },
     '~/lib/accessibility': { ...silentAccessibility, announce },
-    '~/lib/demoMedia': { DEMO_MEDIA: { 'lat-pulldown': { light: { still: 1, movie: 2 }, dark: { still: 3, movie: 4 } } } },
+    '~/lib/demoMedia': { DEMO_MEDIA: Object.fromEntries(['lat-pulldown', 'barbell-back-squat'].map((slug) => [slug, { light: { still: 1, movie: 2 }, dark: { still: 3, movie: 4 } }])) },
     '~/theme/blanc': { space: {}, useBlanc: () => ({}), useBlancTheme: () => ({ dark }) },
     './BlancText': { BlancText: Text },
     './Capsule': { Capsule: ({ title, accessibilityLabel, onPress }: Props) => createElement('button', { 'aria-label': accessibilityLabel as string, onClick: onPress as () => void }, title as string) },
+    './LiveLift': live,
     './MovementDemo': { MovementDemo },
     './Section': { Section: ({ fold, accessory, children }: Props) => createElement('section', null, createElement('h2', { onClick: (fold as { onToggle: () => void }).onToggle }), accessory as ReactNode, children) },
   }, { compile: true }));
@@ -90,6 +111,7 @@ const isStill = () => {
 
 beforeEach(() => {
   [players, dark, open, demo, box] = [[], false, true, { slug: 'lat-pulldown' }, { top: 100, bottom: 280 }];
+  [lift, hasLive] = [null, true];
   phone.setState({ focused: true, reduceMotion: false });
   host = root.mount();
   load();
@@ -205,5 +227,68 @@ describe('the animation in How to do it', () => {
     expect(button()).toBeNull();
     expect(host.querySelector('img')).toBeNull();
     expect(host.textContent).toContain(HOW.setup);
+  });
+});
+
+describe('a lift drawn live', () => {
+  const send3D = (event: 'onTap' | 'onEnd' | 'onStop' | 'onFail') => act(async () => (lift![event] as () => void)());
+  beforeEach(() => { demo = { slug: 'barbell-back-squat' }; });
+
+  it('takes the place of the movie, still until it is asked to play', async () => {
+    await draw();
+    expect(lift).toMatchObject({ lift: 'barbell-back-squat', playing: false, active: true, light: true });
+    expect(host.querySelector('img')).toBeNull();
+    expect(button()?.textContent).toBe('Play');
+  });
+
+  it('plays and pauses from the button and from a tap on it', async () => {
+    await draw();
+    await press();
+    expect(lift!.playing).toBe(true);
+    expect(button()?.textContent).toBe('Pause');
+    await send3D('onTap');
+    expect(lift!.playing).toBe(false);
+    expect(tap).toHaveBeenCalledOnce();
+    await send3D('onTap');
+    expect(lift!.playing).toBe(true);
+    expect(players).toHaveLength(0);
+  });
+
+  it('is one rep, and offers it again', async () => {
+    await draw();
+    await press();
+    await send3D('onEnd');
+    expect(lift!.playing).toBe(false);
+    expect(button()?.textContent).toBe('Replay');
+    // Moved back through by hand, it plays on from there.
+    await send3D('onStop');
+    expect(button()?.textContent).toBe('Play');
+  });
+
+  it('knows when another page is over it, and does not start again by itself', async () => {
+    await draw();
+    await press();
+    await tell({ focused: false });
+    expect(lift!.active).toBe(false);
+    await send3D('onStop');
+    await tell({ focused: true });
+    expect(lift).toMatchObject({ active: true, playing: false });
+  });
+
+  it('leaves the picture and the words where it cannot be drawn', async () => {
+    await draw();
+    await send3D('onFail');
+    expect(lift).toBeNull();
+    expect(host.querySelector('img')).not.toBeNull();
+    expect(host.textContent).toContain(HOW.setup);
+    expect(announce).toHaveBeenCalled();
+  });
+
+  it('is the movie in an older binary', async () => {
+    hasLive = false;
+    load();
+    await draw();
+    expect(lift).toBeNull();
+    expect(host.querySelector('img')).not.toBeNull();
   });
 });
