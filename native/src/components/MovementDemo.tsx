@@ -28,7 +28,7 @@ export function MovementDemo({ media, state, ...ends }: { media: DemoMedia; stat
   return (
     // The lines under it say all it shows, so VoiceOver goes from Play to them.
     <View accessible={false} accessibilityElementsHidden pointerEvents="none" style={{ ...SIZE, alignSelf: 'center' }}>
-      <Image source={media.still} style={StyleSheet.absoluteFill} contentFit="contain" transition={0} />
+      <Image accessible={false} source={media.still} style={StyleSheet.absoluteFill} contentFit="contain" transition={0} />
       {state === 'still' ? null : <Rep movie={media.movie} paused={state === 'paused'} {...ends} />}
     </View>
   );
