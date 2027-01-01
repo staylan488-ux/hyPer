@@ -10,6 +10,7 @@ export const DEMO_STILLS: Record<DemoSlug, { light: number; dark: number }> = {
   'incline-dumbbell-bench-press': { light: require('../../assets/demos/incline-dumbbell-bench-press/light.webp'), dark: require('../../assets/demos/incline-dumbbell-bench-press/dark.webp') },
   'machine-chest-press': { light: require('../../assets/demos/machine-chest-press/light.webp'), dark: require('../../assets/demos/machine-chest-press/dark.webp') },
   'push-up': { light: require('../../assets/demos/push-up/light.webp'), dark: require('../../assets/demos/push-up/dark.webp') },
+  'chin-up': { light: require('../../assets/demos/chin-up/light.webp'), dark: require('../../assets/demos/chin-up/dark.webp') },
   'lat-pulldown': { light: require('../../assets/demos/lat-pulldown/light.webp'), dark: require('../../assets/demos/lat-pulldown/dark.webp') },
   'seated-cable-row': { light: require('../../assets/demos/seated-cable-row/light.webp'), dark: require('../../assets/demos/seated-cable-row/dark.webp') },
   'barbell-back-squat': { light: require('../../assets/demos/barbell-back-squat/light.webp'), dark: require('../../assets/demos/barbell-back-squat/dark.webp') },
