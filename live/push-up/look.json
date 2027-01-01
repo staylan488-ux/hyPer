@@ -1,0 +1,2537 @@
+{
+  "notes": "All surface and lamp colours are linear RGB. Background, shadowTint and final compositing use display space. Right-handed metres, Z up, camera local -Z. Match partOverrides by exact part name. Each light has a complete list of affected parts.",
+  "cameraModel": "Perspective, 4:3 horizontal fit, no shift or roll. Keep the studio oriented to camera azimuth. The main view matches the original keyed scene.",
+  "referenceFrames": {
+    "frame0": 0,
+    "frame70": 68,
+    "framePeak": 88
+  },
+  "resolution": [
+    1440,
+    1080
+  ],
+  "cameras": {
+    "main": {
+      "eye": [
+        -3.479365348815918,
+        -1.6567800045013428,
+        1.107212781906128
+      ],
+      "target": [
+        -0.00039537589380289617,
+        -0.10784326220628526,
+        0.2977536306090611
+      ],
+      "lens": 74.0,
+      "sensorWidth": 36.0
+    },
+    "front": {
+      "eye": [
+        -0.0005352824809961021,
+        -3.1984670162200928,
+        0.5713780522346497
+      ],
+      "target": [
+        -0.0005352824809961021,
+        -0.8071720830412654,
+        0.40416261177417134
+      ],
+      "lens": 78.0,
+      "sensorWidth": 36.0
+    },
+    "other": {
+      "eye": [
+        1.9973363876342773,
+        -1.937366247177124,
+        2.1760969161987305
+      ],
+      "target": [
+        0.3358570555229856,
+        -0.441364107230519,
+        0.42934555089323934
+      ],
+      "lens": 74.0,
+      "sensorWidth": 36.0
+    },
+    "high": {
+      "eye": [
+        -0.7916361093521118,
+        -1.6334129571914673,
+        4.032101154327393
+      ],
+      "target": [
+        -0.07882083872407586,
+        -0.2928030443992138,
+        0.6218668450575322
+      ],
+      "lens": 66.0,
+      "sensorWidth": 36.0
+    }
+  },
+  "studio": {
+    "center": [
+      0.0,
+      -0.015,
+      0.328
+    ],
+    "basis": "B = normalize((eye-target).xy,0), R = normalize(cross((0,0,1),B)), Z = (0,0,1). Positions are center + right*R + back*B + height*Z.",
+    "azimuthDegrees": "Looking down from +Z, with +Y up on the page. Zero is -Y, from the front. Positive is clockwise towards -X, the lifter\u2019s right. Camera azimuth = atan2(-B.x,-B.y). For each lamp add atan2(-right,back) to camera azimuth. These are positions around the studio center. Directions point inward.",
+    "azimuthOffsetDegrees": {
+      "Key": 47.8624052261,
+      "Fill": -42.7093899574,
+      "Rim": -149.886266849,
+      "Top": 180.0
+    },
+    "cameraAzimuthElevationDegrees": {
+      "main": [
+        66.00001,
+        12.0
+      ],
+      "front": [
+        -0.0,
+        4.0
+      ],
+      "other": [
+        -48.00001,
+        37.99999
+      ],
+      "high": [
+        28.00001,
+        65.99999
+      ]
+    },
+    "positionRBZ": {
+      "Key": [
+        -2.1,
+        1.9,
+        2.1
+      ],
+      "Fill": [
+        2.4,
+        2.6,
+        0.5
+      ],
+      "Rim": [
+        1.45,
+        -2.5,
+        -0.3
+      ],
+      "Top": [
+        0,
+        -0.4,
+        2.6
+      ]
+    },
+    "aimOffsetZ": {
+      "Key": 0,
+      "Fill": 0,
+      "Rim": 0.05,
+      "Top": 0
+    },
+    "rotation": "Light local -Z aims at target, local Y up. Exact oriented lights are given per camera."
+  },
+  "shader": {
+    "heatGain": -0.0,
+    "glassParts": {},
+    "model": "No glass present."
+  },
+  "floor": {
+    "shadowTint": [
+      34,
+      32,
+      30
+    ],
+    "center": [
+      0.0,
+      -0.016
+    ],
+    "radii": [
+      0.618,
+      1.04
+    ],
+    "radialFade": [
+      0.876,
+      1.17
+    ],
+    "screenEdgeFade": [
+      0.015,
+      0.12
+    ],
+    "alphaBias": 0.012,
+    "blend": "Floor array is 1 minus the biased Cycles shadow alpha times light shadowGain and radial fade. Mix background to shadowTint in display RGB with (1-floorValue)*smoothstep(0.015,0.12,min(1-abs(ndc.x),1-abs(ndc.y))). In dark mode ignore the shadow.",
+    "baking": "One overhead rectangular light and the light world. The separate white diffuse floor has no contribution to figure shading.",
+    "catcherColor": [
+      0.8,
+      0.8,
+      0.8
+    ],
+    "roughness": 1.0,
+    "lamp": {
+      "name": "FloorLamp",
+      "shape": "rectangle",
+      "size": [
+        3.200000047683716,
+        3.200000047683716
+      ],
+      "position": [
+        0.0,
+        0.10000000149011612,
+        4.199999809265137
+      ],
+      "direction": [
+        -0.0,
+        -0.0,
+        -1.0
+      ],
+      "right": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "linearRGB": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energyWatts": 260.0,
+      "spreadRadians": 3.1415927410125732,
+      "normalize": true,
+      "exposure": 0.0,
+      "castShadow": true,
+      "affects": [
+        "Floor"
+      ]
+    },
+    "orientation": "Row zero at minY. Column zero at minX. Pixel centers at (i+0.5)/width and (j+0.5)/height. Outside the rectangle use 1. Clamp the reconstruction to [0,1]."
+  },
+  "occlusion": {
+    "rays": 4096,
+    "falloffMetres": 0.6,
+    "weight": "Cosine-distributed solid angle over the outward hemisphere. A nearest hit contributes 1-smoothstep(0,0.6,distance) to occlusion. Floor, clothes, skin, steel, hubs and cores occlude. Exclude glass. Openness is 1 minus occlusion.",
+    "vertexOffsetMetres": 0.00018,
+    "nearCutoffMetres": 4e-05,
+    "decode": "Clamp the reconstructed openness to [0,1]. Use it for the diffuse environment. Shade the key, rim and emissive core separately."
+  },
+  "themes": {
+    "light": {
+      "background": [
+        242,
+        241,
+        237
+      ],
+      "world": {
+        "color": [
+          0.9599999785423279,
+          0.9800000190734863,
+          1.0
+        ],
+        "strength": 0.41999998688697815
+      },
+      "materials": {
+        "skin": {
+          "baseColor": [
+            0.11500000208616257,
+            0.11614999920129776,
+            0.11902499943971634
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "head": {
+          "baseColor": [
+            0.11500000208616257,
+            0.11614999920129776,
+            0.11902499943971634
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shirt": {
+          "baseColor": [
+            0.052000001072883606,
+            0.05251999944448471,
+            0.05381999909877777
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shorts": {
+          "baseColor": [
+            0.035999998450279236,
+            0.0363599993288517,
+            0.03725999966263771
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shoe": {
+          "baseColor": [
+            0.05000000074505806,
+            0.05050000175833702,
+            0.051750000566244125
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "sole": {
+          "baseColor": [
+            0.125,
+            0.1262499988079071,
+            0.12937499582767487
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "partOverrides": {
+        "ShirtHem": {
+          "baseColor": [
+            0.07000000029802322,
+            0.07069999724626541,
+            0.07244999706745148
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "ShortsHem": {
+          "baseColor": [
+            0.05000000074505806,
+            0.05050000175833702,
+            0.051750000566244125
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "lights": {
+        "main": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -2.5898830890655518,
+              1.1306462287902832,
+              2.427999973297119
+            ],
+            "direction": [
+              0.7345892786979675,
+              -0.3249487578868866,
+              -0.5956399440765381
+            ],
+            "right": [
+              -0.4045417904853821,
+              -0.9145194888114929,
+              -1.1357516882526397e-07
+            ],
+            "up": [
+              0.5447242856025696,
+              -0.24096131324768066,
+              0.8032515645027161
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              -1.3990507125854492,
+              -3.265024185180664,
+              0.828000009059906
+            ],
+            "direction": [
+              0.39150577783584595,
+              0.9094758033752441,
+              -0.13991795480251312
+            ],
+            "right": [
+              0.9185110926628113,
+              -0.3953952193260193,
+              -4.2649492826285496e-09
+            ],
+            "up": [
+              0.05532289296388626,
+              0.12851618230342865,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              2.873631715774536,
+              -0.3227996826171875,
+              0.02800000086426735
+            ],
+            "direction": [
+              -0.9871002435684204,
+              0.10572979599237442,
+              0.12022612243890762
+            ],
+            "right": [
+              0.10650229454040527,
+              0.9943124651908875,
+              -1.1463798443855922e-07
+            ],
+            "up": [
+              0.11954234540462494,
+              -0.0128042446449399,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.3654181957244873,
+              0.14769461750984192,
+              2.927999973297119
+            ],
+            "direction": [
+              -0.13891160488128662,
+              -0.061846811324357986,
+              -0.9883716702461243
+            ],
+            "right": [
+              -0.4067365825176239,
+              0.9135454893112183,
+              5.666300921802758e-07
+            ],
+            "up": [
+              -0.9029224514961243,
+              -0.40200698375701904,
+              0.1520574390888214
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ],
+        "front": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -2.0999999046325684,
+              -1.9149999618530273,
+              2.427999973297119
+            ],
+            "direction": [
+              0.5956398248672485,
+              0.538912296295166,
+              -0.5956397652626038
+            ],
+            "right": [
+              0.6709133386611938,
+              -0.7415357828140259,
+              -5.8467364283387724e-08
+            ],
+            "up": [
+              0.4416882395744324,
+              0.3996226489543915,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              2.4000000953674316,
+              -2.615000009536743,
+              0.828000009059906
+            ],
+            "direction": [
+              -0.671608030796051,
+              0.7275751233100891,
+              -0.13991819322109222
+            ],
+            "right": [
+              0.734803318977356,
+              0.678280234336853,
+              2.369382379185936e-08
+            ],
+            "up": [
+              -0.09490375220775604,
+              0.10281233489513397,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              1.4500000476837158,
+              2.484999895095825,
+              0.02800000086426735
+            ],
+            "direction": [
+              -0.49807900190353394,
+              -0.8587566614151001,
+              0.12022588402032852
+            ],
+            "right": [
+              -0.8650311231613159,
+              0.5017181634902954,
+              -1.462040728483771e-07
+            ],
+            "up": [
+              0.060319386422634125,
+              0.10399921238422394,
+              0.9927465915679932
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.0,
+              0.38499999046325684,
+              2.927999973297119
+            ],
+            "direction": [
+              -9.821405910770409e-09,
+              -0.15205776691436768,
+              -0.9883716106414795
+            ],
+            "right": [
+              -1.0,
+              1.5099580252808664e-07,
+              -1.3293258049884571e-08
+            ],
+            "up": [
+              -1.5126130392673076e-07,
+              -0.9883716106414795,
+              0.15205776691436768
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ],
+        "other": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              0.006801415700465441,
+              -2.846952438354492,
+              2.427999973297119
+            ],
+            "direction": [
+              -0.0019291398348286748,
+              0.8032492995262146,
+              -0.5956398844718933
+            ],
+            "right": [
+              0.9999971389770508,
+              0.0024016632232815027,
+              1.1214255912772586e-10
+            ],
+            "up": [
+              -0.0014305264921858907,
+              0.5956381559371948,
+              0.8032516241073608
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              3.5380897521972656,
+              0.02880861982703209,
+              0.828000009059906
+            ],
+            "direction": [
+              -0.9900871515274048,
+              -0.012259378097951412,
+              -0.13991831243038177
+            ],
+            "right": [
+              -0.01238116156309843,
+              0.9999233484268188,
+              -6.537757002433864e-08
+            ],
+            "up": [
+              -0.1399075835943222,
+              -0.0017322864150628448,
+              0.9901630282402039
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              -0.887623131275177,
+              2.735386610031128,
+              0.02800000086426735
+            ],
+            "direction": [
+              0.30490100383758545,
+              -0.9447650909423828,
+              0.12022588402032852
+            ],
+            "right": [
+              -0.9516679644584656,
+              -0.3071287274360657,
+              1.1961196832999121e-07
+            ],
+            "up": [
+              -0.03692471235990524,
+              0.11441516131162643,
+              0.9927465915679932
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              -0.2972579598426819,
+              0.25265219807624817,
+              2.927999973297119
+            ],
+            "direction": [
+              0.11300111562013626,
+              -0.10174603760242462,
+              -0.9883716106414795
+            ],
+            "right": [
+              -0.6691305041313171,
+              -0.7431449294090271,
+              -4.4343602212393307e-07
+            ],
+            "up": [
+              0.7345033288002014,
+              -0.6613496541976929,
+              0.15205758810043335
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ],
+        "high": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -2.7461862564086914,
+              -0.7067094445228577,
+              2.427999973297119
+            ],
+            "direction": [
+              0.7789227962493896,
+              0.19619517028331757,
+              -0.5956397652626038
+            ],
+            "right": [
+              0.2442511022090912,
+              -0.9697120189666748,
+              -1.1476232231188987e-07
+            ],
+            "up": [
+              0.577599048614502,
+              0.14548557996749878,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              0.8984470963478088,
+              -3.4373955726623535,
+              0.828000009059906
+            ],
+            "direction": [
+              -0.25141841173171997,
+              0.9577116370201111,
+              -0.13991841673851013
+            ],
+            "right": [
+              0.9672262072563171,
+              0.2539161741733551,
+              -1.1026204838060494e-08
+            ],
+            "up": [
+              -0.035527538508176804,
+              0.13533277809619904,
+              0.9901630282402039
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              2.453953504562378,
+              1.5116345882415771,
+              0.02800000086426735
+            ],
+            "direction": [
+              -0.8429394960403442,
+              -0.5244031548500061,
+              0.12022600322961807
+            ],
+            "right": [
+              -0.5282346606254578,
+              0.8490984439849854,
+              1.3471370152728923e-07
+            ],
+            "up": [
+              0.10208377987146378,
+              0.06350743025541306,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.18778875470161438,
+              0.33817896246910095,
+              2.927999973297119
+            ],
+            "direction": [
+              -0.07138707488775253,
+              -0.13425885140895844,
+              -0.9883716106414795
+            ],
+            "right": [
+              -0.8829473853111267,
+              0.4694719910621643,
+              2.649192651915655e-07
+            ],
+            "up": [
+              -0.4640127420425415,
+              -0.872680127620697,
+              0.1520577222108841
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ]
+      },
+      "shadowGain": 0.36,
+      "viewTransform": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "display": "sRGB"
+    },
+    "dark": {
+      "background": [
+        0,
+        0,
+        0
+      ],
+      "world": {
+        "color": [
+          0.9599999785423279,
+          0.9800000190734863,
+          1.0
+        ],
+        "strength": 0.20999999344348907
+      },
+      "materials": {
+        "skin": {
+          "baseColor": [
+            0.16500000655651093,
+            0.16664999723434448,
+            0.17077499628067017
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "head": {
+          "baseColor": [
+            0.16500000655651093,
+            0.16664999723434448,
+            0.17077499628067017
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shirt": {
+          "baseColor": [
+            0.08799999952316284,
+            0.08888000249862671,
+            0.09108000248670578
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shorts": {
+          "baseColor": [
+            0.06400000303983688,
+            0.06464000046253204,
+            0.06623999774456024
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shoe": {
+          "baseColor": [
+            0.0949999988079071,
+            0.09594999998807907,
+            0.09832499921321869
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "sole": {
+          "baseColor": [
+            0.1850000023841858,
+            0.18684999644756317,
+            0.1914750039577484
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "partOverrides": {
+        "ShirtHem": {
+          "baseColor": [
+            0.11800000071525574,
+            0.11918000131845474,
+            0.12212999910116196
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "ShortsHem": {
+          "baseColor": [
+            0.09000000357627869,
+            0.0908999964594841,
+            0.09314999729394913
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "lights": {
+        "main": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -2.5898830890655518,
+              1.1306462287902832,
+              2.427999973297119
+            ],
+            "direction": [
+              0.7345892786979675,
+              -0.3249487578868866,
+              -0.5956399440765381
+            ],
+            "right": [
+              -0.4045417904853821,
+              -0.9145194888114929,
+              -1.1357516882526397e-07
+            ],
+            "up": [
+              0.5447242856025696,
+              -0.24096131324768066,
+              0.8032515645027161
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              -1.3990507125854492,
+              -3.265024185180664,
+              0.828000009059906
+            ],
+            "direction": [
+              0.39150577783584595,
+              0.9094758033752441,
+              -0.13991795480251312
+            ],
+            "right": [
+              0.9185110926628113,
+              -0.3953952193260193,
+              -4.2649492826285496e-09
+            ],
+            "up": [
+              0.05532289296388626,
+              0.12851618230342865,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              2.873631715774536,
+              -0.3227996826171875,
+              0.02800000086426735
+            ],
+            "direction": [
+              -0.9871002435684204,
+              0.10572979599237442,
+              0.12022612243890762
+            ],
+            "right": [
+              0.10650229454040527,
+              0.9943124651908875,
+              -1.1463798443855922e-07
+            ],
+            "up": [
+              0.11954234540462494,
+              -0.0128042446449399,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.3654181957244873,
+              0.14769461750984192,
+              2.927999973297119
+            ],
+            "direction": [
+              -0.13891160488128662,
+              -0.061846811324357986,
+              -0.9883716702461243
+            ],
+            "right": [
+              -0.4067365825176239,
+              0.9135454893112183,
+              5.666300921802758e-07
+            ],
+            "up": [
+              -0.9029224514961243,
+              -0.40200698375701904,
+              0.1520574390888214
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ],
+        "front": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -2.0999999046325684,
+              -1.9149999618530273,
+              2.427999973297119
+            ],
+            "direction": [
+              0.5956398248672485,
+              0.538912296295166,
+              -0.5956397652626038
+            ],
+            "right": [
+              0.6709133386611938,
+              -0.7415357828140259,
+              -5.8467364283387724e-08
+            ],
+            "up": [
+              0.4416882395744324,
+              0.3996226489543915,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              2.4000000953674316,
+              -2.615000009536743,
+              0.828000009059906
+            ],
+            "direction": [
+              -0.671608030796051,
+              0.7275751233100891,
+              -0.13991819322109222
+            ],
+            "right": [
+              0.734803318977356,
+              0.678280234336853,
+              2.369382379185936e-08
+            ],
+            "up": [
+              -0.09490375220775604,
+              0.10281233489513397,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              1.4500000476837158,
+              2.484999895095825,
+              0.02800000086426735
+            ],
+            "direction": [
+              -0.49807900190353394,
+              -0.8587566614151001,
+              0.12022588402032852
+            ],
+            "right": [
+              -0.8650311231613159,
+              0.5017181634902954,
+              -1.462040728483771e-07
+            ],
+            "up": [
+              0.060319386422634125,
+              0.10399921238422394,
+              0.9927465915679932
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.0,
+              0.38499999046325684,
+              2.927999973297119
+            ],
+            "direction": [
+              -9.821405910770409e-09,
+              -0.15205776691436768,
+              -0.9883716106414795
+            ],
+            "right": [
+              -1.0,
+              1.5099580252808664e-07,
+              -1.3293258049884571e-08
+            ],
+            "up": [
+              -1.5126130392673076e-07,
+              -0.9883716106414795,
+              0.15205776691436768
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ],
+        "other": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              0.006801415700465441,
+              -2.846952438354492,
+              2.427999973297119
+            ],
+            "direction": [
+              -0.0019291398348286748,
+              0.8032492995262146,
+              -0.5956398844718933
+            ],
+            "right": [
+              0.9999971389770508,
+              0.0024016632232815027,
+              1.1214255912772586e-10
+            ],
+            "up": [
+              -0.0014305264921858907,
+              0.5956381559371948,
+              0.8032516241073608
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              3.5380897521972656,
+              0.02880861982703209,
+              0.828000009059906
+            ],
+            "direction": [
+              -0.9900871515274048,
+              -0.012259378097951412,
+              -0.13991831243038177
+            ],
+            "right": [
+              -0.01238116156309843,
+              0.9999233484268188,
+              -6.537757002433864e-08
+            ],
+            "up": [
+              -0.1399075835943222,
+              -0.0017322864150628448,
+              0.9901630282402039
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              -0.887623131275177,
+              2.735386610031128,
+              0.02800000086426735
+            ],
+            "direction": [
+              0.30490100383758545,
+              -0.9447650909423828,
+              0.12022588402032852
+            ],
+            "right": [
+              -0.9516679644584656,
+              -0.3071287274360657,
+              1.1961196832999121e-07
+            ],
+            "up": [
+              -0.03692471235990524,
+              0.11441516131162643,
+              0.9927465915679932
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              -0.2972579598426819,
+              0.25265219807624817,
+              2.927999973297119
+            ],
+            "direction": [
+              0.11300111562013626,
+              -0.10174603760242462,
+              -0.9883716106414795
+            ],
+            "right": [
+              -0.6691305041313171,
+              -0.7431449294090271,
+              -4.4343602212393307e-07
+            ],
+            "up": [
+              0.7345033288002014,
+              -0.6613496541976929,
+              0.15205758810043335
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ],
+        "high": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -2.7461862564086914,
+              -0.7067094445228577,
+              2.427999973297119
+            ],
+            "direction": [
+              0.7789227962493896,
+              0.19619517028331757,
+              -0.5956397652626038
+            ],
+            "right": [
+              0.2442511022090912,
+              -0.9697120189666748,
+              -1.1476232231188987e-07
+            ],
+            "up": [
+              0.577599048614502,
+              0.14548557996749878,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              0.8984470963478088,
+              -3.4373955726623535,
+              0.828000009059906
+            ],
+            "direction": [
+              -0.25141841173171997,
+              0.9577116370201111,
+              -0.13991841673851013
+            ],
+            "right": [
+              0.9672262072563171,
+              0.2539161741733551,
+              -1.1026204838060494e-08
+            ],
+            "up": [
+              -0.035527538508176804,
+              0.13533277809619904,
+              0.9901630282402039
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              2.453953504562378,
+              1.5116345882415771,
+              0.02800000086426735
+            ],
+            "direction": [
+              -0.8429394960403442,
+              -0.5244031548500061,
+              0.12022600322961807
+            ],
+            "right": [
+              -0.5282346606254578,
+              0.8490984439849854,
+              1.3471370152728923e-07
+            ],
+            "up": [
+              0.10208377987146378,
+              0.06350743025541306,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.18778875470161438,
+              0.33817896246910095,
+              2.927999973297119
+            ],
+            "direction": [
+              -0.07138707488775253,
+              -0.13425885140895844,
+              -0.9883716106414795
+            ],
+            "right": [
+              -0.8829473853111267,
+              0.4694719910621643,
+              2.649192651915655e-07
+            ],
+            "up": [
+              -0.4640127420425415,
+              -0.872680127620697,
+              0.1520577222108841
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Head",
+              "Laces.L",
+              "Laces.R",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "Sole.L",
+              "Sole.R",
+              "Upper.L",
+              "Upper.R"
+            ]
+          }
+        ]
+      },
+      "shadowGain": 0.0,
+      "viewTransform": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "display": "sRGB"
+    }
+  },
+  "timing": {
+    "fps": 30,
+    "frames": 119,
+    "units": "zero based",
+    "peakHeat": 88,
+    "deepestFrame": 68,
+    "farFrame": 68
+  },
+  "referenceSettings": {
+    "width": 1440,
+    "height": 1080,
+    "lossless": true,
+    "adaptiveThreshold": 0.003,
+    "maxFigureSamples": 1024,
+    "maxShadowSamples": 256,
+    "shadowAdaptiveThreshold": 0.012,
+    "seed": 7,
+    "maxBounces": 8,
+    "transparentBounces": 16,
+    "denoising": "OpenImageDenoise, accurate, RGB albedo and normal"
+  }
+}
