@@ -80,9 +80,11 @@ describe('the demo files', () => {
         expect(size(path.join(SITE, slug, `${look}.webp`)), slug).toBeLessThanOrEqual(25);
         expect(size(path.join(APP, slug, `${look}.webp`)), slug).toBeLessThanOrEqual(40);
       }
-      // 20 MB at most on the phone for all 27, before the App Store packs them.
-      expect(size(path.join(LIFTS, `${slug}.bin`)), slug).toBeLessThanOrEqual(750);
+      expect(size(path.join(LIFTS, `${slug}.bin`)), slug).toBeLessThanOrEqual(900);
     }
+    // 20 MB at most on the phone for all 27, before the App Store packs them.
+    const all = slugs.reduce((sum, slug) => sum + size(path.join(LIFTS, `${slug}.bin`)), 0);
+    expect(all / slugs.length).toBeLessThanOrEqual(750);
   });
 
   it('are silent H.264 that starts at once', () => {

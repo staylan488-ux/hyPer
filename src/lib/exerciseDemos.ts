@@ -75,6 +75,13 @@ export const EXERCISE_DEMOS = [
     view: 'Seen from behind, turned to the side',
   },
   {
+    slug: 'bulgarian-split-squat',
+    name: 'Bulgarian Split Squat',
+    equipment: 'dumbbell',
+    group: 'Legs',
+    view: 'Seen from the side, turned to the front',
+  },
+  {
     slug: 'dumbbell-romanian-deadlift',
     name: 'Dumbbell Romanian Deadlift',
     equipment: 'dumbbell',
