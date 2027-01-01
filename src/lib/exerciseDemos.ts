@@ -60,6 +60,13 @@ export const EXERCISE_DEMOS = [
     view: 'Seen from the foot of the bench, a little to one side',
   },
   {
+    slug: 'machine-chest-press',
+    name: 'Machine Chest Press',
+    equipment: 'machine',
+    group: 'Press',
+    view: 'Seen from the side, turned to the front',
+  },
+  {
     slug: 'lat-pulldown',
     name: 'Lat Pulldown',
     equipment: 'cable',
