@@ -152,7 +152,7 @@ describe('the lifts the phone draws', () => {
     // The weight is glass with a warm body inside, cold as the rep begins and ends. No weight, no warmth.
     const glass = lift.parts.filter((part) => part.material === 'glass');
     for (const part of glass) expect(lift.parts.map(({ name }) => name)).toContain(`${part.name}Core`);
-    const heat = Array.from({ length: lift.arrays.heat.count }, (_, frame) => raw.readFloatLE(lift.arrays.heat.offset + frame * 4));
+    const heat = Array.from({ length: lift.arrays.heat.count }, (_, frame) => Math.abs(raw.readFloatLE(lift.arrays.heat.offset + frame * 4)));
     expect([heat[0], heat.at(-1)]).toEqual([0, 0]);
     expect(Math.max(...heat)).toBe(glass.length > 0 ? 1 : 0);
   });

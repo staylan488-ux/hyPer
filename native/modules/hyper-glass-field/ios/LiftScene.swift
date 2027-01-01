@@ -46,12 +46,13 @@ struct LiftFile {
     (self.header, self.raw) = (header, raw as Data)
   }
 
-  /// One array, as it is stored. Nil when it is missing, another type, or runs past the end.
+  /// One array, as it is stored. Nil when it is missing, another type, or runs past the end;
+  /// empty is fine, since a push-up has nothing but the lifter.
   func array<T>(_ name: String, _ type: T.Type) -> [T]? {
     guard let entry = header.arrays[name] else { return nil }
     let sizes = ["f32": 4, "u32": 4, "i16": 2, "u16": 2, "i8": 1, "u8": 1]
     let count = entry.count * entry.components
-    guard sizes[entry.type] == MemoryLayout<T>.size, count > 0, entry.offset >= 0,
+    guard sizes[entry.type] == MemoryLayout<T>.size, count >= 0, entry.offset >= 0,
           entry.offset + count * MemoryLayout<T>.size <= raw.count else { return nil }
     return raw.withUnsafeBytes { bytes in
       [T](unsafeUninitializedCapacity: count) { out, filled in
@@ -173,7 +174,7 @@ final class LiftScene {
     }
 
     func buffer<T>(_ values: [T]) -> MTLBuffer? {
-      values.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
+      values.isEmpty ? nil : values.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
     }
     guard let restBuffer = buffer(bodyRest + gearRest), let jointBuffer = buffer(bodyJoints + gearJoints), let weightBuffer = buffer(bodyWeights + gearWeights),
           let blendBuffer = buffer(blend), let fixBuffer = buffer(fixBasis), let meanBuffer = buffer(openMean), let openBuffer = buffer(openBasis),

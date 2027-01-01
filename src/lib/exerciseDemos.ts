@@ -67,6 +67,13 @@ export const EXERCISE_DEMOS = [
     view: 'Seen from the side, turned to the front',
   },
   {
+    slug: 'push-up',
+    name: 'Push-Up',
+    equipment: 'bodyweight',
+    group: 'Press',
+    view: 'Seen from the side, turned to the front',
+  },
+  {
     slug: 'lat-pulldown',
     name: 'Lat Pulldown',
     equipment: 'cable',
