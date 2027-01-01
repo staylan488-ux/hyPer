@@ -73,10 +73,11 @@ const listPage = (demos) => page({
   body: `    <main>
       <h1 class="t-title">How to do it</h1>
       <p class="t-body quiet guide__lead">One rep of each lift, with the steps hyPer gives beside it.</p>
+${[...Map.groupBy(demos, (demo) => demo.group)].map(([group, lifts]) => `      <h2 class="t-meta quiet guide__group">${escape(group.toLowerCase())}</h2>
       <ul class="guide__list">
-${demos.map((demo) => `        <li><a href="/how-to/${demo.slug}/">${escape(demo.name)}</a></li>`).join('\n')}
+${lifts.map((demo) => `        <li><a href="/how-to/${demo.slug}/">${escape(demo.name)}</a></li>`).join('\n')}
       </ul>
-    </main>`,
+`).join('')}    </main>`,
 });
 
 function movementPage(demo, lines, studies) {

@@ -15,7 +15,9 @@ import { movementHowTo } from '@/lib/movementHowTo';
 const ROOT = path.resolve(__dirname, '..');
 const APP = path.join(ROOT, 'native/assets/demos');
 const SITE = path.join(ROOT, 'site/assets/demos');
-const FILES = ['dark.mp4', 'dark.webp', 'light.mp4', 'light.webp'];
+const LIFTS = path.join(ROOT, 'native/modules/hyper-glass-field/ios/Resources');
+/** The phone draws the lift itself and has only its first moment as a picture. The guide has movies. */
+const FILES = [[APP, ['dark.webp', 'light.webp']], [SITE, ['dark.mp4', 'dark.webp', 'light.mp4', 'light.webp']]] as const;
 const slugs = EXERCISE_DEMOS.map((demo) => demo.slug);
 
 describe('which exercises have a demo', () => {
@@ -55,42 +57,38 @@ describe('the demo files', () => {
   /** Kilobytes of 1,000, as the limits are set. */
   const size = (file: string) => statSync(file).size / 1000;
 
-  it('are the same four on the phone and in the guide, and nothing is left over', () => {
-    for (const place of [APP, SITE]) expect(readdirSync(place).filter((name) => !name.startsWith('.')).sort(), place).toEqual([...slugs].sort());
-    for (const slug of slugs) {
-      for (const place of [APP, SITE]) expect(readdirSync(path.join(place, slug)).sort(), slug).toEqual(FILES);
-      for (const file of FILES) expect(readFileSync(path.join(APP, slug, file)).equals(readFileSync(path.join(SITE, slug, file))), `${slug}/${file}`).toBe(true);
+  it('are all there, and nothing is left over', () => {
+    for (const [place, files] of FILES) {
+      expect(readdirSync(place).filter((name) => !name.startsWith('.')).sort(), place).toEqual([...slugs].sort());
+      for (const slug of slugs) expect(readdirSync(path.join(place, slug)).sort(), slug).toEqual(files);
     }
   });
 
   it('are named in full for Metro, each in its own place', () => {
-    const map = readFileSync(path.join(ROOT, 'native/src/lib/demoMedia.ts'), 'utf8');
+    const map = readFileSync(path.join(ROOT, 'native/src/lib/demoStills.ts'), 'utf8');
     for (const slug of slugs) {
-      for (const look of ['light', 'dark']) {
-        const at = `../../assets/demos/${slug}/${look}`;
-        expect(map).toContain(`${look}: { still: require('${at}.webp'), movie: require('${at}.mp4') },`);
-      }
+      const at = `../../assets/demos/${slug}`;
+      expect(map).toContain(`'${slug}': { light: require('${at}/light.webp'), dark: require('${at}/dark.webp') },`);
     }
-    expect(map.match(/require\('/g)).toHaveLength(slugs.length * 4);
+    expect(map.match(/require\('/g)).toHaveLength(slugs.length * 2);
   });
 
   it('stay within the size limits', () => {
-    let total = 0;
     for (const slug of slugs) {
-      for (const file of FILES) {
-        const kb = size(path.join(APP, slug, file));
-        expect(kb, `${slug}/${file}`).toBeLessThanOrEqual(file.endsWith('.mp4') ? 300 : 25);
-        total += kb;
+      for (const look of ['light', 'dark']) {
+        expect(size(path.join(SITE, slug, `${look}.mp4`)), slug).toBeLessThanOrEqual(300);
+        expect(size(path.join(SITE, slug, `${look}.webp`)), slug).toBeLessThanOrEqual(25);
+        expect(size(path.join(APP, slug, `${look}.webp`)), slug).toBeLessThanOrEqual(40);
       }
+      // 19 MB on the phone for all 27, before the App Store packs them.
+      expect(size(path.join(LIFTS, `${slug}.bin`)), slug).toBeLessThanOrEqual(700);
     }
-    // 14 MB for all 27, so each movement's share of it.
-    expect(total / slugs.length).toBeLessThanOrEqual(14_000 / 27);
   });
 
   it('are silent H.264 that starts at once', () => {
     for (const slug of slugs) {
       for (const look of ['light', 'dark']) {
-        const file = path.join(APP, slug, `${look}.mp4`);
+        const file = path.join(SITE, slug, `${look}.mp4`);
         const bytes = readFileSync(file);
         expect(bytes.includes('avc1'), file).toBe(true);
         // No sound track: only a video handler.
@@ -105,7 +103,7 @@ describe('the demo files', () => {
   it.skipIf(!hasProbe)('are 720 by 540 at 30 frames a second, both looks as long as each other', () => {
     for (const slug of slugs) {
       const [light, dark] = ['light', 'dark'].map((look) => {
-        const { stdout } = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,nb_frames,pix_fmt', '-of', 'csv=p=0', path.join(APP, slug, `${look}.mp4`)], { encoding: 'utf8' });
+        const { stdout } = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,nb_frames,pix_fmt', '-of', 'csv=p=0', path.join(SITE, slug, `${look}.mp4`)], { encoding: 'utf8' });
         return stdout.trim();
       });
       expect(light, slug).toMatch(/^h264,720,540,yuv420p,30\/1,\d+$/);
@@ -117,42 +115,43 @@ describe('the demo files', () => {
     // The picker and every list stay still: only the How to do it section reaches for a demo.
     const users = ['components/ExercisePicker.tsx', 'components/WorkoutDay.tsx', 'components/TrainingChrome.tsx'].filter((file) => existsSync(path.join(ROOT, 'native/src', file)));
     expect(users.length).toBeGreaterThan(0);
-    for (const file of users) expect(readFileSync(path.join(ROOT, 'native/src', file), 'utf8'), file).not.toMatch(/demoMedia|MovementDemo|expo-video/);
+    for (const file of users) expect(readFileSync(path.join(ROOT, 'native/src', file), 'utf8'), file).not.toMatch(/demoStills|LiveLift/);
   });
 });
 
-describe('the lifts drawn live', () => {
-  const folder = path.join(ROOT, 'native/modules/hyper-glass-field/ios/Resources');
+describe('the lifts the phone draws', () => {
   type Header = { rawLength: number; arrays: Record<string, { offset: number; count: number; components: number; type: string }>; parts: { name: string; material: string }[]; bones?: unknown[]; frames?: number; fps?: number; nodeCount?: number };
   /** As LiftScene.swift reads it: HYL1, the header's length, the header, the arrays. */
   const read = (name: string) => {
-    const bytes = readFileSync(path.join(folder, `${name}.bin`));
+    const bytes = readFileSync(path.join(LIFTS, `${name}.bin`));
     expect(bytes.toString('latin1', 0, 4), name).toBe('HYL1');
     const end = 8 + bytes.readUInt32LE(4);
     const header = JSON.parse(bytes.toString('utf8', 8, end)) as Header;
-    expect(inflateRawSync(bytes.subarray(end)).length, name).toBe(header.rawLength);
-    return header;
+    const raw = inflateRawSync(bytes.subarray(end));
+    expect(raw.length, name).toBe(header.rawLength);
+    return { header, raw };
   };
-  const live = [...readFileSync(path.join(ROOT, 'native/src/components/LiveLift.tsx'), 'utf8').match(/const LIVE[^=]*= \[(.*)\]/)![1].matchAll(/'([^']+)'/g)].map(([, slug]) => slug);
-  const lifter = read('lifter');
+  const lifter = read('lifter').header;
 
   it('each have their file beside the lifter they share, and nothing else is there', () => {
-    expect(live.length).toBeGreaterThan(0);
-    for (const slug of live) expect(slugs).toContain(slug);
-    expect(readdirSync(folder).filter((name) => !name.startsWith('.')).sort()).toEqual(['body.bin', 'lifter.bin', ...live.map((slug) => `${slug}.bin`)].sort());
+    expect(readdirSync(LIFTS).filter((name) => !name.startsWith('.')).sort()).toEqual(['body.bin', 'lifter.bin', ...slugs.map((slug) => `${slug}.bin`)].sort());
   });
 
-  it.each(live)('%s moves the lifter’s every point and is a whole rep', (slug) => {
-    const lift = read(slug);
+  it.each(slugs)('%s moves the lifter’s every point and is a whole rep', (slug) => {
+    const { header: lift, raw } = read(slug);
     const points = lifter.arrays.position.count + lift.arrays.position.count;
     const corrections = lift.arrays.fixScale.count;
     expect(lift.arrays.openMean.count).toBe(points);
     expect(lift.arrays.fixBasis.count).toBe(points * corrections);
     expect(lift.arrays.rotation.count).toBe(lift.frames! * lift.nodeCount!);
     expect(lift.nodeCount).toBeGreaterThanOrEqual(lifter.bones!.length);
-    // The weight is glass with a warm body inside.
-    for (const glass of lift.parts.filter((part) => part.material === 'glass')) expect(lift.parts.map((part) => part.name)).toContain(`${glass.name}Core`);
     expect(lift.fps).toBe(30);
     expect(lift.frames! / 30).toBeGreaterThan(3);
+    // The weight is glass with a warm body inside, cold as the rep begins and ends. No weight, no warmth.
+    const glass = lift.parts.filter((part) => part.material === 'glass');
+    for (const part of glass) expect(lift.parts.map(({ name }) => name)).toContain(`${part.name}Core`);
+    const heat = Array.from({ length: lift.arrays.heat.count }, (_, frame) => raw.readFloatLE(lift.arrays.heat.offset + frame * 4));
+    expect([heat[0], heat.at(-1)]).toEqual([0, 0]);
+    expect(Math.max(...heat)).toBe(glass.length > 0 ? 1 : 0);
   });
 });

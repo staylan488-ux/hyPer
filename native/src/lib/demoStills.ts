@@ -1,0 +1,10 @@
+// The first moment of every how-to animation, to stand there until the phone has
+// drawn it and where it cannot. Metro only bundles a file named in full, so each
+// is written out here; tests/exerciseDemos.test.ts holds this list to the shared one.
+import type { DemoSlug } from '@/lib/exerciseDemos';
+
+export const DEMO_STILLS: Record<DemoSlug, { light: number; dark: number }> = {
+  'incline-dumbbell-bench-press': { light: require('../../assets/demos/incline-dumbbell-bench-press/light.webp'), dark: require('../../assets/demos/incline-dumbbell-bench-press/dark.webp') },
+  'lat-pulldown': { light: require('../../assets/demos/lat-pulldown/light.webp'), dark: require('../../assets/demos/lat-pulldown/dark.webp') },
+  'barbell-back-squat': { light: require('../../assets/demos/barbell-back-squat/light.webp'), dark: require('../../assets/demos/barbell-back-squat/dark.webp') },
+};

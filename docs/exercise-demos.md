@@ -1,8 +1,9 @@
 # How-to animations
 
-One silent rep of hyPer's own lifter, in "How to do it" on the phone and in the
-guide at thehyper.app/how-to/. This holds the decisions, how to add a movement
-and what has to be true before one is released.
+One rep by hyPer's own lifter: drawn live in "How to do it" on the phone, to turn
+and come close to, and a silent movie in the guide at thehyper.app/how-to/. This
+holds the decisions, how to add a movement and what has to be true before one is
+released.
 
 ## The owner's decisions (2026-12-30)
 
@@ -11,13 +12,14 @@ and what has to be true before one is released.
 - **In the app it is live 3D, and no video** (2026-12-31): "it just doesnt make a
   lot of sense to me to even have a video in the app at all". It opens at the
   angle that shows the lift best, so left alone it is as good as one. It may not
-  look worse than the rendered video. The squat goes first; the press and the
-  pulldown stay movies until he has judged it. The web keeps its videos.
+  look worse than a rendered video. The squat went first and was approved on the
+  phone, look and form, on 2027-01-01. The web keeps its videos.
 - **The weight is the glass.** The lifter, benches and frames are matte
   graphite; what is lifted is the app's smoked glass. It warms from inside while
   it is lifted and is cool again as the rep settles, because heat here means
   what was just done ([Adaptive](adaptive-training.md)). Never on the body, never
-  bright, never copper: copper is a best.
+  bright, never copper: copper is a best. So a push-up or a pull-up, where the
+  weight is the lifter, is graphite alone.
 - One tap is one rep. Nothing plays by itself, repeats, or starts again after it
   was stopped. Lists stay still.
 - The web gets a small public guide for the movements that have an animation,
@@ -45,42 +47,47 @@ exercise entries in those plans).
 
 ## Adding a movement
 
-1. Render it on the machine that holds the art (below), and check the video
-   against the movement's own lines in
-   [movementHowTo](../src/lib/movementHowTo.ts). Where the two disagree, the lines
-   win.
-2. Put `light.mp4`, `light.webp`, `dark.mp4` and `dark.webp` in
-   `native/assets/demos/<slug>/` and the same four in `site/assets/demos/<slug>/`.
-   Git keeps identical files once.
-3. Add it to `src/lib/exerciseDemos.ts` and `native/src/lib/demoMedia.ts`.
-4. Run `node scripts/exercise-guide.mjs`, which writes the guide's pages.
+1. Build it on the machine that holds the art (below), and check it against the
+   movement's own lines in [movementHowTo](../src/lib/movementHowTo.ts). Where the
+   two disagree, the lines win. Export it there; `ADD_A_LIFT.md` beside the art
+   says how.
+2. `node native/scripts/lift-take.mjs <export folder>` puts it in
+   `native/modules/hyper-glass-field/ios/Resources/<slug>.bin`, with how its studio
+   was set up. Hold it against Blender's pictures and true points with
+   `native/scripts/lift-shots/run.sh`, and look at it from every side, and close
+   up where cloth meets skin.
+3. Run `node native/scripts/lift-media.mjs <slug>`, which makes the phone's two
+   stills and the guide's movies with the app's own renderer.
+4. Add it to `src/lib/exerciseDemos.ts` and `native/src/lib/demoStills.ts`.
+5. Run `node scripts/exercise-guide.mjs`, which writes the guide's pages.
 
 The tests name whatever is missing, too big, noisy or out of date.
 
 ## The files
 
-- 720 × 540, 30 frames a second, H.264, no sound track. About 200 KB a movie
-  (300 at most) and 20 KB a still (25 at most), so that all 27 in both looks
-  stay near 12 MB on the phone.
-- The ground is the page's own colour to the edge: chalk #F2F1ED, black #000000.
-- The still is the movie's first frame, and the last frame leads back into it.
-  The player goes away at the end, so a still from anywhere else would jump.
+- `lifter.bin` holds the lifter every lift shares, and one file for each lift adds
+  what moves and what is lifted: about 600 KB each.
+- The phone's stills stand there until the lift is drawn, and where it cannot be.
+  They are drawn by the same code from the same place, or the handover shows.
+- The guide's movies are 720 × 540, 30 frames a second, H.264, no sound track,
+  300 KB at most, and their stills 25 KB. The ground is the page's own colour to
+  the edge: chalk #F2F1ED, black #000000. A movie's still is its first frame, and
+  its last leads back into it.
 
 ## The lifts drawn live
 
 The app draws them with its own Metal code
 ([LiftWorld](../native/modules/hyper-glass-field/ios/LiftWorld.swift)), not
 SceneKit, which Apple has retired, or RealityKit, which cannot light it like the
-renders. `lifter.bin` holds the lifter every lift shares, and one file for each
-lift adds what moves and what is lifted.
+renders. The studio, the graphite and the glass are the Blender scenes' own
+numbers. Change them there and here together.
 
-- The studio, the graphite and the glass are the Blender scenes' own numbers.
-  Change them there and here together.
-- `native/scripts/lift-shots/run.sh` draws a lift on the Mac with the same code,
-  without building the app, and holds it against pictures or true points. The
-  squat was within 3 brightness steps of 255 of Blender's renders on average, and
-  half its points within 0.12 mm (the worst 1.2).
-- Exports and the 24 reference pictures of the squat are with the art.
+`native/scripts/lift-shots/run.sh` draws a lift on the Mac with the same code,
+without building the app. The squat was within 3 brightness steps of 255 of
+Blender's renders on average, and half its points within 0.12 mm (the worst 1.2).
+
+Light and shade are worked out at a part's points and spread between them. So a
+long tube needs points along its length, or it takes the dark of its two joints.
 
 ## Where the art is
 
@@ -91,8 +98,8 @@ Everything else in the picture was made for hyPer.
 
 ## Traps
 
-- The phone's player is a native package (expo-video), so the first build with
-  it has to be a new one; reloading an older build closes on the movement page.
+- Numbers pass a lift that is wrong. The first pulldown sat with its back to the
+  weights and met every check: look at it as someone who lifts would.
 - The guide fetches a whole movie before it plays, because Safari will not play
   from a host that cannot send part of a file. That suits files this small. If
   they move to a media host of their own, it has to allow the site to read them.

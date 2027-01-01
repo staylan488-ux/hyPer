@@ -256,6 +256,7 @@ type LiftProps = ViewProps & {
   contrast: boolean;
   ink: string;
   line: string;
+  /** It is on the screen: the still under it can go. */
   onReady?: () => void;
   /** The rep is done. */
   onEnd?: () => void;

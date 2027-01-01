@@ -270,23 +270,26 @@ final class HyperLiftView: ExpoView, UIGestureRecognizerDelegate {
     guard !drawing else { return }
     drawing = true
     stale = false
-    let metal = surface.metalLayer, (time, gaze, light, contrast) = (time, gaze, light, contrast)
+    let metal = surface.metalLayer, (time, gaze, light, contrast, first) = (time, gaze, light, contrast, !shown)
     GlassPen.worker.async { [weak self] in
       var drawn = false
       if let output = metal.nextDrawable(), let command = world.tools.queue.makeCommandBuffer() {
         world.draw(time, gaze, light: light, contrast: contrast, into: output.texture, command: command)
         command.present(output)
+        if first {
+          // Two frames on, it is on the screen, and whatever stood in for it can go.
+          command.addCompletedHandler { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { self?.onReady() } }
+        }
         command.commit()
         drawn = true
       }
       DispatchQueue.main.async {
         guard let self else { return }
         self.drawing = false
-        if drawn, !self.shown {
+        if drawn {
           self.shown = true
-          self.onReady()
-          UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2) { self.surface.alpha = 1 }
-        } else if !drawn {
+          self.surface.alpha = 1
+        } else {
           self.stale = true
           self.wake()
         }

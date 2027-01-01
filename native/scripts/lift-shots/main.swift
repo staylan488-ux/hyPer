@@ -2,6 +2,10 @@
 // against the originals without building the app.
 //
 //   native/scripts/lift-shots/run.sh <lifter.bin> <lift.bin> <out folder> <shots.json> [truth.bin]
+//   native/scripts/lift-shots/run.sh <lifter.bin> <lift.bin> --reel light|dark <width> <height>
+//
+// The second gives every frame of the rep as raw BGRA, one after the other, for a movie
+// (native/scripts/lift-media.mjs).
 //
 // Each shot: { name, time, light, turn, tip, zoom, shiftX, shiftY, width, height, camera, against, times },
 // angles in degrees from the opening view.
@@ -37,7 +41,6 @@ func read(_ path: String) -> Data { (try? Data(contentsOf: URL(fileURLWithPath: 
 guard let tools = LiftWorld.Tools() else { fail("the shaders did not compile") }
 guard let scene = LiftScene(device: tools.device, lifter: read(arguments[1]), movement: read(arguments[2])) else { fail("the lift could not be read") }
 guard let world = LiftWorld(tools: tools, scene: scene) else { fail("no memory for the lift") }
-print("\(scene.vertices) points, \(scene.triangles) triangles, \(scene.frames) frames, \(scene.fixes) corrections, \(scene.opens) shades, \(scene.floorShades) floor shades")
 
 func picture(_ shot: Shot) -> (pixels: [UInt8], width: Int, height: Int, gpu: Double) {
   let width = shot.width ?? 1440, height = shot.height ?? 1080
@@ -63,6 +66,17 @@ func picture(_ shot: Shot) -> (pixels: [UInt8], width: Int, height: Int, gpu: Do
   }
   return (pixels, width, height, (command.gpuEndTime - command.gpuStartTime) * 1000)
 }
+
+if arguments[3] == "--reel" {
+  guard arguments.count == 7, let width = Int(arguments[5]), let height = Int(arguments[6]) else { fail("--reel light|dark <width> <height>") }
+  for frame in 0..<scene.frames {
+    let made = picture(Shot(name: "", time: Double(frame) / scene.fps, light: arguments[4] == "light", width: width, height: height))
+    FileHandle.standardOutput.write(Data(made.pixels))
+  }
+  exit(0)
+}
+
+print("\(scene.vertices) points, \(scene.triangles) triangles, \(scene.frames) frames, \(scene.fixes) corrections, \(scene.opens) shades, \(scene.floorShades) floor shades")
 
 func save(_ made: (pixels: [UInt8], width: Int, height: Int, gpu: Double), _ path: String) {
   var pixels = made.pixels

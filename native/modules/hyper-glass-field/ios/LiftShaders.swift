@@ -94,6 +94,8 @@ struct World {
   float4 room, bounce;
   // The weights, as discs: each one's middle, then its axis and radius.
   float4 weight[4], disc[4];
+  // And as a stack: its middle and whether there is one, half its size, and how it is turned.
+  float4 stack, stackHalf, stackTurn;
   // Where the floor is, and the colour of its shade and how strong it is.
   float4 floorBox, floorTint;
   Lamp lamps[LAMPS];
@@ -154,6 +156,12 @@ kernel void liftReach(uint v [[thread_position_in_grid]],
         float3 from=p+to*t-world.weight[j].xyz;
         if(disc.w>0.&&abs(along)>1e-4&&t>0.&&t<1.&&dot(from,from)<disc.w*disc.w)blocked=max(blocked,.86);
       }
+      if(world.stack.w>0.){
+        float4 back=float4(-world.stackTurn.xyz,world.stackTurn.w);
+        float3 o=turned(back,p-world.stack.xyz),d=turned(back,to);
+        float3 a=(-world.stackHalf.xyz-o)/d,b=(world.stackHalf.xyz-o)/d,in_=min(a,b),out_=max(a,b);
+        if(max(max(in_.x,in_.y),max(in_.z,0.))<min(min(out_.x,out_.y),min(out_.z,1.)))blocked=max(blocked,.86);
+      }
       hidden+=blocked;
     }
     reach[i]=1.-hidden/count;
@@ -188,7 +196,8 @@ kernel void liftSpread(uint v [[thread_position_in_grid]],
   }
   float under=smoothstep(.45,.2,open/max(most,.05));
   face[v].w=mix(open,mean/sum,under);
-  out[v]=mix(reach[v],light/sum,under);
+  // And where a shadow's edge runs between two points, half of theirs, or it would show as streaks.
+  out[v]=mix(reach[v],light/sum,max(under,.6));
 }
 
 // Taken where the triangle covers a pixel, never beside it: past an edge a surface has already turned
@@ -251,14 +260,15 @@ static Lit lamped(constant World& world,float3 at,float3 n,float3 v,float rough,
   return lit;
 }
 
-fragment float4 liftGraphite(Point in [[stage_in]], constant World& world [[buffer(0)]], constant Stuff& stuff [[buffer(1)]]) {
-  float3 n=normalize(in.face),v=normalize(world.eye.xyz-in.at);
+fragment float4 liftGraphite(Point in [[stage_in]], bool front [[front_facing]], constant World& world [[buffer(0)]], constant Stuff& stuff [[buffer(1)]]) {
+  float3 n=normalize(in.face)*(front?1.:-1.),v=normalize(world.eye.xyz-in.at);
   // A point that faces just away from the eye is still seen, at the very edge.
   float facing=dot(n,v);
   if(facing<.02)n=normalize(n+v*(.02-facing));
   facing=saturate(dot(n,v));
-  float rough=stuff.tone.w,shine=stuff.shine.x,open=in.open;
-  Lit lit=lamped(world,in.at,n,v,rough,shine,in.reach,stuff.shine.z,2);
+  // Seen from behind it is the inside of a sleeve or a leg, where no lamp comes and hardly any of the room.
+  float rough=stuff.tone.w,shine=stuff.shine.x,open=front?in.open:in.open*.15;
+  Lit lit=lamped(world,in.at,n,v,rough,shine,front?in.reach:float4(0.),stuff.shine.z,2);
   float2 even=mirrored(facing,rough);
   float back=shine*even.x+even.y,nap=stuff.shine.y*napped(facing);
   float3 matte=world.room.xyz*open+world.bounce.xyz*(1.-open)+lit.matte;
@@ -269,14 +279,16 @@ fragment float4 liftGraphite(Point in [[stage_in]], constant World& world [[buff
 }
 
 struct Glass {
-  // Its middle and how warm it is; across it, and up it, and its radius.
-  float4 middle, across, up;
+  // Its middle and how warm it is; across it, and up it, and its radius; half its size when it is a box.
+  float4 middle, across, up, half_;
   // The smoke, low and high, and how much of it there is; what passes through one side of it.
   float4 low, high, clear;
   // The warmth, deep and at its hottest, and how it tints; the light its rim gathers.
   float4 deep, warm, rim;
   // How rough, how it shines face on, how dim its far side is.
   float4 kind;
+  // The heights of the plate that is being drawn.
+  float4 reach;
 };
 struct Layer { float4 light [[color(0),index(0)]]; float4 through [[color(0),index(1)]]; };
 static float ease(float a,float b,float x){float t=saturate((x-a)/(b-a));return t*t*(3.-2.*t);}
@@ -285,8 +297,11 @@ fragment Layer liftGlass(Point in [[stage_in]], bool front [[front_facing]], con
   float3 v=normalize(world.eye.xyz-in.at),n=normalize(in.face)*(front?1.:-1.),p=in.at-glass.middle.xyz;
   float facing=saturate(dot(n,v)),f=1.-facing,h=glass.middle.w,radius=glass.up.w;
   float3 a=glass.across.xyz;
-  float out=length(p-dot(p,a)*a)/radius,flat_=dot(n,a);
-  float3 smoke=mix(glass.low.xyz,glass.high.xyz,ease(-1.,.8,dot(p,glass.up.xyz)/radius));
+  // A disc glows through its faces and its rim, a stack from its middle through every plate.
+  bool disc=radius>0.;
+  float height=dot(p,glass.up.xyz)/(disc?radius:glass.half_.z);
+  float out=disc?length(p-dot(p,a)*a)/radius:length(float2(dot(p,a)/glass.half_.x,height)),flat_=disc?dot(n,a):1.;
+  float3 smoke=mix(glass.low.xyz,glass.high.xyz,ease(-1.,.8,height));
   float core=pow(ease(.98,.02,out),1.35)*(1.-f*f),side=pow(1.-f,2.3);
   float warmth=mix(side,core,flat_*flat_),q=saturate(warmth*h*glass.warm.w);
   float3 tone=glass.low.w*mix(smoke,mix(glass.deep.xyz,glass.warm.xyz,pow(warmth,1.5)),q);
@@ -297,7 +312,9 @@ fragment Layer liftGlass(Point in [[stage_in]], bool front [[front_facing]], con
   float2 even=mirrored(facing,rough);
   float back=shine*even.x+even.y;
   float3 room=world.room.xyz*(front?in.open:glass.kind.w);
-  float3 c=tone*(lit.matte+room)*(1.-back)+lit.gloss+room*back+glass.rim.xyz*pow(f,3.5);
+  // None down the holes for the rods, or between two plates.
+  float gathered=disc?1.:in.open*in.open;
+  float3 c=tone*(lit.matte+room)*(1.-back)+lit.gloss+room*back+glass.rim.xyz*pow(f,3.5)*gathered;
   float solid=saturate(saturate(glass.high.w+.42*pow(f,2.2))+.12*q);
   float3 through=glass.clear.xyz*(1.-solid);
   float t=dot(through,1./3.);
@@ -305,6 +322,8 @@ fragment Layer liftGlass(Point in [[stage_in]], bool front [[front_facing]], con
 }
 // The warm body inside it: light alone, over what is behind.
 fragment Layer liftCore(Point in [[stage_in]], constant World& world [[buffer(0)]], constant Glass& glass [[buffer(1)]]) {
+  float height=dot(in.at-glass.middle.xyz,glass.up.xyz);
+  if(height<glass.reach.x||height>=glass.reach.y)discard_fragment();
   float k=pow(saturate(dot(normalize(in.face),normalize(world.eye.xyz-in.at))),2.4);
   return {float4(mix(glass.deep.xyz,glass.warm.xyz,k)*k*glass.middle.w*glass.deep.w,0.),float4(1.)};
 }
@@ -338,10 +357,12 @@ fragment float4 liftFloor(Ground in [[stage_in]], constant World& world [[buffer
 
 struct Page { float4 place [[position]]; };
 vertex Page liftPageVertex(uint v [[vertex_id]]) { return {float4(float2(v&1,v>>1)*4.-1.,0.,1.)}; }
-fragment float4 liftPage(Page in [[stage_in]], texture2d<float> figure [[texture(0)]]) {
+fragment float4 liftPage(Page in [[stage_in]], constant float3& edge [[buffer(0)]], texture2d<float> figure [[texture(0)]]) {
   float4 c=figure.read(uint2(in.place.xy));
   if(c.a<.002)return 0.;
   c.rgb=saturate(shown(c.rgb/c.a)+grain(in.place.xy))*c.a;
-  return c;
+  // From the nearest side, in picture heights.
+  float2 at=in.place.xy*edge.xy,in_=min(at,1.-at)*float2(edge.y/edge.x,1.);
+  return c*mix(1.,smoothstep(0.,.075,min(in_.x,in_.y)),edge.z);
 }
 """

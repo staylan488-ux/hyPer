@@ -42,9 +42,13 @@ main > .t-title:first-child {
   margin-top: 28px;
 }
 
+.guide__group {
+  margin: 28px 0 0;
+}
+
 .guide__list {
   max-width: 40rem;
-  margin: 28px 0 0;
+  margin: 2px 0 0;
   padding: 0;
   list-style: none;
 }

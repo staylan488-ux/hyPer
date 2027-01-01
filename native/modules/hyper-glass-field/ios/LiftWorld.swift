@@ -13,13 +13,14 @@ struct LiftLook {
     var size: SIMD2<Float>
     var watts: Float
     var tone = SIMD3<Float>(1, 1, 1)
-    /// It draws the lifter's edge, and leaves the shoes and the weights alone.
+    /// It draws the lifter's edge, and leaves the weights alone.
     var edge = false
   }
   struct Stuff {
     var tone: Float, rough: Float
-    var nap: Float = 0.12
-    var edged = true
+    /// What it gives back face on.
+    var shine: Float = 0.028
+    static let nap: Float = 0.12
   }
   struct Glass {
     var low = SIMD3<Float>(0.33, 0.31, 0.32), high = SIMD3<Float>(0.40, 0.43, 0.465)
@@ -43,12 +44,9 @@ struct LiftLook {
   /// Whether the floor takes a shadow.
   var grounded: Bool
 
-  static let centre = SIMD3<Float>(0, 0.02, 0.8)
   static let sky = SIMD3<Float>(0.96, 0.98, 1)
   /// Graphite leans a little to blue.
   static let lean = SIMD3<Float>(1, 1.01, 1.035)
-  /// The weight's warmth at its height.
-  static let heat: Float = 0.72
 
   private static func studio(key: Float, fill: Float, edge: Float, edgeSize: SIMD2<Float>, top: Float) -> [Lamp] {
     [
@@ -58,24 +56,26 @@ struct LiftLook {
       Lamp(place: SIMD3(0, -0.4, 2.6), size: SIMD2(1.8, 1.8), watts: top),
     ]
   }
-  private static func graphite(skin: Float, shirt: Float, shirtHem: Float, shorts: Float, shortsHem: Float, shoe: Float, sole: Float) -> [Stuff] {
+  private static func graphite(skin: Float, shirt: Float, shirtHem: Float, shorts: Float, shortsHem: Float, shoe: Float, sole: Float, steel: Float, pad: Float, frame: Float) -> [Stuff] {
     [
       Stuff(tone: skin, rough: 0.62), Stuff(tone: skin, rough: 0.62),
       Stuff(tone: shirt, rough: 0.8), Stuff(tone: shirtHem, rough: 0.62),
       Stuff(tone: shorts, rough: 0.8), Stuff(tone: shortsHem, rough: 0.62),
-      Stuff(tone: shoe, rough: 0.62, edged: false), Stuff(tone: sole, rough: 0.62, edged: false),
-      Stuff(tone: shoe, rough: 0.5), Stuff(tone: shoe, rough: 0.5, edged: false),
+      Stuff(tone: shoe, rough: 0.62), Stuff(tone: sole, rough: 0.62),
+      Stuff(tone: steel, rough: 0.5), Stuff(tone: steel, rough: 0.5), Stuff(tone: 0.018, rough: 0.95, shine: 0.004),
+      Stuff(tone: pad, rough: 0.55, shine: 0.032), Stuff(tone: frame, rough: 0.42, shine: 0.04),
+      Stuff(tone: steel, rough: 0.5), Stuff(tone: frame, rough: 0.42, shine: 0.04),
     ]
   }
 
   static let light = LiftLook(
     lamps: studio(key: 90, fill: 14, edge: 115, edgeSize: SIMD2(0.75, 1.6), top: 26), room: 0.42, bounce: 0.1,
-    stuff: graphite(skin: 0.115, shirt: 0.052, shirtHem: 0.07, shorts: 0.036, shortsHem: 0.05, shoe: 0.05, sole: 0.125),
+    stuff: graphite(skin: 0.115, shirt: 0.052, shirtHem: 0.07, shorts: 0.036, shortsHem: 0.05, shoe: 0.05, sole: 0.125, steel: 0.05, pad: 0.03, frame: 0.026),
     glass: Glass(glow: 0.6, tint: 1, rimGain: 0.32), grounded: true)
 
   static let dark = LiftLook(
     lamps: studio(key: 56, fill: 9, edge: 290, edgeSize: SIMD2(0.42, 1.4), top: 20), room: 0.21, bounce: 0.08,
-    stuff: graphite(skin: 0.165, shirt: 0.088, shirtHem: 0.118, shorts: 0.064, shortsHem: 0.09, shoe: 0.095, sole: 0.185),
+    stuff: graphite(skin: 0.165, shirt: 0.088, shirtHem: 0.118, shorts: 0.064, shortsHem: 0.09, shoe: 0.095, sole: 0.185, steel: 0.095, pad: 0.072, frame: 0.07),
     glass: Glass(glow: 0.38, tint: 0.8, rimGain: 0.34), grounded: false)
 }
 
@@ -200,6 +200,18 @@ final class LiftWorld {
     return (min(0, -0.06 - opening))...max(0, 1.45 - opening)
   }
 
+  private static func looking(from eye: SIMD3<Float>, at target: SIMD3<Float>) -> float4x4 {
+    let z = simd_normalize(eye - target), x = simd_normalize(simd_cross(SIMD3(0, 0, 1), z)), y = simd_cross(z, x)
+    return float4x4(rows: [SIMD4(x, -simd_dot(x, eye)), SIMD4(y, -simd_dot(y, eye)), SIMD4(z, -simd_dot(z, eye)), SIMD4(0, 0, 0, 1)])
+  }
+  /// How much of the picture these points fill from the middle out, 1 to the edge.
+  private static func filled(_ points: [SIMD3<Float>], _ look: float4x4, _ half: Float, _ aspect: Float) -> Float {
+    points.reduce(0) { most, point in
+      let p = look * SIMD4(point, 1)
+      return max(most, max(abs(p.x) / aspect, abs(p.y)) / max(0.1, -p.z) / half)
+    }
+  }
+
   /// The eye, and the turn from the world to the screen, for a view of this shape.
   private func view(_ gaze: LiftGaze, aspect: Float) -> (eye: SIMD3<Float>, view: float4x4, around: Float) {
     let saved = camera
@@ -211,11 +223,13 @@ final class LiftWorld {
     let eye = target + far * SIMD3(cos(up) * cos(around), cos(up) * sin(around), sin(up))
     // The saved lens fills a 4:3 picture. A narrower view keeps its width, a wider one its height.
     let wide = saved.sensorWidth / 2 / saved.lens
-    let half = (aspect < 4.0 / 3 ? wide / aspect : wide * 0.75) / gaze.zoom
+    let whole = aspect < 4.0 / 3 ? wide / aspect : wide * 0.75
+    let look = Self.looking(from: eye, at: target)
+    // From the side a bench or a machine is longer than from where it opened: it steps back as far as
+    // that takes, and never closer than the opening view.
+    let opening = Self.filled(scene.outline, Self.looking(from: target + from, at: target), whole, aspect)
+    let half = whole * max(1, Self.filled(scene.outline, look, whole, aspect) / max(0.94, opening)) / gaze.zoom
 
-    let z = simd_normalize(eye - target), x = simd_normalize(simd_cross(SIMD3(0, 0, 1), z)), y = simd_cross(z, x)
-    let look = float4x4(columns: (SIMD4(x.x, y.x, z.x, 0), SIMD4(x.y, y.y, z.y, 0), SIMD4(x.z, y.z, z.z, 0),
-                                  SIMD4(-simd_dot(x, eye), -simd_dot(y, eye), -simd_dot(z, eye), 1)))
     let near = max(0.05, far - 3), end = far + 5
     var lens = float4x4(diagonal: SIMD4(1 / (half * aspect), 1 / half, end / (near - end), 0))
     lens[2][0] = gaze.shift.x / aspect
@@ -232,16 +246,17 @@ final class LiftWorld {
     var view: float4x4
     var eye, room, bounce: SIMD4<Float>
     var weight, disc: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+    var stack, stackHalf, stackTurn: SIMD4<Float>
     var floorBox, floorTint: SIMD4<Float>
     var lamps: (ShaderLamp, ShaderLamp, ShaderLamp, ShaderLamp)
   }
   private struct ShaderStuff { var tone, shine: SIMD4<Float> }
-  private struct ShaderGlass { var middle, across, up, low, high, clear, deep, warm, rim, kind: SIMD4<Float> }
+  private struct ShaderGlass { var middle, across, up, half, low, high, clear, deep, warm, rim, kind: SIMD4<Float>; var reach = SIMD4<Float>.zero }
 
   private func shaderLamp(_ lamp: LiftLook.Lamp, around: Float) -> ShaderLamp {
     let back = SIMD3(cos(around), sin(around), 0), right = SIMD3(-back.y, back.x, 0)
-    let middle = LiftLook.centre + lamp.place.x * right + lamp.place.y * back + SIMD3(0, 0, lamp.place.z)
-    let toward = simd_normalize(LiftLook.centre + SIMD3(0, 0, lamp.aim) - middle)
+    let middle = scene.studio + lamp.place.x * right + lamp.place.y * back + SIMD3(0, 0, lamp.place.z)
+    let toward = simd_normalize(scene.studio + SIMD3(0, 0, lamp.aim) - middle)
     let across = simd_normalize(simd_cross(toward, SIMD3(0, 0, 1))), up = simd_cross(across, toward)
     let half = lamp.size / 2
     // It looks along its own light, just wide enough for everything the lift ever reaches.
@@ -277,7 +292,31 @@ final class LiftWorld {
     return targets
   }
 
-  private struct Disc { let shell: LiftScene.Part, core: LiftScene.Part?; let middle, across, up: SIMD3<Float>; let radius: Float }
+  /// What is lifted, a disc or a box, where it is now.
+  private struct Weight {
+    let shell: LiftScene.Part, core: LiftScene.Part?
+    let middle: SIMD3<Float>, turn: simd_quatf
+    /// Along the disc's axis, or the box's own side.
+    let across: SIMD3<Float>
+    let radius: Float, half: SIMD3<Float>
+  }
+  private var weights: [Weight] {
+    scene.parts.filter { $0.material == .glass }.compactMap { part in
+      guard let node = part.disc?.node ?? part.box?.node, let center = part.disc?.center ?? part.box?.center else { return nil }
+      let place = moment.places[node], axis = part.disc?.axis ?? [1, 0, 0], half = part.box?.half ?? [0, 0, 0]
+      return Weight(shell: part, core: scene.parts.first { $0.material == .core && $0.name == part.name + "Core" },
+                    middle: place(SIMD3(center[0], center[1], center[2])), turn: place.turn,
+                    across: simd_normalize(place.turn.act(SIMD3(axis[0], axis[1], axis[2]))),
+                    radius: part.disc?.radius ?? 0, half: SIMD3(half[0], half[1], half[2]))
+    }
+  }
+  /// A stack's plates as the one block they are to a lamp.
+  private func stack(_ plates: [Weight]) -> (middle: SIMD4<Float>, half: SIMD4<Float>, turn: SIMD4<Float>) {
+    guard let first = plates.first else { return (.zero, .zero, .zero) }
+    let own = plates.map { (first.turn.inverse.act($0.middle - first.middle), $0.half) }
+    let low = own.reduce(own[0].0) { simd_min($0, $1.0 - $1.1) }, high = own.reduce(own[0].0) { simd_max($0, $1.0 + $1.1) }
+    return (SIMD4(first.middle + first.turn.act((low + high) / 2), 1), SIMD4((high - low) / 2, 0), first.turn.vector)
+  }
 
   /// One picture, clear where there is nothing. From one thread at a time.
   func draw(_ time: Double, _ gaze: LiftGaze, light: Bool, contrast: Bool = false, into output: MTLTexture, command: MTLCommandBuffer) {
@@ -287,21 +326,16 @@ final class LiftWorld {
       pose(command)
       posed = time
     }
-    let look = light ? looks.light : looks.dark, heat = moment.heat * LiftLook.heat
+    let look = light ? looks.light : looks.dark, heat = moment.heat * scene.glow
     let (eye, view, around) = view(gaze, aspect: Float(output.width) / Float(output.height))
-    let discs = scene.parts.filter { $0.material == .glass }.compactMap { part -> Disc? in
-      guard let disc = part.disc else { return nil }
-      let place = moment.places[disc.node], across = SIMD3(disc.axis[0], disc.axis[1], disc.axis[2])
-      return Disc(shell: part, core: scene.parts.first { $0.material == .core && $0.name == part.name + "Core" },
-                  middle: place(SIMD3(disc.center[0], disc.center[1], disc.center[2])),
-                  across: simd_normalize(place.turn.act(across)), up: place.turn.act(SIMD3(0, 0, 1)), radius: disc.radius)
-    }
+    let weights = weights, discs = weights.filter { $0.radius > 0 }, stack = stack(weights.filter { $0.radius == 0 })
     let middles = (0..<4).map { $0 < discs.count ? SIMD4(discs[$0].middle, 1) : .zero }
     let sides = (0..<4).map { $0 < discs.count ? SIMD4(discs[$0].across, discs[$0].radius) : .zero }
     let lamps = look.lamps.map { shaderLamp($0, around: around) }
     var world = ShaderWorld(
       view: view, eye: SIMD4(eye, 1), room: SIMD4(LiftLook.sky * look.room, 0), bounce: SIMD4(LiftLook.sky * look.bounce, 0),
       weight: (middles[0], middles[1], middles[2], middles[3]), disc: (sides[0], sides[1], sides[2], sides[3]),
+      stack: stack.middle, stackHalf: stack.half, stackTurn: stack.turn,
       floorBox: scene.floor.map { SIMD4($0.minX, $0.minY, $0.maxX, $0.maxY) } ?? .zero,
       floorTint: SIMD4(SIMD3(34, 32, 30) / 255, 1), lamps: (lamps[0], lamps[1], lamps[2], lamps[3]))
     let length = MemoryLayout<ShaderWorld>.stride
@@ -332,32 +366,40 @@ final class LiftWorld {
     for part in scene.parts where part.material.isSolid {
       let stuff = look.stuff[part.material.rawValue]
       let tone = LiftLook.lean * stuff.tone * (contrast ? (light ? 0.7 : 1.4) : 1)
-      var own = ShaderStuff(tone: SIMD4(tone, stuff.rough), shine: SIMD4(0.028, stuff.nap, stuff.edged && part.isEdged ? 1 : 0, 0))
+      var own = ShaderStuff(tone: SIMD4(tone, stuff.rough), shine: SIMD4(stuff.shine, LiftLook.Stuff.nap, part.isEdged ? 1 : 0, 0))
       encoder.setFragmentBytes(&own, length: MemoryLayout<ShaderStuff>.stride, index: 1)
       draw(part)
     }
 
     // The glass over it, the farther weight first: its far side, the warmth in it, then its near side.
     encoder.setDepthStencilState(tools.over)
-    for disc in discs.sorted(by: { simd_distance($0.middle, eye) > simd_distance($1.middle, eye) }) {
+    for weight in weights.sorted(by: { simd_distance($0.middle, eye) > simd_distance($1.middle, eye) }) {
       let kind = look.glass
       var glass = ShaderGlass(
-        middle: SIMD4(disc.middle, heat), across: SIMD4(disc.across, 0), up: SIMD4(disc.up, disc.radius),
+        middle: SIMD4(weight.middle, heat), across: SIMD4(weight.across, 0), up: SIMD4(weight.turn.act(SIMD3(0, 0, 1)), weight.radius), half: SIMD4(weight.half, 0),
         low: SIMD4(kind.low, kind.gain), high: SIMD4(kind.high, kind.solid), clear: SIMD4(kind.clear, 0),
         deep: SIMD4(kind.deep, kind.glow), warm: SIMD4(kind.warm, kind.tint), rim: SIMD4(kind.rim * kind.rimGain, 0),
         kind: SIMD4(kind.rough, kind.shine, kind.inside, kind.insideRoom))
-      encoder.setFragmentBytes(&glass, length: MemoryLayout<ShaderGlass>.stride, index: 1)
-      encoder.setRenderPipelineState(tools.glass)
-      encoder.setCullMode(.front)
-      draw(disc.shell)
-      if let core = disc.core, heat > 0 {
-        encoder.setRenderPipelineState(tools.core)
-        encoder.setCullMode(.back)
-        draw(core)
-        encoder.setRenderPipelineState(tools.glass)
+      // A stack is drawn plate by plate, the farthest first, each with what it holds of the warmth.
+      let height = simd_dot(eye - weight.middle, weight.turn.act(SIMD3(0, 0, 1))) + (weight.shell.box?.center[2] ?? 0)
+      let plates = weight.shell.plates.isEmpty ? [(firstIndex: weight.shell.firstIndex, indexCount: weight.shell.indexCount, from: -Float.infinity, to: Float.infinity)] : weight.shell.plates
+      for plate in plates.sorted(by: { max($0.from - height, height - $0.to) > max($1.from - height, height - $1.to) }) {
+        let low = weight.shell.box?.center[2] ?? 0
+        glass.reach = SIMD4(max(plate.from - low, -10), min(plate.to - low, 10), 0, 0)
+        encoder.setFragmentBytes(&glass, length: MemoryLayout<ShaderGlass>.stride, index: 1)
+        func side(_ cull: MTLCullMode) {
+          encoder.setRenderPipelineState(tools.glass)
+          encoder.setCullMode(cull)
+          encoder.drawIndexedPrimitives(type: .triangle, indexCount: plate.indexCount, indexType: .uint32, indexBuffer: scene.index, indexBufferOffset: plate.firstIndex * 4)
+        }
+        side(.front)
+        if let core = weight.core, heat > 0 {
+          encoder.setRenderPipelineState(tools.core)
+          encoder.setCullMode(.back)
+          draw(core)
+        }
+        side(.back)
       }
-      encoder.setCullMode(.back)
-      draw(disc.shell)
     }
     encoder.endEncoding()
 
@@ -381,6 +423,9 @@ final class LiftWorld {
     }
     page.setRenderPipelineState(tools.page)
     page.setFragmentTexture(target.figure, index: 0)
+    // Closer in, it runs out of the picture: it fades there, and is not cut.
+    var edge = SIMD3(1 / Float(output.width), 1 / Float(output.height), min(1, max(0, gaze.zoom - 1) * 5))
+    page.setFragmentBytes(&edge, length: MemoryLayout<SIMD3<Float>>.stride, index: 0)
     page.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     page.endEncoding()
   }

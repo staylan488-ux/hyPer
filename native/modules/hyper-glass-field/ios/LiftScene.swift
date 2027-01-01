@@ -14,9 +14,11 @@ struct LiftFile {
       let firstIndex, indexCount, firstVertex, vertexCount: Int
       let blend: String?
       let disc: Disc?
+      let box: Box?
     }
     struct Floor: Decodable { let width, height: Int; let minX, minY, maxX, maxY: Float }
     struct Camera: Decodable { let eye, target: [Float]; let lens, sensorWidth: Float }
+    struct Box: Decodable { let node: Int; let center, half: [Float] }
     let arrays: [String: Array]
     let rawLength: Int
     let parts: [Part]?
@@ -24,6 +26,10 @@ struct LiftFile {
     let fps: Double?
     let floor: Floor?
     let camera: Camera?
+    /// Where the lamps stand round, how warm the weight gets, and what the lamp behind the lifter reaches.
+    let studio: [Float]?
+    let glow: Float?
+    let edge: [String]?
   }
 
   let header: Header
@@ -68,7 +74,7 @@ struct LiftPlace {
 /// What a lift is made of, on the GPU, and where all of it is at any moment.
 final class LiftScene {
   enum Material: Int {
-    case skin, head, shirt, shirtHem, shorts, shortsHem, shoe, sole, steel, hub, core, glass
+    case skin, head, shirt, shirtHem, shorts, shortsHem, shoe, sole, steel, hub, stub, pad, frame, cable, plate, core, glass
     var isSolid: Bool { self != .core && self != .glass }
   }
   struct Part {
@@ -76,8 +82,11 @@ final class LiftScene {
     let material: Material
     let firstIndex, indexCount: Int
     let disc: LiftFile.Header.Disc?
-    /// The lamp behind the lifter picks out the bar's handle too, and no other steel.
-    var isEdged: Bool { material != .steel || name.contains("Handle") }
+    let box: LiftFile.Header.Box?
+    /// Whether the lamp behind the lifter reaches it.
+    let isEdged: Bool
+    /// A stack's plates from the lowest up: where each one's triangles are, and the heights it has to itself.
+    var plates: [(firstIndex: Int, indexCount: Int, from: Float, to: Float)] = []
   }
 
   let device: MTLDevice
@@ -86,6 +95,9 @@ final class LiftScene {
   let fps: Double
   let parts: [Part]
   let camera: LiftFile.Header.Camera
+  /// The middle the lamps stand round, and the weight's warmth at its height.
+  let studio: SIMD3<Float>
+  let glow: Float
   let floor: LiftFile.Header.Floor?
   let floorShades: Int
 
@@ -93,6 +105,8 @@ final class LiftScene {
   let floorTexture: MTLTexture?
   /// A ball that holds everything, all through the rep.
   let reach: (middle: SIMD3<Float>, radius: Float)
+  /// The points that stick out farthest, whichever way it is looked at and wherever the rep is.
+  let outline: [SIMD3<Float>]
 
   private let binds: [LiftPlace]
   private let nodes: Int
@@ -107,6 +121,7 @@ final class LiftScene {
     guard let body = LiftFile(lifter), let lift = LiftFile(movement),
           let bodyParts = body.header.parts, let gearParts = lift.header.parts,
           let frames = lift.header.frames, let nodes = lift.header.nodeCount, let camera = lift.header.camera, frames > 1,
+          let studio = lift.header.studio, studio.count == 3, let glow = lift.header.glow, let edge = lift.header.edge,
           let bodyRest = body.array("position", Float.self), let gearRest = lift.array("position", Float.self),
           let bodyJoints = body.array("joints", UInt8.self), let gearJoints = lift.array("joints", UInt8.self),
           let bodyWeights = body.array("weights", UInt8.self), let gearWeights = lift.array("weights", UInt8.self),
@@ -127,7 +142,7 @@ final class LiftScene {
           bind.count % 12 == 0, bind.count / 12 <= nodes else { return nil }
 
     // The lift's own vertices and indices come after the lifter's.
-    let index = bodyIndex + gearIndex.map { $0 + UInt32(own) }
+    var index = bodyIndex + gearIndex.map { $0 + UInt32(own) }
     guard index.count % 3 == 0, index.allSatisfy({ $0 < UInt32(vertices) }),
           (bodyJoints + gearJoints).allSatisfy({ Int($0) < nodes }) else { return nil }
     var parts: [Part] = [], blend = [UInt8](repeating: 0, count: vertices)
@@ -136,9 +151,12 @@ final class LiftScene {
       let first = part.firstVertex + (isBody ? 0 : own)
       guard first >= 0, first + part.vertexCount <= vertices else { return nil }
       if part.blend == "dq" { for v in first..<first + part.vertexCount { blend[v] = 1 } }
-      parts.append(Part(name: part.name, material: material, firstIndex: part.firstIndex + (isBody ? 0 : bodyIndex.count), indexCount: part.indexCount, disc: part.disc))
+      parts.append(Part(name: part.name, material: material, firstIndex: part.firstIndex + (isBody ? 0 : bodyIndex.count), indexCount: part.indexCount, disc: part.disc, box: part.box, isEdged: edge.contains(part.name)))
     }
     guard parts.allSatisfy({ $0.firstIndex >= 0 && $0.firstIndex + $0.indexCount <= index.count }) else { return nil }
+    for at in parts.indices where parts[at].material == .glass && parts[at].box != nil {
+      parts[at].plates = Self.plates(of: parts[at], &index) { gearRest[(Int($0) - own) * 3 + 2] }
+    }
 
     // The triangles around each vertex, for its normal once everything has moved.
     var fanStart = [UInt32](repeating: 0, count: vertices + 1)
@@ -160,6 +178,7 @@ final class LiftScene {
     self.device = device
     (self.vertices, self.triangles, self.fixes, self.opens) = (vertices, index.count / 3, fixes, opens)
     (self.frames, self.fps, self.parts, self.camera, self.nodes) = (frames, lift.header.fps ?? 30, parts, camera, nodes)
+    (self.studio, self.glow) = (SIMD3(studio[0], studio[1], studio[2]), glow)
     (rest, joints, weights, self.blend, self.fixBasis) = (restBuffer, jointBuffer, weightBuffer, blendBuffer, fixBuffer)
     (self.openMean, self.openBasis, self.index, self.fanStart, self.fan) = (meanBuffer, openBuffer, indexBuffer, startBuffer, fanBuffer)
     binds = stride(from: 0, to: bind.count, by: 12).map { at in
@@ -171,8 +190,11 @@ final class LiftScene {
       simd_quatf(vector: SIMD4((0..<4).map { Float(rotation[at * 4 + $0]) / 32767 })).normalized
     }
     moves = (0..<frames * nodes).map { SIMD3(translation[$0 * 3], translation[$0 * 3 + 1], translation[$0 * 3 + 2]) }
-    let low = moves.reduce(moves[0]) { simd_min($0, $1) }, high = moves.reduce(moves[0]) { simd_max($0, $1) }
-    reach = ((low + high) / 2, simd_distance(low, high) / 2 + 0.2)
+    outline = Self.outline(rest: bodyRest + gearRest, joints: bodyJoints + gearJoints, weights: bodyWeights + gearWeights,
+                           binds: binds, turns: turns, moves: moves, frames: frames)
+    let low = outline.reduce(outline[0]) { simd_min($0, $1) }, high = outline.reduce(outline[0]) { simd_max($0, $1) }
+    let middle = (low + high) / 2
+    reach = (middle, outline.reduce(0) { max($0, simd_distance($1, middle)) } + 0.03)
     // Stored to 127; the scale goes with the weight, once.
     self.fixWeight = fixWeight.enumerated().map { $1 * fixScale[$0 % fixes] }
     self.openWeight = openWeight.enumerated().map { $1 * openScale[$0 % opens] }
@@ -188,6 +210,58 @@ final class LiftScene {
     } else {
       (floor, floorShades, floorWeight, floorTexture) = (nil, 0, [], nil)
     }
+  }
+
+  /// Glass has to be drawn from the far plate to the near one, so a stack's triangles are put in order of their plates.
+  private static func plates(of part: Part, _ index: inout [UInt32], height: (UInt32) -> Float) -> [(firstIndex: Int, indexCount: Int, from: Float, to: Float)] {
+    let triangles = stride(from: part.firstIndex, to: part.firstIndex + part.indexCount, by: 3).map { at -> (corners: [UInt32], low: Float, high: Float) in
+      let corners = Array(index[at..<at + 3]), heights = corners.map(height)
+      return (corners, heights.min()!, heights.max()!)
+    }.sorted { $0.low < $1.low }
+    var plates: [(firstIndex: Int, indexCount: Int, from: Float, to: Float)] = []
+    for (n, triangle) in triangles.enumerated() {
+      let first = part.firstIndex + n * 3
+      index.replaceSubrange(first..<first + 3, with: triangle.corners)
+      if let last = plates.last, triangle.low <= last.to + 1e-5 {
+        plates[plates.count - 1] = (last.firstIndex, last.indexCount + 3, last.from, max(last.to, triangle.high))
+      } else {
+        plates.append((first, 3, triangle.low, triangle.high))
+      }
+    }
+    for n in plates.indices.dropFirst() {
+      let between = (plates[n - 1].to + plates[n].from) / 2
+      (plates[n - 1].to, plates[n].from) = (between, between)
+    }
+    if !plates.isEmpty { (plates[0].from, plates[plates.count - 1].to) = (-.infinity, .infinity) }
+    return plates
+  }
+
+  /// Looked for in a part of the points and of the frames: it only has to be right to a centimetre or two.
+  private static func outline(rest: [Float], joints: [UInt8], weights: [UInt8], binds: [LiftPlace], turns: [simd_quatf], moves: [SIMD3<Float>], frames: Int) -> [SIMD3<Float>] {
+    let ways = (0..<160).map { n -> SIMD3<Float> in
+      let z = 1 - 2 * (Float(n) + 0.5) / 160, around = Float(n) * 2.399963, r = (1 - z * z).squareRoot()
+      return SIMD3(r * cos(around), r * sin(around), z)
+    }
+    let nodes = moves.count / frames
+    var far = [Float](repeating: -.infinity, count: ways.count), found = [SIMD3<Float>](repeating: .zero, count: ways.count)
+    for frame in stride(from: 0, to: frames, by: max(1, frames / 10)) {
+      let places = (0..<nodes).map { node -> LiftPlace in
+        let here = LiftPlace(turn: turns[frame * nodes + node], move: moves[frame * nodes + node])
+        return node < binds.count ? here * binds[node] : here
+      }
+      for v in stride(from: 0, to: rest.count / 3, by: 17) {
+        let p = SIMD3(rest[v * 3], rest[v * 3 + 1], rest[v * 3 + 2])
+        let at = (0..<4).reduce(SIMD3<Float>.zero) { sum, k in
+          let weight = weights[v * 4 + k]
+          return weight == 0 ? sum : sum + places[Int(joints[v * 4 + k])](p) * (Float(weight) / 255)
+        }
+        for (n, way) in ways.enumerated() {
+          let out = simd_dot(at, way)
+          if out > far[n] { (far[n], found[n]) = (out, at) }
+        }
+      }
+    }
+    return found
   }
 
   /// The floor's shade: what is always there in the first slice, then what comes and goes.
@@ -241,7 +315,7 @@ final class LiftScene {
 private extension LiftScene.Material {
   init?(_ part: LiftFile.Header.Part) {
     let known: [String: Self] = ["skin": .skin, "head": .head, "shirt": .shirt, "shorts": .shorts, "shoe": .shoe, "sole": .sole,
-                                 "steel": .steel, "hub": .hub, "core": .core, "glass": .glass]
+                                 "steel": .steel, "hub": .hub, "stub": .stub, "pad": .pad, "frame": .frame, "cable": .cable, "plate": .plate, "core": .core, "glass": .glass]
     guard let found = known[part.material] else { return nil }
     let hem = part.name.hasSuffix("Hem")
     self = hem && found == .shirt ? .shirtHem : hem && found == .shorts ? .shortsHem : found
