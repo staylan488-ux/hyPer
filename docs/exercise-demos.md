@@ -53,6 +53,8 @@ entries in those plans).
    was set up. Hold it against Blender's pictures and true points with
    `native/scripts/lift-shots/run.sh`, and look at it from every side, and close
    up where cloth meets skin.
+   The push-up and the split squat open from a place that was set in their files
+   here: exported again, they need it again.
 3. Run `node native/scripts/lift-media.mjs <slug>`, which makes the phone's two
    stills and the guide's movies with the app's own renderer.
 4. Add it to `src/lib/exerciseDemos.ts` and `native/src/lib/demoStills.ts`.

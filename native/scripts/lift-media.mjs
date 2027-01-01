@@ -34,6 +34,16 @@ function webp(from, to, most) {
   throw new Error(`${to} stays over ${most} KB`);
 }
 
+/** Whether nothing touches the edge of the picture at any moment. On black, where the floor has no shade. */
+function inside(movie) {
+  const [width, height] = [72, 54];
+  const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', movie, '-vf', `scale=${width}:${height}:flags=area,format=gray`, '-f', 'rawvideo', '-'], { maxBuffer: 1e8 });
+  return pixels.every((light, at) => {
+    const [x, y] = [at % width, Math.floor(at / width) % height];
+    return light < 20 || (x > 0 && y > 0 && x < width - 1 && y < height - 1);
+  });
+}
+
 // A lift fills 358 points of a phone this wide, at three pixels each.
 writeFileSync(at('shots.json'), JSON.stringify(['light', 'dark'].map((look) => ({ name: look, time: 0, light: look === 'light', width: 1080, height: 810 }))));
 run('bash', [SHOTS, ...lift, scratch, at('shots.json')]);
@@ -52,6 +62,7 @@ if (only !== '--stills') {
     draw.stdout.pipe(pack.stdin);
     const ends = await Promise.all([once(draw, 'close'), once(pack, 'close')]);
     if (ends.some(([code]) => code !== 0)) throw new Error(`${slug}, ${look}: the movie was not drawn`);
+    if (look === 'dark' && !inside(raw)) throw new Error(`${slug} leaves its picture during the rep: its camera has to stand farther back, or aim elsewhere`);
     for (let crf = 15; ; crf++) {
       run('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-vf', 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p', '-c:v', 'libx264', '-profile:v', 'high', '-preset', 'veryslow', '-crf', String(crf), '-x264-params', 'aq-mode=3:aq-strength=1.1:keyint=300',
         '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-color_range', 'tv', '-movflags', '+faststart', '-an', movie]);
