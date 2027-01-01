@@ -37,7 +37,7 @@ describe('which exercises have a demo', () => {
     expect(exerciseDemo({ name: 'Lat Pulldown', equipment: 'cable', user_id: 'someone' })).toBeNull();
     // Ownership missing from a joined read is not proof that it is shared.
     expect(exerciseDemo({ name: 'Lat Pulldown', equipment: 'cable' })).toBeNull();
-    for (const [name, equipment] of [['Close-Grip Lat Pulldown', 'cable'], ['Machine Lat Pulldown', 'machine'], ['Lat Pulldown', 'machine'], ['Lat Pulldown', null], ['Front Squat', 'barbell'], ['Barbell Back Squat', 'smith machine'], ['Incline Barbell Bench Press', 'barbell'], ['lat pulldown', 'cable']] as const) {
+    for (const [name, equipment] of [['Close-Grip Lat Pulldown', 'cable'], ['Machine Lat Pulldown', 'machine'], ['Lat Pulldown', 'machine'], ['Lat Pulldown', null], ['Front Squat', 'barbell'], ['Barbell Back Squat', 'smith machine'], ['Incline Barbell Bench Press', 'smith machine'], ['lat pulldown', 'cable']] as const) {
       expect(exerciseDemo(shared(name, equipment)), `${name}, ${equipment}`).toBeNull();
     }
     expect(exerciseDemo(null)).toBeNull();
