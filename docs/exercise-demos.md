@@ -35,15 +35,12 @@ near names too; a picture must not, because nearly the right lift is the wrong
 one. An exercise without its own animation keeps its words, and is never lent a
 similar one.
 
-The order for the other 24, and why it stops at 27: Romanian Deadlift, Seated
-Cable Row, Flat Barbell Bench Press, Dumbbell Romanian Deadlift, Bulgarian Split
-Squat, One-Arm Dumbbell Row (9); Flat Dumbbell Bench Press, Pull-Up, Chin-Up,
-Push-Up, Incline Barbell Bench Press, Machine Chest Press (15, every opening
-lift of the built-in plans); Barbell Deadlift, Overhead Barbell Press, Barbell
-Row (18, with the website's examples); Leg Press, Barbell Hip Thrust, Leg
-Extension, Seated Leg Curl, Lateral Raise, Standing Calf Raise, Incline Dumbbell
-Curl, Overhead Tricep Extension, Hanging Leg Raise (27, two thirds of the
-exercise entries in those plans).
+The first 15 are every opening lift of the built-in plans. The order for the next
+12, and why it stops at 27: Barbell Deadlift, Overhead Barbell Press, Barbell Row
+(18, with the website's examples); Leg Press, Barbell Hip Thrust, Leg Extension,
+Seated Leg Curl, Lateral Raise, Standing Calf Raise, Incline Dumbbell Curl,
+Overhead Tricep Extension, Hanging Leg Raise (27, two thirds of the exercise
+entries in those plans).
 
 ## Adding a movement
 
@@ -87,7 +84,9 @@ without building the app. The squat was within 3 brightness steps of 255 of
 Blender's renders on average, and half its points within 0.12 mm (the worst 1.2).
 
 Light and shade are worked out at a part's points and spread between them. So a
-long tube needs points along its length, or it takes the dark of its two joints.
+long tube needs points along its length, or it takes the dark of its two joints,
+and a glass plate needs rings of points across its face, or it takes the dark of
+its hole and shows no glow.
 
 ## Where the art is
 
@@ -100,6 +99,8 @@ Everything else in the picture was made for hyPer.
 
 - Numbers pass a lift that is wrong. The first pulldown sat with its back to the
   weights and met every check: look at it as someone who lifts would.
+- A hanging lifter with a bar of the stand under their feet looks like someone
+  standing on it. Keep clear floor under the soles from the opening angle.
 - The guide fetches a whole movie before it plays, because Safari will not play
   from a host that cannot send part of a file. That suits files this small. If
   they move to a media host of their own, it has to allow the site to read them.
