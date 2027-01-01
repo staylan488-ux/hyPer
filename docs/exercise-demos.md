@@ -66,7 +66,7 @@ The tests name whatever is missing, too big, noisy or out of date.
 ## The files
 
 - `lifter.bin` holds the lifter every lift shares, and one file for each lift adds
-  what moves and what is lifted: about 600 KB each.
+  what moves and what is lifted: 600 to 750 KB each.
 - The phone's stills stand there until the lift is drawn, and where it cannot be.
   They are drawn by the same code from the same place, or the handover shows.
 - The guide's movies are 720 × 540, 30 frames a second, H.264, no sound track,

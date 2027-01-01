@@ -30,6 +30,14 @@ export interface ExerciseDemo {
 /** In the order the guide lists them. */
 export const EXERCISE_DEMOS = [
   {
+    slug: 'flat-barbell-bench-press',
+    name: 'Flat Barbell Bench Press',
+    equipment: 'barbell',
+    sampleName: 'Barbell Bench Press',
+    group: 'Press',
+    view: 'Seen from the foot of the bench, a little to one side',
+  },
+  {
     slug: 'incline-dumbbell-bench-press',
     name: 'Incline Dumbbell Bench Press',
     equipment: 'dumbbell',
