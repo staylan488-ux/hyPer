@@ -38,6 +38,13 @@ export const EXERCISE_DEMOS = [
     view: 'Seen from the foot of the bench, a little to one side',
   },
   {
+    slug: 'flat-dumbbell-bench-press',
+    name: 'Flat Dumbbell Bench Press',
+    equipment: 'dumbbell',
+    group: 'Press',
+    view: 'Seen from the foot of the bench, a little to one side',
+  },
+  {
     slug: 'incline-dumbbell-bench-press',
     name: 'Incline Dumbbell Bench Press',
     equipment: 'dumbbell',

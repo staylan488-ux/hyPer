@@ -5,6 +5,7 @@ import type { DemoSlug } from '@/lib/exerciseDemos';
 
 export const DEMO_STILLS: Record<DemoSlug, { light: number; dark: number }> = {
   'flat-barbell-bench-press': { light: require('../../assets/demos/flat-barbell-bench-press/light.webp'), dark: require('../../assets/demos/flat-barbell-bench-press/dark.webp') },
+  'flat-dumbbell-bench-press': { light: require('../../assets/demos/flat-dumbbell-bench-press/light.webp'), dark: require('../../assets/demos/flat-dumbbell-bench-press/dark.webp') },
   'incline-dumbbell-bench-press': { light: require('../../assets/demos/incline-dumbbell-bench-press/light.webp'), dark: require('../../assets/demos/incline-dumbbell-bench-press/dark.webp') },
   'lat-pulldown': { light: require('../../assets/demos/lat-pulldown/light.webp'), dark: require('../../assets/demos/lat-pulldown/dark.webp') },
   'seated-cable-row': { light: require('../../assets/demos/seated-cable-row/light.webp'), dark: require('../../assets/demos/seated-cable-row/dark.webp') },
