@@ -95,6 +95,13 @@ export const EXERCISE_DEMOS = [
     view: 'Seen from the side, turned to the front',
   },
   {
+    slug: 'one-arm-dumbbell-row',
+    name: 'One-Arm Dumbbell Row',
+    equipment: 'dumbbell',
+    group: 'Pull',
+    view: 'Seen from the side, turned to the front',
+  },
+  {
     slug: 'barbell-back-squat',
     name: 'Barbell Back Squat',
     equipment: 'barbell',

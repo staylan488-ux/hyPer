@@ -13,6 +13,7 @@ export const DEMO_STILLS: Record<DemoSlug, { light: number; dark: number }> = {
   'chin-up': { light: require('../../assets/demos/chin-up/light.webp'), dark: require('../../assets/demos/chin-up/dark.webp') },
   'lat-pulldown': { light: require('../../assets/demos/lat-pulldown/light.webp'), dark: require('../../assets/demos/lat-pulldown/dark.webp') },
   'seated-cable-row': { light: require('../../assets/demos/seated-cable-row/light.webp'), dark: require('../../assets/demos/seated-cable-row/dark.webp') },
+  'one-arm-dumbbell-row': { light: require('../../assets/demos/one-arm-dumbbell-row/light.webp'), dark: require('../../assets/demos/one-arm-dumbbell-row/dark.webp') },
   'barbell-back-squat': { light: require('../../assets/demos/barbell-back-squat/light.webp'), dark: require('../../assets/demos/barbell-back-squat/dark.webp') },
   'bulgarian-split-squat': { light: require('../../assets/demos/bulgarian-split-squat/light.webp'), dark: require('../../assets/demos/bulgarian-split-squat/dark.webp') },
   'dumbbell-romanian-deadlift': { light: require('../../assets/demos/dumbbell-romanian-deadlift/light.webp'), dark: require('../../assets/demos/dumbbell-romanian-deadlift/dark.webp') },
