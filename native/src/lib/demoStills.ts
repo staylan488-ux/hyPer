@@ -16,5 +16,6 @@ export const DEMO_STILLS: Record<DemoSlug, { light: number; dark: number }> = {
   'one-arm-dumbbell-row': { light: require('../../assets/demos/one-arm-dumbbell-row/light.webp'), dark: require('../../assets/demos/one-arm-dumbbell-row/dark.webp') },
   'barbell-back-squat': { light: require('../../assets/demos/barbell-back-squat/light.webp'), dark: require('../../assets/demos/barbell-back-squat/dark.webp') },
   'bulgarian-split-squat': { light: require('../../assets/demos/bulgarian-split-squat/light.webp'), dark: require('../../assets/demos/bulgarian-split-squat/dark.webp') },
+  'romanian-deadlift': { light: require('../../assets/demos/romanian-deadlift/light.webp'), dark: require('../../assets/demos/romanian-deadlift/dark.webp') },
   'dumbbell-romanian-deadlift': { light: require('../../assets/demos/dumbbell-romanian-deadlift/light.webp'), dark: require('../../assets/demos/dumbbell-romanian-deadlift/dark.webp') },
 };

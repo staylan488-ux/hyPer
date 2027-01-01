@@ -117,6 +117,13 @@ export const EXERCISE_DEMOS = [
     view: 'Seen from the side, turned to the front',
   },
   {
+    slug: 'romanian-deadlift',
+    name: 'Romanian Deadlift',
+    equipment: 'barbell',
+    group: 'Legs',
+    view: 'Seen from behind, turned to the side',
+  },
+  {
     slug: 'dumbbell-romanian-deadlift',
     name: 'Dumbbell Romanian Deadlift',
     equipment: 'dumbbell',
