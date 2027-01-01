@@ -45,7 +45,10 @@ const config = getDefaultConfig(projectRoot);
 const foodTrialShared = path.resolve(projectRoot, '..', 'supabase', 'functions', 'analyze-food-trial');
 // Shared meal versions, workout notes and set ranges run on the phone too.
 const functionShared = path.resolve(projectRoot, '..', 'supabase', 'functions', '_shared');
-config.watchFolders = [...(config.watchFolders ?? []), sharedSrc, foodTrialShared, functionShared];
+// USDA's calorie rules, shared with the food lookup function.
+const foodLookupShared = path.resolve(projectRoot, '..', 'supabase', 'functions', 'food-lookup');
+// Every folder outside this one that the app imports from, or a build cannot find its files.
+config.watchFolders = [...(config.watchFolders ?? []), sharedSrc, foodTrialShared, functionShared, foodLookupShared];
 
 // `curl 'localhost:8081/hyper/go?route=/train'` opens a screen in a running
 // Debug app and answers when it is still (scripts/dev-screen.cjs).

@@ -1109,6 +1109,7 @@ const PLAN = [
   { name: 'Barbell Row', range: '8–10 reps', rest: 150, sets: [[155, 10], [155, 10], [155, 9], [155, 8]].map((done) => ({ target: done, why: 'same as last time', done })) },
   {
     name: 'Incline Dumbbell Press',
+    guide: '/how-to/incline-dumbbell-bench-press/',
     range: '8–12 reps',
     rest: 150,
     sets: [
@@ -1230,6 +1231,30 @@ function newSession() {
   return { started: Date.now() - STARTED_AGO * 1000, sets, hits: HITS_BEFORE, finished: null };
 }
 
+/* The movement's name opens its page in the how-to guide. Browsers mostly keep this page whole
+   behind it; for one that doesn't, the workout is put by on the way out and picked up on the way back. */
+const KEPT = 'hyper-sample-workout';
+
+function keepSession() {
+  try {
+    window.sessionStorage.setItem(KEPT, JSON.stringify({ started: session.started, hits: session.hits, done: session.sets.map((set) => set.done), draft, rest }));
+  } catch {
+    // Private windows can refuse: the sample then starts over.
+  }
+}
+
+function keptSession() {
+  try {
+    const kept = JSON.parse(window.sessionStorage.getItem(KEPT));
+    window.sessionStorage.removeItem(KEPT);
+    const entry = performance.getEntriesByType('navigation')[0];
+    const back = entry?.type === 'back_forward' || document.referrer.startsWith(`${window.location.origin}/how-to/`);
+    return back && Array.isArray(kept?.done) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
 const currentSet = () => session.sets.find((set) => !set.done) || null;
 const volume = () => session.sets.reduce((sum, set) => sum + (set.done ? set.done.weight * set.done.reps : 0), 0);
 const doneCount = () => session.sets.filter((set) => set.done).length;
@@ -1298,7 +1323,11 @@ function showSet() {
   draft = { weight: set.target.weight, reps: set.target.reps, rir: null };
   const targetWord = set.number === set.of ? 'Target, or more' : 'Target';
   const targetWhy = ` · ${set.why}`;
-  if (train.name) train.name.textContent = set.movement.name;
+  if (train.name) {
+    train.name.textContent = set.movement.name;
+    if (set.movement.guide) train.name.setAttribute('href', set.movement.guide);
+    else train.name.removeAttribute('href');
+  }
   if (train.count) train.count.textContent = `Set ${set.number} of ${set.of}`;
   if (train.range) train.range.textContent = set.movement.range;
   if (train.targetWord) train.targetWord.textContent = targetWord;
@@ -1675,8 +1704,21 @@ function resetSession() {
 
 if (train.tally && train.log) {
   session = newSession();
+  const kept = keptSession();
+  if (kept) {
+    session.started = kept.started;
+    session.hits = kept.hits;
+    session.sets.forEach((set, index) => (set.done = kept.done[index] ?? null));
+    rest = kept.rest;
+  }
   showSession();
   showSet();
+  if (kept?.draft) {
+    draft = kept.draft;
+    showFigures();
+    showEffort();
+  }
+  train.name?.addEventListener('click', keepSession);
   wireFigure(train.weight, 'weight');
   wireFigure(train.reps, 'reps');
   $('key-minus')?.addEventListener('click', () => editing && bump(editing, -1));

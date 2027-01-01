@@ -15,6 +15,7 @@ import { Disclosure } from '~/components/Disclosure';
 import { FigureInput } from '~/components/FigureInput';
 import { FieldArea, FormNote, type TextField } from '~/components/Form';
 import { GlassButton } from '~/components/GlassButton';
+import { HowToSection } from '~/components/HowToSection';
 import { Label } from '~/components/Label';
 import { LoggedSetRow } from '~/components/LoggedSetRow';
 import { RestLengthTrack } from '~/components/RestLength';
@@ -25,7 +26,7 @@ import { Stepper } from '~/components/Stepper';
 import { announce, speak, spokenClock, useLargeText, useScreenReader } from '~/lib/accessibility';
 import { gainOnLastTime } from '~/lib/beatLastTime';
 import { haptics } from '~/lib/haptics';
-import { howToFor, useHowToFold } from '~/lib/howTo';
+import { demoFor, howToFor, useHowToFold } from '~/lib/howTo';
 import { useLeaveGuard } from '~/lib/leaveGuard';
 import { changeSetCount, confirmRemoveMovement, errorMessage, setSkipped, switchBack, unlinkSuperset } from '~/lib/movement';
 import { formatClock, formatSet, formatWhole } from '~/lib/format';
@@ -242,15 +243,7 @@ function MovementDetail({
   return (
     <>
       {how ? (
-        <Section title="How to do it" fold={{ open: howFold.open, onToggle: howFold.toggle }} style={{ marginTop: 14 }}>
-          {howFold.open ? (
-            <Animated.View entering={FadeIn.duration(180)} style={{ marginHorizontal: space.gutter, gap: 10 }}>
-              <HowLine label="Setup" text={how.setup} />
-              <HowLine label="Each rep" text={how.rep} />
-              <HowLine label="Why" text={how.why} quiet />
-            </Animated.View>
-          ) : null}
-        </Section>
+        <HowToSection key={movement.exerciseId} how={how} name={movement.name} demo={demoFor(movement)} fold={howFold} />
       ) : null}
 
       <Section title="Sets" style={how ? undefined : { marginTop: 14 }}>
@@ -472,24 +465,6 @@ function MovementRest({ exerciseId, name }: { exerciseId: string; name: string }
         </Animated.View>
       ) : null}
     </>
-  );
-}
-
-/**
- * One line of "How to do it": a small mono label beside its words. At the
- * accessibility text sizes the label sits over them. Read as one stop.
- */
-function HowLine({ label, text, quiet }: { label: string; text: string; quiet?: boolean }) {
-  const large = useLargeText();
-  return (
-    <View accessible accessibilityLabel={speak(`${label}. ${text}`)} style={large ? { gap: 2 } : { flexDirection: 'row', gap: 12 }}>
-      <BlancText variant="meta" tone="graphite" style={large ? undefined : { width: 68, paddingTop: 3 }}>
-        {label.toLowerCase()}
-      </BlancText>
-      <BlancText variant="secondary" tone={quiet ? 'graphite' : 'ink'} style={large ? undefined : { flex: 1 }}>
-        {text}
-      </BlancText>
-    </View>
   );
 }
 

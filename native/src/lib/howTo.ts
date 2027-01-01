@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { create } from 'zustand';
 
+import { exerciseDemo } from '@/lib/exerciseDemos';
 import { movementHowTo, type HowTo } from '@/lib/movementHowTo';
 
 import { usePreviousTargetsStore, type Movement } from './session';
@@ -20,9 +21,14 @@ export function howToStartsOpen(sessions: number | null): boolean {
   return sessions !== null && sessions < HOW_TO_OPEN_UNDER;
 }
 
+const exerciseOf = (movement: Pick<Movement, 'sets'>) => movement.sets.find((set) => set.exercise)?.exercise;
+
+/** The movement's how-to animation, or null: only a shared exercise that has one, never a name that looks like it. */
+export const demoFor = (movement: Pick<Movement, 'sets'>) => exerciseDemo(exerciseOf(movement));
+
 /** The lines for a movement, or null when its name says too little (no row then). */
 export function howToFor(movement: Pick<Movement, 'name' | 'sets'>): HowTo | null {
-  const exercise = movement.sets.find((set) => set.exercise)?.exercise;
+  const exercise = exerciseOf(movement);
   return movementHowTo({ name: exercise?.name ?? movement.name, equipment: exercise?.equipment ?? null });
 }
 

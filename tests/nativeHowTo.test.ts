@@ -4,6 +4,7 @@ import { testPage } from './helpers/testPage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { create } from 'zustand';
 
+import * as exerciseDemos from '@/lib/exerciseDemos';
 import * as howToLines from '@/lib/movementHowTo';
 import type { HowTo } from '@/lib/movementHowTo';
 import { loadNativeModule } from './helpers/loadNativeModule';
@@ -35,6 +36,7 @@ describe('the How to do it row', () => {
     lookup.setState({ workoutId: 'live', history: { curl: [{}], squat: [{}, {}, {}] } });
     howTo = loadNativeModule<Module>('lib/howTo.ts', {
       zustand: { create },
+      '@/lib/exerciseDemos': exerciseDemos,
       '@/lib/movementHowTo': howToLines,
       './session': { usePreviousTargetsStore: lookup },
     });

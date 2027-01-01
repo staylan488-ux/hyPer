@@ -2749,6 +2749,23 @@ main,
   letter-spacing: -0.01em;
 }
 
+/* A movement with a page in the how-to guide opens it, with the app's own chevron. */
+.setcard__name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.setcard__name a[href]::after {
+  content: "";
+  display: inline-block;
+  width: 0.36em;
+  height: 0.36em;
+  margin-left: 0.4em;
+  border: solid var(--upcoming);
+  border-width: 2px 2px 0 0;
+  transform: translateY(-0.12em) rotate(45deg);
+}
+
 .setcard__line {
   margin-top: calc(2 * var(--u)) !important;
   color: var(--graphite);

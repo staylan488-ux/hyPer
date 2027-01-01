@@ -341,7 +341,7 @@ describe('the movement\'s page', () => {
       'react-native-keyboard-controller': { KeyboardAwareScrollView: Wrap }, 'react-native-reanimated': reanimated,
       '@/stores/appStore': { useAppStore: create(() => ({ unsavedSets: {} })) }, '~/components/BlancText': { BlancText: Text }, '~/components/Capsule': {}, '~/components/Chip': {},
       '~/components/Disclosure': { Disclosure: Empty }, '~/components/FigureInput': {}, '~/components/Form': { FieldArea: Wrap, FormNote: Text },
-      '~/components/GlassButton': { GlassButton: Empty }, '~/components/Label': { Label: Wrap }, '~/components/LoggedSetRow': {},
+      '~/components/GlassButton': { GlassButton: Empty }, '~/components/HowToSection': {}, '~/components/Label': { Label: Wrap }, '~/components/LoggedSetRow': {},
       '~/components/RestLength': loadLength(), '~/components/RollingText': { RollingText: Text }, '~/components/Row': { Row, Hairline: Empty },
       '~/components/Section': { Section: Wrap }, '~/components/Stepper': { Stepper: Empty },
       '~/lib/accessibility': accessibility, '~/lib/adaptive': { adaptive }, '~/lib/beatLastTime': {}, '~/lib/haptics': { haptics },

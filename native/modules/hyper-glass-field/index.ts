@@ -243,3 +243,35 @@ type PathProps = ViewProps & {
 export const HyperPathView = hasGlassField && requireOptionalNativeModule('HyperPath')
   ? requireNativeView<PathProps>('HyperPath')
   : null;
+
+type LiftProps = ViewProps & {
+  /** Its file in ios/Resources: the demo's slug. */
+  lift: string;
+  /** What VoiceOver says it shows. */
+  label: string;
+  /** Shown, in the same update that takes the still away. */
+  revealed: boolean;
+  playing: boolean;
+  /** Its page is the one in front. */
+  active: boolean;
+  light: boolean;
+  contrast: boolean;
+  ink: string;
+  line: string;
+  /** It is drawn, and can be revealed. */
+  onReady?: () => void;
+  /** The rep is done. */
+  onEnd?: () => void;
+  /** It stopped by itself: scrubbed by hand, out of sight, or another page or app over it. */
+  onStop?: () => void;
+  onTap?: () => void;
+  onFail?: () => void;
+};
+
+/** The points under a lift that its line takes. */
+export const LIFT_LINE_HEIGHT = 44;
+
+/** Null in an older binary: the still stands in. */
+export const HyperLiftView = hasGlassField && requireOptionalNativeModule('HyperLift')
+  ? requireNativeView<LiftProps>('HyperLift')
+  : null;
