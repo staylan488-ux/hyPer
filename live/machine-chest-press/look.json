@@ -1,0 +1,4668 @@
+{
+  "notes": "All surface and lamp colours are linear RGB. Background, shadowTint and final compositing use display space. Right-handed metres, Z up, camera local -Z. Match partOverrides by exact part name. Each light has a complete list of affected parts.",
+  "cameraModel": "Perspective, 4:3 horizontal fit, no shift or roll. Keep the studio oriented to camera azimuth. The main view matches the original keyed scene.",
+  "referenceFrames": {
+    "frame0": 0,
+    "frame70": 39,
+    "framePeak": 37
+  },
+  "resolution": [
+    1440,
+    1080
+  ],
+  "cameras": {
+    "main": {
+      "eye": [
+        5.3732008934021,
+        -2.271592617034912,
+        2.517094850540161
+      ],
+      "target": [
+        0.11586179529534757,
+        0.06912303481207083,
+        0.8669127371709635
+      ],
+      "lens": 74.0,
+      "sensorWidth": 36.0
+    },
+    "front": {
+      "eye": [
+        0.12920454144477844,
+        -6.247138977050781,
+        1.3059097528457642
+      ],
+      "target": [
+        0.12920454144477844,
+        -0.24081021299050054,
+        0.885906809713332
+      ],
+      "lens": 78.0,
+      "sensorWidth": 36.0
+    },
+    "other": {
+      "eye": [
+        -4.3330793380737305,
+        4.033135414123535,
+        2.8959829807281494
+      ],
+      "target": [
+        0.14441541287444526,
+        0.0015784600663293347,
+        0.8213867769191818
+      ],
+      "lens": 72.0,
+      "sensorWidth": 36.0
+    },
+    "high": {
+      "eye": [
+        1.9367907047271729,
+        -3.4454476833343506,
+        5.867180347442627
+      ],
+      "target": [
+        0.23187482512924906,
+        -0.2389670578792371,
+        1.2189902426099009
+      ],
+      "lens": 78.0,
+      "sensorWidth": 36.0
+    }
+  },
+  "studio": {
+    "center": [
+      0.12,
+      0,
+      0.86
+    ],
+    "basis": "B = normalize((eye-target).xy,0), R = normalize(cross((0,0,1),B)), Z = (0,0,1). Positions are center + right*R + back*B + height*Z.",
+    "azimuthDegrees": "Looking down from +Z, with +Y up on the page. Zero is -Y, from the front. Positive is clockwise towards -X, the lifter\u2019s right. Camera azimuth = atan2(-B.x,-B.y). For each lamp add atan2(-right,back) to camera azimuth. These are positions around the studio center. Directions point inward.",
+    "azimuthOffsetDegrees": {
+      "Key": 47.8624052261,
+      "Fill": -42.7093899574,
+      "Rim": -149.886266849,
+      "Top": 180.0
+    },
+    "cameraAzimuthElevationDegrees": {
+      "main": [
+        -66.00002,
+        15.99999
+      ],
+      "front": [
+        -0.0,
+        4.0
+      ],
+      "other": [
+        132.00002,
+        19.0
+      ],
+      "high": [
+        -28.0,
+        52.0
+      ]
+    },
+    "positionRBZ": {
+      "Key": [
+        -2.1,
+        1.9,
+        2.1
+      ],
+      "Fill": [
+        2.4,
+        2.6,
+        0.5
+      ],
+      "Rim": [
+        1.45,
+        -2.5,
+        -0.3
+      ],
+      "Top": [
+        0,
+        -0.4,
+        2.6
+      ]
+    },
+    "aimOffsetZ": {
+      "Key": 0,
+      "Fill": 0,
+      "Rim": 0.05,
+      "Top": 0
+    },
+    "rotation": "Light local -Z aims at target, local Y up. Exact oriented lights are given per camera."
+  },
+  "shader": {
+    "heatGain": 1.33,
+    "heightRangeRadii": [
+      -1,
+      0.8
+    ],
+    "model": "One draw with individual closed slabs, shaded at each crossing. Two-sided tinted smoke over a single front-facing inner emitter. No absorption volume or refracted ray.",
+    "expressions": [
+      "sat(x) = clamp(x,0,1). ease(a,b,x) = t*t*(3-2*t), t = sat((x-a)/(b-a)). mix uses a clamped factor.",
+      "P = node-local position minus box.center. N = normalized local shading normal. V = normalized local direction to camera. f = 1 - abs(dot(N,V)). h = heat[frame]*heatGain.",
+      "A = gradientHalfSize. smoke = mix(smokeBottom,smokeTop,ease(-1,0.8,P.z/A.z)). r = length(float2(P.x/A.x,P.z/A.z)). The geometric box includes the slab edges. The gradient uses the original shader dimensions.",
+      "warmMask = pow(ease(0.98,0.02,r),1.35)*(1-f*f). Use the same mask on every face of every slab.",
+      "q = warmMask*h*tint. hot = mix(deep,warm,pow(warmMask,1.5)). baseColor = gain*mix(smoke,hot,q).",
+      "lit = Principled(baseColor) + rimLinearRGB * rimStrength * pow(f,3.5). alpha = sat(sat(glassAlpha+0.42*pow(f,2.2))+0.12*q).",
+      "At either shell crossing, mix(clearTransmission*behind,lit,alpha) in linear light. Cycles secondary rays add indirect illumination.",
+      "For the scaled core ellipsoid compute f from its own surface normal, then k = pow(1-f,2.4). Add mix(deep,warm,k)*k*h*strength on front faces only. Back faces transmit white.",
+      "Use the normalized heat stored in the binary. Multiply by heatGain once to recover the keyed Blender value."
+    ],
+    "colorSpace": "Standard linear to sRGB, no additional filmic curve. Figure EXRs are premultiplied. Divide by max(alpha,0.0001), apply the sRGB transfer curve, then composite straight alpha in sRGB. Alpha under 0.002 is treated as zero.",
+    "glassParts": {
+      "Lifted": {
+        "core": "LiftedCore",
+        "box": {
+          "node": 113,
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "half": [
+            0.17000000178813934,
+            0.07750000059604645,
+            0.10345999896526337
+          ]
+        }
+      }
+    },
+    "type": "box",
+    "gradientHalfSize": [
+      0.17,
+      0.0775,
+      0.1035
+    ]
+  },
+  "floor": {
+    "shadowTint": [
+      34,
+      32,
+      30
+    ],
+    "center": [
+      0.185,
+      0.018
+    ],
+    "radii": [
+      1.33,
+      1.23
+    ],
+    "radialFade": [
+      0.7,
+      1.35
+    ],
+    "screenEdgeFade": [
+      0.015,
+      0.12
+    ],
+    "alphaBias": 0.012,
+    "blend": "Floor array is 1 minus the biased Cycles shadow alpha times light shadowGain and radial fade. Mix background to shadowTint in display RGB with (1-floorValue)*smoothstep(0.015,0.12,min(1-abs(ndc.x),1-abs(ndc.y))). In dark mode ignore the shadow.",
+    "baking": "One overhead rectangular light and the light world. The separate white diffuse floor has no contribution to figure shading.",
+    "catcherColor": [
+      0.8,
+      0.8,
+      0.8
+    ],
+    "roughness": 1.0,
+    "lamp": {
+      "name": "FloorLamp",
+      "shape": "rectangle",
+      "size": [
+        3.200000047683716,
+        3.200000047683716
+      ],
+      "position": [
+        0.0,
+        0.10000000149011612,
+        4.199999809265137
+      ],
+      "direction": [
+        -0.0,
+        -0.0,
+        -1.0
+      ],
+      "right": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "linearRGB": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "energyWatts": 260.0,
+      "spreadRadians": 3.1415927410125732,
+      "normalize": true,
+      "exposure": 0.0,
+      "castShadow": true,
+      "affects": [
+        "Floor"
+      ]
+    },
+    "orientation": "Row zero at minY. Column zero at minX. Pixel centers at (i+0.5)/width and (j+0.5)/height. Outside the rectangle use 1. Clamp the reconstruction to [0,1]."
+  },
+  "occlusion": {
+    "rays": 4096,
+    "falloffMetres": 0.6,
+    "weight": "Cosine-distributed solid angle over the outward hemisphere. A nearest hit contributes 1-smoothstep(0,0.6,distance) to occlusion. Floor, clothes, skin, steel, hubs and cores occlude. Exclude glass. Openness is 1 minus occlusion.",
+    "vertexOffsetMetres": 0.00018,
+    "nearCutoffMetres": 4e-05,
+    "decode": "Clamp the reconstructed openness to [0,1]. Use it for the diffuse environment. Shade the key, rim and emissive core separately."
+  },
+  "themes": {
+    "light": {
+      "background": [
+        242,
+        241,
+        237
+      ],
+      "world": {
+        "color": [
+          0.9599999785423279,
+          0.9800000190734863,
+          1.0
+        ],
+        "strength": 0.41999998688697815
+      },
+      "materials": {
+        "skin": {
+          "baseColor": [
+            0.11500000208616257,
+            0.11614999920129776,
+            0.11902499943971634
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "head": {
+          "baseColor": [
+            0.11500000208616257,
+            0.11614999920129776,
+            0.11902499943971634
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shirt": {
+          "baseColor": [
+            0.052000001072883606,
+            0.05251999944448471,
+            0.05381999909877777
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shorts": {
+          "baseColor": [
+            0.035999998450279236,
+            0.0363599993288517,
+            0.03725999966263771
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shoe": {
+          "baseColor": [
+            0.05000000074505806,
+            0.05050000175833702,
+            0.051750000566244125
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "sole": {
+          "baseColor": [
+            0.125,
+            0.1262499988079071,
+            0.12937499582767487
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "steel": {
+          "baseColor": [
+            0.05000000074505806,
+            0.05050000175833702,
+            0.051750000566244125
+          ],
+          "roughness": 0.5,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "frame": {
+          "baseColor": [
+            0.026000000536441803,
+            0.026259999722242355,
+            0.026909999549388885
+          ],
+          "roughness": 0.41999998688697815,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.5,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "plate": {
+          "baseColor": [
+            0.026000000536441803,
+            0.026259999722242355,
+            0.026909999549388885
+          ],
+          "roughness": 0.41999998688697815,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.5,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "pad": {
+          "baseColor": [
+            0.029999999329447746,
+            0.030300000682473183,
+            0.031050000339746475
+          ],
+          "roughness": 0.550000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.4000000059604645,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "cable": {
+          "baseColor": [
+            0.05000000074505806,
+            0.05050000175833702,
+            0.051750000566244125
+          ],
+          "roughness": 0.5,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "hub": {
+          "baseColor": [
+            0.05000000074505806,
+            0.05050000175833702,
+            0.051750000566244125
+          ],
+          "roughness": 0.5,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "partOverrides": {
+        "ShirtHem": {
+          "baseColor": [
+            0.07000000029802322,
+            0.07069999724626541,
+            0.07244999706745148
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "ShortsHem": {
+          "baseColor": [
+            0.05000000074505806,
+            0.05050000175833702,
+            0.051750000566244125
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "lights": {
+        "main": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              1.0015904903411865,
+              -2.691244602203369,
+              2.9600000381469727
+            ],
+            "direction": [
+              -0.2500526010990143,
+              0.7633392810821533,
+              -0.5956398248672485
+            ],
+            "right": [
+              0.950311541557312,
+              0.31130045652389526,
+              3.308656104650254e-08
+            ],
+            "up": [
+              -0.18542298674583435,
+              0.5660433769226074,
+              0.8032516241073608
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              3.4713857173919678,
+              1.1349951028823853,
+              1.3600000143051147
+            ],
+            "direction": [
+              -0.9378404021263123,
+              -0.3176133334636688,
+              -0.13991819322109222
+            ],
+            "right": [
+              -0.32076871395111084,
+              0.9471575617790222,
+              3.972689199827073e-08
+            ],
+            "up": [
+              -0.1325245499610901,
+              -0.044881414622068405,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              -1.574096441268921,
+              2.341481924057007,
+              0.5600000023841858
+            ],
+            "direction": [
+              0.5819266438484192,
+              -0.8043053150177002,
+              0.12022612243890762
+            ],
+            "right": [
+              -0.8101819753646851,
+              -0.5861784815788269,
+              9.260160283020014e-08
+            ],
+            "up": [
+              -0.07047388702630997,
+              0.0974050909280777,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              -0.2454182505607605,
+              0.16269451379776,
+              3.4600000381469727
+            ],
+            "direction": [
+              0.1389116495847702,
+              -0.06184679642319679,
+              -0.9883716702461243
+            ],
+            "right": [
+              -0.40673625469207764,
+              -0.9135456085205078,
+              -5.417850275080127e-07
+            ],
+            "up": [
+              0.9029225707054138,
+              -0.4020066559314728,
+              0.1520574688911438
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ],
+        "front": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -1.9800000190734863,
+              -1.899999976158142,
+              2.9600000381469727
+            ],
+            "direction": [
+              0.5956398248672485,
+              0.538912296295166,
+              -0.5956397652626038
+            ],
+            "right": [
+              0.6709133386611938,
+              -0.7415357828140259,
+              -5.8467364283387724e-08
+            ],
+            "up": [
+              0.4416882395744324,
+              0.3996226489543915,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              2.5199999809265137,
+              -2.5999999046325684,
+              1.3600000143051147
+            ],
+            "direction": [
+              -0.671608030796051,
+              0.7275751233100891,
+              -0.13991819322109222
+            ],
+            "right": [
+              0.734803318977356,
+              0.678280234336853,
+              2.369382379185936e-08
+            ],
+            "up": [
+              -0.09490375220775604,
+              0.10281233489513397,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              1.5700000524520874,
+              2.5,
+              0.5600000023841858
+            ],
+            "direction": [
+              -0.49807900190353394,
+              -0.8587566614151001,
+              0.12022588402032852
+            ],
+            "right": [
+              -0.8650311231613159,
+              0.5017181634902954,
+              -1.462040728483771e-07
+            ],
+            "up": [
+              0.060319386422634125,
+              0.10399921238422394,
+              0.9927465915679932
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.11999999731779099,
+              0.4000000059604645,
+              3.4600000381469727
+            ],
+            "direction": [
+              -9.821408575305668e-09,
+              -0.15205779671669006,
+              -0.9883716106414795
+            ],
+            "right": [
+              -1.0,
+              1.5099580252808664e-07,
+              -1.329325982624141e-08
+            ],
+            "up": [
+              -1.5126130392673076e-07,
+              -0.9883716106414795,
+              0.15205779671669006
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ],
+        "other": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              0.11319999396800995,
+              2.8319523334503174,
+              2.9600000381469727
+            ],
+            "direction": [
+              0.001928771031089127,
+              -0.8032492399215698,
+              -0.5956399440765381
+            ],
+            "right": [
+              -0.9999971389770508,
+              -0.0024012622889131308,
+              7.832061754697861e-08
+            ],
+            "up": [
+              0.0014303505886346102,
+              -0.5956382155418396,
+              0.8032515645027161
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              -3.4180898666381836,
+              -0.043806858360767365,
+              1.3600000143051147
+            ],
+            "direction": [
+              0.9900871515274048,
+              0.012258678674697876,
+              -0.13991831243038177
+            ],
+            "right": [
+              0.012380477972328663,
+              -0.9999233484268188,
+              9.533695077834636e-08
+            ],
+            "up": [
+              0.1399075835943222,
+              0.0017323499778285623,
+              0.9901630282402039
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              1.0076217651367188,
+              -2.750386953353882,
+              0.5600000023841858
+            ],
+            "direction": [
+              -0.30490046739578247,
+              0.9447652697563171,
+              0.12022600322961807
+            ],
+            "right": [
+              0.9516681432723999,
+              0.3071281909942627,
+              -6.188532353235132e-09
+            ],
+            "up": [
+              0.036924801766872406,
+              -0.1144152581691742,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.4172578454017639,
+              -0.26765236258506775,
+              3.4600000381469727
+            ],
+            "direction": [
+              -0.11299990862607956,
+              0.10174623131752014,
+              -0.988371729850769
+            ],
+            "right": [
+              0.669130802154541,
+              0.7431446313858032,
+              4.497176462336938e-07
+            ],
+            "up": [
+              -0.7345032095909119,
+              0.6613499522209167,
+              0.15205681324005127
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ],
+        "high": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -0.8421937823295593,
+              -2.6634907722473145,
+              2.9600000381469727
+            ],
+            "direction": [
+              0.2729148268699646,
+              0.7554672956466675,
+              -0.595639705657959
+            ],
+            "right": [
+              0.9405112266540527,
+              -0.33976253867149353,
+              -3.0564013542289103e-08
+            ],
+            "up": [
+              0.2023760825395584,
+              0.56020587682724,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 90.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              3.459700345993042,
+              -1.1689317226409912,
+              1.3600000143051147
+            ],
+            "direction": [
+              -0.9345706105232239,
+              0.32710954546928406,
+              -0.13991819322109222
+            ],
+            "right": [
+              0.33035925030708313,
+              0.9438552856445312,
+              3.790897551425587e-08
+            ],
+            "up": [
+              -0.13206252455711365,
+              0.046223234385252,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 14.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.75,
+              1.600000023841858
+            ],
+            "position": [
+              0.2265949249267578,
+              2.8881027698516846,
+              0.5600000023841858
+            ],
+            "direction": [
+              -0.03661565110087395,
+              -0.9920710921287537,
+              0.12022604048252106
+            ],
+            "right": [
+              -0.9993196129798889,
+              0.0368831641972065,
+              -1.5099580252808664e-07
+            ],
+            "up": [
+              0.004434166941791773,
+              0.12014424055814743,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 115.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              -0.06778864562511444,
+              0.35317903757095337,
+              3.4600000381469727
+            ],
+            "direction": [
+              0.07138705253601074,
+              -0.13425889611244202,
+              -0.9883716106414795
+            ],
+            "right": [
+              -0.882947564125061,
+              -0.4694715738296509,
+              -2.930036941961589e-07
+            ],
+            "up": [
+              0.4640123248100281,
+              -0.8726803660392761,
+              0.15205775201320648
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 26.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ]
+      },
+      "shadowGain": 0.36,
+      "viewTransform": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "display": "sRGB",
+      "glass": {
+        "bsdf": {
+          "roughness": 0.3400000035762787,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.30000001192092896,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.0,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "smokeBottom": [
+          0.33,
+          0.31,
+          0.32
+        ],
+        "smokeTop": [
+          0.4,
+          0.43,
+          0.465
+        ],
+        "clearTransmission": [
+          0.93,
+          0.94,
+          0.96
+        ],
+        "absorption": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "volumeScattering": 0.0,
+        "refraction": false,
+        "tint": 1.0,
+        "gain": 0.8,
+        "glassAlpha": 0.6,
+        "rimLinearRGB": [
+          0.8,
+          0.83,
+          0.88
+        ],
+        "rimStrength": 0.32
+      },
+      "core": {
+        "deep": [
+          0.6,
+          0.15,
+          0.022
+        ],
+        "warm": [
+          0.88,
+          0.285,
+          0.062
+        ],
+        "strength": 0.6,
+        "localHalfAxes": [
+          0.1071000024676323,
+          0.06199999898672104,
+          0.08693999797105789
+        ],
+        "byPart": {
+          "LiftedCore": [
+            0.1071000024676323,
+            0.06199999898672104,
+            0.08693999797105789
+          ]
+        }
+      }
+    },
+    "dark": {
+      "background": [
+        0,
+        0,
+        0
+      ],
+      "world": {
+        "color": [
+          0.9599999785423279,
+          0.9800000190734863,
+          1.0
+        ],
+        "strength": 0.20999999344348907
+      },
+      "materials": {
+        "skin": {
+          "baseColor": [
+            0.16500000655651093,
+            0.16664999723434448,
+            0.17077499628067017
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "head": {
+          "baseColor": [
+            0.16500000655651093,
+            0.16664999723434448,
+            0.17077499628067017
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shirt": {
+          "baseColor": [
+            0.08799999952316284,
+            0.08888000249862671,
+            0.09108000248670578
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shorts": {
+          "baseColor": [
+            0.06400000303983688,
+            0.06464000046253204,
+            0.06623999774456024
+          ],
+          "roughness": 0.800000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "shoe": {
+          "baseColor": [
+            0.0949999988079071,
+            0.09594999998807907,
+            0.09832499921321869
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "sole": {
+          "baseColor": [
+            0.1850000023841858,
+            0.18684999644756317,
+            0.1914750039577484
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "steel": {
+          "baseColor": [
+            0.0949999988079071,
+            0.09594999998807907,
+            0.09832499921321869
+          ],
+          "roughness": 0.5,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "frame": {
+          "baseColor": [
+            0.07000000029802322,
+            0.07069999724626541,
+            0.07244999706745148
+          ],
+          "roughness": 0.41999998688697815,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.5,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "plate": {
+          "baseColor": [
+            0.07000000029802322,
+            0.07069999724626541,
+            0.07244999706745148
+          ],
+          "roughness": 0.41999998688697815,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.5,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "pad": {
+          "baseColor": [
+            0.07199999690055847,
+            0.0727199986577034,
+            0.07451999932527542
+          ],
+          "roughness": 0.550000011920929,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.4000000059604645,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "cable": {
+          "baseColor": [
+            0.0949999988079071,
+            0.09594999998807907,
+            0.09832499921321869
+          ],
+          "roughness": 0.5,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "hub": {
+          "baseColor": [
+            0.0949999988079071,
+            0.09594999998807907,
+            0.09832499921321869
+          ],
+          "roughness": 0.5,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "partOverrides": {
+        "ShirtHem": {
+          "baseColor": [
+            0.11800000071525574,
+            0.11918000131845474,
+            0.12212999910116196
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "ShortsHem": {
+          "baseColor": [
+            0.09000000357627869,
+            0.0908999964594841,
+            0.09314999729394913
+          ],
+          "roughness": 0.6200000047683716,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.3499999940395355,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.11999999731779099,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        }
+      },
+      "lights": {
+        "main": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              1.0015904903411865,
+              -2.691244602203369,
+              2.9600000381469727
+            ],
+            "direction": [
+              -0.2500526010990143,
+              0.7633392810821533,
+              -0.5956398248672485
+            ],
+            "right": [
+              0.950311541557312,
+              0.31130045652389526,
+              3.308656104650254e-08
+            ],
+            "up": [
+              -0.18542298674583435,
+              0.5660433769226074,
+              0.8032516241073608
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              3.4713857173919678,
+              1.1349951028823853,
+              1.3600000143051147
+            ],
+            "direction": [
+              -0.9378404021263123,
+              -0.3176133334636688,
+              -0.13991819322109222
+            ],
+            "right": [
+              -0.32076871395111084,
+              0.9471575617790222,
+              3.972689199827073e-08
+            ],
+            "up": [
+              -0.1325245499610901,
+              -0.044881414622068405,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              -1.574096441268921,
+              2.341481924057007,
+              0.5600000023841858
+            ],
+            "direction": [
+              0.5819266438484192,
+              -0.8043053150177002,
+              0.12022612243890762
+            ],
+            "right": [
+              -0.8101819753646851,
+              -0.5861784815788269,
+              9.260160283020014e-08
+            ],
+            "up": [
+              -0.07047388702630997,
+              0.0974050909280777,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              -0.2454182505607605,
+              0.16269451379776,
+              3.4600000381469727
+            ],
+            "direction": [
+              0.1389116495847702,
+              -0.06184679642319679,
+              -0.9883716702461243
+            ],
+            "right": [
+              -0.40673625469207764,
+              -0.9135456085205078,
+              -5.417850275080127e-07
+            ],
+            "up": [
+              0.9029225707054138,
+              -0.4020066559314728,
+              0.1520574688911438
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ],
+        "front": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -1.9800000190734863,
+              -1.899999976158142,
+              2.9600000381469727
+            ],
+            "direction": [
+              0.5956398248672485,
+              0.538912296295166,
+              -0.5956397652626038
+            ],
+            "right": [
+              0.6709133386611938,
+              -0.7415357828140259,
+              -5.8467364283387724e-08
+            ],
+            "up": [
+              0.4416882395744324,
+              0.3996226489543915,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              2.5199999809265137,
+              -2.5999999046325684,
+              1.3600000143051147
+            ],
+            "direction": [
+              -0.671608030796051,
+              0.7275751233100891,
+              -0.13991819322109222
+            ],
+            "right": [
+              0.734803318977356,
+              0.678280234336853,
+              2.369382379185936e-08
+            ],
+            "up": [
+              -0.09490375220775604,
+              0.10281233489513397,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              1.5700000524520874,
+              2.5,
+              0.5600000023841858
+            ],
+            "direction": [
+              -0.49807900190353394,
+              -0.8587566614151001,
+              0.12022588402032852
+            ],
+            "right": [
+              -0.8650311231613159,
+              0.5017181634902954,
+              -1.462040728483771e-07
+            ],
+            "up": [
+              0.060319386422634125,
+              0.10399921238422394,
+              0.9927465915679932
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.11999999731779099,
+              0.4000000059604645,
+              3.4600000381469727
+            ],
+            "direction": [
+              -9.821408575305668e-09,
+              -0.15205779671669006,
+              -0.9883716106414795
+            ],
+            "right": [
+              -1.0,
+              1.5099580252808664e-07,
+              -1.329325982624141e-08
+            ],
+            "up": [
+              -1.5126130392673076e-07,
+              -0.9883716106414795,
+              0.15205779671669006
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ],
+        "other": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              0.11319999396800995,
+              2.8319523334503174,
+              2.9600000381469727
+            ],
+            "direction": [
+              0.001928771031089127,
+              -0.8032492399215698,
+              -0.5956399440765381
+            ],
+            "right": [
+              -0.9999971389770508,
+              -0.0024012622889131308,
+              7.832061754697861e-08
+            ],
+            "up": [
+              0.0014303505886346102,
+              -0.5956382155418396,
+              0.8032515645027161
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              -3.4180898666381836,
+              -0.043806858360767365,
+              1.3600000143051147
+            ],
+            "direction": [
+              0.9900871515274048,
+              0.012258678674697876,
+              -0.13991831243038177
+            ],
+            "right": [
+              0.012380477972328663,
+              -0.9999233484268188,
+              9.533695077834636e-08
+            ],
+            "up": [
+              0.1399075835943222,
+              0.0017323499778285623,
+              0.9901630282402039
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              1.0076217651367188,
+              -2.750386953353882,
+              0.5600000023841858
+            ],
+            "direction": [
+              -0.30490046739578247,
+              0.9447652697563171,
+              0.12022600322961807
+            ],
+            "right": [
+              0.9516681432723999,
+              0.3071281909942627,
+              -6.188532353235132e-09
+            ],
+            "up": [
+              0.036924801766872406,
+              -0.1144152581691742,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              0.4172578454017639,
+              -0.26765236258506775,
+              3.4600000381469727
+            ],
+            "direction": [
+              -0.11299990862607956,
+              0.10174623131752014,
+              -0.988371729850769
+            ],
+            "right": [
+              0.669130802154541,
+              0.7431446313858032,
+              4.497176462336938e-07
+            ],
+            "up": [
+              -0.7345032095909119,
+              0.6613499522209167,
+              0.15205681324005127
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ],
+        "high": [
+          {
+            "name": "Key",
+            "shape": "rectangle",
+            "size": [
+              1.7000000476837158,
+              1.7000000476837158
+            ],
+            "position": [
+              -0.8421937823295593,
+              -2.6634907722473145,
+              2.9600000381469727
+            ],
+            "direction": [
+              0.2729148268699646,
+              0.7554672956466675,
+              -0.595639705657959
+            ],
+            "right": [
+              0.9405112266540527,
+              -0.33976253867149353,
+              -3.0564013542289103e-08
+            ],
+            "up": [
+              0.2023760825395584,
+              0.56020587682724,
+              0.8032516837120056
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 56.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Fill",
+            "shape": "rectangle",
+            "size": [
+              2.200000047683716,
+              2.200000047683716
+            ],
+            "position": [
+              3.459700345993042,
+              -1.1689317226409912,
+              1.3600000143051147
+            ],
+            "direction": [
+              -0.9345706105232239,
+              0.32710954546928406,
+              -0.13991819322109222
+            ],
+            "right": [
+              0.33035925030708313,
+              0.9438552856445312,
+              3.790897551425587e-08
+            ],
+            "up": [
+              -0.13206252455711365,
+              0.046223234385252,
+              0.9901630878448486
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 9.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Rim",
+            "shape": "rectangle",
+            "size": [
+              0.41999998688697815,
+              1.399999976158142
+            ],
+            "position": [
+              0.2265949249267578,
+              2.8881027698516846,
+              0.5600000023841858
+            ],
+            "direction": [
+              -0.03661565110087395,
+              -0.9920710921287537,
+              0.12022604048252106
+            ],
+            "right": [
+              -0.9993196129798889,
+              0.0368831641972065,
+              -1.5099580252808664e-07
+            ],
+            "up": [
+              0.004434166941791773,
+              0.12014424055814743,
+              0.9927465319633484
+            ],
+            "linearRGB": [
+              1.0,
+              0.9850000143051147,
+              0.9599999785423279
+            ],
+            "energyWatts": 290.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "Guide-1",
+              "Guide1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Pulley",
+              "Rod-1",
+              "Rod1",
+              "RodTop",
+              "SeatPost",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          },
+          {
+            "name": "Top",
+            "shape": "rectangle",
+            "size": [
+              1.7999999523162842,
+              1.7999999523162842
+            ],
+            "position": [
+              -0.06778864562511444,
+              0.35317903757095337,
+              3.4600000381469727
+            ],
+            "direction": [
+              0.07138705253601074,
+              -0.13425889611244202,
+              -0.9883716106414795
+            ],
+            "right": [
+              -0.882947564125061,
+              -0.4694715738296509,
+              -2.930036941961589e-07
+            ],
+            "up": [
+              0.4640123248100281,
+              -0.8726803660392761,
+              0.15205775201320648
+            ],
+            "linearRGB": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "energyWatts": 20.0,
+            "spreadRadians": 3.1415927410125732,
+            "normalize": true,
+            "exposure": 0.0,
+            "castShadow": true,
+            "affects": [
+              "Axle",
+              "BackPad",
+              "Base",
+              "Bearing",
+              "BearingOuter",
+              "BushL",
+              "BushR",
+              "Cable",
+              "CableRear",
+              "CableTurn",
+              "Clevis",
+              "Crown",
+              "Drive",
+              "FrontFoot",
+              "Guide-1",
+              "Guide1",
+              "GuideCap-1",
+              "GuideCap1",
+              "HandleL",
+              "HandleR",
+              "Head",
+              "Joint",
+              "Laces.L",
+              "Laces.R",
+              "LeverL",
+              "LeverR",
+              "LiftSocket",
+              "Lifted",
+              "LiftedCore",
+              "Pulley",
+              "Rest0",
+              "Rest1",
+              "Rest2",
+              "Rest3",
+              "Rod-1",
+              "Rod1",
+              "RodTie",
+              "RodTop",
+              "Seat",
+              "SeatPost",
+              "SeatRail",
+              "Setting",
+              "Shaft",
+              "Shirt",
+              "ShirtHem",
+              "Shorts",
+              "ShortsHem",
+              "SideFoot",
+              "Skin",
+              "SleeveL",
+              "SleeveR",
+              "SocketL",
+              "SocketR",
+              "Sole.L",
+              "Sole.R",
+              "Spine",
+              "StackFoot",
+              "StackLeg",
+              "Stem",
+              "Tower",
+              "Upper.L",
+              "Upper.R",
+              "Upright"
+            ]
+          }
+        ]
+      },
+      "shadowGain": 0.0,
+      "viewTransform": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "display": "sRGB",
+      "glass": {
+        "bsdf": {
+          "roughness": 0.3400000035762787,
+          "metallic": 0.0,
+          "ior": 1.5,
+          "specularIORLevel": 0.30000001192092896,
+          "specularTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sheenWeight": 0.0,
+          "sheenRoughness": 0.5,
+          "sheenTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "coatWeight": 0.0,
+          "coatRoughness": 0.029999999329447746,
+          "coatIOR": 1.5,
+          "coatTint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": 0.0,
+          "subsurfaceWeight": 0.0,
+          "anisotropic": 0.0,
+          "alpha": 1.0
+        },
+        "smokeBottom": [
+          0.33,
+          0.31,
+          0.32
+        ],
+        "smokeTop": [
+          0.4,
+          0.43,
+          0.465
+        ],
+        "clearTransmission": [
+          0.93,
+          0.94,
+          0.96
+        ],
+        "absorption": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "volumeScattering": 0.0,
+        "refraction": false,
+        "tint": 0.8,
+        "gain": 0.8,
+        "glassAlpha": 0.6,
+        "rimLinearRGB": [
+          0.8,
+          0.83,
+          0.88
+        ],
+        "rimStrength": 0.34
+      },
+      "core": {
+        "deep": [
+          0.6,
+          0.15,
+          0.022
+        ],
+        "warm": [
+          0.88,
+          0.285,
+          0.062
+        ],
+        "strength": 0.38,
+        "localHalfAxes": [
+          0.1071000024676323,
+          0.06199999898672104,
+          0.08693999797105789
+        ],
+        "byPart": {
+          "LiftedCore": [
+            0.1071000024676323,
+            0.06199999898672104,
+            0.08693999797105789
+          ]
+        }
+      }
+    }
+  },
+  "timing": {
+    "fps": 30,
+    "frames": 120,
+    "units": "zero based",
+    "peakHeat": 37,
+    "deepestFrame": 39,
+    "farFrame": 39
+  },
+  "referenceSettings": {
+    "width": 1440,
+    "height": 1080,
+    "lossless": true,
+    "adaptiveThreshold": 0.003,
+    "maxFigureSamples": 1024,
+    "maxShadowSamples": 256,
+    "shadowAdaptiveThreshold": 0.012,
+    "seed": 7,
+    "maxBounces": 8,
+    "transparentBounces": 16,
+    "denoising": "OpenImageDenoise, accurate, RGB albedo and normal"
+  }
+}
