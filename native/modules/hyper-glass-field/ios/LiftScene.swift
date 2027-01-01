@@ -102,7 +102,7 @@ final class LiftScene {
   let floor: LiftFile.Header.Floor?
   let floorShades: Int
 
-  let rest, joints, weights, blend, fixBasis, openMean, openBasis, index, fanStart, fan: MTLBuffer
+  let rest, joints, weights, blend, fixBasis, openMean, openBasis, index, fanStart, fan, under: MTLBuffer
   let floorTexture: MTLTexture?
   /// A ball that holds everything, all through the rep.
   let reach: (middle: SIMD3<Float>, radius: Float)
@@ -159,9 +159,11 @@ final class LiftScene {
       parts[at].plates = Self.plates(of: parts[at], &index) { gearRest[(Int($0) - own) * 3 + 2] }
     }
 
+    // What a point lies on: itself, but for a hem.
+    var under = Array(0..<UInt32(vertices))
     for (cloth, band) in [(Material.shirt, Material.shirtHem), (.shorts, .shortsHem)] {
       guard let part = parts.first(where: { $0.material == cloth }), let hem = parts.first(where: { $0.material == band }) else { continue }
-      Self.trim(part, under: hem, &index, bodyRest)
+      Self.trim(part, under: hem, &index, &under, bodyRest)
     }
 
     // The triangles around each vertex, for its normal once everything has moved.
@@ -179,14 +181,14 @@ final class LiftScene {
     }
     guard let restBuffer = buffer(bodyRest + gearRest), let jointBuffer = buffer(bodyJoints + gearJoints), let weightBuffer = buffer(bodyWeights + gearWeights),
           let blendBuffer = buffer(blend), let fixBuffer = buffer(fixBasis), let meanBuffer = buffer(openMean), let openBuffer = buffer(openBasis),
-          let indexBuffer = buffer(index), let startBuffer = buffer(fanStart), let fanBuffer = buffer(fan) else { return nil }
+          let indexBuffer = buffer(index), let startBuffer = buffer(fanStart), let fanBuffer = buffer(fan), let underBuffer = buffer(under) else { return nil }
 
     self.device = device
     (self.vertices, self.triangles, self.fixes, self.opens) = (vertices, index.count / 3, fixes, opens)
     (self.frames, self.fps, self.parts, self.camera, self.nodes) = (frames, lift.header.fps ?? 30, parts, camera, nodes)
     (self.studio, self.glow) = (SIMD3(studio[0], studio[1], studio[2]), glow)
     (rest, joints, weights, self.blend, self.fixBasis) = (restBuffer, jointBuffer, weightBuffer, blendBuffer, fixBuffer)
-    (self.openMean, self.openBasis, self.index, self.fanStart, self.fan) = (meanBuffer, openBuffer, indexBuffer, startBuffer, fanBuffer)
+    (self.openMean, self.openBasis, self.index, self.fanStart, self.fan, self.under) = (meanBuffer, openBuffer, indexBuffer, startBuffer, fanBuffer, underBuffer)
     binds = stride(from: 0, to: bind.count, by: 12).map { at in
       let row = { (r: Int) in SIMD3(bind[at + r * 4], bind[at + r * 4 + 1], bind[at + r * 4 + 2]) }
       let turn = float3x3(rows: [row(0), row(1), row(2)])
@@ -220,7 +222,7 @@ final class LiftScene {
 
   /// Behind its hems the cloth is folded in, and was cut off along its triangles: a row of teeth under a smooth
   /// band. So it ends a little sooner, and there it is sewn to the band, or a deep bend would slide it out again.
-  private static func trim(_ part: Part, under hem: Part, _ index: inout [UInt32], _ rest: [Float]) {
+  private static func trim(_ part: Part, under hem: Part, _ index: inout [UInt32], _ under: inout [UInt32], _ rest: [Float]) {
     func at(_ v: UInt32) -> SIMD3<Float> { SIMD3(rest[Int(v) * 3], rest[Int(v) * 3 + 1], rest[Int(v) * 3 + 2]) }
     func left() -> [Int] { stride(from: part.firstIndex, to: part.firstIndex + part.indexCount, by: 3).filter { index[$0] != index[$0 + 1] } }
     func sides(_ triangles: [Int]) -> [SIMD2<UInt32>: Int] {
@@ -238,9 +240,14 @@ final class LiftScene {
       }
     }
     let band = Set(index[hem.firstIndex..<hem.firstIndex + hem.indexCount]).map { ($0, at($0)) }
-    let triangles = left()
+    let triangles = left(), sides = sides(triangles), end = end(sides)
+    // The cloth beside the hem is its last row or two, so each point looks for its own among those.
+    let beside = Set(sides.keys.filter { end.contains($0.x) || end.contains($0.y) }.flatMap { [$0.x, $0.y] }).subtracting(end).map { ($0, at($0)) }
+    for (v, here) in band {
+      if let near = beside.min(by: { simd_distance_squared($0.1, here) < simd_distance_squared($1.1, here) }) { under[Int(v)] = near.0 }
+    }
     var sewn: [UInt32: UInt32] = [:]
-    for v in end(sides(triangles)) {
+    for v in end {
       let here = at(v), near = band.min { simd_distance_squared($0.1, here) < simd_distance_squared($1.1, here) }
       if let near, simd_distance(near.1, here) < 0.012 { sewn[v] = near.0 }
     }

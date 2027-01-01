@@ -458,7 +458,7 @@ final class LiftWorld {
     guard let encoder = command.makeComputeCommandEncoder() else { return }
     encoder.setComputePipelineState(tools.reach)
     encoder.setBytes(&world, length: MemoryLayout<ShaderWorld>.stride, index: 0)
-    for (index, buffer) in [at, face, raw].enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
+    for (index, buffer) in [at, face, raw, scene.under].enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
     encoder.setTexture(shadows, index: 0)
     let threads = MTLSize(width: scene.vertices, height: 1, depth: 1)
     encoder.dispatchThreads(threads, threadsPerThreadgroup: MTLSize(width: tools.reach.threadExecutionWidth, height: 1, depth: 1))

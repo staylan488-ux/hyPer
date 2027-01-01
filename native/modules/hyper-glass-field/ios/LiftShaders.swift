@@ -122,13 +122,22 @@ kernel void liftReach(uint v [[thread_position_in_grid]],
                       device const float4* at [[buffer(1)]],
                       device const float4* face [[buffer(2)]],
                       device float4* out [[buffer(3)]],
+                      device const uint* under [[buffer(4)]],
                       depth2d_array<float> seen [[texture(0)]]) {
   constexpr sampler near(filter::nearest,address::clamp_to_edge);
   constexpr int count=20,steps=6;
   float4 reach=1.;
   for(int i=0;i<LAMPS;i++){
     constant Lamp& lamp=world.lamps[i];
-    float3 n=face[v].xyz,p=at[v].xyz+n*.005;
+    float3 n=face[v].xyz,p=at[v].xyz+n*.003;
+    // A hem is a roll half sunk in its cloth: light that only skims the cloth does not get to its far side.
+    float clear=1.;
+    if(under[v]!=v){
+      float3 to=lamp.middle.xyz-p;
+      float wide=.5*(length(lamp.across.xyz)+length(lamp.up.xyz))/length(to);
+      clear=smoothstep(-wide,wide,dot(face[under[v]].xyz,normalize(to)));
+      reach[i]=clear;
+    }
     // Turned from all of it.
     if(dot(n,lamp.middle.xyz-p)<-(length(lamp.across.xyz)+length(lamp.up.xyz)))continue;
     float4 clip=lamp.view*float4(p,1.);
@@ -141,8 +150,8 @@ kernel void liftReach(uint v [[thread_position_in_grid]],
       float2 on=fract(.5+float(k+1)*float2(.7548776662,.5698402910))*2.-1.,s=on*lamp.sight.zw;
       float blocked=0.;
       for(int j=0;j<steps;j++){
-        float a=(j+.6)/steps,b=(j+1.6)/steps;
-        float z=far-.01-1.4*a*a;
+        float a=(j+.2)/steps,b=(j+1.2)/steps;
+        float z=far-.002-1.4*a*a;
         float2 q=middle+s*(1./z-1./far);
         float first=lamp.sight.x+lamp.sight.y*seen.sample(near,float2(q.x*.5+.5,.5-q.y*.5),i);
         // Behind the first thing the lamp sees there is only so much of it.
@@ -164,7 +173,7 @@ kernel void liftReach(uint v [[thread_position_in_grid]],
       }
       hidden+=blocked;
     }
-    reach[i]=1.-hidden/count;
+    reach[i]=clear*(1.-hidden/count);
   }
   out[v]=reach;
 }
