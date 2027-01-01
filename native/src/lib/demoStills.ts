@@ -7,5 +7,7 @@ export const DEMO_STILLS: Record<DemoSlug, { light: number; dark: number }> = {
   'flat-barbell-bench-press': { light: require('../../assets/demos/flat-barbell-bench-press/light.webp'), dark: require('../../assets/demos/flat-barbell-bench-press/dark.webp') },
   'incline-dumbbell-bench-press': { light: require('../../assets/demos/incline-dumbbell-bench-press/light.webp'), dark: require('../../assets/demos/incline-dumbbell-bench-press/dark.webp') },
   'lat-pulldown': { light: require('../../assets/demos/lat-pulldown/light.webp'), dark: require('../../assets/demos/lat-pulldown/dark.webp') },
+  'seated-cable-row': { light: require('../../assets/demos/seated-cable-row/light.webp'), dark: require('../../assets/demos/seated-cable-row/dark.webp') },
   'barbell-back-squat': { light: require('../../assets/demos/barbell-back-squat/light.webp'), dark: require('../../assets/demos/barbell-back-squat/dark.webp') },
+  'dumbbell-romanian-deadlift': { light: require('../../assets/demos/dumbbell-romanian-deadlift/light.webp'), dark: require('../../assets/demos/dumbbell-romanian-deadlift/dark.webp') },
 };

@@ -368,8 +368,12 @@ final class LiftWorld {
       let tone = LiftLook.lean * stuff.tone * (contrast ? (light ? 0.7 : 1.4) : 1)
       var own = ShaderStuff(tone: SIMD4(tone, stuff.rough), shine: SIMD4(stuff.shine, LiftLook.Stuff.nap, part.isEdged ? 1 : 0, 0))
       encoder.setFragmentBytes(&own, length: MemoryLayout<ShaderStuff>.stride, index: 1)
+      // A hem lies a millimetre outside its cloth, which would come through it in a deep bend: it wins by three.
+      let isHem = part.material == .shirtHem || part.material == .shortsHem
+      encoder.setDepthBias(isHem ? -4500 : 0, slopeScale: 0, clamp: 0)
       draw(part)
     }
+    encoder.setDepthBias(0, slopeScale: 0, clamp: 0)
 
     // The glass over it, the farther weight first: its far side, the warmth in it, then its near side.
     encoder.setDepthStencilState(tools.over)

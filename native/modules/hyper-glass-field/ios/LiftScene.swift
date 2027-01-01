@@ -158,6 +158,10 @@ final class LiftScene {
       parts[at].plates = Self.plates(of: parts[at], &index) { gearRest[(Int($0) - own) * 3 + 2] }
     }
 
+    for part in parts where part.material == .shirt || part.material == .shorts {
+      Self.trim(part, &index, bodyRest)
+    }
+
     // The triangles around each vertex, for its normal once everything has moved.
     var fanStart = [UInt32](repeating: 0, count: vertices + 1)
     for v in index { fanStart[Int(v) + 1] += 1 }
@@ -209,6 +213,23 @@ final class LiftScene {
       floorTexture = Self.floorTexture(device, floor, mean, basis, scale.count)
     } else {
       (floor, floorShades, floorWeight, floorTexture) = (nil, 0, [], nil)
+    }
+  }
+
+  /// Behind its hems the cloth is folded in, and was cut off along its triangles: a row of teeth under a smooth
+  /// band. So it ends a little sooner, where the band covers it.
+  private static func trim(_ part: Part, _ index: inout [UInt32], _ rest: [Float]) {
+    func at(_ v: UInt32) -> SIMD3<Float> { SIMD3(rest[Int(v) * 3], rest[Int(v) * 3 + 1], rest[Int(v) * 3 + 2]) }
+    // The fold, then the row it hangs from. Where the cloth just ends, under other cloth, its rows are wider.
+    for width: Float in [0.003, 0.006] {
+      let triangles = stride(from: part.firstIndex, to: part.firstIndex + part.indexCount, by: 3).filter { index[$0] != index[$0 + 1] }
+      var sides: [SIMD2<UInt32>: Int] = [:]
+      for t in triangles { for k in 0..<3 { let a = index[t + k], b = index[t + (k + 1) % 3]; sides[SIMD2(min(a, b), max(a, b)), default: 0] += 1 } }
+      let end = Set(sides.filter { $0.value == 1 }.flatMap { [$0.key.x, $0.key.y] })
+      let narrow = Set(sides.keys.filter { end.contains($0.x) != end.contains($0.y) && simd_distance(at($0.x), at($0.y)) < width }.map { end.contains($0.x) ? $0.x : $0.y })
+      for t in triangles where narrow.contains(index[t]) || narrow.contains(index[t + 1]) || narrow.contains(index[t + 2]) {
+        (index[t + 1], index[t + 2]) = (index[t], index[t])
+      }
     }
   }
 

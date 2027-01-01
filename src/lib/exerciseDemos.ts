@@ -53,12 +53,26 @@ export const EXERCISE_DEMOS = [
     view: 'Seen from the side, turned to the front',
   },
   {
+    slug: 'seated-cable-row',
+    name: 'Seated Cable Row',
+    equipment: 'cable',
+    group: 'Pull',
+    view: 'Seen from the side, turned to the front',
+  },
+  {
     slug: 'barbell-back-squat',
     name: 'Barbell Back Squat',
     equipment: 'barbell',
     sampleName: 'Back Squat',
     group: 'Legs',
     view: 'Seen from behind, turned to the side',
+  },
+  {
+    slug: 'dumbbell-romanian-deadlift',
+    name: 'Dumbbell Romanian Deadlift',
+    equipment: 'dumbbell',
+    group: 'Legs',
+    view: 'Seen from the side, turned to the front',
   },
 ] as const satisfies readonly ExerciseDemo[];
 
