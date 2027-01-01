@@ -159,8 +159,9 @@ final class LiftScene {
       parts[at].plates = Self.plates(of: parts[at], &index) { gearRest[(Int($0) - own) * 3 + 2] }
     }
 
-    for part in parts where part.material == .shirt || part.material == .shorts {
-      Self.trim(part, &index, bodyRest)
+    for (cloth, band) in [(Material.shirt, Material.shirtHem), (.shorts, .shortsHem)] {
+      guard let part = parts.first(where: { $0.material == cloth }), let hem = parts.first(where: { $0.material == band }) else { continue }
+      Self.trim(part, under: hem, &index, bodyRest)
     }
 
     // The triangles around each vertex, for its normal once everything has moved.
@@ -218,20 +219,32 @@ final class LiftScene {
   }
 
   /// Behind its hems the cloth is folded in, and was cut off along its triangles: a row of teeth under a smooth
-  /// band. So it ends a little sooner, where the band covers it.
-  private static func trim(_ part: Part, _ index: inout [UInt32], _ rest: [Float]) {
+  /// band. So it ends a little sooner, and there it is sewn to the band, or a deep bend would slide it out again.
+  private static func trim(_ part: Part, under hem: Part, _ index: inout [UInt32], _ rest: [Float]) {
     func at(_ v: UInt32) -> SIMD3<Float> { SIMD3(rest[Int(v) * 3], rest[Int(v) * 3 + 1], rest[Int(v) * 3 + 2]) }
-    // The fold, then the row it hangs from. Where the cloth just ends, under other cloth, its rows are wider.
-    for width: Float in [0.003, 0.006] {
-      let triangles = stride(from: part.firstIndex, to: part.firstIndex + part.indexCount, by: 3).filter { index[$0] != index[$0 + 1] }
+    func left() -> [Int] { stride(from: part.firstIndex, to: part.firstIndex + part.indexCount, by: 3).filter { index[$0] != index[$0 + 1] } }
+    func sides(_ triangles: [Int]) -> [SIMD2<UInt32>: Int] {
       var sides: [SIMD2<UInt32>: Int] = [:]
       for t in triangles { for k in 0..<3 { let a = index[t + k], b = index[t + (k + 1) % 3]; sides[SIMD2(min(a, b), max(a, b)), default: 0] += 1 } }
-      let end = Set(sides.filter { $0.value == 1 }.flatMap { [$0.key.x, $0.key.y] })
+      return sides
+    }
+    func end(_ sides: [SIMD2<UInt32>: Int]) -> Set<UInt32> { Set(sides.filter { $0.value == 1 }.flatMap { [$0.key.x, $0.key.y] }) }
+    // The fold, then the row it hangs from. Where the cloth just ends, under other cloth, its rows are wider.
+    for width: Float in [0.003, 0.006] {
+      let triangles = left(), sides = sides(triangles), end = end(sides)
       let narrow = Set(sides.keys.filter { end.contains($0.x) != end.contains($0.y) && simd_distance(at($0.x), at($0.y)) < width }.map { end.contains($0.x) ? $0.x : $0.y })
       for t in triangles where narrow.contains(index[t]) || narrow.contains(index[t + 1]) || narrow.contains(index[t + 2]) {
         (index[t + 1], index[t + 2]) = (index[t], index[t])
       }
     }
+    let band = Set(index[hem.firstIndex..<hem.firstIndex + hem.indexCount]).map { ($0, at($0)) }
+    let triangles = left()
+    var sewn: [UInt32: UInt32] = [:]
+    for v in end(sides(triangles)) {
+      let here = at(v), near = band.min { simd_distance_squared($0.1, here) < simd_distance_squared($1.1, here) }
+      if let near, simd_distance(near.1, here) < 0.012 { sewn[v] = near.0 }
+    }
+    for t in triangles { for k in t..<t + 3 { index[k] = sewn[index[k]] ?? index[k] } }
   }
 
   /// Glass has to be drawn from the far plate to the near one, so a stack's triangles are put in order of their plates.

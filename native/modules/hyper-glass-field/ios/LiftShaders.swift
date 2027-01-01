@@ -354,7 +354,7 @@ fragment float4 liftFloor(Ground in [[stage_in]], constant World& world [[buffer
   float value=floor.sample(soft,in.at,0).r;
   for(uint k=0;k<count;k++)value+=floor.sample(soft,in.at,k+1).r*shades[k];
   float2 edge=2.*min(in.place.xy/size,1.-in.place.xy/size);
-  float shade=(1.-saturate(value))*smoothstep(.015,.12,min(edge.x,edge.y))*world.floorTint.w;
+  float shade=(1.-saturate(value))*smoothstep(.015,.3,min(edge.x,edge.y))*world.floorTint.w;
   if(shade>.002)shade=saturate(shade+grain(in.place.xy));
   return float4(world.floorTint.xyz*shade,shade);
 }
