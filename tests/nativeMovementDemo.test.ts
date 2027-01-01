@@ -92,9 +92,10 @@ describe('the lift in How to do it', () => {
     expect(still()).toBe('1');
     await tell({ dark: true });
     expect(still()).toBe('2');
+    expect(lift!.revealed).toBe(false);
     await send('onReady');
-    expect(still()).toBeNull();
-    expect(lift).not.toBeNull();
+    // Never both, or its glass would flash, and never neither.
+    expect([still(), lift!.revealed]).toEqual([null, true]);
   });
 
   it('plays and pauses from the button and from a tap on it', async () => {

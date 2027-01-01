@@ -249,6 +249,8 @@ type LiftProps = ViewProps & {
   lift: string;
   /** What VoiceOver says it shows. */
   label: string;
+  /** Shown, in the same update that takes the still away. */
+  revealed: boolean;
   playing: boolean;
   /** Its page is the one in front. */
   active: boolean;
@@ -256,7 +258,7 @@ type LiftProps = ViewProps & {
   contrast: boolean;
   ink: string;
   line: string;
-  /** It is on the screen: the still under it can go. */
+  /** It is drawn, and can be revealed. */
   onReady?: () => void;
   /** The rep is done. */
   onEnd?: () => void;

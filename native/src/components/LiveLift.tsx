@@ -51,6 +51,7 @@ export function LiveLift({ slug, name, playing, failed, onToggle, onEnd, onStop,
             style={StyleSheet.absoluteFill}
             lift={slug}
             label={speak(`${name}, one rep, to look at from any side`)}
+            revealed={drawn}
             playing={playing}
             active={focused}
             light={!dark}

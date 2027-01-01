@@ -6,7 +6,8 @@
 // For the phone: its first moment, light and dark, to stand there until it is drawn.
 // For the guide: one rep, light and dark, and each movie's own first frame.
 // --stills makes only the phone's.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -46,7 +47,11 @@ if (only !== '--stills') {
   for (const look of ['light', 'dark']) {
     const [raw, movie] = [at('raw.mkv'), path.join(site, `${look}.mp4`)];
     // Drawn at twice the size, so that every edge is fine. Once without loss, then as small as it has to be.
-    execFileSync('bash', ['-c', `bash "$1" "$2" "$3" --reel ${look} 1440 1080 | ffmpeg -v error -y -f rawvideo -pix_fmt bgra -s 1440x1080 -r 30 -i - -vf scale=720:540:flags=area,format=gbrp -c:v libx264rgb -qp 0 -preset ultrafast "$4"`, '_', SHOTS, ...lift, raw], { stdio: 'inherit' });
+    const draw = spawn('bash', [SHOTS, ...lift, '--reel', look, '1440', '1080'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const pack = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', '1440x1080', '-r', '30', '-i', 'pipe:0', '-vf', 'scale=720:540:flags=area,format=gbrp', '-c:v', 'libx264rgb', '-qp', '0', '-preset', 'ultrafast', raw], { stdio: ['pipe', 'inherit', 'inherit'] });
+    draw.stdout.pipe(pack.stdin);
+    const ends = await Promise.all([once(draw, 'close'), once(pack, 'close')]);
+    if (ends.some(([code]) => code !== 0)) throw new Error(`${slug}, ${look}: the movie was not drawn`);
     for (let crf = 15; ; crf++) {
       run('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-vf', 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p', '-c:v', 'libx264', '-profile:v', 'high', '-preset', 'veryslow', '-crf', String(crf), '-x264-params', 'aq-mode=3:aq-strength=1.1:keyint=300',
         '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-color_range', 'tv', '-movflags', '+faststart', '-an', movie]);

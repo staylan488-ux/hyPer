@@ -10,6 +10,7 @@ public class HyperLiftModule: Module {
       Events("onReady", "onEnd", "onStop", "onTap", "onFail")
       Prop("lift") { (v: HyperLiftView, value: String) in v.lift = value }
       Prop("label") { (v: HyperLiftView, value: String) in v.label = value }
+      Prop("revealed") { (v: HyperLiftView, value: Bool) in v.revealed = value }
       Prop("playing") { (v: HyperLiftView, value: Bool) in v.playing = value }
       Prop("active") { (v: HyperLiftView, value: Bool) in v.active = value }
       Prop("light") { (v: HyperLiftView, value: Bool) in v.light = value }
@@ -51,6 +52,8 @@ final class HyperLiftView: ExpoView, UIGestureRecognizerDelegate {
 
   var lift = "", label = ""
   var playing = false, active = true, light = false, contrast = false
+  /// Whatever stood in for it goes in the same update, so there is never both, or neither.
+  var revealed = false
   var ink = UIColor.label, line = UIColor.separator
 
   private let surface = GlassMetalView()
@@ -136,6 +139,7 @@ final class HyperLiftView: ExpoView, UIGestureRecognizerDelegate {
     slider.minimumTrackTintColor = ink
     slider.maximumTrackTintColor = line
     surface.accessibilityLabel = label
+    surface.alpha = revealed ? 1 : 0
     if asked != lift, !lift.isEmpty { load(lift) }
     if playing != running {
       running = playing
@@ -277,7 +281,7 @@ final class HyperLiftView: ExpoView, UIGestureRecognizerDelegate {
         world.draw(time, gaze, light: light, contrast: contrast, into: output.texture, command: command)
         command.present(output)
         if first {
-          // Two frames on, it is on the screen, and whatever stood in for it can go.
+          // Two frames on, its picture is up and it can be shown.
           command.addCompletedHandler { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { self?.onReady() } }
         }
         command.commit()
@@ -288,7 +292,6 @@ final class HyperLiftView: ExpoView, UIGestureRecognizerDelegate {
         self.drawing = false
         if drawn {
           self.shown = true
-          self.surface.alpha = 1
         } else {
           self.stale = true
           self.wake()

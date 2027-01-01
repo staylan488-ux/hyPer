@@ -42,7 +42,7 @@ describe('Gemini + independent web food pipeline', () => {
     vi.stubGlobal('fetch', fetcher);
     const error = await analyzeMeal(input, 'gemini-key', 'tavily-key').catch(e => e) as MealAnalysisError;
     expect(error.diagnostic).toEqual({ provider: 'gemini', phase: 'finalizer', httpStatus: 400, status: 'INVALID_ARGUMENT', category: 'schema_complexity' });
-    expect(error.usage).toMatchObject({ modelCalls: 2, estimatedTokenUsd: null, knownEstimatedTokenUsd: 0.01125 });
+    expect(error.usage).toMatchObject({ modelCalls: 2, estimatedTokenUsd: null, knownEstimatedTokenUsd: 0.0225 });
     expect(JSON.stringify(error)).not.toMatch(/PRIVATE|gemini-key|private.example|too complex/);
     expect(error.message).not.toContain('schema');
     expect(fetcher).toHaveBeenCalledTimes(2);
@@ -88,7 +88,7 @@ describe('Gemini + independent web food pipeline', () => {
     const search = requests.find(r => r.url.endsWith('/search'))!.body;
     expect(search).toMatchObject({ query: 'Fixture samosas nutrition facts serving size', auto_parameters: false, include_answer: false, include_usage: true, search_depth: 'basic' });
     expect(JSON.stringify(requests.filter(r => r.url.includes('tavily')))).not.toMatch(/Sinan|bulking|gemini-key|imageBase64/);
-    expect(result.usage).toMatchObject({ modelCalls: 3, promptTokens: 15000, thinkingTokens: 3000, estimatedTokenUsd: 0.03375, knownEstimatedTokenUsd: 0.03375,
+    expect(result.usage).toMatchObject({ modelCalls: 3, promptTokens: 15000, thinkingTokens: 3000, estimatedTokenUsd: 0.0675, knownEstimatedTokenUsd: 0.0675,
       searchQueries: 0, webResearch: { searchRequests: 1, extractedUrls: 1, reportedCredits: 1, knownReportedCredits: 1, estimatedCredits: 1.4, complete: true } });
   });
   it.each(['text', 'photo'])('returns familiar eggs from the first %s interpretation with no web research or second model call', async kind => {
@@ -106,7 +106,7 @@ describe('Gemini + independent web food pipeline', () => {
     expect(result).toMatchObject({ clarification: null, modelVersion: 'gemini-3.8-flash', responseId: 'first-response', sources: [] });
     expect(result.items[0]).toMatchObject({ name: 'Boiled eggs', evidence: 'estimate', amountConfirmed: kind === 'text', sourceIndexes: [] });
     expect(trialFoodTotals(result.items[0])).toEqual({ calories: 144, protein: 12, carbs: 0.8, fat: 10 });
-    expect(result.usage).toMatchObject({ modelCalls: 1, promptTokens: 5000, thinkingTokens: 1000, estimatedTokenUsd: 0.01125, knownEstimatedTokenUsd: 0.01125,
+    expect(result.usage).toMatchObject({ modelCalls: 1, promptTokens: 5000, thinkingTokens: 1000, estimatedTokenUsd: 0.0225, knownEstimatedTokenUsd: 0.0225,
       webResearch: { searchRequests: 0, extractedUrls: 0, reportedCredits: 0, knownReportedCredits: 0, estimatedCredits: 0, complete: true } });
     expect(result.originalText).not.toMatch(/hidden thoughts|labelSupport/);
   });
@@ -175,7 +175,7 @@ describe('Gemini + independent web food pipeline', () => {
     vi.stubGlobal('fetch', fetcher);
     const error = await analyzeMeal(input, 'g', 't').catch(value => value) as MealAnalysisError;
     expect(error).toBeInstanceOf(MealAnalysisError);
-    expect(error.usage).toMatchObject({ modelCalls: 1, knownEstimatedTokenUsd: 0.01125, webResearch: { searchRequests: 0, extractedUrls: 0 } });
+    expect(error.usage).toMatchObject({ modelCalls: 1, knownEstimatedTokenUsd: 0.0225, webResearch: { searchRequests: 0, extractedUrls: 0 } });
     expect(fetcher).toHaveBeenCalledOnce();
   });
   it('handles generic photo meals with no searches, clearly estimated portions', async () => {
@@ -546,7 +546,7 @@ describe('Gemini + independent web food pipeline', () => {
     vi.stubGlobal('fetch', fetcher);
     const error = await analyzeMeal(input, 'g', 't').catch(e => e) as MealAnalysisError;
     expect(error.message).toContain('not be retried');
-    expect(error.usage).toMatchObject({ modelCalls: 2, promptTokens: null, estimatedTokenUsd: null, knownEstimatedTokenUsd: 0.01125 });
+    expect(error.usage).toMatchObject({ modelCalls: 2, promptTokens: null, estimatedTokenUsd: null, knownEstimatedTokenUsd: 0.0225 });
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it('has one absolute deadline across research and models', async () => {

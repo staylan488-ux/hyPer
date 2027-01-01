@@ -206,6 +206,8 @@ struct Point {
   float4 place [[position]];
   float3 at [[centroid_perspective]];
   float3 face [[centroid_perspective]];
+  // The same at the pixel's own middle, for how fast it turns from one pixel to the next.
+  float3 bend;
   float open [[centroid_perspective]];
   float4 reach [[centroid_perspective]];
 };
@@ -216,6 +218,7 @@ vertex Point liftVertex(uint v [[vertex_id]], constant World& world [[buffer(0)]
   out.at=at[v].xyz;
   out.open=face[v].w;
   out.face=face[v].xyz;
+  out.bend=out.face;
   out.reach=reach[v];
   out.place=world.view*float4(out.at,1.);
   return out;
@@ -262,9 +265,10 @@ static Lit lamped(constant World& world,float3 at,float3 n,float3 v,float rough,
 
 fragment float4 liftGraphite(Point in [[stage_in]], bool front [[front_facing]], constant World& world [[buffer(0)]], constant Stuff& stuff [[buffer(1)]]) {
   float3 n=normalize(in.face)*(front?1.:-1.),v=normalize(world.eye.xyz-in.at);
-  // A point that faces just away from the eye is still seen, at the very edge.
-  float facing=dot(n,v);
-  if(facing<.02)n=normalize(n+v*(.02-facing));
+  // The last pixel of a round edge shows all of the turn in it, not only its very end: on a rod or a
+  // cable that is most of the way to the eye, and the lamp behind would draw it as a hard white line.
+  float facing=dot(n,v),turn=dot(normalize(in.bend),v),least=max(.02,.67*sqrt(min(fwidth(turn*abs(turn)),.6)));
+  if(facing<least)n=normalize(n+v*(least-facing));
   facing=saturate(dot(n,v));
   // Seen from behind it is the inside of a sleeve or a leg, where no lamp comes and hardly any of the room.
   float rough=stuff.tone.w,shine=stuff.shine.x,open=front?in.open:in.open*.15;
